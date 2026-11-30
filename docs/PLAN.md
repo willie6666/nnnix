@@ -1376,3 +1376,138 @@ Repository: <https://github.com/willie6666/nnnix>; at least one commit and tag p
   5216 B with LCD plus telnet. Details and replayable evidence are in the
   workspace report `docs/reports/NNNIX_PROJECT_REVIEW_FIXES_2026-10-20.md`
   (outside this nested repository).
+
+### slide: a melody game from trombone-game charts (2026-11-30)
+
+`bin/slide.c` plays melodies on a slide instrument: notes scroll in from the right, the player
+holds a pitch cursor on each while blowing, and the buzzer plays the cursor's pitch. Charts come
+from trombone-game `.tmb` files through `tools/mkslide.py` (a game of the same kind, with its own
+look; only the chart files are read).
+- `.tmb` charts: JSON (custom charts and the Tootmaker's: `notes`, `tempo`, `endpoint`,
+  `savednotespacing`) and the game's own `trackdata.tmb`, a .NET BinaryFormatter `SavedLevel`
+  (`savedleveldata` as a `List<float[]>`), parsed by a small MS-NRBF reader in the tool. A note is
+  [beat, beats, start pitch, change, end pitch], 13.75 pitch units a semitone, 0 = middle C. All
+  74 tracks of an installed copy convert; Ode to Joy and Beethoven's Fifth read as the right notes.
+- `.nns`: a 48-byte header (notes, length, tempo, scroll speed from the chart's note spacing,
+  ASCII title), then 12 bytes a note in ms and 1/16 semitone, clamped to +-16 semitones. Converted
+  charts stay out of the repository.
+- The game streams notes from the file into a 32-note window (the base tracks need at most 18 on
+  screen); the scoring integrates each 25 ms frame's overlap with every note, so short notes are
+  judged exactly. Sound: a pulse wave synthesized in the program and written to `/dev/audio`
+  about 48 ms ahead of the clock (no kernel change), with a short rise and fall.
+- Input: `bin/game.c` now passes mouse motion (`game_mouse_dy`) and makes a mouse button the
+  action key for every game. Up/Down step a semitone and repeat after 180 ms every 40 ms.
+- Tests: `tests/host/test_mkslide.py` (JSON, a BinaryFormatter stream built like the game's,
+  clamping, sorting, bad files, the command line); `tests/host/test_games.py` plays a three-note
+  chart with the mouse (score, grade, screen, and the buzzer's pitch counted in the samples:
+  523 and 1047 Hz), the keyboard and the keypad, stops, a refused `.tmb` and bad arguments.
+  `game_sim.c` gained mouse steps, game arguments, host files and `/dev/audio` capture.
+- Size: 6.4 KiB of APROM text, 1.8 KiB of bss. The ADC (VR1 on PA7/ADC7, as the BSP's ADC_VR1
+  sample confirms) as a slide and backing tracks are the next steps.
+
+**Clear pitch: `/dev/tone` (2026-11-30, same day)**. Played on the board, the first sound (a pulse
+wave synthesized at 8 kHz into `/dev/audio`) left the pitch almost inaudible: 8-bit samples through
+the 98 kHz PWM give the magnetic buzzer little energy at the note. The Nu-LB BSP samples
+(PWM_Music, PWM_Tone) and the NuExam framework's `tone()` instead run PWM4 at the note's own
+frequency with 50% duty. `/dev/tone` (`drivers/audio.c`, `fs/devfs.c`) does that: PWM4 from HCLK / 8
+(6.27 MHz, 96 Hz to 20 kHz with a 16-bit counter), words of 1/100 Hz (100 * 6.27 MHz still fits in
+32 bits, so no 64-bit division), CNR and CMR double-buffered so a change waits for the period's end,
+silence as CMR >= CNR, the buzzer shared with `/dev/audio` and `/dev/adpcm` through the same busy
+flag; no timer interrupt runs. Firmware +280 B. `slide` writes the cursor's frequency only when it
+changes (or 0), and ignores the key that started the song until it is let go. `sdk/examples/tone.c`
+plays a sequence. `game_sim.c` logs `/dev/tone` words; `test_games.py` checks 523.25 and 1046.5 Hz
+on the notes, silence between them, few writes, a mouse glide down to F#3 with `-o 0` (36 checks).
+On the board: `/dev/tone` listed, a 3-byte write and 1 Hz refused, `tone 523 300 659 300 784 300
+1047 600` plays, 50 Hz refused by `tone`; flashed through Nu-Link with the LDROM bootloader
+reinstalled and CONFIG0 = 0xffffff7f (power-on boot through the bootloader, `reboot -p` checked).
+
+**Waves and volume for `/dev/tone` (2026-11-30, same day)**. Heard on the board, the straight square wave
+carried the pitch but sounded harsh, and its only volume control would be the duty, which changes the
+timbre too. `/dev/tone` gained words with the top bit set: `NN_TONE_VOLUME(0-100)` and
+`NN_TONE_WAVE(0-6)` (`lib/sys.h`). Wave 0 stays the straight drive (volume = share of on time).
+Waves 1-6 (square, 25% pulse, saw, triangle, sine, a saw's first six harmonics) run a synthesizer in
+the TIMER0 interrupt at 32 kHz: a 32-bit phase (step = centihertz * 1342 + centihertz * 181 / 1024,
+8 ppm), a 64-entry wave, an amplitude gliding to its target (4 ms up, 8 ms down), into the 98 kHz
+PWM. The same handler serves `/dev/audio`, switched by a flag. Measured on the board: at most 72
+cycles per interrupt and 9 us latency (logged at each close); firmware +816 B. `slide` gained `-v
+0-10` (perceptual steps), `-w WAVE` (square by default), volume keys through `bin/game.c` (- and =,
+the keyboard's keypad - +, board keypad 3 and 9, the mouse wheel), a beep at each new volume on the
+title screen and "VOL n" while playing. `tone` gained `-w`, `-v` and numbers in one quoted argument
+(the shell's 11-argument limit). `test_games.py`: 42 checks (the wave and volume words, the steps,
+the beep, the screen). `/home/waves.sh` on the board plays one phrase in every wave, to choose by ear.
+
+**Volume through the on time (2026-11-30, same day)**. Heard on the board: with the synthesized square
+wave, slide's volume steps 0-9 (/dev/tone 2-70) were all quiet and 10 (100) suddenly loud. The buzzer's
+drive follows only full on and off, not the 98 kHz PWM's average (which also explains the faint pitch of
+the first `/dev/audio` version), so amplitude scaling cannot set its volume. The direct wave's volume is
+now the pulse width at the note's own frequency, (v / 100)^2 of half the period, and slide uses the
+direct wave by default with steps 0 12 20 28 36 45 54 64 75 87 100 (fundamental 0.02-1, about 4 dB
+apart at the low end). `/home/vol.sh` plays the ten steps for checking by ear.
+
+**Song list, chart format 2, Bad Apple (2026-11-30, same day)**. `slide` without a file lists the
+`.nns` charts of a folder: sort by title, level, length or notes, search titles and names, a
+melody preview of the chosen chart through `/dev/tone`, volume and wave keys, back to the list
+after a song. Format version 2 (`tools/mkslide.py`): an 80-byte header adding artist (24 ASCII),
+difficulty and year, from the game's metadata or the JSON chart; version 1 still reads. Bad Apple
+came from a Steam Workshop chart (item 3515924663, JSON). `bin/game.c` gained a typing mode
+(letters and digits are text, so W A S D and q type; Backspace and Tab come as characters) and
+GAME_PAGE (keypad 7, Page Down). `game_sim.c` gained directories, `sys_alloc` (built -no-pie),
+`stat`, `getcwd` and letter keys; `test_games.py` 59 checks (list order, Up at the top, sorting
+keeping the selection, search, play from the list and back, preview pitch and delay, volume and
+Tab, an empty folder, a missing one).
+- RAM: on the board slide alone takes 4.1 KiB of heap (1 KiB stack, 2 KiB data and bss with the
+  1 KiB picture, the input queue). With the LCD shell and a telnet shell only 5.1 KiB are free, so
+  the first list (40 bytes a chart) did not fit; it now keeps 20 bytes a chart and reads titles on
+  demand. Taking every byte left for the list once starved the kernel (`/dev/input: out of
+  memory`, then a reset); the devices are now opened first and 1 KiB stays free. Measured: one
+  shell, 76 charts listed, 1.6 KiB left; two telnet shells, a shorter list, 776 B left, no reset.
+  The diag worker cannot start while slide holds that memory, so keys could not be injected
+  remotely during a run.
+- Found on the way, not fixed: (1) **uploads over the network corrupt data**: about 1 byte in
+  10 KB arrives with bits set (0 -> 1); 33 of 76 uploaded charts had one bad byte, and an
+  uploaded program was refused by its CRC. Files copied on the board itself are exact and
+  re-reads agree, so littlefs and the SPI flash are fine; diag `R` (W5500 receive into RAM)
+  counts 27 bad bytes per MiB at 12.5 MHz, 57 at 8.4 and 82 at 5 MHz, about the same number per
+  second: something on SPI1 (likely the CH376S, which shares MISO) disturbs reads now and then,
+  rather than the clock being too fast. In October diag `R` saw none. Charts were re-uploaded until
+  each read back exactly. (2) `grep -v telnetd /proc/klog` overflowed grep's stack and reset the
+  board (`/proc/crash`: "stack overflow grep 904").
+- Follow-up the same day: the upload corruption was a loose SPI1 wire. Reseated by the user, diag `R`
+  then counted 0 bad bytes in 8 MiB at 12.5 MHz and 1 MiB each at 8.4 and 5 MHz, and 256 KiB random
+  and 128 KiB zero uploads read back exactly. `slide` now starts at volume 0 (silent) and is turned up
+  with the volume keys or `-v`.
+- Bad Apple reset the board a few seconds into the song: `/proc/crash` "stack overflow slide 920 pc
+  3128" (sp in the red zone, in `input_read`). clang had inlined the list's screens into
+  `cmd_slide` (a 336-byte frame), so their buffers sat under `play()`; on the board every song
+  peaked at 888 of the 1 KiB stack while playing. The screens are now `noinline` and chart headers
+  are read into one static buffer: `cmd_slide` 88 bytes, playing peaks at 640 and the list at 656
+  on the board, Bad Apple played 40 s without a reset. `test_games.py` builds slide with
+  `-fstack-usage` and keeps both paths' frames under 400 bytes (63 checks).
+- Scroll speed (same day): glides smeared while scrolling. The limit is the liquid crystal's response
+  (smearing from about 20 frames a second, `GRAYSCALE.md`), not the 4.6 ms frame write or the
+  controller's scan, so the fix is fewer pixels a frame: levels 1-10 scale the chart's speed by
+  30-150%, 60% (level 4) by default, keypad 7 / `]` / `[` on every screen, `-x`. Keypad 7 no longer
+  pages the list (Page Down does). `test_games.py` 69 checks.
+- The grep reset (same day): grep has no `-v`, so `grep -v telnetd /proc/klog` searched for "-v" in
+  a file `telnetd`, and the error message went to the telnet terminal. The kernel runs that write
+  (vprintf, tty, `net_send`, the W5500 driver) on the program's 1 KiB stack, on top of grep's
+  336-byte `cmd_grep` frame (the 192-byte line and the reader, inlined): 904 bytes, the red zone.
+  `bin/textutil.c` keeps the reader, grep's line and head/tail's chunk static: `cmd_grep` 88
+  bytes, `ends` 80 (was 224). grep gets `-v` (combinable with `-n`), `--`, and refuses unknown
+  options. On the board the same command now peaks at 672 bytes. `tests/host/test_textutil.py`
+  (`build/host/sim_textutil` runs the tools on host files) checks grep and keeps each tool's frames
+  under 160 bytes.
+
+**The knob VR1 as the slide (2026-11-30, same day)**. `drivers/adc.c` runs ADC7 (PA7, VR1, as the
+BSP's ADC_VR1 sample) from HCLK / 8 in single conversions; `kernel/input.c` powers it while a
+program holds `/dev/input` and, on each 20 ms keypad scan, reads the conversion the last scan
+started. `input_knob_event` (`kernel/inputev.c`) smooths the samples (a quarter of the way each)
+and makes `NN_INPUT_KNOB` events (position = value | ch << 8) when the position moved by 8,
+reached an end, or the queue lost the last one; in the queue a newer position replaces a waiting
+one. `bin/game.c`: `game_knob()`, `game_pad_map()` and F2 as GAME_KNOB. `slide`: keypad 6 / F2
+turn the knob on and off on every screen (keypad 6 no longer blows, and only keypad 4 sorts the
+list), `-k`, `-r`; the knob maps 40-4055 to +-14 semitones. `keys` prints knob events. Tests:
+`test_inputev` 174 checks (filter, ends, noise, the queue), `test_games.py` 78 (knob on, off,
+toggled by keypad 6 and F2, reversed, keypad 6 not blowing, the title and the list). Firmware
++672 B. On the board the knob reported 0 at one end and 1700, 1703, 1703 turned to about the middle
+(three opens of `keys 1`), so VR1 is on PA7 and the readings are steady within a few counts.

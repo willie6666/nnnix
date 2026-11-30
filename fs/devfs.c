@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* "/dev": null, zero, tty (the caller's terminal), led (write 0 or 1), lcd,
- * audio, input, adpcm.
+ * audio, input, adpcm, tone.
  *
  * lcd: the onboard display as a 1024-byte frame (layout in drivers/lcd.h).
  * Opening it for writing takes the display from the console text until the
@@ -13,6 +13,10 @@
  * memory is short) is full; the close plays out what is queued.
  * adpcm: the same buzzer, taking NNV sound records (lib/nnv.h), twice as long
  * in the buffer; one writer between the two.
+ * tone: the same buzzer playing a tone: each write is one or more 32-bit
+ * words (lib/sys.h): a frequency in 1/100 Hz (96-20000 Hz, 0 silent) that
+ * sounds until the next one or the close, or a volume or waveform setting;
+ * one writer among the three.
  *
  * input: keyboard, mouse and board keypad events (kernel/input.h, struct
  * nn_input_event in lib/sys.h) for one reader at a time, others get EBUSY;
@@ -27,8 +31,8 @@
 #include "../drivers/lcd.h"
 #include "../lib/string.h"
 
-enum { DEV_DIR, DEV_NULL, DEV_ZERO, DEV_TTY, DEV_LED, DEV_LCD, DEV_AUDIO, DEV_INPUT, DEV_ADPCM };
-static const char *const names[] = { 0, "null", "zero", "tty", "led", "lcd", "audio", "input", "adpcm" };
+enum { DEV_DIR, DEV_NULL, DEV_ZERO, DEV_TTY, DEV_LED, DEV_LCD, DEV_AUDIO, DEV_INPUT, DEV_ADPCM, DEV_TONE };
+static const char *const names[] = { 0, "null", "zero", "tty", "led", "lcd", "audio", "input", "adpcm", "tone" };
 #define DEVICES (sizeof names / sizeof names[0])
 
 static int find(const char *path)
@@ -45,8 +49,8 @@ static int d_open(struct mount *m, const char *path, int flags, struct file *f)
     if (dev < 0) return flags & O_CREAT ? SYS_EROFS : dev;
     if (dev == DEV_DIR && (flags & O_ACCMODE) != O_RDONLY) return SYS_EISDIR;
     if (dev == DEV_TTY && !task_self()->tty) return SYS_ENODEV;
-    if ((dev == DEV_LCD || dev == DEV_AUDIO || dev == DEV_ADPCM) && (flags & O_ACCMODE) != O_RDONLY) {
-        int e = dev == DEV_LCD ? console_lcd_claim() : audio_open(dev == DEV_ADPCM);
+    if ((dev == DEV_LCD || dev == DEV_AUDIO || dev == DEV_ADPCM || dev == DEV_TONE) && (flags & O_ACCMODE) != O_RDONLY) {
+        int e = dev == DEV_LCD ? console_lcd_claim() : dev == DEV_TONE ? tone_open() : audio_open(dev == DEV_ADPCM);
         if (e) return e;
     }
     if (dev == DEV_INPUT) {
@@ -91,6 +95,16 @@ static int d_write(struct file *f, const void *buf, uint32_t n)
     case DEV_ADPCM:
         if ((f->flags & O_ACCMODE) == O_RDONLY) return SYS_EBADF;
         return audio_write(buf, n);
+    case DEV_TONE: {
+        if ((f->flags & O_ACCMODE) == O_RDONLY) return SYS_EBADF;
+        if (n % 4u) return SYS_EINVAL;
+        const uint8_t *p = buf;
+        for (uint32_t i = 0; i < n; i += 4u) {
+            int e = tone_set(p[i] | (uint32_t)p[i + 1] << 8 | (uint32_t)p[i + 2] << 16 | (uint32_t)p[i + 3] << 24);
+            if (e) return e;
+        }
+        return (int)n;
+    }
     case DEV_DIR: return SYS_EISDIR;
     default: return (int)n;
     }
@@ -102,6 +116,7 @@ static int d_close(struct file *f)
     if ((f->flags & O_ACCMODE) == O_RDONLY) return 0;
     if ((uintptr_t)f->priv == DEV_LCD) console_lcd_release();
     if ((uintptr_t)f->priv == DEV_AUDIO || (uintptr_t)f->priv == DEV_ADPCM) audio_close();
+    if ((uintptr_t)f->priv == DEV_TONE) tone_close();
     return 0;
 }
 

@@ -64,7 +64,7 @@ flash: build/nnnix.bin
 # Programs for /bin, built like the SDK's (sdk/Makefile: -fropi -frwpi, run
 # from APROM by kernel/xip.c) from the commands in bin/: bin/main.c calls
 # cmd_NAME. tools/nnupdate.py --bin build/bin installs them.
-PROGRAMS = play ed wc head tail grep hexdump wget host snake tetris flappy remote ping
+PROGRAMS = play ed wc head tail grep hexdump wget host snake tetris flappy slide remote ping
 PROG_SRCS_play = bin/play.c
 PROG_SRCS_remote = bin/remote.c
 PROG_SRCS_ed = bin/ed.c bin/edcore.c
@@ -79,6 +79,7 @@ PROG_SRCS_ping = bin/ping.c lib/dns.c
 PROG_SRCS_snake = bin/snake.c bin/game.c
 PROG_SRCS_tetris = bin/tetris.c bin/game.c
 PROG_SRCS_flappy = bin/flappy.c bin/game.c
+PROG_SRCS_slide = bin/slide.c bin/game.c
 PROG_CFLAGS = --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin \
               -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib
 PROG_LDFLAGS = -nostdlib -fuse-ld=lld -Wl,-T,sdk/nxe.ld,--emit-relocs,--gc-sections
@@ -153,6 +154,9 @@ build/host/test_shparse: tests/host/test_shparse.c user/shparse.c
 build/host/sim_nsh: tests/host/nsh_sim.c user/nsh.c user/fileutil.c user/shparse.c user/shflow.c user/shtest.c user/shprintf.c lib/fmt.c lib/stdio.c lib/string.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -no-pie -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+build/host/sim_textutil: tests/host/textutil_sim.c bin/textutil.c lib/fmt.c lib/stdio.c lib/string.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -no-pie -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
 build/host/test_http: tests/host/test_http.c net/http.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
@@ -165,10 +169,10 @@ build/host/test_scrollback: tests/host/test_scrollback.c kernel/scrollback.c
 build/host/test_url: tests/host/test_url.c bin/url.c lib/string.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
-GAMES = snake tetris flappy
+GAMES = snake tetris flappy slide
 build/host/sim_%: tests/host/game_sim.c bin/%.c bin/game.c lib/fmt.c drivers/font3x5.c drivers/font5x7.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -DGAME=cmd_$* -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -D_DEFAULT_SOURCE -DNNNIX_HOST -DGAME=cmd_$* -no-pie -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
 build/host/test_inputev: tests/host/test_inputev.c kernel/inputev.c drivers/hidkey.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
@@ -227,11 +231,13 @@ build/host/test_nnv: tests/host/test_nnv.c lib/nnv.h $(NNV_DEMOS:%=build/host/nn
 build/host/test_audio: tests/host/test_audio.c drivers/audioring.h lib/nnv.h build/host/nnv_tone.nnv
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $< -o $@
-host-test: $(HOST_TESTS) build/bin/wget.elf $(GAMES:%=build/host/sim_%) build/host/sim_nsh
+host-test: $(HOST_TESTS) build/bin/wget.elf $(GAMES:%=build/host/sim_%) build/host/sim_nsh build/host/sim_textutil
 	@for t in $(HOST_TESTS); do echo "== $$t"; (cd tests/host && ../../$$t) || exit 1; done
 	@echo "== tests/host/test_mknxe.py"; $(PYTHON) tests/host/test_mknxe.py build/bin/wget.elf
+	@echo "== tests/host/test_mkslide.py"; $(PYTHON) tests/host/test_mkslide.py
 	@echo "== tests/host/test_games.py"; $(PYTHON) tests/host/test_games.py
 	@echo "== tests/host/test_nsh.py"; $(PYTHON) tests/host/test_nsh.py
+	@echo "== tests/host/test_textutil.py"; $(PYTHON) tests/host/test_textutil.py
 	@echo "== tests/host/test_nnscreen.py"; $(PYTHON) tests/host/test_nnscreen.py
 	@echo "== tests/host/test_nnremote.py"; $(PYTHON) tests/host/test_nnremote.py
 	@echo "== tests/host/test_nnshare.py"; $(PYTHON) tests/host/test_nnshare.py

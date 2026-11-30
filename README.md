@@ -109,8 +109,9 @@ pid name prio state stack_used stack_size cpu_ms
   (numeric byte 0-255). `sh /home/nsh-examples/raw-box.sh` generates a frame
   with `if`/`while`, then writes it through `cat ... > /dev/lcd`; Ctrl-D,
   Ctrl-C or SW_INT restores the console. No LCD-specific command is needed.
-- Games on the LCD: `snake`, `tetris`, `flappy` (`bin/`, sharing `bin/game.c`), with the keyboard or the
-  keypad; they also run on the host with a simulated clock and screenshots (`tests/host/game_sim.c`)
+- Games on the LCD: `snake`, `tetris`, `flappy` and `slide` (`bin/`, sharing `bin/game.c`), with the keyboard,
+  mouse or keypad; they also run on the host with a simulated clock and screenshots (`tests/host/game_sim.c`).
+  `slide` plays melodies converted from trombone-game charts by `tools/mkslide.py`
 - Firmware updates: `fwupdate FILE` (or `tools/nnupdate.py` from the NanoPi) stages an image in the SPI flash;
   the LDROM bootloader (`boot/`) installs it and repeats an installation that a reset or power loss cut short
 - Network: `ifconfig`, a DHCP client with lease renewal in the kernel daemon, `netstat`, `service` (telnetd,

@@ -28,10 +28,34 @@ static int put(struct input_queue *q, const struct nn_input_event *e)
             return 0;
         }
     }
+    if (e->type == NN_INPUT_KNOB && q->len) {
+        struct nn_input_event *last = &q->ev[(q->head + q->len - 1u) % INPUT_EVENTS];
+        if (last->type == NN_INPUT_KNOB && last->code == e->code) { *last = *e; return 0; }
+    }
     if (q->len == INPUT_EVENTS) return -1;
     q->ev[(q->head + q->len++) % INPUT_EVENTS] = *e;
     note(&q->told, e);
     return 0;
+}
+
+void input_knob_reset(struct knob_filter *k)
+{
+    k->avg = -1;
+    k->told = -1;
+}
+
+int input_knob_event(struct knob_filter *k, uint16_t sample, uint8_t channel, uint16_t ms, struct nn_input_event *out)
+{
+    int32_t s = (sample > 4095u ? 4095 : (int32_t)sample) * 16;
+    k->avg = k->avg < 0 ? s : k->avg + (s - k->avg) / 4;
+    int pos = (int)((k->avg + 8) / 16);
+    if (pos < KNOB_STEP) pos = 0;
+    if (pos > 4095 - KNOB_STEP) pos = 4095;
+    int d = pos - k->told;
+    if (k->told >= 0 && (d < KNOB_STEP && d > -KNOB_STEP) && !(d && (pos == 0 || pos == 4095))) return 0;
+    k->told = (int16_t)pos;
+    *out = (struct nn_input_event){ NN_INPUT_KNOB, channel, (uint8_t)pos, (char)(pos >> 8), 0, 0, ms };
+    return 1;
 }
 
 int inputq_put(struct input_queue *q, const struct nn_input_event *e)

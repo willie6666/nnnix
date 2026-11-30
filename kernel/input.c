@@ -7,7 +7,9 @@
  * of keys 1 4 7, 2 5 8 and 3 6 9, and a pressed key pulls PA3, PA4 or PA5 low
  * (its row), as in the board's BSP (Scankey.c). They are scanned every 20 ms,
  * and only while a program holds /dev/input or /dev/lcd: a state counts once
- * two scans agree. */
+ * two scans agree. The knob VR1 (ADC7, PA7) is read on the same scans while a
+ * program holds /dev/input, each scan reading the conversion the previous one
+ * started (drivers/adc.h), smoothed into NN_INPUT_KNOB events (inputev.h). */
 #include "input.h"
 #include "console.h"
 #include "inputev.h"
@@ -20,10 +22,12 @@
 #include "../drivers/uart.h"
 #include "../drivers/ch9350.h"
 #include "../drivers/kbd.h"
+#include "../drivers/adc.h"
 
 #define SCAN_MS 20u
 #define SW_INT  (1u << 9)            /* in a board key mask, beside the keypad's 9 */
 #define FORCE_SCANS 150u             /* how long a stop is pushed through: 3 s */
+#define KNOB_CHANNEL 7u              /* VR1 */
 
 static struct ch9350_parser parser;
 static struct kbd kbd;
@@ -42,6 +46,8 @@ static uint16_t keys, seen;          /* board keys: debounced, and the last scan
 static uint16_t injected;            /* board keys pressed by diag (tests) */
 static uint32_t scan_at;
 static uint16_t stopping;            /* pid SW_INT is ending, for stop_scans more scans */
+static struct knob_filter knob;
+static uint8_t knob_on;              /* the ADC is on for the claim */
 static uint8_t stop_scans;
 
 uint32_t input_mouse_reports(void) { return mouse_reports; }
@@ -153,6 +159,25 @@ static void stop_holder(void)
     if (!e) { stopping = pid; stop_scans = FORCE_SCANS; }
 }
 
+/* The knob: the conversion the last scan started, then the next one. A
+ * position the queue had no room for is told again next time. */
+static void knob_scan(void)
+{
+    uint32_t s = irq_save();
+    if (knob_on && claim) {
+        struct nn_input_event e;
+        int v = adc_read(KNOB_CHANNEL);
+        if (v >= 0 && input_knob_event(&knob, (uint16_t)v, KNOB_CHANNEL, now_ms(), &e)) {
+            sync();
+            if (inputq_put(&claim->q, &e)) knob.told = -1;
+            struct task *t;
+            while ((t = waitq_pop(&claim->readers))) sched_wake(t, 0);
+        }
+        adc_start();
+    }
+    irq_restore(s);
+}
+
 static void board_keys(void)
 {
     if ((int32_t)(jiffies - scan_at) < 0) return;
@@ -165,6 +190,7 @@ static void board_keys(void)
     if (claim) deliver(e, input_pad_events(was & 0x1ffu, m & 0x1ffu, now_ms(), e, 9));   /* keys: still the state before */
     keys = m;
     if ((m & SW_INT) && !(was & SW_INT)) stop_holder();
+    knob_scan();
 }
 
 void input_inject_keys(uint16_t mask) { injected = mask & 0x3ffu; }
@@ -213,9 +239,13 @@ int input_claim(void)
         owner = task_self()->pid;
         kbd.held = 0;                                  /* no repeats of a key typed before */
         scan_at = jiffies;
+        input_knob_reset(&knob);
     }
     irq_restore(s);
     if (busy) { kfree(c); return SYS_EBUSY; }
+    adc_on(KNOB_CHANNEL);
+    adc_start();
+    knob_on = 1;
     return 0;
 }
 
@@ -225,6 +255,7 @@ void input_release(void)
     struct claim *c = claim;
     claim = 0;
     owner = 0;
+    if (knob_on) { knob_on = 0; adc_off(KNOB_CHANNEL); }
     struct task *t;
     while (c && (t = waitq_pop(&c->readers))) sched_wake(t, 0);
     irq_restore(s);

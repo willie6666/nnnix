@@ -142,5 +142,38 @@ int main(void)
     uint8_t from[8] = { 0x0f, 0, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09 }, to[8] = { 0xf0, 0, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f };
     struct nn_input_event all[INPUT_KEY_EVENTS];
     CHECK_EQ_INT(input_key_events(from, to, 0, 1, all, INPUT_KEY_EVENTS), 20);
+    /* The knob: the first sample is told, small moves are not, a move of
+     * KNOB_STEP is, the ends snap and are told, and noise around a position
+     * stays quiet; the position is value | ch << 8. */
+    struct knob_filter kf;
+    input_knob_reset(&kf);
+    CHECK_EQ_INT(input_knob_event(&kf, 2000, 7, 5, &e), 1);
+    CHECK(e.type == NN_INPUT_KNOB && e.code == 7 && NN_KNOB_POSITION(&e) == 2000 && e.ms == 5);
+    int told = 0;
+    for (int i = 0; i < 20; ++i) told += input_knob_event(&kf, (uint16_t)(2000 + (i & 1 ? 5 : -5)), 7, 5, &e);
+    CHECK_EQ_INT(told, 0);                                       /* +-5 of noise */
+    told = 0;
+    for (int i = 0; i < 20; ++i) told += input_knob_event(&kf, 2100, 7, 5, &e);
+    CHECK(told >= 2 && told <= 13);                              /* the average gets there in steps */
+    CHECK(NN_KNOB_POSITION(&e) >= 2092 && NN_KNOB_POSITION(&e) <= 2100);
+    for (int i = 0; i < 40; ++i) input_knob_event(&kf, 4093, 7, 5, &e);
+    CHECK_EQ_INT((int)NN_KNOB_POSITION(&e), 4095);                /* the top end snaps */
+    for (int i = 0; i < 40; ++i) input_knob_event(&kf, 3, 7, 5, &e);
+    CHECK_EQ_INT((int)NN_KNOB_POSITION(&e), 0);
+    CHECK_EQ_INT(input_knob_event(&kf, 4, 7, 5, &e), 0);          /* still 0: nothing new */
+    kf.told = -1;                                                 /* lost in a full queue: told again */
+    CHECK_EQ_INT(input_knob_event(&kf, 4, 7, 5, &e), 1);
+    CHECK_EQ_INT(input_knob_event(&kf, 9000, 7, 5, &e), 1);       /* above 12 bits: taken as 4095 */
+    /* In the queue, a newer position replaces one still waiting, after other events. */
+    struct input_queue kq = { 0 };
+    struct nn_input_event p1 = { NN_INPUT_KNOB, 7, 10, 0, 0, 0, 1 }, p2 = { NN_INPUT_KNOB, 7, 20, 1, 0, 0, 2 };
+    struct nn_input_event pad5 = { NN_INPUT_PAD, 5, 1, 0, 0, 0, 3 };
+    CHECK_EQ_INT(inputq_put(&kq, &p1), 0);
+    CHECK_EQ_INT(inputq_put(&kq, &p2), 0);
+    CHECK_EQ_INT(kq.len, 1);
+    CHECK_EQ_INT(inputq_put(&kq, &pad5), 0);
+    CHECK_EQ_INT(inputq_put(&kq, &p1), 0);
+    CHECK_EQ_INT(kq.len, 3);
+    CHECK(inputq_get(&kq, &e) && NN_KNOB_POSITION(&e) == 276);
     return check_summary("test_inputev");
 }

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* keys [N]: prints the events of /dev/input (keyboard, mouse, the board's 1-9
- * keypad) until Esc, or until N events.
+ * keypad and knob) until Esc, or until N events.
  * keys spin: holds /dev/input and runs without system calls until the board's
  * SW_INT button ends it (the test of that button). */
 #include "nnnix.h"
@@ -29,6 +29,8 @@ int main(int argc, char **argv)
                 printf("pad %u %s\n", e->code, e->value ? "down" : "up");
             else if (e->type == NN_INPUT_MOUSE)
                 printf("mouse buttons %u dx %d dy %d wheel %d\n", e->code, e->dx, e->dy, (int8_t)e->value);
+            else if (e->type == NN_INPUT_KNOB)
+                printf("knob %u at %u\n", e->code, NN_KNOB_POSITION(e));
             if ((e->type == NN_INPUT_KEY && e->code == NN_KEY_ESC && e->value) || (left && !--left)) {
                 sys_close(fd);
                 return 0;

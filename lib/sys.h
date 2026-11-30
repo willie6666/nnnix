@@ -104,7 +104,12 @@ struct nn_statfs { uint32_t block_size, blocks, free_blocks; };
  * events, waiting for the first (with O_NONBLOCK: SYS_EAGAIN when none waits).
  * The board's SW_INT button ends the program holding /dev/input (or else the
  * one holding /dev/lcd), also one that never makes a system call. */
-enum { NN_INPUT_KEY = 1, NN_INPUT_MOUSE = 2, NN_INPUT_PAD = 3 };
+enum { NN_INPUT_KEY = 1, NN_INPUT_MOUSE = 2, NN_INPUT_PAD = 3, NN_INPUT_KNOB = 4 };
+/* NN_INPUT_KNOB: the board's knob (VR1 on ADC7): code is the ADC channel,
+ * the position 0-4095 is NN_KNOB_POSITION(e). Sent when the holder opens
+ * /dev/input and then when the smoothed position moves by 8 or reaches an
+ * end, every 20 ms at most; a newer one replaces one still queued. */
+#define NN_KNOB_POSITION(e) ((unsigned)(e)->value | (unsigned)(uint8_t)(e)->ch << 8)
 struct nn_input_event {
     uint8_t type;                    /* NN_INPUT_* */
     uint8_t code;                    /* KEY: HID usage (NN_KEY_*); PAD: 1-9; MOUSE: buttons (NN_MOUSE_*) */
@@ -132,6 +137,14 @@ struct nn_input_event {
 #define NN_KEY_UP     0x52
 #define NN_KEY_LCTRL  0xe0
 #define NN_KEY_LSHIFT 0xe1
+
+/* /dev/tone (drivers/audio.h): 32-bit little-endian words. A frequency in
+ * 1/100 Hz (9600-2000000) sounds until the next one; 0 is silence. These set
+ * the volume (0-100) and the waveform (opening starts at NN_WAVE_DIRECT, 100). */
+#define NN_TONE_VOLUME(v) (0x80010000u | (uint32_t)(v))
+#define NN_TONE_WAVE(w)   (0x80020000u | (uint32_t)(w))
+enum { NN_WAVE_DIRECT, NN_WAVE_SQUARE, NN_WAVE_PULSE, NN_WAVE_SAW, NN_WAVE_TRIANGLE, NN_WAVE_SINE, NN_WAVE_SOFT,
+       NN_WAVES };
 #define NN_KEY_LALT   0xe2
 #define NN_KEY_RCTRL  0xe4
 #define NN_KEY_RSHIFT 0xe5

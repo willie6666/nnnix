@@ -208,7 +208,7 @@ These are programs in `/bin` (see [Programs](#programs)).
 | `wc [FILE...]` | Count newline characters, whitespace-separated words and bytes |
 | `head [-n COUNT] [FILE...]` | Print the first lines (default 10) |
 | `tail [-n COUNT] [FILE...]` | Print the last lines (default 10); from a pipe or the terminal, of the last 2 KiB of it |
-| `grep [-n] TEXT [FILE...]` | Literal substring search, optionally with line numbers |
+| `grep [-nv] [--] TEXT [FILE...]` | Literal substring search; `-n` line numbers, `-v` the lines without TEXT, `--` before a TEXT starting with `-` |
 | `hexdump [FILE]` | 16 bytes per row, offset, hexadecimal and printable ASCII |
 
 With no file argument these read fd 0, which can be redirected. `grep` returns
@@ -689,6 +689,7 @@ first; opened with `O_NONBLOCK`, a read with nothing waiting returns
 | `NN_INPUT_KEY` | the HID usage (`NN_KEY_UP`, `NN_KEY_A` + n, ...; Shift, Ctrl, Alt are keys `0xe0`-`0xe7`) | 1 pressed, 0 released | `ch`: the character it types (with Shift and Caps Lock) |
 | `NN_INPUT_MOUSE` | buttons (`NN_MOUSE_LEFT`, `_RIGHT`, `_MIDDLE`) | the wheel (signed) | `dx`, `dy`: motion (`dy` > 0 is down); motion is merged while nobody reads |
 | `NN_INPUT_PAD` | the keypad's key, 1-9 | 1 pressed, 0 released | |
+| `NN_INPUT_KNOB` | the ADC channel (7: the knob VR1 on PA7) | the position's low 8 bits | `ch`: its top 4 bits; `NN_KNOB_POSITION(e)` gives 0-4095 |
 
 Every event has `ms`, the low 16 bits of the uptime. Keys do not repeat. The
 queue holds 32 events; more are dropped until the program reads.
@@ -701,17 +702,25 @@ with it. The kernel log says `input: SW_INT: ending pid N`. The keypad and
 SW_INT are read every 20 ms, only while a program holds `/dev/input` or
 `/dev/lcd`.
 
+The knob VR1 is read with them while a program holds `/dev/input` (the ADC
+is powered only then; `drivers/adc.c`, ADC7 at HCLK / 8): each scan reads
+the conversion the last one started, the samples are smoothed, and an event
+comes when the program opens the file and then when the position moves by 8
+or reaches an end. A newer position replaces one still in the queue.
+
 For a shell writing pixels through `cat ... > /dev/lcd`, SW_INT requests
 a terminal interrupt instead of killing the protected shell. The command
 closes the display and the foreground scripts stop while the login stays
 alive. The log says `input: SW_INT: interrupting pid N`.
 
-`keys` (`sdk/examples/keys.c`) prints the events (Esc ends it).
+`keys` (`sdk/examples/keys.c`) prints the events (Esc or SW_INT ends it; `keys N`
+after N), the knob as `knob 7 at N`.
 
 ### Games
 
 `snake`, `tetris` and `flappy` (in `/bin`, from `bin/`) play on the LCD with
-the USB keyboard or the board's keypad, the same keys in all three:
+the USB keyboard or the board's keypad, the same keys in all three (a mouse
+button is the action key too):
 
 | | keyboard | keypad |
 | --- | --- | --- |
@@ -733,6 +742,144 @@ RAM (its stack and a 1 KiB picture) while it runs. They are also built for
 the host (`make build/host/sim_tetris` ...): `tests/host/game_sim.c` runs one
 on a simulated clock with keys from the command line and saves the screen as
 PBM pictures.
+
+### slide: a melody game for a slide instrument
+
+`slide` (or `slide DIR`) lists the charts in the current folder (or DIR) to
+choose one; `slide FILE.nns` plays one straight away. A song scrolls its melody
+from right to left. Hold the pitch cursor
+on each note while it crosses the dotted line at the left, and blow for as
+long as the note lasts; some notes glide from one pitch to another. The
+buzzer plays what you blow through `/dev/tone` (below), an octave above the
+chart by default.
+
+| | mouse | keyboard | keypad |
+| --- | --- | --- | --- |
+| pitch | move up and down | Up/Down or W/S: a semitone a press, repeating while held | 2 / 8 |
+| blow | a button held | Space, Enter, Left/Right, A/D held | 4 or 5 held |
+| knob VR1 sets the pitch: on / off | | F2 | 6 |
+| volume | the wheel | - and = (and the keypad's - +) | 9 / 3 |
+| stop the song, then quit | | Esc, q | 1 |
+
+The dotted rows mark C3, C4 and C5, two pixels a semitone. A note scores
+by the share of it blown within 3/4 of a semitone (PERFECT 90%, NICE 75%,
+OK 60%, else MISS); notes of 60% or more build a combo worth up to twice
+the points. The grade is from the average share: S 90, A 80, B 70, C 60,
+D 50. Options: `-q` silent, `-v 0-10` volume (0, silent: turn it up with the volume keys; the title screen beeps each
+change and the end reports the last one), `-x 1-10` scroll speed (4), `-k` the knob on from the start, `-r` the knob
+turned the other way, `-w WAVE` the sound (`direct`; the
+waves of `/dev/tone` below), `-s 1-64` mouse sensitivity (1/64 semitone per
+count, 4), `-o 0-2` octaves above the chart (1). The volume steps are /dev/tone
+volumes 0 12 20 28 36 45 54 64 75 87 100, meant to sound about equally apart
+with the direct wave; `sh /home/vol.sh` on the board plays steps 1-10.
+
+Charts come from trombone-game `.tmb` files on the computer: JSON ones (custom
+charts and the Tootmaker's) and the game's own `trackdata.tmb` (.NET
+BinaryFormatter; the title from `metadata_en.tmb` beside it):
+
+```
+python3 tools/mkslide.py -o ode.nns path/to/trackassets/ode     # a track folder or a .tmb
+python3 tools/mkslide.py -d charts path/to/trackassets/*        # one 8.3 name per track
+python3 tools/mkslide.py info charts/ode.nns
+python3 tools/nncp.py put charts/ode.nns /home/ode.nns
+```
+
+
+or copy them to the USB drive and play `slide /usb/ode.nns`. A chart is
+80 bytes plus 12 a note (2-9 KiB); its header carries title, artist,
+difficulty and year (format version 2; version 1 files, without the last
+three, still play). Charts and recordings belong to their authors: keep
+converted files out of this repository. The format is in `tools/mkslide.py`.
+Workshop charts are the same JSON `.tmb`, in
+`steamapps/workshop/content/1059990/ID/`; their folders are numbers, so name
+the output: `mkslide.py -o badapple.nns .../3515924663`.
+
+`mkslide.py index charts -s path/to/trackassets` writes `charts/index.html`, a
+page to look the charts up on the computer: title, artist, year, genre,
+difficulty (from each track folder's metadata, with the title and artist also
+in `-l LANG`, `zh-Hant` by default), length, tempo and note density, searchable
+and sortable, each with the `slide` command to copy (`-b` sets the board folder,
+`/home/slide` by default).
+
+The song list:
+
+| | keypad | keyboard | mouse |
+| --- | --- | --- | --- |
+| choose | 2 / 8 (repeating) | Up / Down | move |
+| a page down (past the end: the top) | | Page Down | |
+| scroll speed (faster, past 10 back to 1 / slower) | 7 | ] / [ | |
+| order: title, level, length, notes | 4 | Left / Right | |
+| knob on / off | 6 | F2 | |
+| play | 5 | Enter, Space | click |
+| volume | 3 / 9 | - / = | wheel |
+| sound (wave) | | Tab | |
+| search titles and file names | | type; Backspace | |
+| clear the search, then leave | 1 | Esc | |
+
+Rows show the title and level, the chosen one inverted; below it, its artist,
+level, length and notes. After 0.4 s on a chart the buzzer plays its melody
+from the first note, 12 s at a time. After a song, Esc goes back to the list.
+The list keeps 20 bytes a chart (name, the title's first six letters for
+sorting, level, length, notes; up to 250) and reads whole titles from the
+files for the rows on screen and while searching (0.25 s after the last key).
+The devices are opened first and 1 KiB of heap is kept for the kernel; with
+less memory than the list needs it holds as many charts as fit and says how
+many were left out (`launch slide` frees the shell's memory).
+
+The knob: with it on (keypad 6 or F2 on any screen, or `-k`; "KNOB ON" or
+"KNOB OFF" for a second, and on the title screen), VR1's position is the pitch:
+from a little past one end to a little before the other spans 28 semitones
+around middle C, larger readings higher (`-r` the other way). The mouse and
+Up/Down do nothing meanwhile.
+
+Scroll speed: levels 1-10 are 30 40 50 60 70 80 90 100 120 150% of the
+chart's own speed (from its note spacing), 4 by default; keypad 7 (or `]`)
+goes one faster and past 10 back to 1, `[` one slower, on the list, the title
+and while playing ("SPEED n" for a second). The LCD's crystal is slow (it
+smears from about 20 frames a second; writing a frame takes 4.6 ms, so faster
+writes or a faster controller scan do not help), so slower notes, which move
+fewer pixels a frame, keep glides readable.
+
+The game holds 24 notes at once (the most on screen in any converted chart
+is 18), takes 12.5 KiB of APROM and 2 KiB of RAM plus its stack (about
+4.1 KiB of heap in all while a song plays). Backing tracks are not played yet.
+
+### Tones: /dev/tone and `tone`
+
+`/dev/audio` (8 kHz samples through a 98 kHz PWM) makes melodies hard to
+hear on the magnetic buzzer. `/dev/tone` plays one tone at a time. Each write
+is one or more little-endian 32-bit words (`lib/sys.h`):
+
+| word | effect |
+| --- | --- |
+| 9600-2000000 | a frequency in 1/100 Hz (96 Hz-20 kHz), sounding until the next word or the close |
+| 0 | silence |
+| `NN_TONE_VOLUME(0-100)` = 0x80010000 + v | the volume |
+| `NN_TONE_WAVE(0-6)` = 0x80020000 + w | the waveform |
+
+Anything else is `invalid argument`. Opening starts silent, wave 0, volume 100.
+
+| wave | sound |
+| --- | --- |
+| 0 `direct` | PWM4 switched at the note itself, as the board's own examples do: loudest, no interrupts. The volume is the share of on time, (v / 100)^2 of half the period (100: a square wave), so quiet notes are narrow pulses and sound thinner. |
+| 1 `square`, 2 `pulse` (25%), 3 `saw`, 4 `triangle`, 5 `sine`, 6 `soft` (a saw's first six harmonics) | synthesized: TIMER0 at 32 kHz steps a 64-entry wave into the 98 kHz PWM. The volume scales the wave, so the timbre stays; notes rise in 4 ms and fall in 8 ms, without clicks. The interrupt takes up to 72 cycles (about 5% of the CPU while open). |
+
+The buzzer follows only full on and off: the synthesized waves' levels through
+the 98 kHz PWM stay quiet until close to full scale (heard on the board: volumes
+up to 70 almost silent, 100 loud), so for volume use `direct`.
+
+A new frequency starts at the end of the current period, so glides have no
+clicks. `/dev/tone` shares the buzzer with `/dev/audio` and `/dev/adpcm`: one
+of the three is open at a time (`busy`).
+
+`tone [-w WAVE] [-v 0-100] HZ MS [HZ MS ...]` (an SDK example,
+`sdk/examples/tone.c`) plays a sequence, 0 Hz a rest. The numbers may also
+come as one quoted argument, because the shell takes at most 11:
+
+```
+tone 523 300 659 300 784 300 1047 600
+tone -w soft -v 40 "659 230 0 20 659 230 0 20 698 250 784 500"
+```
 
 ## Firmware updates
 

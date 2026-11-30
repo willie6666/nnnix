@@ -2,6 +2,7 @@
 #ifndef NNNIX_AUDIO_H
 #define NNNIX_AUDIO_H
 #include <stdint.h>
+#include "../lib/sys.h"
 
 /* Sound through the onboard buzzer (PB11, low active): unsigned 8-bit mono
  * samples at AUDIO_RATE, 128 is silence. The buzzer is a magnetic one made for
@@ -33,5 +34,23 @@ int  audio_write(const uint8_t *p, uint32_t n);
  * and the close), the interrupt's latency and its longest run, and the
  * ring's size. */
 void audio_close(void);
+
+/* Tones (/dev/tone): a frequency in 1/100 Hz, TONE_MIN-TONE_MAX, or 0 for
+ * silence; a new one starts with the next period, so glides have no clicks.
+ * TONE_VOLUME(0-100) and TONE_WAVE(0 - TONE_WAVES-1) set those two. Wave 0
+ * drives the buzzer straight at the frequency (PWM4 at it, on for
+ * (volume / 100)^2 of half the period: 100 is loudest, no interrupts); waves 1-6 are
+ * synthesized at 32 kHz through the 98 kHz PWM (square, 25% pulse, saw,
+ * triangle, sine, a soft saw), the volume scaling the wave, with a 4 ms rise
+ * and an 8 ms fall. Shares the buzzer with the samples above: one open at a
+ * time; opening starts at wave 0, volume 100, silent. */
+#define TONE_MIN 9600u               /* 96 Hz */
+#define TONE_MAX 2000000u            /* 20 kHz */
+#define TONE_WAVES NN_WAVES      /* lib/sys.h: NN_TONE_VOLUME, NN_TONE_WAVE, NN_WAVE_* */
+#define TONE_VOLUME NN_TONE_VOLUME
+#define TONE_WAVE NN_TONE_WAVE
+int  tone_open(void);                /* 0 or SYS_EBUSY */
+int  tone_set(uint32_t word);        /* 0 or SYS_EINVAL */
+void tone_close(void);
 
 #endif

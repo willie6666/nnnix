@@ -18,7 +18,13 @@ static unsigned held, pressed;
  * WASD), and letting one go must not end the action another holds (R56). */
 static uint8_t keys_down[32];
 static uint16_t pad_down;
+static uint8_t mouse_buttons;
+static int mouse_dy;                  /* motion since game_mouse_dy() was last called */
 static int any;                       /* some key or keypad key was pressed (game_over) */
+static int typing;
+static int knob = -1;
+static char typed[8];
+static unsigned typed_n;
 static uint32_t seed;
 
 int game_open(const char *name)
@@ -32,6 +38,9 @@ int game_open(const char *name)
     held = pressed = 0;
     memset(keys_down, 0, sizeof keys_down);
     pad_down = 0;
+    mouse_buttons = 0;
+    mouse_dy = 0;
+    knob = -1;
     return 0;
 }
 
@@ -41,14 +50,16 @@ void game_close(void)
     sys_close(in);
 }
 
-static unsigned pad_action(unsigned code)
-{
-    static const uint8_t pad[10] = { 0, GAME_QUIT, GAME_UP, 0, GAME_LEFT, GAME_A, GAME_RIGHT, 0, GAME_DOWN, 0 };
-    return code < 10 ? pad[code] : 0;
-}
+static uint16_t pad[10] = { 0, GAME_QUIT, GAME_UP, GAME_LOUDER, GAME_LEFT, GAME_A, GAME_RIGHT, GAME_FASTER,
+                            GAME_DOWN, GAME_QUIETER };
+
+static unsigned pad_action(unsigned code) { return code < 10 ? pad[code] : 0; }
+
+void game_pad_map(unsigned key, unsigned action) { if (key >= 1 && key <= 9) pad[key] = (uint16_t)action; }
 
 static unsigned key_action(unsigned code)
 {
+    if (typing && code >= NN_KEY_A && code < NN_KEY_ENTER) return 0;      /* letters and digits are text */
     switch (code) {
     case NN_KEY_UP: case NN_KEY_A + 'w' - 'a': return GAME_UP;
     case NN_KEY_DOWN: case NN_KEY_A + 's' - 'a': return GAME_DOWN;
@@ -56,6 +67,12 @@ static unsigned key_action(unsigned code)
     case NN_KEY_RIGHT: case NN_KEY_A + 'd' - 'a': return GAME_RIGHT;
     case NN_KEY_SPACE: case NN_KEY_ENTER: return GAME_A;
     case NN_KEY_ESC: case NN_KEY_A + 'q' - 'a': return GAME_QUIT;
+    case 0x2e: case 0x57: return GAME_LOUDER;       /* = (+) and the keypad's + */
+    case 0x2d: case 0x56: return GAME_QUIETER;      /* - and the keypad's - */
+    case 0x4e: return GAME_PAGE;                     /* Page Down */
+    case 0x30: return GAME_FASTER;                   /* ] */
+    case 0x2f: return GAME_SLOWER;                   /* [ */
+    case NN_KEY_F1 + 1: return GAME_KNOB;            /* F2 */
     default: return 0;
     }
 }
@@ -68,6 +85,7 @@ static unsigned held_actions(void)
         if (keys_down[k >> 3] >> (k & 7) & 1) h |= key_action(k);
     for (unsigned k = 1; k <= 9; ++k)
         if (pad_down >> k & 1) h |= pad_action(k);
+    if (mouse_buttons) h |= GAME_A;
     return h;
 }
 
@@ -81,12 +99,29 @@ void game_poll(void)
             unsigned a;
             if (e->type == NN_INPUT_KEY) {
                 a = key_action(e->code);
+                if (typing && e->value && typed_n < sizeof typed) {
+                    char c = e->code == NN_KEY_BACKSPACE ? '\b' : e->code == NN_KEY_TAB ? '\t'
+                           : e->code >= NN_KEY_A && e->code < NN_KEY_ENTER ? e->ch : 0;
+                    if (c) typed[typed_n++] = c;
+                }
                 if (e->value) keys_down[e->code >> 3] |= (uint8_t)(1u << (e->code & 7));
                 else keys_down[e->code >> 3] &= (uint8_t)~(1u << (e->code & 7));
             } else if (e->type == NN_INPUT_PAD && e->code <= 9) {
                 a = pad_action(e->code);
                 if (e->value) pad_down |= (uint16_t)(1u << e->code);
                 else pad_down &= (uint16_t)~(1u << e->code);
+            } else if (e->type == NN_INPUT_KNOB) {
+                knob = (int)NN_KNOB_POSITION(e);
+                continue;
+            } else if (e->type == NN_INPUT_MOUSE) {
+                /* Motion adds up; a button going down is the action key. */
+                unsigned down = e->code & (unsigned)~mouse_buttons;
+                mouse_dy += e->dy;
+                mouse_buttons = e->code;
+                if ((int8_t)e->value) pressed |= (int8_t)e->value > 0 ? GAME_LOUDER : GAME_QUIETER;   /* the wheel */
+                held = held_actions();
+                if (down) { any = 1; pressed |= GAME_A; }
+                continue;
             } else {
                 continue;
             }
@@ -104,6 +139,29 @@ unsigned game_pressed(void)
 }
 
 unsigned game_held(void) { return held; }
+
+void game_typing(int on)
+{
+    typing = on;
+    typed_n = 0;
+}
+
+int game_typed(char *out, int max)
+{
+    int n = (int)typed_n < max ? (int)typed_n : max;
+    memcpy(out, typed, (size_t)n);
+    typed_n = 0;
+    return n;
+}
+
+int game_knob(void) { return knob; }
+
+int game_mouse_dy(void)
+{
+    int dy = mouse_dy;
+    mouse_dy = 0;
+    return dy;
+}
 
 void game_show_until(uint32_t at)
 {

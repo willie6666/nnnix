@@ -1,11 +1,26 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Small streaming tools: memory use does not grow with file size. */
+/* Small streaming tools: memory use does not grow with file size.
+ *
+ * A program's 1 KiB stack is also where the kernel runs its system calls: a
+ * printf to a telnet terminal goes through vprintf, the tty and the W5500
+ * driver on it, several hundred bytes. So the input and line buffers are
+ * static, not locals: grep's 192-byte line on the stack once took a
+ * "grep -v telnetd /proc/klog" (its error message) into the red zone and reset
+ * the board. tests/host/test_textutil.py keeps the frames small. */
 #include "../user/cmds.h"
 #include "../lib/stdio.h"
 #include "../lib/string.h"
 #include "../lib/sys.h"
 
 struct reader { int fd, pos, len; char buf[64]; };
+static struct reader in;            /* one input at a time */
+static char chunk[64];              /* head's output, tail's seeks */
+
+static struct reader *reader(int fd)
+{
+    in.fd = fd; in.pos = in.len = 0;
+    return &in;
+}
 
 static int get(struct reader *r)
 {
@@ -34,10 +49,10 @@ int cmd_wc(int argc, char **argv)
     for (int i = argc > 1 ? 1 : 0; i < argc; ++i) {
         int fd = i ? sys_open(argv[i], O_RDONLY) : 0;
         if (fd < 0) { rc = error("wc", argv[i], fd); continue; }
-        struct reader r = { .fd = fd };
+        struct reader *r = reader(fd);
         uint32_t lines = 0, words = 0, bytes = 0;
         int c, word = 0;
-        while ((c = get(&r)) >= 0) {
+        while ((c = get(r)) >= 0) {
             ++bytes;
             if (c == '\n') ++lines;
             if (!space(c) && !word) ++words;
@@ -66,13 +81,13 @@ static int count_arg(int argc, char **argv, uint32_t *count, int *first)
 
 static int head_fd(int fd, uint32_t lines)
 {
-    struct reader r = { .fd = fd };
-    char out[64];
+    struct reader *r = reader(fd);
+    char *out = chunk;
     int used = 0, c = -1;
-    while (lines && (c = get(&r)) >= 0) {
+    while (lines && (c = get(r)) >= 0) {
         out[used++] = (char)c;
         if (c == '\n') --lines;
-        if (used == (int)sizeof out) { if (write_all(out, used)) return SYS_EIO; used = 0; }
+        if (used == (int)sizeof chunk) { if (write_all(out, used)) return SYS_EIO; used = 0; }
     }
     if (write_all(out, used)) return SYS_EIO;
     return c < -1 ? c : 0;
@@ -124,9 +139,9 @@ static int tail_fd(int fd, uint32_t lines)
     int end = sys_lseek(fd, 0, SEEK_END);
     if (end < 0) return tail_stream(fd, lines);
     int at = end, start = 0;
-    char buf[64];
+    char *buf = chunk;
     while (at > 0 && !start) {
-        int n = at < (int)sizeof buf ? at : (int)sizeof buf;
+        int n = at < (int)sizeof chunk ? at : (int)sizeof chunk;
         at -= n;
         int e = sys_lseek(fd, at, SEEK_SET);
         if (e < 0) return e;
@@ -141,7 +156,7 @@ static int tail_fd(int fd, uint32_t lines)
     }
     int e = sys_lseek(fd, start, SEEK_SET);
     if (e < 0) return e;
-    while ((e = sys_read(fd, buf, sizeof buf)) > 0)
+    while ((e = sys_read(fd, buf, sizeof chunk)) > 0)
         if (write_all(buf, e)) return SYS_EIO;
     return e;
 }
@@ -173,44 +188,57 @@ static int contains(const char *line, int n, const char *pattern)
     return 0;
 }
 
-static int grep_fd(int fd, const char *pattern, const char *name, int numbered, int *matched)
+/* A line and where it came from, printed as "[NAME:][NUMBER:]LINE". */
+static int grep_print(const char *name, int numbered, uint32_t number, const char *line, int n)
 {
-    struct reader r = { .fd = fd };
-    char line[192];
+    if (name) printf("%s:", name);
+    if (numbered) printf("%u:", number);
+    return write_all(line, n);
+}
+
+static char grep_line[192];         /* the longest line, with its newline */
+
+static int grep_fd(int fd, const char *pattern, const char *name, int numbered, int invert, int *matched)
+{
+    struct reader *r = reader(fd);
+    char *line = grep_line;
     uint32_t number = 1;
     int n = 0, c;
-    while ((c = get(&r)) >= 0) {
-        if (n == (int)sizeof line) return SYS_ENAMETOOLONG;
-        line[n++] = (char)c;
-        if (c != '\n') continue;
-        if (contains(line, n - 1, pattern)) {
+    for (;;) {
+        c = get(r);
+        if (c >= 0) {
+            if (n == (int)sizeof grep_line) return SYS_ENAMETOOLONG;
+            line[n++] = (char)c;
+            if (c != '\n') continue;
+        } else if (c < -1) return c;
+        else if (!n) return 0;
+        int text = c == '\n' ? n - 1 : n;
+        if (contains(line, text, pattern) != invert) {
             *matched = 1;
-            if (name) printf("%s:", name);
-            if (numbered) printf("%u:", number);
-            if (write_all(line, n)) return SYS_EIO;
+            if (grep_print(name, numbered, number, line, n) || (c < 0 && write_all("\n", 1))) return SYS_EIO;
         }
+        if (c < 0) return 0;
         ++number; n = 0;
     }
-    if (c < -1) return c;
-    if (n && contains(line, n, pattern)) {
-        *matched = 1;
-        if (name) printf("%s:", name);
-        if (numbered) printf("%u:", number);
-        if (write_all(line, n) || write_all("\n", 1)) return SYS_EIO;
-    }
-    return 0;
 }
 
 int cmd_grep(int argc, char **argv)
 {
-    int first = 1, numbered = argc > 1 && !strcmp(argv[1], "-n"), matched = 0, rc = 0;
-    if (numbered) ++first;
-    if (first >= argc) { printf("usage: grep [-n] TEXT [FILE...]\n"); return 2; }
+    int first = 1, numbered = 0, invert = 0, matched = 0, rc = 0;
+    for (; first < argc && argv[first][0] == '-' && argv[first][1]; ++first) {
+        if (!strcmp(argv[first], "--")) { ++first; break; }
+        for (const char *o = argv[first] + 1; *o; ++o) {
+            if (*o == 'n') numbered = 1;
+            else if (*o == 'v') invert = 1;
+            else first = argc;                    /* an unknown option: the usage */
+        }
+    }
+    if (first >= argc) { printf("usage: grep [-nv] [--] TEXT [FILE...]\n"); return 2; }
     const char *pattern = argv[first++];
     for (int i = first < argc ? first : 0; i < argc; ++i) {
         int fd = i ? sys_open(argv[i], O_RDONLY) : 0;
         if (fd < 0) { error("grep", argv[i], fd); rc = 2; continue; }
-        int e = grep_fd(fd, pattern, argc - first > 1 ? argv[i] : 0, numbered, &matched);
+        int e = grep_fd(fd, pattern, argc - first > 1 ? argv[i] : 0, numbered, invert, &matched);
         if (e < 0) { error("grep", i ? argv[i] : "stdin", e); rc = 2; }
         if (fd) sys_close(fd);
         if (!i) break;
@@ -223,12 +251,12 @@ int cmd_hexdump(int argc, char **argv)
     if (argc > 2) { printf("usage: hexdump [FILE]\n"); return 1; }
     int fd = argc == 2 ? sys_open(argv[1], O_RDONLY) : 0;
     if (fd < 0) return error("hexdump", argv[1], fd);
-    struct reader r = { .fd = fd };
+    struct reader *r = reader(fd);
     uint32_t offset = 0;
     unsigned char bytes[16];
     int n = 0, c;
     do {
-        c = get(&r);
+        c = get(r);
         if (c >= 0) bytes[n++] = (unsigned char)c;
         if (n && (n == 16 || c < 0)) {
             printf("%08x  ", offset);

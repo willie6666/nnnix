@@ -3,12 +3,15 @@
 """The games of bin/ on the host (tests/host/game_sim.c, built as
 build/host/sim_NAME): each starts, plays from a script, ends with quit, and
 draws what it should (run by `make host-test`)."""
+import importlib.util
+import json
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-BUILD = Path(__file__).resolve().parents[2] / 'build/host'
+ROOT = Path(__file__).resolve().parents[2]
+BUILD = ROOT / 'build/host'
 checks = failures = 0
 
 
@@ -20,11 +23,19 @@ def check(ok, what):
         print(f'test_games: FAILED: {what}', file=sys.stderr)
 
 
-def run(game, *steps):
-    """The game's output and its screenshots ({ms: rows of '0'/'1'})."""
+def run(game, *steps, args=(), audio=None):
+    """The game's output and its screenshots ({ms: rows of '0'/'1'}); with
+    audio a dict, also the sound it wrote: /dev/audio's ('samples' bytes,
+    'writes' [(ms, n)]) and /dev/tone's ('tones': lines "MS CENTIHERTZ", "MS close")."""
     with tempfile.TemporaryDirectory() as d:
-        r = subprocess.run([BUILD / f'sim_{game}', '-o', d, *steps], capture_output=True, text=True, timeout=60)
+        extra = ['--', *args] if args else []
+        r = subprocess.run([BUILD / f'sim_{game}', '-o', d, *steps, *extra], capture_output=True, text=True, timeout=60)
         shots = {int(p.stem): [l for l in p.read_text().split('\n')[2:] if l] for p in Path(d).glob('*.pbm')}
+        if audio is not None and (Path(d) / 'audio.u8').exists():
+            audio['samples'] = (Path(d) / 'audio.u8').read_bytes()
+            audio['writes'] = [tuple(map(int, l.split())) for l in (Path(d) / 'audio.txt').read_text().split('\n') if l]
+        if audio is not None and (Path(d) / 'tone.txt').exists():
+            audio['tones'] = [l for l in (Path(d) / 'tone.txt').read_text().split('\n') if l]
     return r.returncode, r.stdout, shots
 
 
@@ -77,6 +88,243 @@ for game, key in (('tetris', 'pad1'), ('snake', 'q'), ('flappy', 'esc')):
     rc, out, _ = run(game, f'200:{key}')
     ended = int(out.split('sim: ended at ')[1].split()[0]) if 'sim: ended at ' in out else 99999
     check(rc == 0 and f'{game}: best 0' in out and ended < 500, f'{game} quits with {key}: {out!r}')
+
+# Slide: a chart of three notes from tools/mkslide.py at 120 bpm: C4 for 1 s
+# from 0, C5 at 1.5 s, A3 at 3 s; the game's clock starts 2.5 s after the
+# start key (about 1040 ms here), so the notes cross the line at about
+# 3540, 5040 and 6540 ms.
+spec = importlib.util.spec_from_file_location('mkslide', ROOT / 'tools/mkslide.py')
+mkslide = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mkslide)
+chart_dir = tempfile.TemporaryDirectory()
+chart = Path(chart_dir.name) / 'three.nns'
+(Path(chart_dir.name) / 'song.tmb').write_text(json.dumps({
+    'notes': [[0, 2, 0, 0, 0], [3, 1, 165, 0, 165], [6, 1, -41.25, 0, -41.25]],
+    'tempo': 120, 'endpoint': 8, 'savednotespacing': 240, 'name': 'Three'}))
+chart.write_bytes(mkslide.convert(mkslide.load_chart(chart_dir.name))[0])
+
+
+def tones_of(sound, what=None):
+    """[(ms, centihertz)] written to /dev/tone, a close as 0; with what
+    ('volume', 'wave'), [(ms, value)] of those settings instead."""
+    out = []
+    for line in sound.get('tones', []):
+        w = line.split()
+        if what and w[1] == what:
+            out.append((int(w[0]), int(w[2])))
+        elif not what and w[1] not in ('volume', 'wave'):
+            out.append((int(w[0]), 0 if w[1] == 'close' else int(w[1])))
+    return out
+
+
+def near(f, want):
+    return f is not None and abs(f - want) <= 3      # 1/100 Hz: the table's rounding
+
+
+def tone_at(tones, ms):
+    """The frequency (1/100 Hz) sounding at ms: the last word written before it."""
+    f = None
+    for at, v in tones:
+        if at > ms:
+            break
+        f = v
+    return f
+
+
+sound = {}
+rc, out, shots = run('slide', '500:shot', '1000:space', '3000:shot', '3300:+mouse', '4700:-mouse',
+                     '4800:dy=-96', '4810:dy=-96', '4900:+mouse', '5700:-mouse', '9000:shot', '9500:esc',
+                     args=[str(chart)], audio=sound)
+check(rc == 0 and 'slide: Three: score 230, C, 2 of 3 notes, best combo 2, volume 0' in out,
+      f'slide scores two of three: {out!r}')
+check(dark(shots[500], 0, 0, 128, 12) > 40, 'slide shows the title')
+# Speed 4 (60%): the chart's 60 px/s is 36 px/s, so 540 ms before it starts
+# the first note (1 s long) runs from x 39 to 75.
+check(dark(shots[3000], 40, 34, 74, 36) >= 60 and dark(shots[3000], 76, 35, 128, 36) == 0,
+      'slide draws the first note at middle C coming in at speed 4')
+check(dark(shots[3000], 17, 32, 24, 38) >= 20, 'slide draws the cursor at middle C')
+check(dark(shots[9000], 0, 8, 128, 18) > 10, 'slide shows the results')
+tones = tones_of(sound)
+check(bool(tones) and sound['tones'][-1].endswith('close'), f'slide opens and closes /dev/tone: {sound.get("tones")}')
+check(tone_at(tones, 2000) in (None, 0), 'slide is silent while nothing is blown')
+check(near(tone_at(tones, 3800), 52325), f'slide plays C4 an octave up, 523.25 Hz: {tone_at(tones, 3800)}')
+check(tone_at(tones, 4750) == 0, 'slide: silent between the notes')
+check(near(tone_at(tones, 5100), 104650), f'slide plays C5 an octave up, 1046.5 Hz: {tone_at(tones, 5100)}')
+check(len(tones) < 12, f'slide writes /dev/tone only when the pitch changes: {len(tones)} writes')
+check(tones_of(sound, 'wave') == [(0, 0)] and tones_of(sound, 'volume') == [(0, 0)],
+      f'slide starts with the direct wave at volume 0, silent: {sound.get("tones")}')
+
+# Volume: keypad 3 and = louder, 9 and - quieter, the title screen beeping each
+# new volume; -v and -w set the start; the screen says VOL.
+sound = {}
+rc, out, shots = run('slide', '500:pad3', '700:shot', '1000:equal', '1500:minus', '1700:minus', '2000:pad9',
+                     '2300:space', '2600:pad3', '2700:shot', '4000:esc', '4800:esc',
+                     args=['-v', '9', '-w', 'soft', str(chart)], audio=sound)
+check(tones_of(sound, 'wave') == [(0, 6)], f'slide -w soft: {tones_of(sound, "wave")}')
+check([v for _, v in tones_of(sound, 'volume')] == [87, 100, 87, 75, 64, 75],
+      f'slide volume steps: {tones_of(sound, "volume")}')
+tones = tones_of(sound)
+check(near(tone_at(tones, 550), 52325) and tone_at(tones, 700) == 0, f'slide beeps the new volume: {tones}')
+check(dark(shots[700], 0, 38, 128, 46) > 20 and dark(shots[2700], 40, 0, 90, 6) > 10,
+      'slide shows the volume on the title and while playing')
+check(', volume 8' in out, f'slide reports the volume it ended with (10 stays 10): {out!r}')
+# With -o 0, blowing while the mouse goes down a semitone a frame: C4, then F#3 (185 Hz).
+sound = {}
+run('slide', '1000:space', '3300:+mouse', *(f'{3400 + 25 * i}:dy=16' for i in range(6)), '3700:-mouse',
+    '4000:esc', '5000:esc', args=['-o', '0', str(chart)], audio=sound)
+tones = tones_of(sound)
+check(near(tone_at(tones, 3350), 26163) and near(tone_at(tones, 3650), 18500) and tones[0][0] >= 3300,
+      f'slide follows the mouse down, no sound from the start key: {tones}')
+
+# The keyboard alone: Space blows, Up steps a semitone a press. The second
+# note of this chart is two semitones above middle C.
+(Path(chart_dir.name) / 'song.tmb').write_text(json.dumps({
+    'notes': [[0, 2, 0, 0, 0], [3, 1, 27.5, 0, 27.5], [6, 1, -41.25, 0, -41.25]],
+    'tempo': 120, 'endpoint': 8, 'savednotespacing': 240, 'name': 'Steps'}))
+steps = Path(chart_dir.name) / 'steps.nns'
+steps.write_bytes(mkslide.convert(mkslide.load_chart(chart_dir.name))[0])
+rc, out, _ = run('slide', '1000:enter', '3300:+space', '4700:-space', '4750:up', '4850:up', '4900:+space',
+                 '5700:-space', *(f'{6000 + 80 * i}:down' for i in range(5)), '6450:+space', '7200:-space', '9500:q',
+                 args=['-q', str(steps)])
+check(rc == 0 and 'slide: Steps: score 360, S, 3 of 3 notes,' in out and 'no sound' not in out,
+      f'slide from the keyboard: {out!r}')
+# Down (S) held: one step, then one every 40 ms after 180 ms: 11 or 12
+# semitones in 600 ms, the cursor 22-24 pixels below middle C.
+rc, out, shots = run('slide', '1000:enter', '1500:+s', '2100:-s', '2200:shot', '2300:q', '3500:q', args=['-q', str(steps)])
+check(rc == 0 and dark(shots[2200], 17, 54, 24, 62) >= 20 and dark(shots[2200], 17, 30, 24, 40) <= 4,
+      'slide: Down held repeats to about an octave below')
+rc, out, _ = run('slide', '1000:pad5', '3300:+pad5', '4700:-pad5', '9500:pad1', args=['-q', str(chart)])
+check(rc == 0 and ', 1 of 3 notes,' in out, f'slide from the keypad: {out!r}')
+
+# Esc in the middle stops the song; the second Esc quits. Bad charts and arguments.
+rc, out, _ = run('slide', '1000:space', '4000:esc', '4800:esc', args=['-q', str(chart)])
+check(rc == 0 and ', stopped, ' in out, f'slide stops with Esc: {out!r}')
+rc, out, _ = run('slide', '500:esc', args=[str(Path(chart_dir.name) / 'song.tmb')])
+check(rc == 1 and 'not a chart' in out, f'slide refuses a .tmb: {out!r}')
+rc, out, _ = run('slide', '500:esc', args=['-s', '99', str(chart)])
+check(rc == 2 and 'usage' in out, f'slide checks its arguments: {out!r}')
+
+# The song list: a folder of three charts, a file that is not one, and another
+# file. Alpha (level 5, starting at C4), Beta (2, at G4) and Gamma (9).
+songs = Path(chart_dir.name) / 'songs'
+songs.mkdir()
+for name, level, pitch in (('Alpha', 5, 0), ('Beta', 2, 96.25), ('Gamma', 9, -41.25)):
+    tmb = Path(chart_dir.name) / f'{name}.tmb'
+    tmb.write_text(json.dumps({'notes': [[0, 2, pitch, 0, pitch], [3, 1, pitch, 0, pitch]], 'tempo': 120,
+                               'endpoint': 6, 'name': name, 'author': f'{name} Band', 'difficulty': level}))
+    (songs / f'{name.lower()}.nns').write_bytes(mkslide.convert(mkslide.load_chart(tmb))[0])
+(songs / 'junk.nns').write_bytes(b'not a chart')
+(songs / 'notes.txt').write_text('hello')
+
+
+def row_text(rows, r):
+    """Dark pixels of list row r (0-5)."""
+    return dark(rows, 0, 7 + 7 * r, 128, 14 + 7 * r)
+
+
+sound = {}
+rc, out, shots = run('slide', '200:shot', '300:up', '400:shot', '1200:shot', '1500:down', '1600:shot', '2000:right',
+                     '2100:shot', '2500:enter', '3000:shot', '4000:esc', '5000:esc', '6000:shot', '6200:g', '6300:a',
+                     '6400:shot', '6700:shot', '6800:enter', '7500:esc', '8500:esc', '9200:shot', '9300:esc', '9500:shot', '9700:esc',
+                     args=[str(songs)], audio=sound)
+check(rc == 0 and 'sim: ended' in out, f'slide with a folder ends: {out!r}')
+check(row_text(shots[200], 0) > 400 and row_text(shots[200], 1) < 200 and row_text(shots[200], 3) == 0,
+      'slide lists three charts, the first one chosen (inverted)')
+check(shots[200] == shots[400], 'slide: Up at the top stays there')
+check(row_text(shots[1600], 1) > 400 and row_text(shots[1600], 0) < 200, 'slide: Down chooses the next one')
+check(row_text(shots[2100], 0) > 400, 'slide: sorting by level keeps the chosen chart, now first (Beta, level 2)')
+check('slide: Beta: ' in out and 'slide: Gamma: ' in out and 'slide: Alpha: ' not in out,
+      f'slide plays the chosen charts (Beta by level, Gamma found by typing ga): {out!r}')
+check(dark(shots[3000], 20, 8, 128, 64) > 0 and shots[3000] != shots[2100], 'slide: Enter starts the song')
+check(row_text(shots[6000], 0) > 400, 'slide: Esc after the song comes back to the list')
+check(dark(shots[6400], 0, 20, 128, 32) > 20 and row_text(shots[6700], 0) > 400 and row_text(shots[6700], 1) == 0,
+      'slide: typing searches a moment later and leaves the matches only')
+check(row_text(shots[9200], 1) == 0 and row_text(shots[9500], 1) > 0, 'slide: the search stays after a song; Esc clears it, then quits')
+check('1 files in' in out and 'were not charts' in out, f'slide tells of files that are not charts: {out!r}')
+tones = tones_of(sound)
+check(near(tone_at(tones, 1000), 52325), f'slide previews the chosen chart (Alpha at C4, played as C5): {tones[:6]}')
+check(tone_at(tones, 300) in (None, 0), 'slide waits a moment before the preview')
+check(near(tone_at(tones, 2050), 78399) or near(tone_at(tones, 1950), 78399),
+      f'slide previews Beta at G4 (G5) after moving to it: {tones[:12]}')
+
+# Volume and the sound in the list; an empty folder; a folder that is not there.
+sound = {}
+run('slide', '300:pad3', '400:tab', '500:shot', '700:pad1', args=[str(songs)], audio=sound)
+check(tones_of(sound, 'volume')[-1][1] == 12 and tones_of(sound, 'wave')[-1][1] == 1,
+      f'slide: volume and Tab in the list: {sound.get("tones")}')
+empty = Path(chart_dir.name) / 'empty'
+empty.mkdir()
+rc, out, shots = run('slide', '300:shot', '500:esc', args=[str(empty)])
+check(rc == 0 and dark(shots[300], 0, 20, 128, 32) > 20, f'slide shows an empty folder: {out!r}')
+rc, out, _ = run('slide', '300:esc', args=[str(empty / 'none')])
+check(rc == 1 and 'slide: ' in out, f'slide: a folder or file that is not there: {out!r}')
+
+# The knob (VR1 on ADC7): 2048 is middle C, 3768 twelve semitones up. The
+# three-note chart again: blowing (Space) on the first two, the knob turned up
+# for the second, scores two of three as the mouse did.
+def knob_run(*extra, args=()):
+    return run('slide', '1000:space', '1100:knob=2048', '3300:+space', '4700:-space', '4800:knob=3768',
+               '4900:+space', '5700:-space', *extra, '9500:esc', args=['-q', *args, str(chart)])
+rc, out, _ = knob_run(args=['-k'])
+check(', 2 of 3 notes,' in out, f'slide -k: the knob sets the pitch: {out!r}')
+rc, out, _ = knob_run()
+check(', 1 of 3 notes,' in out, f'slide: the knob does nothing while off: {out!r}')
+rc, out, _ = knob_run('2000:pad6')
+check(', 2 of 3 notes,' in out, f'slide: keypad 6 turns the knob on: {out!r}')
+rc, out, _ = knob_run('2000:f2')
+check(', 2 of 3 notes,' in out, f'slide: F2 turns the knob on: {out!r}')
+rc, out, _ = knob_run('2000:pad6', args=['-k'])
+check(', 1 of 3 notes,' in out, f'slide: keypad 6 turns the knob off again: {out!r}')
+rc, out, _ = run('slide', '1000:space', '1100:knob=2047', '3300:+space', '4700:-space', '4800:knob=327',
+                 '4900:+space', '5700:-space', '9500:esc', args=['-q', '-k', '-r', str(chart)])
+check(', 2 of 3 notes,' in out, f'slide -r: the knob the other way: {out!r}')
+rc, out, _ = run('slide', '1000:space', '3300:+pad6', '4700:-pad6', '9500:esc', args=['-q', str(chart)])
+check(', 0 of 3 notes,' in out, f'slide: keypad 6 no longer blows: {out!r}')
+_, _, on = run('slide', '300:shot', '400:esc', args=['-q', '-k', str(chart)])
+_, _, off = run('slide', '300:shot', '400:esc', args=['-q', str(chart)])
+check(on[300][:39] == off[300][:39] and on[300][40:47] != off[300][40:47], 'slide: the title says KNOB ON or OFF')
+_, _, shots = run('slide', '300:shot', '400:pad6', '500:shot', '700:esc', args=['-q', str(songs)])
+check(shots[300][:6] != shots[500][:6], 'slide: keypad 6 in the list shows the knob turned on')
+
+# The stack: programs get 1 KiB, and the kernel's system calls and the
+# context switch run on it too (on the board slide peaked at 640 bytes while
+# playing once its screens stopped being inlined into cmd_slide; at 888 Bad
+# Apple ran into the red zone and reset the board). The frames on the two
+# deepest paths, from clang's -fstack-usage, must stay small.
+with tempfile.TemporaryDirectory() as d:
+    frames = {}
+    for src in ('bin/slide.c', 'bin/game.c'):
+        r = subprocess.run(['clang', '--target=arm-none-eabi', '-mcpu=cortex-m0', '-mthumb', '-Os', '-ffreestanding',
+                            '-fno-builtin', '-ffunction-sections', '-fdata-sections', '-fropi', '-frwpi', '-std=c11',
+                            '-Isdk/include', '-Ilib', '-fstack-usage', '-c', src, '-o', f'{d}/{Path(src).stem}.o'],
+                           cwd=ROOT, capture_output=True, text=True)
+        check(r.returncode == 0, f'{src} builds with -fstack-usage: {r.stderr[-300:]}')
+        su = Path(d) / f'{Path(src).stem}.su'
+        for line in su.read_text().splitlines() if su.exists() else []:
+            where, size, _ = line.split('\t')
+            frames[where.rsplit(':', 1)[-1]] = int(size)
+    playing = sum(frames.get(f, 999) for f in ('cmd_slide', 'play', 'game_poll'))
+    listing = sum(frames.get(f, 999) for f in ('cmd_slide', 'choose', 'draw_list'))
+    check(playing <= 400, f'slide: frames while playing {playing} bytes (cmd_slide, play, game_poll)')
+    check(listing <= 400, f'slide: frames while listing {listing} bytes (cmd_slide, choose, draw_list)')
+
+# Scroll speed: -x 8 (100%) puts the same note at x 52-112; keypad 7 goes
+# one faster and past 10 round to 1; [ slower; the end reports it.
+rc, out, shots = run('slide', '1000:space', '3000:shot', '9500:esc', args=['-q', '-x', '8', str(chart)])
+check(dark(shots[3000], 53, 34, 110, 36) >= 100 and dark(shots[3000], 20, 34, 50, 36) < 10,
+      'slide -x 8: the note at full speed')
+check(', speed 8' in out, f'slide reports the speed: {out!r}')
+rc, out, shots = run('slide', '300:pad7', '500:shot', '700:pad7', '800:pad7', '900:pad7', '1000:esc',
+                     args=['-q', '-x', '9', str(songs)])
+check(dark(shots[500], 0, 0, 128, 6) > 30, 'slide shows the new speed in the list')
+rc, out, _ = run('slide', '1000:space', '1500:pad7', '1700:pad7', '2000:space', '2100:esc', '3000:esc',
+                 args=['-q', '-x', '9', str(chart)])
+check(', speed 1,' in out or ', speed 1\n' in out, f'slide: keypad 7 past 10 comes round to 1: {out!r}')
+rc, out, _ = run('slide', '1000:space', '1500:pad7', '1700:pad7', '2000:space', '2100:esc', '3000:esc',
+                 args=['-q', '-x', '1', str(chart)])
+check(', speed 3' in out, f'slide: keypad 7 faster: {out!r}')
+rc, out, _ = run('slide', '500:esc', args=['-x', '11', str(chart)])
+check(rc == 2 and 'usage' in out, f'slide -x 11 is refused: {out!r}')
 
 print(f'test_games: {checks} checks, {failures} failed')
 sys.exit(1 if failures else 0)

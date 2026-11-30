@@ -10,10 +10,15 @@
  * Keys: arrows or WASD and the keypad's 2 4 6 8 are the directions; Space,
  * Enter and keypad 5 are the action key (GAME_A: not the letter A, which is
  * left); Esc, q and keypad 1 end the game (the board's SW_INT button always
- * does). */
+ * does). A mouse button is the action key too. Volume: - and = (also on a
+ * keyboard's keypad), keypad 3 louder and 9 quieter, the mouse wheel.
+ * GAME_PAGE: Page Down. GAME_FASTER: keypad 7 and ]; GAME_SLOWER: [.
+ * GAME_KNOB: F2 (a game may give it a keypad key with game_pad_map). */
 #define GAME_W 128
 #define GAME_H 64
-enum { GAME_LEFT = 1, GAME_RIGHT = 2, GAME_UP = 4, GAME_DOWN = 8, GAME_A = 16, GAME_QUIT = 32 };
+enum { GAME_LEFT = 1, GAME_RIGHT = 2, GAME_UP = 4, GAME_DOWN = 8, GAME_A = 16, GAME_QUIT = 32,
+       GAME_LOUDER = 64, GAME_QUIETER = 128, GAME_PAGE = 256, GAME_FASTER = 512, GAME_SLOWER = 1024,
+       GAME_KNOB = 2048 };
 
 int  game_open(const char *name);    /* /dev/input and /dev/lcd: 0, or 1 (said why) */
 void game_close(void);
@@ -23,6 +28,17 @@ void game_close(void);
 void game_poll(void);
 unsigned game_pressed(void);
 unsigned game_held(void);
+/* The mouse's up-down motion since the last call (> 0: down). */
+int game_mouse_dy(void);
+/* The board's knob (VR1): its last position 0-4095, or -1 before any. */
+int game_knob(void);
+/* Keypad key 1-9 as `action` instead of its usual one, for this game. */
+void game_pad_map(unsigned key, unsigned action);
+/* Typing: while on, letters and digits are text, not actions (so W A S D
+ * and q type), and game_typed returns what was typed since the last call:
+ * those characters, '\b' for Backspace and '\t' for Tab. */
+void game_typing(int on);
+int  game_typed(char *out, int max);
 /* Show the picture, then wait until `at` (sys_uptime ms) reading the keys;
  * or only wait. */
 void game_show_until(uint32_t at);

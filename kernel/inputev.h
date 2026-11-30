@@ -35,7 +35,8 @@ struct input_state {
 };
 
 /* Queue e. Motion with the same buttons and no wheel joins the newest event
- * when that is such motion too and the sum fits. 0, or -1 when it was
+ * when that is such motion too and the sum fits; a knob position replaces
+ * the newest event when that is the same knob's. 0, or -1 when it was
  * dropped: the queue was full, or still is behind since it was (resync). */
 int inputq_put(struct input_queue *q, const struct nn_input_event *e);
 /* The oldest event into *e: 1, or 0 when there is none. */
@@ -57,5 +58,18 @@ int input_report_valid(const uint8_t r[8]);
 
 /* The keypad: bit k-1 for key k (1-9). Events from state prev to now. */
 int input_pad_events(uint16_t prev, uint16_t now, uint16_t ms, struct nn_input_event *out, int max);
+
+/* The knob (an ADC channel, 12 bits): samples smoothed (each moves the
+ * average a quarter of the way), and an event only when the position moved
+ * by KNOB_STEP since the last one told, or reached an end (within KNOB_STEP
+ * of 0 or 4095 counts as the end). told < 0: tell the next one whatever it is. */
+#define KNOB_STEP 8
+struct knob_filter {
+    int32_t avg;                     /* 1/16 count; < 0 before the first sample */
+    int16_t told;
+};
+void input_knob_reset(struct knob_filter *k);
+/* 1 with the event in *out, else 0. */
+int input_knob_event(struct knob_filter *k, uint16_t sample, uint8_t channel, uint16_t ms, struct nn_input_event *out);
 
 #endif

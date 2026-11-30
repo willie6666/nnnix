@@ -464,7 +464,9 @@ class ShellTests(unittest.TestCase):
 
     def test_raw_box_script_generates_its_own_frame(self):
         image = self.root / 'box.raw'
-        path = SIM.parents[2] / 'examples/scripts/raw-box.sh'
+        # A copy in the short temporary folder: the checkout's own path may be
+        # longer than the shell's 64-byte path limit.
+        path = self.file('raw-box.sh', (SIM.parents[2] / 'examples/scripts/raw-box.sh').read_bytes())
         out = self.run_shell(f'sh {path} {image}\n\x04\necho code=$?')
         self.assertIn('code=0', out)
         frame = image.read_bytes()

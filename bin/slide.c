@@ -229,6 +229,7 @@ static void load_note(void)
     struct note *n = &win[(win_first + win_n++) % WINDOW];
     n->start = le32(p);
     n->len = (uint16_t)le16(p + 4);
+    if (!n->len) n->len = 1;          /* a damaged file: judge() divides by it */
     n->p0 = (int16_t)clamp_pitch((int16_t)le16(p + 6));
     n->p1 = (int16_t)clamp_pitch((int16_t)le16(p + 8));
     n->hit = 0;

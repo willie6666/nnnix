@@ -131,6 +131,16 @@ class Convert(unittest.TestCase):
             self.assertTrue(out.exists())
             self.assertEqual(mk.main(['info', str(out)]), 0)
             self.assertEqual(mk.main(['-o', str(Path(d) / 'x.nns'), str(Path(d) / 'missing')]), 1)
+            # Two inputs with the same 8.3 name: the second gets its own file.
+            for folder in ('3515924663', '3515924667'):
+                (Path(d) / folder).mkdir()
+                (Path(d) / folder / 'song.tmb').write_text(json.dumps({'notes': NOTES, 'tempo': 100, 'name': folder}))
+            ids = [str(Path(d) / '3515924663'), str(Path(d) / '3515924667')]
+            self.assertEqual(mk.main(['-d', str(Path(d) / 'ws')] + ids), 0)
+            self.assertEqual(sorted(f.name for f in (Path(d) / 'ws').iterdir()), ['35159246.nns', '351592_1.nns'])
+            self.assertEqual(mk.read_nns((Path(d) / 'ws' / '351592_1.nns').read_bytes())['title'], '3515924667')
+            with self.assertRaises(SystemExit):                                     # -n names one chart
+                mk.main(['-d', str(Path(d) / 'ws'), '-n', 'Same'] + ids)
 
     def test_index(self):
         with tempfile.TemporaryDirectory() as d:

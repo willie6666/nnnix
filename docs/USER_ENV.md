@@ -821,7 +821,7 @@ BinaryFormatter; the title from `metadata_en.tmb` beside it):
 
 ```
 python3 tools/mkslide.py -o ode.nns path/to/trackassets/ode     # a track folder or a .tmb
-python3 tools/mkslide.py -d charts path/to/trackassets/*        # one 8.3 name per track
+python3 tools/mkslide.py -d charts path/to/trackassets/*        # one 8.3 name per track (_1, _2 if two match)
 python3 tools/mkslide.py info charts/ode.nns
 python3 tools/nncp.py put charts/ode.nns /home/ode.nns
 ```

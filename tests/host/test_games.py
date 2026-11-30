@@ -193,6 +193,14 @@ check(rc == 0 and 'slide: Steps: score 360, S, 3 of 3 notes,' in out and 'no sou
 rc, out, shots = run('slide', '1000:enter', '1500:+s', '2100:-s', '2200:shot', '2300:q', '3500:q', args=['-q', str(steps)])
 check(rc == 0 and dark(shots[2200], 17, 54, 24, 62) >= 20 and dark(shots[2200], 17, 30, 24, 40) <= 4,
       'slide: Down held repeats to about an octave below')
+# A damaged chart whose second note lasts 0 ms: judged as missed, not as a
+# division by zero (4 billion points).
+damaged = Path(chart_dir.name) / 'damaged.nns'
+data = bytearray(steps.read_bytes())
+data[80 + 12 + 4:80 + 12 + 6] = b'\0\0'
+damaged.write_bytes(bytes(data))
+rc, out, _ = run('slide', '1000:enter', '9500:q', args=['-q', str(damaged)])
+check(rc == 0 and 'slide: Steps: score 0, F, 0 of 3 notes,' in out, f'slide: a zero-length note scores nothing: {out!r}')
 rc, out, _ = run('slide', '1000:pad5', '3300:+pad5', '4700:-pad5', '9500:pad1', args=['-q', str(chart)])
 check(rc == 0 and ', 1 of 3 notes,' in out, f'slide from the keypad: {out!r}')
 

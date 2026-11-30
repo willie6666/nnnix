@@ -7,7 +7,10 @@
 
 SDK     := $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST))))
 CLANG   ?= clang
+# llvm-ar unless AR is given (make's built-in default `ar` does not count).
+ifeq ($(origin AR),default)
 AR      := llvm-ar
+endif
 PYTHON  ?= python3
 STACK   ?= 0
 CFLAGS  = --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin \

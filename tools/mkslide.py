@@ -406,6 +406,20 @@ def short_name(path):
     return stem + '.nns'
 
 
+def unique_name(name, used):
+    """name, or a variant ending in _N, not yet in used (which it joins): the
+    8.3 names of two inputs can be the same (workshop folders are 10-digit
+    numbers), and the later file must not replace the earlier."""
+    stem = name[:-4]
+    k = 0
+    while name.lower() in used:
+        k += 1
+        suffix = f'_{k}'
+        name = stem[:8 - len(suffix)] + suffix + '.nns'
+    used.add(name.lower())
+    return name
+
+
 def track_info(folder, lang):
     """{title, artist, year, genre, difficulty, title_lang, artist_lang} of a
     track folder, from metadata_en.tmb (and metadata_LANG.tmb) or a JSON song.tmb."""
@@ -591,7 +605,10 @@ def main(argv):
     a = ap.parse_args(argv)
     if len(a.inputs) > 1 and not a.dir:
         ap.error('several inputs need -d DIR')
+    if len(a.inputs) > 1 and a.name:
+        ap.error('-n names one chart: give one input')
     status = 0
+    used = set()
     for src in a.inputs:
         try:
             chart = load_chart(src)
@@ -602,7 +619,7 @@ def main(argv):
             print(f'{src}: {e}', file=sys.stderr)
             status = 1
             continue
-        out = Path(a.output) if a.output else Path(a.dir or '.') / short_name(src)
+        out = Path(a.output) if a.output else Path(a.dir or '.') / unique_name(short_name(src), used)
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(data)
         describe(str(out), info)

@@ -1,0 +1,10 @@
+{
+  "sdk/include/nnfont.h": "d618c39f7b235948a2c819bbfb67d09f4a5a278c0216e2c4393d958ee1b40f07",
+  "sdk/lib/nnfont.c": "b7305937de61b6042c8bb40e6e89185d1460b7d2807888f4972ccff6c8d5c6a5",
+  "sdk/examples/fontdemo.c": "f0f164e4397b2543502b2f8f5e197a177290bdc28a3b7b5c9ff293955d67f121",
+  "tools/mknnf.py": "e80cfb4e5ecc78d7b0ef360fb8578962e21f6febe9106680d0424bff92a1d997",
+  "tools/prepare_wqy.py": "553941e88b0e351c55ddfd006646b6d47596be70fb8d91d6f5d601a9eeb6b966",
+  "tools/nncp.py": "714c363d4bc695322daedb6bce19fa1283fa5a2c89e11e6ba3770c0df20ce24a",
+  "sdk/Makefile": "9a6ad5914b9b8a5161ad8024f03e8c7d554394f29e116a3b85440f7b18da46b8",
+  "Makefile": "201dfa501ebaf7fb6f1b2f5b6723c58a5ad3c8c7953f6ce51ffd6bd9b872b704"
+}

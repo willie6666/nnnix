@@ -1,0 +1,168 @@
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/test_launch.c kernel/launch.c -o build/host/test_launch
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c kernel/launch.c -o build/kernel/launch.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -nostdlib -fuse-ld=lld -Wl,-T,arch/nuc140/link.ld,--gc-sections,-Map,build/nnnix.map build/arch/nuc140/board.o build/arch/nuc140/clock.o build/arch/nuc140/fault.o build/arch/nuc140/fmc.o build/arch/nuc140/startup.o build/arch/nuc140/switch.o build/arch/nuc140/wdt.o build/kernel/console.o build/kernel/diag.o build/kernel/exec.o build/kernel/fwupdate.o build/kernel/input.o build/kernel/inputev.o build/kernel/kd.o build/kernel/klog.o build/kernel/kmem.o build/kernel/launch.o build/kernel/ledit.o build/kernel/main.o build/kernel/modules.o build/kernel/nnlib.o build/kernel/panic.o build/kernel/scrollback.o build/kernel/sync.o build/kernel/syscall.o build/kernel/task.o build/kernel/tty.o build/kernel/vt.o build/kernel/xip.o build/drivers/audio.o build/drivers/ch376.o build/drivers/ch9350.o build/drivers/font3x5.o build/drivers/font5x7.o build/drivers/hidkey.o build/drivers/kbd.o build/drivers/lcd.o build/drivers/rtc.o build/drivers/spi.o build/drivers/spiflash.o build/drivers/uart.o build/drivers/w5500.o build/lib/aeabi.o build/lib/dns.o build/lib/fmt.o build/lib/stdio.o build/lib/string.o build/lib/time.o build/net/dhcp.o build/net/http.o build/net/httpd.o build/net/net.o build/net/netcfg.o build/net/socket.o build/net/telnet.o build/net/telnetd.o build/fs/devfs.o build/fs/lfs_port.o build/fs/pipe.o build/fs/procfs.o build/fs/rootfs.o build/fs/usbfs.o build/fs/vfs.o build/user/demo.o build/user/fileutil.o build/user/netutil.o build/user/nsh.o build/user/shflow.o build/user/shparse.o build/user/shprintf.o build/user/shtest.o build/user/sysctl.o build/third_party/littlefs/lfs.o -o build/nnnix.elf
+   text	   data	    bss	    dec	    hex	filename
+ 106216	    260	   2620	 109096	  1aa28	build/nnnix.elf
+llvm-objcopy -O binary build/nnnix.elf build/nnnix.bin
+== build/host/test_lib
+test_lib: 22 checks, 0 failed
+== build/host/test_aeabi
+test_aeabi: 12981 checks, 0 failed
+== build/host/test_input
+test_input: 41 checks, 0 failed
+== build/host/test_kmem
+test_kmem: 60 checks, 0 failed
+== build/host/test_task
+test_task: 43 checks, 0 failed
+== build/host/test_launch
+test_launch: 100 checks, 0 failed
+== build/host/test_tty
+test_tty: 27 checks, 0 failed
+== build/host/test_tty_io
+test_tty_io: 54 checks, 0 failed
+== build/host/test_console
+test_console: 2638 checks, 0 failed
+== build/host/test_shparse
+test_shparse: 133 checks, 0 failed
+== build/host/test_http
+test_http: 59 checks, 0 failed
+== build/host/test_time
+test_time: 80243 checks, 0 failed
+== build/host/test_ed
+test_ed: 90 checks, 0 failed
+== build/host/test_rootfs
+test_rootfs: 7 checks, 0 failed
+== build/host/test_usbfs
+test_usbfs: 236 checks, 0 failed
+== build/host/test_boot
+test_boot: 36 checks, 0 failed
+== build/host/test_nnv
+test_nnv: 4190 checks, 0 failed
+== build/host/test_xip
+test_xip: 69 checks, 0 failed
+== build/host/test_scrollback
+test_scrollback: 29 checks, 0 failed
+== build/host/test_url
+test_url: 83 checks, 0 failed
+== build/host/test_spi
+test_spi: 26 checks, 0 failed
+== build/host/test_ch376
+test_ch376: 125 checks, 0 failed
+== build/host/test_w5500
+test_w5500: 104 checks, 0 failed
+== build/host/test_inputev
+test_inputev: 157 checks, 0 failed
+== build/host/test_audio
+test_audio: 38 checks, 0 failed
+== build/host/test_socket
+test_socket: 40 checks, 0 failed
+== build/host/test_dns
+test_dns: 11 checks, 0 failed
+== build/host/test_dhcp
+test_dhcp: 318 checks, 0 failed
+== build/host/test_wget
+wget: /home/x: error
+test_wget: 5 checks, 0 failed
+== build/host/test_remote
+remote: connecting to 198.18.0.1:4321
+remote: connected; SW_INT ends
+remote: 1 frames, 1043 bytes in 0.000 s, 1 events sent
+remote: connecting to 198.18.0.1:4321
+remote: connection refused or timed out
+remote: connecting to 198.18.0.1:4321
+remote: connection refused or timed out
+remote: connecting to 198.18.0.1:4321
+remote: connecting to 198.18.0.1:4321
+remote: socket: error
+remote: connecting to 198.18.0.1:4321
+remote: connected; SW_INT ends
+remote: 1 frames, 1043 bytes in 0.000 s, 1 events sent
+remote: connecting to 198.18.0.1:4321
+remote: connected; SW_INT ends
+remote: the stream was cut short
+remote: 0 frames, 20 bytes in 0.000 s, 1 events sent
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+test_remote: 116 checks, 0 failed
+== build/host/test_netcmd
+PING 198.18.0.1 (198.18.0.1): 56 data bytes
+64 bytes from 198.18.0.1: icmp_seq=1 time=0 ms
+64 bytes from 198.18.0.1: icmp_seq=2 time=0 ms
+2 packets transmitted, 2 received, 0% packet loss
+PING web.test (198.18.0.1): 56 data bytes
+64 bytes from 198.18.0.1: icmp_seq=1 time=0 ms
+1 packets transmitted, 1 received, 0% packet loss
+PING 198.18.0.1 (198.18.0.1): 56 data bytes
+Request timeout for icmp_seq=1
+Request timeout for icmp_seq=2
+2 packets transmitted, 0 received, 100% packet loss
+PING 198.18.0.1 (198.18.0.1): 56 data bytes
+1 packets transmitted, 0 received, 100% packet loss
+PING 198.18.0.1 (198.18.0.1): 56 data bytes
+1 packets transmitted, 0 received, 100% packet loss
+ping: error
+PING 198.18.0.1 (198.18.0.1): 56 data bytes
+1 packets transmitted, 0 received, 100% packet loss
+ping: error
+ping: web.test: invalid name or no DNS server (ifconfig or dhcp)
+ping: web.test: no such host
+ping: web.test: error
+usage: ping [-c COUNT] [-W SECONDS] HOST
+usage: ping [-c COUNT] [-W SECONDS] HOST
+usage: ping [-c COUNT] [-W SECONDS] HOST
+usage: ping [-c COUNT] [-W SECONDS] HOST
+usage: ping [-c COUNT] [-W SECONDS] HOST
+usage: ping [-c COUNT] [-W SECONDS] HOST
+2030-01-02 03:04:05 UTC
+ntpdate: offset 193553445 s
+ntpdate: web.test: invalid name or no DNS server (ifconfig or dhcp)
+ntpdate: web.test: no such host
+ntpdate: web.test: error
+2030-01-02 03:04:05 UTC
+ntpdate: offset 193553445 s
+ntpdate: no answer
+test_netcmd: 142 checks, 0 failed
+== build/host/test_shprintf
+test_shprintf: 1751 checks, 0 failed
+== build/host/test_modules
+test_modules: 391 checks, 0 failed
+== tests/host/test_mknxe.py
+test_mknxe: 52 checks, 0 failed
+== tests/host/test_games.py
+test_games: 18 checks, 0 failed
+== tests/host/test_nsh.py
+............................................................
+----------------------------------------------------------------------
+Ran 60 tests in 0.860s
+
+OK
+== tests/host/test_nnscreen.py
+nninput: mouse mode: relative
+nninput: mouse mode: absolute
+nninput: Invalid key event
+nnscreen: DMA-BUF unavailable; falling back to shared-memory capture
+nnscreen: DMA-BUF could not be mapped; falling back to shared-memory capture
+test_nnscreen: 86 checks, 0 failed
+== tests/host/test_nnremote.py
+......
+----------------------------------------------------------------------
+Ran 6 tests in 2.541s
+
+OK
+== tests/host/test_nnshare.py
+test_nnshare: 7 checks, 0 failed

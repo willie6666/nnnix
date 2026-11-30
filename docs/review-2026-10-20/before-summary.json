@@ -1,0 +1,51 @@
+[
+  {
+    "test": "task",
+    "exit": 1,
+    "summary": [
+      "test_task: 40 checks, 12 failed"
+    ]
+  },
+  {
+    "test": "ch376",
+    "exit": 1,
+    "summary": [
+      "test_ch376: 125 checks, 38 failed"
+    ]
+  },
+  {
+    "test": "w5500",
+    "exit": 1,
+    "summary": [
+      "test_w5500: 1068 checks, 4 failed"
+    ]
+  },
+  {
+    "test": "aeabi",
+    "exit": 1,
+    "summary": [
+      "/tmp/nnnix-review-evidence/aeabi.c:45:51: runtime error: negation of -2147483648 cannot be represented in type 'int'; cast to an unsigned type to negate this value to itself"
+    ]
+  },
+  {
+    "test": "xip",
+    "exit": 1,
+    "summary": [
+      "test_xip: 69 checks, 4 failed"
+    ]
+  },
+  {
+    "test": "usbfs",
+    "exit": 1,
+    "summary": [
+      "test_usbfs: 236 checks, 73 failed"
+    ]
+  },
+  {
+    "test": "dhcp",
+    "exit": 1,
+    "summary": [
+      "test_dhcp: 318 checks, 21 failed"
+    ]
+  }
+]

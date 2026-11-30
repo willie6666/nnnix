@@ -7,6 +7,7 @@
 
 SDK     := $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST))))
 CLANG   ?= clang
+AR      := llvm-ar
 PYTHON  ?= python3
 STACK   ?= 0
 CFLAGS  = --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin \
@@ -19,21 +20,44 @@ PROGRAMS = $(patsubst $(SDK)/examples/%.c,build/%.nxe,$(wildcard $(SDK)/examples
 
 .PHONY: all clean
 .SECONDARY:
-all: $(PROGRAMS)
+all: $(PROGRAMS) build/libnnfont.a
+
+build/lib/nnfont.o: $(SDK)/lib/nnfont.c $(SDK)/include/nnfont.h
+	@mkdir -p $(dir $@)
+	$(CLANG) $(CFLAGS) -MMD -MP -c $< -o $@
+
+build/libnnfont.a: build/lib/nnfont.o
+	$(AR) rcs $@ $^
 
 build/crt0.o: $(SDK)/crt0.c $(SDK)/include/nnnix.h
 	@mkdir -p build
-	$(CLANG) $(CFLAGS) -c $< -o $@
+	$(CLANG) $(CFLAGS) -MMD -MP -c $< -o $@
 
 build/%.o: %.c $(SDK)/include/nnnix.h $(SDK)/../lib/nnv.h
 	@mkdir -p build
-	$(CLANG) $(CFLAGS) -c $< -o $@
+	$(CLANG) $(CFLAGS) -MMD -MP -c $< -o $@
 
-build/%.elf: build/%.o build/crt0.o $(SDK)/nxe.ld
-	$(CLANG) $(CFLAGS) $(LDFLAGS) build/crt0.o $< -o $@
+build/%.elf: build/%.o build/crt0.o build/libnnfont.a $(SDK)/nxe.ld
+	$(CLANG) $(CFLAGS) $(LDFLAGS) build/crt0.o $< build/libnnfont.a -o $@
+
+# The demo renders UTF-8 while making filesystem/device calls on its stack.
+build/fontdemo.nxe: build/fontdemo.elf $(SDK)/../tools/mknxe.py
+	$(PYTHON) $(SDK)/../tools/mknxe.py --stack 2048 $< $@
+
+# Device syscalls and diagnostic formatting run on the application's stack.
+build/grayfreq.nxe: build/grayfreq.elf $(SDK)/../tools/mknxe.py
+	$(PYTHON) $(SDK)/../tools/mknxe.py --stack 1536 $< $@
+
+build/lcdpwm.nxe: build/lcdpwm.elf $(SDK)/../tools/mknxe.py
+	$(PYTHON) $(SDK)/../tools/mknxe.py --stack 2048 $< $@
+
+build/lcdphase.nxe: build/lcdphase.elf $(SDK)/../tools/mknxe.py
+	$(PYTHON) $(SDK)/../tools/mknxe.py --stack 2048 $< $@
 
 build/%.nxe: build/%.elf $(SDK)/../tools/mknxe.py
 	$(PYTHON) $(SDK)/../tools/mknxe.py --stack $(STACK) $< $@
 
 clean:
 	rm -rf build
+
+-include $(wildcard build/*.d build/lib/*.d)

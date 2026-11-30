@@ -11,7 +11,7 @@
 
 struct mfile { char path[NN_PATH_MAX]; int used, dir; uint8_t data[256]; uint32_t size; };
 static struct mfile disk[32];
-static int cur = -1, fail_close;
+static int cur = -1, fail_close, fail_open;
 static uint32_t commands, enum_steps;   /* every chip command; listing steps */
 static int enum_at = -1;                 /* disk index of the entry being listed */
 uint32_t ch376_commands(void) { return commands; }
@@ -26,6 +26,7 @@ void ch376_lock(void) { }
 void ch376_unlock(void) { }
 static int mounts, chip_mounted = 1;   /* the chip forgets its mount when its power goes */
 static uint8_t enum_fail;              /* a status the listing gives instead (0: none) */
+static int entry_length = 32;
 int ch376_mount(void) { cur = -1; mounts++; chip_mounted = 1; return 0; }  /* RESET_ALL: the chip's open file is gone */
 
 static int find(const char *path)
@@ -49,6 +50,7 @@ uint8_t ch376_open(const char *name)
 {
     ++commands;
     enum_at = -1;
+    if (fail_open && --fail_open == 0) return CH376_TIMEOUT;
     if (!chip_mounted) return CH376_TIMEOUT;     /* no disk: nothing opens */
     char p[NN_PATH_MAX * 2];
     full(name, p);
@@ -130,7 +132,7 @@ int ch376_read_entry(uint8_t entry[32])
     if (dot) for (int i = 0; i < 3 && dot[1 + i]; ++i) entry[8 + i] = (uint8_t)dot[1 + i];
     entry[11] = disk[enum_at].dir ? 0x10 : 0x20;
     entry[28] = (uint8_t)disk[enum_at].size;
-    return 0;
+    return entry_length;
 }
 uint8_t ch376_disk_query(uint32_t *total, uint32_t *free_sectors) { *total = *free_sectors = 0; return CH376_OK; }
 
@@ -252,6 +254,30 @@ int main(void)
     CHECK_EQ_INT(usbfs_ops.readdir(&a, &de), 1);
     CHECK_EQ_INT(usbfs_ops.close(&a), 0);
     CHECK_EQ_INT(usbfs_ops.remove(&usb, "/L"), SYS_ENOTEMPTY);
+
+    /* A short/oversized FAT entry must not be interpreted or advance the handle. */
+    CHECK_EQ_INT(open_file("/L", O_RDONLY, &a), 0);
+    for (int n = 0; n <= 33; ++n) {
+        if (n == 32) continue;
+        entry_length = n;
+        CHECK_EQ_INT(usbfs_ops.readdir(&a, &de), SYS_EIO);
+        CHECK_EQ_INT(a.pos, 0);
+    }
+    entry_length = 32;
+    CHECK_EQ_INT(usbfs_ops.readdir(&a, &de), 1);
+    CHECK(!strcmp(de.name, "f0.txt"));
+    CHECK_EQ_INT(usbfs_ops.close(&a), 0);
+
+    /* A failed directory lookup must not be followed by a create. */
+    fail_open = 1;
+    CHECK_EQ_INT(usbfs_ops.mkdir(&usb, "/BROKEN"), SYS_EIO);
+    CHECK_EQ_INT(find("/BROKEN"), -1);
+
+    CHECK_EQ_INT(open_file("/NEW.DIR", O_RDONLY | O_CREAT | O_DIRECTORY, &a), SYS_ENOENT);
+    CHECK_EQ_INT(find("/NEW.DIR"), -1);
+    fail_close = 1;
+    CHECK_EQ_INT(open_file("/FAIL.TXT", O_WRONLY | O_CREAT, &a), SYS_EIO);
+    fail_close = 0;
 
     /* R63: seeks are checked without signed overflow; unknown whence refused. */
     CHECK_EQ_INT(open_file("/LOG.TXT", O_RDONLY, &a), 0);

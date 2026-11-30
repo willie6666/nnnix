@@ -1,0 +1,21 @@
+[  178.765] telnetd: session 0 (pid 132) from 198.18.0.1:53668
+[  180.040] stat: uart1 0 B err 0 drop 0, ch9350 bad 0, mouse 3, spi timeouts 0 (flash 0, lcd 0), w5500 missed send_ok 0, msp 208 B
+[  181.215] injected 1 bytes
+[  181.965] injected 6 bytes
+[  182.415] injected 38 bytes
+[  192.217] injected 1 bytes
+[  192.317] injected 15 bytes
+[  192.617] injected 13 bytes
+[  193.067] injected 6 bytes
+[  193.517] injected 38 bytes
+[  203.667] board keys 0x200
+[  203.707] input: SW_INT: interrupting pid 143 (/dev/lcd)
+[  203.917] board keys 0x000
+[  203.967] injected 15 bytes
+[  204.267] injected 13 bytes
+[  204.717] injected 6 bytes
+[  205.167] injected 38 bytes
+[  214.367] injected 1 bytes
+[  214.467] injected 15 bytes
+[  214.767] injected 13 bytes
+[  215.017] injected 5 bytes

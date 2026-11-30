@@ -1,0 +1,184 @@
+bin/wget.c:55:13: warning: Branch condition evaluates to a garbage value [core.uninitialized.Branch]
+   55 |         if (i.rx) break;
+      |             ^
+bin/wget.c:231:5: note: Loop condition is true.  Entering loop body
+  231 |     for (;;) {
+      |     ^
+bin/wget.c:232:13: note: Assuming field 'body' is not equal to BODY_CHUNKED
+  232 |         if (g->body == BODY_CHUNKED && !left) {        /* SIZE CRLF data CRLF ... 0 CRLF trailer CRLF */
+      |             ^~~~~~~~~~~~~~~~~~~~~~~
+bin/wget.c:232:37: note: Left side of '&&' is false
+  232 |         if (g->body == BODY_CHUNKED && !left) {        /* SIZE CRLF data CRLF ... 0 CRLF trailer CRLF */
+      |                                     ^
+bin/wget.c:236:13: note: Assuming field 'body' is not equal to BODY_LENGTH
+  236 |         if (g->body == BODY_LENGTH && g->got >= g->length) return 0;
+      |             ^~~~~~~~~~~~~~~~~~~~~~
+bin/wget.c:236:36: note: Left side of '&&' is false
+  236 |         if (g->body == BODY_LENGTH && g->got >= g->length) return 0;
+      |                                    ^
+bin/wget.c:237:18: note: Calling 'fill'
+  237 |         if ((c = fill(g)) < 0) return c != -1 ? c : g->body == BODY_CLOSE ? 0 : SYS_EIO;
+      |                  ^~~~~~~
+bin/wget.c:204:9: note: Assuming field 'at' is >= field 'have'
+  204 |     if (g->at < g->have) return 0;
+      |         ^~~~~~~~~~~~~~~
+bin/wget.c:204:5: note: Taking false branch
+  204 |     if (g->at < g->have) return 0;
+      |     ^
+bin/wget.c:205:13: note: Calling 'next'
+  205 |     int c = next(g);
+      |             ^~~~~~~
+bin/wget.c:51:12: note: Field 'at' is >= field 'have'
+   51 |     if (g->at < g->have) return g->buf[g->at++];
+      |            ^
+bin/wget.c:51:5: note: Taking false branch
+   51 |     if (g->at < g->have) return g->buf[g->at++];
+      |     ^
+bin/wget.c:52:5: note: Loop condition is true.  Entering loop body
+   52 |     for (uint32_t idle = sys_uptime();;) {
+      |     ^
+bin/wget.c:54:13: note: Calling 'sys_sockinfo'
+   54 |         if (sys_sockinfo(g->fd, &i)) return SYS_EIO;
+      |             ^~~~~~~~~~~~~~~~~~~~~~~
+bin/../lib/sys.h:320:65: note: Returning without writing to 'i->rx', which participates in a condition later
+  320 | static inline int sys_sockinfo(int fd, struct nn_sockinfo *i) { return NN_SYSCALL2(SYS_SOCKINFO, fd, (uintptr_t)i); }
+      |                                                                 ^
+bin/../lib/sys.h:320:65: note: Returning without writing to 'i->rx'
+bin/wget.c:54:13: note: Returning from 'sys_sockinfo'
+   54 |         if (sys_sockinfo(g->fd, &i)) return SYS_EIO;
+      |             ^~~~~~~~~~~~~~~~~~~~~~~
+bin/wget.c:54:13: note: Assuming the condition is false
+   54 |         if (sys_sockinfo(g->fd, &i)) return SYS_EIO;
+      |             ^~~~~~~~~~~~~~~~~~~~~~~
+bin/wget.c:54:9: note: Taking false branch
+   54 |         if (sys_sockinfo(g->fd, &i)) return SYS_EIO;
+      |         ^
+bin/wget.c:55:13: note: Branch condition evaluates to a garbage value
+   55 |         if (i.rx) break;
+      |             ^~~~
+bin/wget.c:147:33: warning: The left operand of '|' is a garbage value [core.UndefinedBinaryOperatorResult]
+  147 |     int local = 1, gw = c.gw[0] | c.gw[1] | c.gw[2] | c.gw[3];
+      |                                 ^
+bin/wget.c:302:21: note: Assuming 'i' is < 'argc'
+  302 |     for (int i = 1; i < argc; ++i) {
+      |                     ^~~~~~~~
+bin/wget.c:302:5: note: Loop condition is true.  Entering loop body
+  302 |     for (int i = 1; i < argc; ++i) {
+      |     ^
+bin/wget.c:303:13: note: Assuming the condition is false
+  303 |         if (!strcmp(argv[i], "-q")) quiet = 1;
+      |             ^~~~~~~~~~~~~~~~~~~~~~
+bin/wget.c:303:9: note: Taking false branch
+  303 |         if (!strcmp(argv[i], "-q")) quiet = 1;
+      |         ^
+bin/wget.c:304:18: note: Assuming the condition is false
+  304 |         else if (!strcmp(argv[i], "-S")) show = 1;
+      |                  ^~~~~~~~~~~~~~~~~~~~~~
+bin/wget.c:304:14: note: Taking false branch
+  304 |         else if (!strcmp(argv[i], "-S")) show = 1;
+      |              ^
+bin/wget.c:305:18: note: Assuming the condition is false
+  305 |         else if (!strcmp(argv[i], "-O") && i + 1 < argc) file = argv[++i];
+      |                  ^~~~~~~~~~~~~~~~~~~~~~
+bin/wget.c:305:41: note: Left side of '&&' is false
+  305 |         else if (!strcmp(argv[i], "-O") && i + 1 < argc) file = argv[++i];
+      |                                         ^
+bin/wget.c:306:18: note: Assuming the condition is true
+  306 |         else if (argv[i][0] != '-' && !url) url = argv[i];
+      |                  ^~~~~~~~~~~~~~~~~
+bin/wget.c:306:18: note: Left side of '&&' is true
+bin/wget.c:306:40: note: 'url' is null
+  306 |         else if (argv[i][0] != '-' && !url) url = argv[i];
+      |                                        ^~~
+bin/wget.c:306:14: note: Taking true branch
+  306 |         else if (argv[i][0] != '-' && !url) url = argv[i];
+      |              ^
+bin/wget.c:302:21: note: Assuming 'i' is >= 'argc'
+  302 |     for (int i = 1; i < argc; ++i) {
+      |                     ^~~~~~~~
+bin/wget.c:302:5: note: Loop condition is false. Execution continues on line 309
+  302 |     for (int i = 1; i < argc; ++i) {
+      |     ^
+bin/wget.c:309:10: note: 'url' is non-null
+  309 |     if (!url || strlen(url) >= URL_MAX) { printf("usage: wget [-q] [-S] [-O FILE] URL\n"); return 2; }
+      |          ^~~
+bin/wget.c:309:9: note: Left side of '||' is false
+  309 |     if (!url || strlen(url) >= URL_MAX) { printf("usage: wget [-q] [-S] [-O FILE] URL\n"); return 2; }
+      |         ^
+bin/wget.c:309:17: note: Assuming the condition is false
+  309 |     if (!url || strlen(url) >= URL_MAX) { printf("usage: wget [-q] [-S] [-O FILE] URL\n"); return 2; }
+      |                 ^~~~~~~~~~~~~~~~~~~~~~
+bin/wget.c:309:5: note: Taking false branch
+  309 |     if (!url || strlen(url) >= URL_MAX) { printf("usage: wget [-q] [-S] [-O FILE] URL\n"); return 2; }
+      |     ^
+bin/wget.c:311:9: note: Assuming 'g' is non-null
+  311 |     if (!g) return fail("memory", SYS_ENOMEM);
+      |         ^~
+bin/wget.c:311:5: note: Taking false branch
+  311 |     if (!g) return fail("memory", SYS_ENOMEM);
+      |     ^
+bin/wget.c:314:16: note: 'quiet' is 0
+  314 |     g->quiet = quiet || (file && !strcmp(file, "-"));
+      |                ^~~~~
+bin/wget.c:314:16: note: Left side of '||' is false
+bin/wget.c:314:26: note: 'file' is null
+  314 |     g->quiet = quiet || (file && !strcmp(file, "-"));
+      |                          ^~~~
+bin/wget.c:314:31: note: Left side of '&&' is false
+  314 |     g->quiet = quiet || (file && !strcmp(file, "-"));
+      |                               ^
+bin/wget.c:318:14: note: Calling 'run'
+  318 |     int rc = run(g, file);
+      |              ^~~~~~~~~~~~
+bin/wget.c:260:5: note: Loop condition is true.  Entering loop body
+  260 |     for (int hop = 0;; ++hop) {
+      |     ^
+bin/wget.c:262:13: note: Assuming the condition is false
+  262 |         if (e == -2) { printf("wget: https is not supported\n"); return 1; }
+      |             ^~~~~~~
+bin/wget.c:262:9: note: Taking false branch
+  262 |         if (e == -2) { printf("wget: https is not supported\n"); return 1; }
+      |         ^
+bin/wget.c:263:13: note: Assuming 'e' is 0
+  263 |         if (e) { printf("wget: bad URL: %s\n", g->url); return hop ? 1 : 2; }
+      |             ^
+bin/wget.c:263:9: note: Taking false branch
+  263 |         if (e) { printf("wget: bad URL: %s\n", g->url); return hop ? 1 : 2; }
+      |         ^
+bin/wget.c:264:18: note: Calling 'request'
+  264 |         if ((e = request(g))) return e;
+      |                  ^~~~~~~~~~
+bin/wget.c:139:9: note: Assuming field 'quiet' is not equal to 0
+  139 |     if (!g->quiet && dns_parse_ip(g->u.host, ip)) printf("resolving %s\n", g->u.host);
+      |         ^~~~~~~~~
+bin/wget.c:139:19: note: Left side of '&&' is false
+  139 |     if (!g->quiet && dns_parse_ip(g->u.host, ip)) printf("resolving %s\n", g->u.host);
+      |                   ^
+bin/wget.c:141:9: note: Assuming the condition is false
+  141 |     if (e == SYS_ENOENT) { printf("wget: %s: no such host\n", g->u.host); return 1; }
+      |         ^~~~~~~~~~~~~~~
+bin/wget.c:141:5: note: Taking false branch
+  141 |     if (e == SYS_ENOENT) { printf("wget: %s: no such host\n", g->u.host); return 1; }
+      |     ^
+bin/wget.c:142:9: note: Assuming the condition is false
+  142 |     if (e == SYS_EINVAL) { printf("wget: no DNS server (ifconfig eth0 ... dns IP)\n"); return 1; }
+      |         ^~~~~~~~~~~~~~~
+bin/wget.c:142:5: note: Taking false branch
+  142 |     if (e == SYS_EINVAL) { printf("wget: no DNS server (ifconfig eth0 ... dns IP)\n"); return 1; }
+      |     ^
+bin/wget.c:143:9: note: Assuming 'e' is 0
+  143 |     if (e) return fail(g->u.host, e);
+      |         ^
+bin/wget.c:143:5: note: Taking false branch
+  143 |     if (e) return fail(g->u.host, e);
+      |     ^
+bin/wget.c:146:5: note: Calling 'sys_netcfg'
+  146 |     sys_netcfg(&c, NN_NET_GET);
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~
+bin/wget.c:146:5: note: Returning from 'sys_netcfg'
+  146 |     sys_netcfg(&c, NN_NET_GET);
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~
+bin/wget.c:147:33: note: The left operand of '|' is a garbage value
+  147 |     int local = 1, gw = c.gw[0] | c.gw[1] | c.gw[2] | c.gw[3];
+      |                         ~~~~~~~ ^
+2 warnings generated.

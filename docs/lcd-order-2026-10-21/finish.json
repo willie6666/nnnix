@@ -1,0 +1,12 @@
+{
+  "nxe": {
+    "bytes": 4644,
+    "crc32": "2e778399"
+  },
+  "normal_exit": "lcdphase: RAM S1 period 25000 us (40.000 Hz) duty 44% STD AB1 auto 1 orders 1\r\nlcdphase: 81 cycles/2016 ms 40.1 Hz, dark/light 890974/1124756 us, late>100us 0 max 26 us restart 0 txmax 4924 us\r\n",
+  "config": "console=ask\r\nconsole_font=small\r\nconsole_history=512\r\nidle_logout=0\r\ntelnet_max=3\r\nwatchdog=26\r\ntelnetd=on\r\nhttpd=on\r\n",
+  "rc": "dhcp\r\n",
+  "after_S": "nnnix m7-boot-29-g08e9d18-dirty uptime 1790188 ms\nreset 0x20 msp 216/512 B static ram 2884 B heap free 7984 B\nmodules power 1 ch376 1 w5500 1 link 0xf\nuart1 3668 B err 0 drop 0 spi timeouts 0\n",
+  "after_K": "  pid name     pri state  stack used/size  cpu ms\n    1 idle       7 run       64/256     1322912\n    2 fsd        4 wait    1240/1664       6062\n    3 kd         2 wait     620/1024       1244\n  100 diag       3 run      556/1152          1\nheap 7984/12984 B free, largest 7984; switches 526188; msp 216/512 B\n",
+  "running": "  pid name     pri state  stack used/size  cpu ms\n    1 idle       7 run       64/256     1323122\n    2 fsd        4 wait    1240/1664       6100\n    3 kd         2 wait     620/1024       1255\n  103 diag       3 run      556/1152          1\n  102 graycal    5 run      728/2048        122\nheap 2768/12984 B free, largest 2536; switches 526535; msp 216/512 B\n"
+}

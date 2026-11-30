@@ -14,14 +14,14 @@ struct setting {
 };
 
 static const struct setting settings[] = {
-    { "console", KIND_CONSOLE, NN_CTL_CONSOLE, "off|ask|on: LCD shell (1.5 KiB while it runs)" },
-    { "console_font", KIND_FONT, NN_CTL_CONSOLE_FONT, "normal|small: LCD text 21x8 or 32x10 (Ctrl+= / Ctrl+-)" },
-    { "console_history", KIND_NUMBER, NN_CTL_CONSOLE_HISTORY, "bytes of LCD scrollback (PageUp/PageDown), 0-8192" },
-    { "idle_logout", KIND_NUMBER, NN_CTL_IDLE_LOGOUT, "seconds without input before logout; 0 never" },
-    { "telnet_max", KIND_NUMBER, NN_CTL_TELNET_MAX, "telnet sessions at once, 0-3 (1.5 KiB each)" },
-    { "watchdog", KIND_NUMBER, NN_CTL_WATCHDOG, "reset after 0 (off), 2, 7 or 26 s without the kernel daemon" },
-    { "telnetd", KIND_SERVICE, NN_SVC_TELNETD, "on|off: accept telnet logins" },
-    { "httpd", KIND_SERVICE, NN_SVC_HTTPD, "on|off: HTTP file transfer on port 8080" },
+    { "console", KIND_CONSOLE, NN_CTL_CONSOLE, "off|ask|on; shell 1.5 KiB" },
+    { "console_font", KIND_FONT, NN_CTL_CONSOLE_FONT, "normal=21x8|small=32x10" },
+    { "console_history", KIND_NUMBER, NN_CTL_CONSOLE_HISTORY, "0-8192 scrollback bytes" },
+    { "idle_logout", KIND_NUMBER, NN_CTL_IDLE_LOGOUT, "logout seconds; 0=off" },
+    { "telnet_max", KIND_NUMBER, NN_CTL_TELNET_MAX, "0-3 sessions; 1.5 KiB each" },
+    { "watchdog", KIND_NUMBER, NN_CTL_WATCHDOG, "kd timeout: 0=off|2|7|26 s" },
+    { "telnetd", KIND_SERVICE, NN_SVC_TELNETD, "on|off" },
+    { "httpd", KIND_SERVICE, NN_SVC_HTTPD, "on|off; HTTP port 8080" },
 };
 #define COUNT (sizeof settings / sizeof settings[0])
 
@@ -88,7 +88,7 @@ int cmd_sysctl(int argc, char **argv)
         const struct setting *s = 0;
         for (unsigned k = 0; k < COUNT; ++k)
             if (strlen(settings[k].name) == n && !strncmp(settings[k].name, argv[i], n)) s = &settings[k];
-        if (!s) { printf("sysctl: unknown setting '%s' (sysctl -h lists them)\n", argv[i]); rc = 1; continue; }
+        if (!s) { printf("sysctl: unknown '%s' (see sysctl -h)\n", argv[i]); rc = 1; continue; }
         int e = eq ? set(s, eq + 1) : 0;
         if (e == SYS_EINVAL) { printf("sysctl: invalid value for %s: '%s'\n", s->name, eq + 1); rc = 1; continue; }
         if (e) { printf("sysctl: %s: %s\n", s->name, errstr(e)); rc = 1; }

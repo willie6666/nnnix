@@ -6,6 +6,7 @@
 #include "klog.h"
 #include "vt.h"
 #include "kmem.h"
+#include "launch.h"
 #include "scrollback.h"
 #include "../arch/nuc140/arch.h"
 #include "../drivers/font3x5.h"
@@ -218,6 +219,16 @@ void console_lcd_write(uint32_t off, const void *p, uint32_t n)
     mutex_unlock(&lcd_lock);
 }
 
+int console_lcd_mode(unsigned mode)
+{
+    if (mode & ~(NN_LCD_ALL_ON | NN_LCD_INVERT | NN_LCD_FAST)) return SYS_EINVAL;
+    mutex_lock(&lcd_lock);
+    int e = !graphics || graphics_owner != task_self()->pid ? SYS_ENODEV :
+            lcd_set_mode(mode) ? SYS_EIO : 0;
+    mutex_unlock(&lcd_lock);
+    return e;
+}
+
 void console_lcd_release(void)
 {
     mutex_lock(&lcd_lock);
@@ -395,6 +406,13 @@ void console_poll(void)
         history(0);
     }
     if (shell_task) return;
+    if (launch_active()) {
+        uint32_t s = irq_save();
+        tail = head;                        /* no queued Enter after the game */
+        irq_restore(s);
+        notice_shown = 0;
+        return;
+    }
     if (mode == CONSOLE_ON) { start_shell(); return; }
     if (!notice_shown) {
         static const char ask[] = "\x1b[2J\x1b[Hnnnix console\r\n\r\nPress Enter to\r\nlog in.";

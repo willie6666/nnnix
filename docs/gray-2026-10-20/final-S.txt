@@ -1,0 +1,4 @@
+nnnix m7-boot-29-g08e9d18-dirty uptime 819196 ms
+reset 0x20 msp 216/512 B static ram 2880 B heap free 2776 B
+modules power 1 ch376 1 w5500 1 link 0xf
+uart1 7317 B err 0 drop 0 spi timeouts 0

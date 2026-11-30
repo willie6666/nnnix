@@ -1,0 +1,18 @@
+[
+  {
+    "hz": 75,
+    "output": "lcdpwm: global 75 Hz, black 50%; arrows:Hz/duty, 1..4:levels, Esc:exit\r\nlcdpwm: 225 cycles / 2993 ms, 75.1 Hz; black 1500016 us, white 1493411 us\r\n"
+  },
+  {
+    "hz": 250,
+    "output": "lcdpwm: global 250 Hz, black 50%; arrows:Hz/duty, 1..4:levels, Esc:exit\r\nlcdpwm: 749 cycles / 2994 ms, 250.1 Hz; black 1495288 us, white 1498804 us\r\n"
+  },
+  {
+    "hz": 500,
+    "output": "lcdpwm: global 500 Hz, black 50%; arrows:Hz/duty, 1..4:levels, Esc:exit\r\nlcdpwm: 1497 cycles / 2993 ms, 500.1 Hz; black 1499705 us, white 1493366 us\r\n"
+  },
+  {
+    "hz": 1000,
+    "output": "lcdpwm: global 1000 Hz, black 50%; arrows:Hz/duty, 1..4:levels, Esc:exit\r\nlcdpwm: 2993 cycles / 2992 ms, 1000.3 Hz; black 1500773 us, white 1491801 us\r\n"
+  }
+]

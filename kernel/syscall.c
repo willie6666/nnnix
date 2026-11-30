@@ -15,6 +15,7 @@
 #include "../net/telnetd.h"
 #include "console.h"
 #include "exec.h"
+#include "launch.h"
 #include "xip.h"
 #include "fwupdate.h"
 #include "../lib/nnlib.h"
@@ -107,11 +108,14 @@ static void spawn_entry(void *arg)
     task_exit(b->main(b->argc, b->argv));
 }
 
-int spawn_child(const struct nn_spawn *req, struct loaded_image *image)
+int spawn_child(const struct nn_spawn *req, struct loaded_image *image, struct task **paused)
 {
-    if (!req->main || req->argc < 1 || req->argc > 12 || req->stack < 512u || req->stack > 4096u) return SYS_EINVAL;
+    if (!req || !req->main || !req->argv || req->argc < 1 || req->argc > 12 || req->stack < 512u || req->stack > 4096u) return SYS_EINVAL;
     uint32_t size = sizeof(struct spawn_block) + (uint32_t)(req->argc + 1) * sizeof(char *);
-    for (int i = 0; i < req->argc; ++i) size += (uint32_t)strlen(req->argv[i]) + 1u;
+    for (int i = 0; i < req->argc; ++i) {
+        if (!req->argv[i]) return SYS_EINVAL;
+        size += (uint32_t)strlen(req->argv[i]) + 1u;
+    }
     struct spawn_block *b = kmalloc(size);
     if (!b) return SYS_ENOMEM;
     b->main = req->main;
@@ -137,14 +141,17 @@ int spawn_child(const struct nn_spawn *req, struct loaded_image *image)
     if (t->image) t->image->refs++;
     if (in) { in->refs++; t->fds[0] = in; }
     if (out) { out->refs++; t->fds[1] = out; }
+    if (paused) t->ppid = 0;         /* retain tty only while waiting for old jobs to be reaped */
     int pid = t->pid;
+    if (paused) *paused = t;
     irq_restore(s);
-    task_start(t);
+    if (!paused) task_start(t);
     return pid;
 }
 
-static int32_t sys_spawn_k(const struct nn_spawn *req) { return spawn_child(req, 0); }
+static int32_t sys_spawn_k(const struct nn_spawn *req) { return spawn_child(req, 0, 0); }
 static int32_t sys_exec_k(const struct nn_exec *req) { return exec_program(req); }
+static int32_t sys_launch_k(const struct nn_exec *req) { return launch_program(req); }
 static int32_t sys_fwupdate_k(const char *path, int32_t flags, struct nn_fwinfo *info)
 {
     if (!path && !info && !(flags & NN_FW_CANCEL)) return SYS_EINVAL;
@@ -269,6 +276,8 @@ static const uintptr_t table[SYS_COUNT] = {
     [SYS_SYSCTL] = (uintptr_t)sys_sysctl_k,
     [SYS_MKFS] = (uintptr_t)sys_mkfs_k,
     [SYS_EXEC] = (uintptr_t)sys_exec_k,
+    [SYS_LAUNCH] = (uintptr_t)sys_launch_k,
+    [SYS_LCDMODE] = (uintptr_t)console_lcd_mode,
     [SYS_FWUPDATE] = (uintptr_t)sys_fwupdate_k,
 };
 

@@ -70,6 +70,15 @@ pid name prio state stack_used stack_size cpu_ms
 - Run-time settings (`sysctl`): console off/ask/on, idle logout, telnet session limit, telnetd/httpd on or off,
   watchdog timeout (a hardware watchdog resets the board if the kernel daemon stops running)
 - Kernel daemon `kd`: one event loop for the network, keyboard, telnet and diag listeners, the console shell and module supervision
+- `launch PROGRAM [ARG...]`: run an NXE without its parent shell; kd starts it after shell/session cleanup and restores logins after exit ([usage and measurements](docs/LAUNCH_2026-10-20.md))
+- SDK file fonts: `libnnfont.a` reads Unicode glyph pixels from compact NNF
+  files; `fontdemo` displays WenQuanYi Bitmap Song 12×12 text on the LCD
+  ([API, font conversion and demo](docs/FONTS.md)).
+- LCD grayscale experiments: `graydemo` compares three-phase patterns,
+  `graycal` adjusts intermediate shades, and `lcdpwm` tests global pixel
+  switching ([measurements, controls and visual limitations](docs/GRAYSCALE.md)).
+  `lcdphase` adds scan-setting and method comparisons, with
+  [nanoDLA bus captures](docs/LCD_TIMING_2026-10-20.md).
 - File systems: VFS with `/` (littlefs on the SPI flash), `/usb` (CH376S FAT drive), `/dev`, `/proc`; per-task file descriptors and working directory; littlefs and CH376S work runs in the `fsd` task
 - Network: interrupt-driven W5500, socket layer with self re-arming listeners, telnet server with three sessions
 - Shell `nsh`: built in `help echo printf ps free uptime dmesg uname sleep clear reboot exit ls cat cp mv rm mkdir rmdir
@@ -87,7 +96,7 @@ pid name prio state stack_used stack_size cpu_ms
 - `ed` line editor; `date` with the on-chip RTC on the 32.768 kHz crystal, `/etc/tz`, `ntpdate`
 - Loadable programs (`sdk/`, [sdk/README.md](sdk/README.md)): NXE files built position-independent
   (`-fropi -frwpi`: code PC-relative, data through r9). The loader keeps their code in the APROM above the
-  firmware (about 28.5 KiB, `kernel/xip.c`), written once and found again by its CRC after a reboot, checked
+  firmware (24 KiB, `kernel/xip.c`), written once and found again by its CRC after a reboot, checked
   against the CRC of what was written each time it is used, oldest
   first giving way to new ones but never while running; with no room left the code goes to RAM. Data and bss
   get RAM per run; the C library is the firmware's own (a function table), so `hello` needs 24 bytes of RAM
@@ -123,9 +132,16 @@ pid name prio state stack_used stack_size cpu_ms
 - Crash records: HardFaults and panics are saved in `.noinit` and reported after the reboot; the boot log shows the reset cause
 - Drivers: CH376S (USB drive, FAT), W5500 (hardware TCP/IP), CH9350 (USB keyboard/mouse, interrupt-driven receive)
 
-The current `-Oz` image passed 95 selected board checks and a network self-update.
+The current `-Oz` image (106476 bytes, CRC-32 `526aefad`) passed 149 selected board checks:
+37 standalone-launch checks, 95 existing regressions and 17 additional lifecycle,
+argument and network-cancellation checks. See the
+[second source audit](docs/AUDIT_2026-10-20_ROUND2.md) and
+[launch implementation and measurements](docs/LAUNCH_2026-10-20.md).
 The table records project regression coverage across runs; intentional crashes,
 watchdog resets and interrupted-update tests were not repeated for this image.
+The earlier [2026-10-20 source review](docs/REVIEW_2026-10-20.md) records the preceding
+fixes and their own board verification. Other historical measurements in the table
+remain results from their respective earlier runs.
 
 | On-target regression coverage (`make test`) | Result |
 | --- | --- |
@@ -159,13 +175,13 @@ watchdog resets and interrupted-update tests were not repeated for this image.
 | Preemption: worst lateness of a 10 ms ticker with the CPU saturated | 0 ms |
 | Round-robin between two equal-priority CPU hogs | 500 / 500 ms |
 | Stack overflow detection, HardFault capture, crash report kept after reboot, watchdog reset | pass |
-| Free RAM floor: heap free while `free` runs with the console shell (and its 512 B scrollback) and one telnet session | 5216 B (test limit 5200 B) |
-| Code size / static RAM including crash records / main stack / heap | 102.9 KiB / 2.8 KiB / 512 B / 12.7 KiB |
-| APROM for program code / writing a new program / RAM `hello` needs besides its stack | 25.0 KiB / 20 ms per 512 B page / 24 B |
+| Free RAM floor: heap free while `free` runs with the console shell (and its 512 B scrollback) and one telnet session | 5208 B (test limit 5200 B) |
+| Code size / static RAM including crash records / main stack / heap | 104.0 KiB / 2880 B / 512 B / 12992 B |
+| APROM for program code / writing a new program / RAM `hello` needs besides its stack | 24 KiB / 20 ms per 512 B page / 24 B |
 
-Host tests: 10534 checks pass (including littlefs on a RAM flash, usbfs against a CH376S model, the NNV decoder against the encoder, the sound ring's ADPCM blocks, the APROM slots on a simulated flash, the console's scrollback, URL resolution against RFC 3986's examples, SPI1 with a stuck controller, `mknxe` on damaged ELF files, `/dev/input`'s events, terminal cancellation, ICMP sockets, binary printf and network commands), plus 80 243
-date conversions compared with the host C library, 52 shell integration cases
-and 6 remote-server tests. Fault models verify that a failed nested-script rewind
+Host tests: 104714 checks pass (including 80243 date conversions, file-font parsing/rendering, standalone handoff, Cortex-M0 division,
+scheduler rollover, malformed DHCP replies, CH376S/W5500 fault handling, littlefs on a RAM flash, usbfs against a CH376S model, the NNV decoder against the encoder, the sound ring's ADPCM blocks, the APROM slots on a simulated flash, the console's scrollback, URL resolution against RFC 3986's examples, SPI1 with a stuck controller, `mknxe` on damaged ELF files, `/dev/input`'s events, terminal cancellation, ICMP sockets, binary printf and network commands), plus 60 shell integration cases
+and 6 remote-server tests, plus 5 BDF-to-NNF conversion tests. Fault models verify that a failed nested-script rewind
 preserves the parent and USB handles stay invalid after 126 reconnects,
 including seeks. Regression cases also cover full terminal input buffers,
 redirection write-back failures and truncated remote input events.

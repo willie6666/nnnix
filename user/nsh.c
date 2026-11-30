@@ -205,6 +205,7 @@ static const struct command commands[] = {
     { "jobs", 0, "list background jobs" },
     { "kill", 0, "kill %JOB or PID" },
     { "wait", 0, "wait for background jobs" },
+    { "launch", 0, "PROGRAM [ARG...]: no shell" },
     { "clear", cmd_clear, "clear the screen" },
     { "reboot", cmd_reboot, "restart (-p: as at power-on)" },
     { "exit", 0, "leave the shell" },
@@ -597,6 +598,20 @@ static int execute_line(struct shell *s, const char *line, int condition)
     struct sh_stage *cmd = &s->cmd->cmd[0];
     int argc = cmd->argc;
     char **argv = cmd->argv;
+    if (!strcmp(argv[0], "launch")) {
+        if (argc < 2 || cmd->nredir || condition) {
+            printf("usage: launch PROGRAM [ARG...]\n");
+            s->status = 2; return 0;
+        }
+        const char *path = program_path(argv[1], s->line);
+        if (!path) { printf("nsh: %s: command not found\n", argv[1]); s->status = 127; return 0; }
+        struct nn_exec ex = { path, argv + 1, argc - 1, -1, -1 };
+        int pid = sys_launch(&ex);
+        if (pid < 0) { printf("nsh: %s: %s\n", argv[1], errstr(pid)); s->status = 1; return 0; }
+        printf("releasing shell\n");
+        s->status = 0;
+        return 2;                            /* leave all nested scripts, too */
+    }
     int script = !strcmp(argv[0], "sh") || !strcmp(argv[0], "source") || !strcmp(argv[0], ".");
     if (condition && (script || !strcmp(argv[0], "exit") || !strcmp(argv[0], "logout"))) {
         printf("nsh: script/exit cannot be a condition\n"); s->status = 2; return 1;
@@ -714,6 +729,7 @@ static void run_shell(int interactive)
             printf("nsh: control flow requires sh FILE\n"); s->status = 2;
         } else leave = execute(s, s->line, 0);
         if (s->status == 130) { cancel(s); continue; }
+        if (leave == 2) break;
         if (leave) {
             if (scripted) pop_script(s);
             else break;

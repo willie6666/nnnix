@@ -1,0 +1,338 @@
+[
+  {
+    "samplerate_hz": 12000000.0,
+    "samples": 6000000,
+    "duration_s": 0.5,
+    "complete_bursts": 40,
+    "partial_bursts": 0,
+    "malformed_bursts": 0,
+    "complete_frames": 0,
+    "word_counts": {
+      "1": 40
+    },
+    "burst_duration_us": {
+      "count": 40,
+      "min": 4.666666666666667,
+      "mean": 4.71875,
+      "max": 4.75
+    },
+    "burst_interval_us": {
+      "count": 39,
+      "min": 12476.25,
+      "mean": 12491.782051282049,
+      "max": 12507.75
+    },
+    "sck_hz": 3155299.9178307313,
+    "apo": {
+      "dark_us": {
+        "count": 20,
+        "min": 12494.666666666628,
+        "mean": 12501.083333333328,
+        "max": 12507.75
+      },
+      "light_us": {
+        "count": 19,
+        "min": 12476.25,
+        "mean": 12481.991228070181,
+        "max": 12488.333333333328
+      },
+      "period_us": {
+        "count": 19,
+        "min": 24976.5,
+        "mean": 24983.039473684214,
+        "max": 24990.33333333333
+      }
+    },
+    "inv": {
+      "dark_us": null,
+      "light_us": null,
+      "period_us": null
+    },
+    "ram": {
+      "dark_us": null,
+      "light_us": null,
+      "period_us": null
+    },
+    "name": "apo-s0-40"
+  },
+  {
+    "samplerate_hz": 12000000.0,
+    "samples": 6000000,
+    "duration_s": 0.5,
+    "complete_bursts": 40,
+    "partial_bursts": 0,
+    "malformed_bursts": 0,
+    "complete_frames": 0,
+    "word_counts": {
+      "1": 40
+    },
+    "burst_duration_us": {
+      "count": 40,
+      "min": 4.666666666666667,
+      "mean": 4.708333333333334,
+      "max": 4.75
+    },
+    "burst_interval_us": {
+      "count": 39,
+      "min": 12477.333333333314,
+      "mean": 12492.177350427351,
+      "max": 12506.333333333336
+    },
+    "sck_hz": 3155299.9178307313,
+    "apo": {
+      "dark_us": {
+        "count": 20,
+        "min": 12495.083333333328,
+        "mean": 12501.387499999995,
+        "max": 12506.333333333372
+      },
+      "light_us": {
+        "count": 19,
+        "min": 12477.25,
+        "mean": 12482.482456140355,
+        "max": 12488.5
+      },
+      "period_us": {
+        "count": 19,
+        "min": 24977.41666666667,
+        "mean": 24983.916666666664,
+        "max": 24990.16666666667
+      }
+    },
+    "inv": {
+      "dark_us": null,
+      "light_us": null,
+      "period_us": null
+    },
+    "ram": {
+      "dark_us": null,
+      "light_us": null,
+      "period_us": null
+    },
+    "name": "apo-s1-40"
+  },
+  {
+    "samplerate_hz": 12000000.0,
+    "samples": 6000000,
+    "duration_s": 0.5,
+    "complete_bursts": 40,
+    "partial_bursts": 0,
+    "malformed_bursts": 0,
+    "complete_frames": 0,
+    "word_counts": {
+      "1": 40
+    },
+    "burst_duration_us": {
+      "count": 40,
+      "min": 4.75,
+      "mean": 4.8625,
+      "max": 4.916666666666667
+    },
+    "burst_interval_us": {
+      "count": 39,
+      "min": 12474.583333333343,
+      "mean": 12489.408119658121,
+      "max": 12504.166666666686
+    },
+    "sck_hz": 3127035.830618893,
+    "apo": {
+      "dark_us": null,
+      "light_us": null,
+      "period_us": null
+    },
+    "inv": {
+      "dark_us": {
+        "count": 19,
+        "min": 12492.333333333336,
+        "mean": 12499.004385964909,
+        "max": 12504.083333333314
+      },
+      "light_us": {
+        "count": 20,
+        "min": 12474.75,
+        "mean": 12480.29166666667,
+        "max": 12486.583333333372
+      },
+      "period_us": {
+        "count": 19,
+        "min": 24971.91666666667,
+        "mean": 24979.28947368421,
+        "max": 24985.75
+      }
+    },
+    "ram": {
+      "dark_us": null,
+      "light_us": null,
+      "period_us": null
+    },
+    "name": "inv-s0-40"
+  },
+  {
+    "samplerate_hz": 12000000.0,
+    "samples": 6000000,
+    "duration_s": 0.5,
+    "complete_bursts": 40,
+    "partial_bursts": 0,
+    "malformed_bursts": 0,
+    "complete_frames": 0,
+    "word_counts": {
+      "1": 40
+    },
+    "burst_duration_us": {
+      "count": 40,
+      "min": 4.833333333333333,
+      "mean": 4.870833333333333,
+      "max": 4.916666666666667
+    },
+    "burst_interval_us": {
+      "count": 39,
+      "min": 12476.25,
+      "mean": 12491.615384615387,
+      "max": 12506.583333333343
+    },
+    "sck_hz": 3134693.8775510206,
+    "apo": {
+      "dark_us": null,
+      "light_us": null,
+      "period_us": null
+    },
+    "inv": {
+      "dark_us": {
+        "count": 20,
+        "min": 12495.333333333343,
+        "mean": 12500.929166666665,
+        "max": 12506.583333333314
+      },
+      "light_us": {
+        "count": 19,
+        "min": 12476.416666666686,
+        "mean": 12481.807017543862,
+        "max": 12487.833333333343
+      },
+      "period_us": {
+        "count": 19,
+        "min": 24977.583333333343,
+        "mean": 24982.71929824561,
+        "max": 24988.666666666686
+      }
+    },
+    "ram": {
+      "dark_us": null,
+      "light_us": null,
+      "period_us": null
+    },
+    "name": "inv-s1-40"
+  },
+  {
+    "samplerate_hz": 12000000.0,
+    "samples": 6000000,
+    "duration_s": 0.5,
+    "complete_bursts": 40,
+    "partial_bursts": 0,
+    "malformed_bursts": 0,
+    "complete_frames": 40,
+    "word_counts": {
+      "1048": 40
+    },
+    "burst_duration_us": {
+      "count": 40,
+      "min": 4575.166666666667,
+      "mean": 4601.064583333334,
+      "max": 4673.916666666667
+    },
+    "burst_interval_us": {
+      "count": 39,
+      "min": 12475.416666666628,
+      "mean": 12491.051282051281,
+      "max": 12506.25
+    },
+    "sck_hz": 3139778.469729372,
+    "apo": {
+      "dark_us": null,
+      "light_us": null,
+      "period_us": null
+    },
+    "inv": {
+      "dark_us": null,
+      "light_us": null,
+      "period_us": null
+    },
+    "ram": {
+      "dark_us": {
+        "count": 20,
+        "min": 12499.833333333314,
+        "mean": 12501.695833333331,
+        "max": 12506.25
+      },
+      "light_us": {
+        "count": 19,
+        "min": 12475.416666666628,
+        "mean": 12479.846491228076,
+        "max": 12481.666666666664
+      },
+      "period_us": {
+        "count": 19,
+        "min": 24980.5,
+        "mean": 24981.587719298244,
+        "max": 24983.08333333333
+      }
+    },
+    "name": "ram-s0-40"
+  },
+  {
+    "samplerate_hz": 12000000.0,
+    "samples": 6000000,
+    "duration_s": 0.5,
+    "complete_bursts": 40,
+    "partial_bursts": 0,
+    "malformed_bursts": 0,
+    "complete_frames": 40,
+    "word_counts": {
+      "1048": 40
+    },
+    "burst_duration_us": {
+      "count": 40,
+      "min": 4575.333333333333,
+      "mean": 4601.0895833333325,
+      "max": 4673.75
+    },
+    "burst_interval_us": {
+      "count": 39,
+      "min": 12475.666666666628,
+      "mean": 12490.613247863246,
+      "max": 12506.5
+    },
+    "sck_hz": 3139832.3631367427,
+    "apo": {
+      "dark_us": null,
+      "light_us": null,
+      "period_us": null
+    },
+    "inv": {
+      "dark_us": null,
+      "light_us": null,
+      "period_us": null
+    },
+    "ram": {
+      "dark_us": {
+        "count": 19,
+        "min": 12500.0,
+        "mean": 12501.728070175435,
+        "max": 12506.5
+      },
+      "light_us": {
+        "count": 20,
+        "min": 12475.666666666628,
+        "mean": 12480.054166666669,
+        "max": 12482.416666666686
+      },
+      "period_us": {
+        "count": 19,
+        "min": 24980.5,
+        "mean": 24981.701754385966,
+        "max": 24983.666666666686
+      }
+    },
+    "name": "ram-s1-40"
+  }
+]

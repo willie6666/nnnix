@@ -1,0 +1,62 @@
+[
+  {
+    "rate": 0,
+    "command": "graydemo -t 3 -r 0",
+    "output": "graydemo: SYNC/MIX/DOT rows; 0/1/2/3 columns. 3072 B frames, 2048 B stack\r\ngraydemo: 1..9 or keypad selects Hz; arrows adjust; Space moves; Enter/Esc/SW_INT ends\r\ngraydemo: target 0, elapsed 3005 ms, frames 633, phase 210.6 Hz, cycle 70.2 Hz\r\ngraydemo: write 2934 ms, peak 5 ms, late 0; hold 1002/999/1004 ms\r\n",
+    "exit": 0
+  },
+  {
+    "rate": 30,
+    "command": "graydemo -t 3 -r 30",
+    "output": "graydemo: SYNC/MIX/DOT rows; 0/1/2/3 columns. 3072 B frames, 2048 B stack\r\ngraydemo: 1..9 or keypad selects Hz; arrows adjust; Space moves; Enter/Esc/SW_INT ends\r\ngraydemo: target 30, elapsed 3000 ms, frames 90, phase 30.0 Hz, cycle 10.0 Hz\r\ngraydemo: write 361 ms, peak 5 ms, late 0; hold 1000/1000/1000 ms\r\n",
+    "exit": 0
+  },
+  {
+    "rate": 45,
+    "command": "graydemo -t 3 -r 45",
+    "output": "graydemo: SYNC/MIX/DOT rows; 0/1/2/3 columns. 3072 B frames, 2048 B stack\r\ngraydemo: 1..9 or keypad selects Hz; arrows adjust; Space moves; Enter/Esc/SW_INT ends\r\ngraydemo: target 45, elapsed 3000 ms, frames 135, phase 45.0 Hz, cycle 15.0 Hz\r\ngraydemo: write 541 ms, peak 5 ms, late 0; hold 1000/1000/1000 ms\r\n",
+    "exit": 0
+  },
+  {
+    "rate": 60,
+    "command": "graydemo -t 3 -r 60",
+    "output": "graydemo: SYNC/MIX/DOT rows; 0/1/2/3 columns. 3072 B frames, 2048 B stack\r\ngraydemo: 1..9 or keypad selects Hz; arrows adjust; Space moves; Enter/Esc/SW_INT ends\r\ngraydemo: target 60, elapsed 3000 ms, frames 180, phase 60.0 Hz, cycle 20.0 Hz\r\ngraydemo: write 720 ms, peak 4 ms, late 0; hold 999/1000/1000 ms\r\n",
+    "exit": 0
+  },
+  {
+    "rate": 75,
+    "command": "graydemo -t 3 -r 75",
+    "output": "graydemo: SYNC/MIX/DOT rows; 0/1/2/3 columns. 3072 B frames, 2048 B stack\r\ngraydemo: 1..9 or keypad selects Hz; arrows adjust; Space moves; Enter/Esc/SW_INT ends\r\ngraydemo: target 75, elapsed 3000 ms, frames 225, phase 75.0 Hz, cycle 25.0 Hz\r\ngraydemo: write 901 ms, peak 5 ms, late 0; hold 1000/1000/1000 ms\r\n",
+    "exit": 0
+  },
+  {
+    "rate": 90,
+    "command": "graydemo -t 3 -r 90",
+    "output": "graydemo: SYNC/MIX/DOT rows; 0/1/2/3 columns. 3072 B frames, 2048 B stack\r\ngraydemo: 1..9 or keypad selects Hz; arrows adjust; Space moves; Enter/Esc/SW_INT ends\r\ngraydemo: target 90, elapsed 3000 ms, frames 270, phase 90.0 Hz, cycle 30.0 Hz\r\ngraydemo: write 1090 ms, peak 5 ms, late 0; hold 1000/1000/1000 ms\r\n",
+    "exit": 0
+  },
+  {
+    "rate": 120,
+    "command": "graydemo -t 3 -r 120",
+    "output": "graydemo: SYNC/MIX/DOT rows; 0/1/2/3 columns. 3072 B frames, 2048 B stack\r\ngraydemo: 1..9 or keypad selects Hz; arrows adjust; Space moves; Enter/Esc/SW_INT ends\r\ngraydemo: target 120, elapsed 3000 ms, frames 360, phase 120.0 Hz, cycle 40.0 Hz\r\ngraydemo: write 1441 ms, peak 5 ms, late 0; hold 1000/1000/1000 ms\r\n",
+    "exit": 0
+  },
+  {
+    "rate": 150,
+    "command": "graydemo -t 3 -r 150",
+    "output": "graydemo: SYNC/MIX/DOT rows; 0/1/2/3 columns. 3072 B frames, 2048 B stack\r\ngraydemo: 1..9 or keypad selects Hz; arrows adjust; Space moves; Enter/Esc/SW_INT ends\r\ngraydemo: target 150, elapsed 3000 ms, frames 450, phase 150.0 Hz, cycle 50.0 Hz\r\ngraydemo: write 1801 ms, peak 5 ms, late 0; hold 1000/1000/1000 ms\r\n",
+    "exit": 0
+  },
+  {
+    "rate": 180,
+    "command": "graydemo -t 3 -r 180",
+    "output": "graydemo: SYNC/MIX/DOT rows; 0/1/2/3 columns. 3072 B frames, 2048 B stack\r\ngraydemo: 1..9 or keypad selects Hz; arrows adjust; Space moves; Enter/Esc/SW_INT ends\r\ngraydemo: target 180, elapsed 3000 ms, frames 540, phase 180.0 Hz, cycle 60.0 Hz\r\ngraydemo: write 2161 ms, peak 5 ms, late 0; hold 1000/1000/1000 ms\r\n",
+    "exit": 0
+  },
+  {
+    "rate": 240,
+    "command": "graydemo -t 3 -r 240",
+    "output": "graydemo: SYNC/MIX/DOT rows; 0/1/2/3 columns. 3072 B frames, 2048 B stack\r\ngraydemo: 1..9 or keypad selects Hz; arrows adjust; Space moves; Enter/Esc/SW_INT ends\r\ngraydemo: target 240, elapsed 3012 ms, frames 630, phase 209.1 Hz, cycle 69.7 Hz\r\ngraydemo: write 2875 ms, peak 5 ms, late 387; hold 971/1021/1019 ms\r\n",
+    "exit": 0
+  }
+]

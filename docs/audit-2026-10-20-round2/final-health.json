@@ -1,0 +1,53 @@
+{
+  "uname": "nnnix m7-boot-29-g08e9d18-dirty NUC140VE3CN\r\n",
+  "fwupdate": "update area: installed, 106476 bytes, crc 526aefad\r\nbootloader: in LDROM\r\npower-on boot: LDROM (bootloader)\r\n",
+  "free": "heap: total 12992 B, free 7352 B, largest block 7352 B, 1 free blocks\r\nused: 4096 B task stacks (4 tasks), 1544 B other\r\n",
+  "sysctl": "console=ask\r\nconsole_font=normal\r\nconsole_history=512\r\nidle_logout=0\r\ntelnet_max=3\r\nwatchdog=26\r\ntelnetd=on\r\nhttpd=on\r\n",
+  "ifconfig": "eth0: up 100M full\r\n inet 198.18.0.2/30\r\n gw 0.0.0.0\r\n dns 0.0.0.0\r\n mac 02:37:65:55:00:01\r\n dhcp off\r\n",
+  "ls /home": ".nsh-box.raw     1024\r\nbadapple.nnv   692158\r\nbounce.nnv       8321\r\nmandel.nnv       1028\r\nmixed.nnv       11976\r\nnsh-examples/\r\npattern.nnv       498\r\ntestsrc.nnv     28756\r\ntone.nnv        18486\r\n",
+  "ls /usb": "badapple.nnv   692158\r\nba.nnv         692158\r\nd                  54\r\n",
+  "ls /etc": "tz                  3\r\n",
+  "cat /proc/crash": "",
+  "cat /proc/stacks": "stack_size peak_used\r\n1152 1016\r\n1024 888\r\n768 400\r\n256 64\r\n1664 1216\r\n",
+  "ps": "  PID NAME     PRI STATE  STACK USED/SIZE   CPU MS\r\n    1 idle       7 run            64/256     116962\r\n    2 fsd        4 wait         1216/1664     50533\r\n    3 kd         2 wait          612/1024      1175\r\n  243 nsh        5 run          1016/1152       103\r\n",
+  "restored_fixtures": [],
+  "fixture_bytes_verified": true,
+  "original_rc_absent": true,
+  "tx_kib_s": [
+    417.1,
+    449.12,
+    445.23
+  ],
+  "status": "nnnix m7-boot-29-g08e9d18-dirty uptime 206484 ms\nreset 0x20 msp 264/512 B static ram 2880 B heap free 7992 B\nmodules power 1 ch376 1 w5500 1 link 0xf\nuart1 0 B err 0 drop 0 spi timeouts 0\n",
+  "groups": [
+    {
+      "group": "audit",
+      "total": 17,
+      "passed": 17
+    },
+    {
+      "group": "launch",
+      "total": 37,
+      "passed": 37
+    },
+    {
+      "group": "board",
+      "total": 62,
+      "passed": 62
+    },
+    {
+      "group": "deep",
+      "total": 18,
+      "passed": 18
+    },
+    {
+      "group": "extra",
+      "total": 15,
+      "passed": 15
+    }
+  ],
+  "board_passed": 149,
+  "board_total": 149,
+  "firmware_bytes": 106476,
+  "firmware_crc32": "526aefad"
+}

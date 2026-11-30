@@ -1,0 +1,87 @@
+[
+  [
+    "full USB font CRC",
+    true,
+    "bc61f8a3 701593 /usb/WQY12.NNF 6036 ms"
+  ],
+  [
+    "display /home/wqy12.nnf",
+    true,
+    "fontdemo: 12x12, 38 glyphs, missing 0, frame 5051a5c7; Enter/Esc or SW_INT ends [1.449s]"
+  ],
+  [
+    "reference BDF pixels /home/wqy12.nnf",
+    true,
+    "f9f82dad87f9cc07006ad68857e3dd97b239d7a4e1a32da21455209c67474649"
+  ],
+  [
+    "heap restored /home/wqy12.nnf",
+    true,
+    "heap: total 12992 B, free 7352 B, largest block 7352 B, 1 free blocks\r\nused: 4096 B task stacks (4 tasks), 1544 B other"
+  ],
+  [
+    "display /usb/WQY12.NNF",
+    true,
+    "fontdemo: 12x12, 30503 glyphs, missing 0, frame 5051a5c7; Enter/Esc or SW_INT ends [2.149s]"
+  ],
+  [
+    "reference BDF pixels /usb/WQY12.NNF",
+    true,
+    "f9f82dad87f9cc07006ad68857e3dd97b239d7a4e1a32da21455209c67474649"
+  ],
+  [
+    "heap restored /usb/WQY12.NNF",
+    true,
+    "heap: total 12992 B, free 7352 B, largest block 7352 B, 1 free blocks\r\nused: 4096 B task stacks (4 tasks), 1544 B other"
+  ],
+  [
+    "bad font rejected",
+    true,
+    "fontdemo: /home/.font-bad: I/O error"
+  ],
+  [
+    "missing font rejected",
+    true,
+    "fontdemo: /home/.no-font: no such file or directory"
+  ],
+  [
+    "Ctrl-C releases input and LCD",
+    true,
+    ""
+  ],
+  [
+    "cancelled heap restored",
+    true,
+    ""
+  ],
+  [
+    "settings preserved",
+    true,
+    ""
+  ],
+  [
+    "boot script preserved",
+    true,
+    ""
+  ],
+  [
+    "firmware unchanged",
+    true,
+    ""
+  ],
+  [
+    "no crash",
+    true,
+    ""
+  ],
+  [
+    "no UART faults",
+    true,
+    ""
+  ],
+  [
+    "standalone Escape restores heap",
+    true,
+    ""
+  ]
+]

@@ -1,0 +1,74 @@
+test_usbfs: 236 checks, 73 failed
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 1, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 1, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 1, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 2, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 1, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 3, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 1, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 4, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 1, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 5, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 1, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 6, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 1, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 7, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 1, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 8, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 1, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 9, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 1, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 10, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 0, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 10, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 0, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 10, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 0, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 10, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 0, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 10, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 0, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 10, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 0, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 10, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 0, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 10, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 0, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 10, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 0, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 10, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 0, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 10, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 0, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 10, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 0, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 10, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 0, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 10, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 0, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 10, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 0, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 10, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 0, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 10, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 0, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 10, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 0, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 10, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 0, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 10, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 0, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 10, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 0, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 10, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 0, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 10, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:263: usbfs_ops.readdir(&a, &de) == 0, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:264: a.pos == 10, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:267: usbfs_ops.readdir(&a, &de) == 0, expected 1
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:268: CHECK failed: !strcmp(de.name, "f0.txt")
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:273: usbfs_ops.mkdir(&usb, "/BROKEN") == 0, expected -5
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:274: find("/BROKEN") == 23, expected -1
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:276: open_file("/NEW.DIR", O_RDONLY | O_CREAT | O_DIRECTORY, &a) == 0, expected -2
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:277: find("/NEW.DIR") == 24, expected -1
+/home/pi/storage/nuc140/nnnix/tests/host/test_usbfs.c:279: open_file("/FAIL.TXT", O_WRONLY | O_CREAT, &a) == 0, expected -5

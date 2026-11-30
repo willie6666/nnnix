@@ -1,0 +1,9 @@
+[ 1892.373] telnetd: session 0 (pid 10) from 192.168.2.178:53908
+[ 1920.040] stat: uart1 2321 B err 0 drop 0, ch9350 bad 0, mouse 0, spi timeouts 0 (flash 0, lcd 0), w5500 missed send_ok 0, msp 208 B
+[ 1940.189] telnetd: session 0 closed
+[ 1940.189] launch: start 31
+[ 1940.280] fontdemo: 12x12, 38 glyphs, missing 0, frame 5051a5c7; Enter/Esc or SW_INT ends
+[ 1940.539] fed 11 bytes
+[ 1940.589] launch: exit 0
+[ 1940.590] fed 11 bytes
+[ 1942.739] telnetd: session 0 (pid 34) from 192.168.2.178:34742

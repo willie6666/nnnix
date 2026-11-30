@@ -70,6 +70,7 @@ static int datagram_read(struct sock *s, void *buf, uint32_t n)
     int raw = s->proto == NN_SOCK_ICMP;
     uint16_t header = raw ? 6 : 8;
     while (!s->left) {
+        if (killed()) return SYS_EINTR;
         if (w5500_rx_available(s->sn) >= header) {
             uint8_t h[8];
             if (w5500_recv(s->sn, h, header) != header) return datagram_resync(s);   /* sender address, port, length */
@@ -91,7 +92,6 @@ static int datagram_read(struct sock *s, void *buf, uint32_t n)
             break;
         }
         if (w5500_status(s->sn) != datagram_state(s)) return SYS_EBADF;
-        if (killed()) return SYS_EINTR;
         w5500_wait(s->sn, 100);
     }
     uint16_t k = n < s->left ? (uint16_t)n : s->left;
@@ -119,8 +119,9 @@ static int datagram_write(struct sock *s, const void *buf, uint32_t n);
 static int s_write(struct file *f, const void *buf, uint32_t n)
 {
     struct sock *s = f->priv;
-    mutex_lock(&s->wlock);
+    if (mutex_lock_killable(&s->wlock)) return SYS_EINTR;
     int r = s->proto == NN_SOCK_TCP ? (net_send(s->sn, buf, n) < 0 ? SYS_EPIPE : (int)n) : datagram_write(s, buf, n);
+    if (killed()) r = SYS_EINTR;
     mutex_unlock(&s->wlock);
     return r;
 }

@@ -71,7 +71,8 @@ before exiting, so cancellation does not abandon locks. Sleeping or waiting
 on a pipe, the terminal or a child is interrupted.
 Writing to a pipe whose reader has gone also ends the writer, like SIGPIPE.
 Disconnecting telnet or selecting `console=off` also cancels foreground
-scripts and programs before the session and its jobs are reclaimed.
+scripts and programs before the session and its jobs are reclaimed. Programs
+handed off with `launch` run independently of that session (see below).
 
 While a command is busy, the terminal buffers up to 16 bytes of type-ahead.
 If this overflows, it clears the buffered input and discards through the next
@@ -79,6 +80,47 @@ CR, LF or Ctrl-D;
 it never executes a truncated command. Ctrl-C is still recognized when the
 buffer is full or an arrow-key escape sequence is incomplete. This small
 type-ahead limit does not change the 94-character interactive line limit.
+
+## Running without a shell
+
+```
+launch snake
+launch /bin/mygame level1
+launch /usb/GAME.NXE "two words"
+```
+
+`launch PROGRAM [ARG...]` loads an NXE program, then ends the entire calling
+shell, including any nested scripts. It copies the arguments and working
+directory. After the shell, its stack and its terminal session/scrollback have
+been reclaimed, the kernel daemon starts the program. No launcher task stays
+in RAM. If loading fails, the shell stays available and reports the error.
+Commands after a successful `launch` in a script are not executed.
+
+The program uses `/dev/lcd`, `/dev/input`, `/usb`, and network sockets as usual.
+It has no controlling terminal: read input from an explicitly opened file or
+device (or use dup2 to connect it to stdin). Stdout and stderr go to the UART kernel log. Redirections,
+pipelines, background `&`, and use as an `if`/`while` condition are rejected.
+The ordinary command and `sys_exec()` behavior is unchanged.
+
+While the program runs, new Telnet logins and automatic LCD shell creation
+are suspended. Existing other shells remain open and still cost RAM. Their
+normal commands work, but a second `launch` returns `busy`. The calling
+shell's other background jobs are cancelled when it exits, as with logout.
+After the standalone program and its cancelled children have been reaped,
+logins resume according to the original
+`sysctl` settings. With `console=ask`, Enter creates a new shell; with `on`, a
+new one starts automatically. SW_INT still stops a game holding `/dev/input`
+or `/dev/lcd`, including a game spinning without system calls.
+
+`launch` can be the last command in `/etc/rc` to start an application at boot.
+The same handoff closes the boot script and releases the init task before
+running the program.
+
+The program's initial data/bss and stack must fit while loading, before the
+shell is released. To use the additional space, allocate large working buffers
+with `malloc` after the program starts. On the tested build this recovers
+1,840 bytes compared with keeping its Telnet shell. See
+[the implementation and board measurements](LAUNCH_2026-10-20.md).
 
 ## Scripts and boot
 

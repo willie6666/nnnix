@@ -1,0 +1,101 @@
+[   62.438] diag: tx 131072 B div 1 276 ms
+[   62.713] diag: rx 131072 B div 1 251 ms errors 0
+[   62.762] ticker: pid 38, 100 periods
+[   63.762] demo 1000 ms: hog_a cpu 500 ms loops 165652, hog_b cpu 500 ms loops 165859
+[   63.765] demo ticker: worst late 0 ms, cpu 0 ms; context switches 228
+[   65.962] telnetd: session 0 (pid 48) from 198.18.0.1:42238
+[   67.040] pid 59: freed 3 blocks it left allocated
+[   73.040] pid 65: freed 1 blocks it left allocated
+[   76.040] pid 67: freed 1 blocks it left allocated
+[   79.040] pid 68: freed 16 blocks it left allocated
+[   86.274] telnetd: session 0 closed
+[   87.352] telnetd: session 0 (pid 73) from 198.18.0.1:48006
+�[    0.000] 
+[    0.000] nnnix m7-boot-29-g08e9d18-dirty NUC140VE3CN pdid 0x20014018 hclk 50191800 Hz
+[    0.003] reset cause 0x20: system
+[    0.028] spiflash: jedec id ef4015, 2048 KiB
+[    0.028] xip: APROM 0x19e00-0x20000 (24 KiB) for programs, 3 kept
+[    0.033] ram: static 2872 B, msp 512 B, heap 13000 B (8392 B free after tasks)
+[    0.240] modules: power on
+[    0.302] ch376: present, version 0x44
+[    0.302] w5500: present, ip 198.18.0.2/30
+[    0.304] w5500: link down
+[    0.307] rtc: 32.768 kHz crystal running, 2005-01-01 00:40:04 UTC
+[    0.313] diag: listening on tcp port 5000
+[    0.317] httpd: listening on tcp port 8080
+[    0.496] rootfs: littlefs, 1916 KiB, 1020 KiB used
+[    0.562] telnetd: listening on tcp port 23
+[    2.040] w5500: link up 100M full
+[    9.962] telnetd: session 0 (pid 5) from 198.18.0.1:52696
+[   11.469] telnetd: session 0 closed
+[   17.163] telnetd: session 0 (pid 18) from 198.18.0.1:38060
+[   27.391] audio: 32000 samples played, 0 short, latency up to 81 us, interrupt up to 282 cycles, 2048 B ring
+[   33.040] pid 29: freed 1 blocks it left allocated
+[   34.315] audio: 16000 samples played, 0 short, latency up to 7 us, interrupt up to 192 cycles, 2048 B ring
+[   34.867] audio: 0 samples played, 0 short, latency up to 9 us, interrupt up to 78 cycles, 2048 B ring
+[   35.380] audio: 0 samples played, 0 short, latency up to 0 us, interrupt up to 0 cycles, 2048 B ring
+[   35.423] audio: 0 samples played, 0 short, latency up to 3 us, interrupt up to 78 cycles, 2048 B ring
+[   44.751] audio: 32000 samples played, 0 short, latency up to 8 us, interrupt up to 282 cycles, 2048 B ring
+[   46.325] audio: 11221 samples played, 0 short, latency up to 8 us, interrupt up to 282 cycles, 2048 B ring
+[   46.343] audio: 0 samples played, 0 short, latency up to 0 us, interrupt up to 0 cycles, 2048 B ring
+[   47.040] pid 33: freed 1 blocks it left allocated
+[   48.481] audio: 16000 samples played, 0 short, latency up to 8 us, interrupt up to 192 cycles, 2048 B ring
+[   53.399] telnetd: session 0 closed
+[   57.497] telnetd: session 0 (pid 45) from 198.18.0.1:40514
+[   57.901] usbfs: drive mounted
+[   60.040] stat: uart1 0 B err 0 drop 0, ch9350 bad 0, mouse 0, spi timeouts 0 (flash 0, lcd 0), w5500 missed send_ok 0, msp 208 B
+[   66.936] audio: 24138 samples played, 0 short, latency up to 10 us, interrupt up to 282 cycles, 2048 B ring
+[   68.040] pid 49: freed 1 blocks it left allocated
+[   71.215] audio: 5343 samples played, 0 short, latency up to 14 us, interrupt up to 282 cycles, 2048 B ring
+[   71.691] telnetd: session 0 closed
+[   71.897] telnetd: session 0 (pid 52) from 198.18.0.1:51030
+[   72.040] pid 50: freed 1 blocks it left allocated
+[   73.061] fed 11 bytes
+[   73.111] fed 11 bytes
+[   73.161] fed 11 bytes
+[   73.211] fed 11 bytes
+[   73.261] fed 7 bytes
+[   73.311] board keys 0x010
+[   73.511] board keys 0x110
+[   73.711] board keys 0x000
+[   74.222] fed 11 bytes
+[   74.272] fed 11 bytes
+[   74.322] fed 7 bytes
+[   74.372] fed 7 bytes
+[   74.422] board keys 0x002
+[   74.622] board keys 0x000
+[   76.772] board keys 0x200
+[   76.800] input: SW_INT: ending pid 70 (/dev/input)
+[   77.022] board keys 0x000
+[   79.696] board keys 0x080
+[   79.896] board keys 0x020
+[   80.096] board keys 0x000
+[   80.296] fed 11 bytes
+[   80.346] fed 11 bytes
+[   81.878] board keys 0x080
+[   82.078] board keys 0x020
+[   82.278] board keys 0x000
+[   82.478] fed 11 bytes
+[   82.528] fed 11 bytes
+[   84.052] board keys 0x080
+[   84.252] board keys 0x020
+[   84.452] board keys 0x000
+[   84.652] fed 11 bytes
+[   84.702] fed 11 bytes
+[   85.752] board keys 0x200
+[   85.792] input: SW_INT: ending pid 94 (/dev/input)
+[   86.002] board keys 0x000
+[   88.903] telnetd: session 0 closed
+[   88.904] telnetd: session 1 (pid 97) from 198.18.0.1:53928
+[  115.956] telnetd: session 0 (pid 108) from 198.18.0.1:38360
+[  120.040] stat: uart1 0 B err 0 drop 0, ch9350 bad 0, mouse 3, spi timeouts 0 (flash 0, lcd 0), w5500 missed send_ok 0, msp 208 B
+[  137.256] board keys 0x200
+[  137.286] input: SW_INT: interrupting pid 97 (/dev/lcd)
+[  138.056] board keys 0x000
+[  138.158] telnetd: session 0 closed
+[  138.773] telnetd: session 1 closed
+[  138.806] telnetd: session 0 (pid 113) from 198.18.0.1:53154
+[  139.123] telnetd: session 0 closed
+[  139.156] nnnix m7-boot-29-g08e9d18-dirty uptime 139156 ms
+[  139.157] reset 0x20 msp 208/512 B static ram 2872 B heap free 8000 B
+[  139.163] modules power 1 ch376 1 w5500 1 link 0xf

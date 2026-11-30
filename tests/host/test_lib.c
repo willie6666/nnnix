@@ -2,6 +2,7 @@
 #include "../../lib/fmt.h"
 #include "../../lib/string.h"
 #include "check.h"
+#include <limits.h>
 
 static int fmt_is(const char *expected, const char *fmt, ...)
 {
@@ -15,6 +16,15 @@ static int fmt_is(const char *expected, const char *fmt, ...)
         return 0;
     }
     return 1;
+}
+
+static int format_result(char *buf, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    int n = nn_vsnprintf(buf, 8, fmt, ap);
+    va_end(ap);
+    return n;
 }
 
 int main(void)
@@ -35,6 +45,11 @@ int main(void)
     CHECK(fmt_is("(null)", "%s", (char *)0));
     CHECK(fmt_is("0x0000beef", "%p", (void *)0xbeef));
     CHECK(fmt_is("   7", "%*d", 4, 7));
+    CHECK(fmt_is("7   ", "%*d", -4, 7));
+    CHECK(fmt_is("a   ", "%0*s", -4, "a"));
+    char bad[8];
+    CHECK_EQ_INT(format_result(bad, "%999999999999999999999d", 1), -1);
+    CHECK_EQ_INT(format_result(bad, "%*d", INT_MIN, 1), -1);
 
     char small[5];
     CHECK_EQ_INT(nn_snprintf(small, sizeof small, "%s", "abcdefgh"), 8);

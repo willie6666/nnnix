@@ -1,0 +1,13 @@
+{
+  "uname": "nnnix m7-boot-28-ge50f798-dirty NUC140VE3CN\r\n",
+  "fwupdate": "update area: installed, 105336 bytes, crc 6894e079\r\nbootloader: in LDROM\r\npower-on boot: LDROM (bootloader)\r\n",
+  "free": "heap: total 13000 B, free 7360 B, largest block 7360 B, 1 free blocks\r\nused: 4096 B task stacks (4 tasks), 1544 B other\r\n",
+  "ifconfig": "eth0: up 100M full\r\n inet 198.18.0.2/30\r\n gw 0.0.0.0\r\n dns 0.0.0.0\r\n mac 02:37:65:55:00:01\r\n dhcp off\r\n",
+  "sysctl": "console=ask\r\nconsole_font=normal\r\nconsole_history=512\r\nidle_logout=0\r\ntelnet_max=3\r\nwatchdog=26\r\ntelnetd=on\r\nhttpd=on\r\n",
+  "ls /": "bin/\r\ndev/\r\netc/\r\nhome/\r\nproc/\r\nusb/\r\n",
+  "ls /home": ".nsh-box.raw     1024\r\nbadapple.nnv   692158\r\nbounce.nnv       8321\r\nmandel.nnv       1028\r\nmixed.nnv       11976\r\nnsh-examples/\r\npattern.nnv       498\r\ntestsrc.nnv     28756\r\ntone.nnv        18486\r\n",
+  "ls /usb": "badapple.nnv   692158\r\nba.nnv         692158\r\nd                  54\r\n",
+  "ls /bin": "audioshare        548\r\ned               5412\r\nflappy           3116\r\ngrep             1040\r\nhead             1400\r\nhello             272\r\nhexdump           676\r\nhost             1456\r\nmemtest           448\r\nping             2688\r\nplay             2676\r\nprimes            608\r\nreadzero          308\r\nrelocs            684\r\nremote           2788\r\nsnake            3152\r\nspawn             524\r\ntail             1400\r\ntetris           3816\r\nupper             160\r\nwc                648\r\nwget             6172\r\n",
+  "ls /etc": "tz                  3\r\n",
+  "cat /proc/crash": ""
+}

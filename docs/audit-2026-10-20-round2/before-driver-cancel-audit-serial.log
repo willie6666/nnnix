@@ -1,0 +1,14 @@
+[    5.812] telnetd: session 0 (pid 5) from 198.18.0.1:52732
+[   13.025] telnetd: session 0 closed
+[   13.025] launch: start 17
+[   13.036] audit: sending
+[   13.775] board keys 0x200
+[   13.808] input: SW_INT: ending pid 17 (/dev/input)
+[   13.825] board keys 0x000
+[   20.075] launch: exit 0
+[   20.975] telnetd: session 0 (pid 20) from 198.18.0.1:39382
+[   21.425] telnetd: session 0 closed
+[   21.425] launch: start 21
+[   22.041] audit: root leaving child
+[   22.075] launch: exit 0
+[   29.725] telnetd: session 0 (pid 23) from 198.18.0.1:36494

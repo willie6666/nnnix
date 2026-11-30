@@ -1,0 +1,368 @@
+user/fileutil.c:58:44: warning: The left operand of '==' is a garbage value [core.UndefinedBinaryOperatorResult]
+   58 |     return !sys_stat(path, &st) && st.type == NN_TYPE_DIR;
+      |                                            ^
+user/fileutil.c:255:21: note: Assuming 'i' is < 'argc'
+  255 |     for (int i = 1; i < argc; ++i) {
+      |                     ^~~~~~~~
+user/fileutil.c:255:5: note: Loop condition is true.  Entering loop body
+  255 |     for (int i = 1; i < argc; ++i) {
+      |     ^
+user/fileutil.c:256:14: note: Calling 'is_dir'
+  256 |         if (!is_dir(argv[i])) { rc = fail("rmdir", argv[i], SYS_ENOTDIR); continue; }
+      |              ^~~~~~~~~~~~~~~
+user/fileutil.c:58:13: note: Calling 'sys_stat'
+   58 |     return !sys_stat(path, &st) && st.type == NN_TYPE_DIR;
+      |             ^~~~~~~~~~~~~~~~~~~
+user/../lib/sys.h:291:68: note: Returning without writing to 'st->type'
+  291 | static inline int sys_stat(const char *path, struct nn_stat *st) { return NN_SYSCALL2(SYS_STAT, (uintptr_t)path, (uintptr_t)st); }
+      |                                                                    ^
+user/fileutil.c:58:13: note: Returning from 'sys_stat'
+   58 |     return !sys_stat(path, &st) && st.type == NN_TYPE_DIR;
+      |             ^~~~~~~~~~~~~~~~~~~
+user/fileutil.c:58:12: note: Assuming the condition is true
+   58 |     return !sys_stat(path, &st) && st.type == NN_TYPE_DIR;
+      |            ^~~~~~~~~~~~~~~~~~~~
+user/fileutil.c:58:12: note: Left side of '&&' is true
+user/fileutil.c:58:44: note: The left operand of '==' is a garbage value
+   58 |     return !sys_stat(path, &st) && st.type == NN_TYPE_DIR;
+      |                                    ~~~~~~~ ^
+user/fileutil.c:107:21: warning: The left operand of '!=' is a garbage value [core.UndefinedBinaryOperatorResult]
+  107 |         if (st.type != NN_TYPE_DIR) { list_entry(path, &st); continue; }
+      |             ~~~~~~~ ^
+user/fileutil.c:102:18: note: Assuming 'argc' is <= 1
+  102 |     for (int i = argc > 1 ? 1 : 0; i < argc; ++i) {
+      |                  ^~~~~~~~
+user/fileutil.c:102:18: note: '?' condition is false
+user/fileutil.c:102:36: note: Assuming 'i' is < 'argc'
+  102 |     for (int i = argc > 1 ? 1 : 0; i < argc; ++i) {
+      |                                    ^~~~~~~~
+user/fileutil.c:102:5: note: Loop condition is true.  Entering loop body
+  102 |     for (int i = argc > 1 ? 1 : 0; i < argc; ++i) {
+      |     ^
+user/fileutil.c:103:28: note: 'argc' is <= 1
+  103 |         const char *path = argc > 1 ? argv[i] : ".";
+      |                            ^~~~
+user/fileutil.c:103:28: note: '?' condition is false
+user/fileutil.c:105:17: note: Calling 'sys_stat'
+  105 |         int e = sys_stat(path, &st);
+      |                 ^~~~~~~~~~~~~~~~~~~
+user/../lib/sys.h:291:68: note: Returning without writing to 'st->type'
+  291 | static inline int sys_stat(const char *path, struct nn_stat *st) { return NN_SYSCALL2(SYS_STAT, (uintptr_t)path, (uintptr_t)st); }
+      |                                                                    ^
+user/fileutil.c:105:17: note: Returning from 'sys_stat'
+  105 |         int e = sys_stat(path, &st);
+      |                 ^~~~~~~~~~~~~~~~~~~
+user/fileutil.c:106:13: note: Assuming 'e' is 0
+  106 |         if (e) { rc = fail("ls", path, e); continue; }
+      |             ^
+user/fileutil.c:106:9: note: Taking false branch
+  106 |         if (e) { rc = fail("ls", path, e); continue; }
+      |         ^
+user/fileutil.c:107:21: note: The left operand of '!=' is a garbage value
+  107 |         if (st.type != NN_TYPE_DIR) { list_entry(path, &st); continue; }
+      |             ~~~~~~~ ^
+user/fileutil.c:163:73: warning: Branch condition evaluates to a garbage value [core.uninitialized.Branch]
+  163 | static int under_usb(const char *p) { return !strncmp(p, "/usb", 4) && (!p[4] || p[4] == '/'); }
+      |                                                                         ^
+user/fileutil.c:227:9: note: Assuming 'argc' is equal to 3
+  227 |     if (argc != 3) { printf("usage: mv SOURCE DEST\n"); return 1; }
+      |         ^~~~~~~~~
+user/fileutil.c:227:5: note: Taking false branch
+  227 |     if (argc != 3) { printf("usage: mv SOURCE DEST\n"); return 1; }
+      |     ^
+user/fileutil.c:230:9: note: Assuming 'to' is non-null
+  230 |     if (!to) return fail("mv", argv[2], SYS_ENAMETOOLONG);
+      |         ^~~
+user/fileutil.c:230:5: note: Taking false branch
+  230 |     if (!to) return fail("mv", argv[2], SYS_ENAMETOOLONG);
+      |     ^
+user/fileutil.c:231:9: note: Calling 'same_file'
+  231 |     if (same_file(argv[1], to)) return 0;           /* moving a file onto itself: nothing to do */
+      |         ^~~~~~~~~~~~~~~~~~~~~~
+user/fileutil.c:169:9: note: Calling 'normalize'
+  169 |     if (normalize(a, x) || normalize(b, y)) return 0;
+      |         ^~~~~~~~~~~~~~~
+user/fileutil.c:141:9: note: Assuming the condition is false
+  141 |     if (path[0] != '/') {
+      |         ^~~~~~~~~~~~~~
+user/fileutil.c:141:5: note: Taking false branch
+  141 |     if (path[0] != '/') {
+      |     ^
+user/fileutil.c:146:5: note: Loop condition is true.  Entering loop body
+  146 |     for (const char *p = path; *p;) {
+      |     ^
+user/fileutil.c:147:9: note: Loop condition is true.  Entering loop body
+  147 |         while (*p == '/') ++p;
+      |         ^
+user/fileutil.c:147:16: note: Assuming the condition is false
+  147 |         while (*p == '/') ++p;
+      |                ^~~~~~~~~
+user/fileutil.c:147:9: note: Loop condition is false. Execution continues on line 148
+  147 |         while (*p == '/') ++p;
+      |         ^
+user/fileutil.c:149:16: note: Assuming the condition is false
+  149 |         while (*p && *p != '/') ++p;
+      |                ^~
+user/fileutil.c:149:19: note: Left side of '&&' is false
+  149 |         while (*p && *p != '/') ++p;
+      |                   ^
+user/fileutil.c:151:14: note: 'len' is 0
+  151 |         if (!len || (len == 1 && c[0] == '.')) continue;
+      |              ^~~
+user/fileutil.c:151:18: note: Left side of '||' is true
+  151 |         if (!len || (len == 1 && c[0] == '.')) continue;
+      |                  ^
+user/fileutil.c:151:48: note:  Execution continues on line 146
+  151 |         if (!len || (len == 1 && c[0] == '.')) continue;
+      |                                                ^
+user/fileutil.c:146:5: note: Loop condition is false. Execution continues on line 158
+  146 |     for (const char *p = path; *p;) {
+      |     ^
+user/fileutil.c:158:10: note: 'o' is 0
+  158 |     if (!o) out[o++] = '/';
+      |          ^
+user/fileutil.c:158:5: note: Taking true branch
+  158 |     if (!o) out[o++] = '/';
+      |     ^
+user/fileutil.c:169:9: note: Returning from 'normalize'
+  169 |     if (normalize(a, x) || normalize(b, y)) return 0;
+      |         ^~~~~~~~~~~~~~~
+user/fileutil.c:169:9: note: Left side of '||' is false
+user/fileutil.c:169:28: note: Assuming the condition is false
+  169 |     if (normalize(a, x) || normalize(b, y)) return 0;
+      |                            ^~~~~~~~~~~~~~~
+user/fileutil.c:169:5: note: Taking false branch
+  169 |     if (normalize(a, x) || normalize(b, y)) return 0;
+      |     ^
+user/fileutil.c:170:10: note: Calling 'under_usb'
+  170 |     if (!under_usb(x) || !under_usb(y)) return !strcmp(x, y);
+      |          ^~~~~~~~~~~~
+user/fileutil.c:163:46: note: Assuming the condition is true
+  163 | static int under_usb(const char *p) { return !strncmp(p, "/usb", 4) && (!p[4] || p[4] == '/'); }
+      |                                              ^~~~~~~~~~~~~~~~~~~~~~
+user/fileutil.c:163:46: note: Left side of '&&' is true
+user/fileutil.c:163:73: note: Branch condition evaluates to a garbage value
+  163 | static int under_usb(const char *p) { return !strncmp(p, "/usb", 4) && (!p[4] || p[4] == '/'); }
+      |                                                                         ^~~~~
+user/fileutil.c:204:17: warning: The left operand of '==' is a garbage value [core.UndefinedBinaryOperatorResult]
+  204 |     if (st.type == NN_TYPE_DIR) return fail(cmd, src, SYS_EISDIR);
+      |                 ^
+user/fileutil.c:227:9: note: Assuming 'argc' is equal to 3
+  227 |     if (argc != 3) { printf("usage: mv SOURCE DEST\n"); return 1; }
+      |         ^~~~~~~~~
+user/fileutil.c:227:5: note: Taking false branch
+  227 |     if (argc != 3) { printf("usage: mv SOURCE DEST\n"); return 1; }
+      |     ^
+user/fileutil.c:229:22: note: Calling 'target_of'
+  229 |     const char *to = target_of(argv[1], argv[2], target);   /* DEST, or SOURCE's name in DEST */
+      |                      ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+user/fileutil.c:182:5: note: Taking true branch
+  182 |     if (!is_dir(dst)) return dst;
+      |     ^
+user/fileutil.c:182:23: note: Returning pointer (loaded from 'dst'), which participates in a condition later
+  182 |     if (!is_dir(dst)) return dst;
+      |                       ^~~~~~~~~~
+user/fileutil.c:229:22: note: Returning from 'target_of'
+  229 |     const char *to = target_of(argv[1], argv[2], target);   /* DEST, or SOURCE's name in DEST */
+      |                      ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+user/fileutil.c:230:9: note: Assuming 'to' is non-null
+  230 |     if (!to) return fail("mv", argv[2], SYS_ENAMETOOLONG);
+      |         ^~~
+user/fileutil.c:230:5: note: Taking false branch
+  230 |     if (!to) return fail("mv", argv[2], SYS_ENAMETOOLONG);
+      |     ^
+user/fileutil.c:231:9: note: Assuming the condition is false
+  231 |     if (same_file(argv[1], to)) return 0;           /* moving a file onto itself: nothing to do */
+      |         ^~~~~~~~~~~~~~~~~~~~~~
+user/fileutil.c:231:5: note: Taking false branch
+  231 |     if (same_file(argv[1], to)) return 0;           /* moving a file onto itself: nothing to do */
+      |     ^
+user/fileutil.c:233:9: note: Assuming the condition is true
+  233 |     if (e == SYS_EXDEV || e == SYS_ENOSYS) {         /* across file systems: copy, then remove */
+      |         ^~~~~~~~~~~~~~
+user/fileutil.c:233:24: note: Left side of '||' is true
+  233 |     if (e == SYS_EXDEV || e == SYS_ENOSYS) {         /* across file systems: copy, then remove */
+      |                        ^
+user/fileutil.c:234:22: note: Calling 'copy_file'
+  234 |         int copied = copy_file("mv", argv[1], argv[2]);
+      |                      ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+user/fileutil.c:194:22: note: Calling 'target_of'
+  194 |     const char *to = target_of(src, dst, target);
+      |                      ^~~~~~~~~~~~~~~~~~~~~~~~~~~
+user/fileutil.c:182:5: note: Taking true branch
+  182 |     if (!is_dir(dst)) return dst;
+      |     ^
+user/fileutil.c:182:23: note: Returning pointer (loaded from 'dst'), which participates in a condition later
+  182 |     if (!is_dir(dst)) return dst;
+      |                       ^~~~~~~~~~
+user/fileutil.c:194:22: note: Returning from 'target_of'
+  194 |     const char *to = target_of(src, dst, target);
+      |                      ^~~~~~~~~~~~~~~~~~~~~~~~~~~
+user/fileutil.c:195:10: note: 'to' is non-null
+  195 |     if (!to) return fail(cmd, dst, SYS_ENAMETOOLONG);
+      |          ^~
+user/fileutil.c:195:5: note: Taking false branch
+  195 |     if (!to) return fail(cmd, dst, SYS_ENAMETOOLONG);
+      |     ^
+user/fileutil.c:197:9: note: Assuming the condition is false
+  197 |     if (same_file(src, to)) { printf("%s: %s and %s are the same file\n", cmd, src, to); return 1; }
+      |         ^~~~~~~~~~~~~~~~~~
+user/fileutil.c:197:5: note: Taking false branch
+  197 |     if (same_file(src, to)) { printf("%s: %s and %s are the same file\n", cmd, src, to); return 1; }
+      |     ^
+user/fileutil.c:202:13: note: Calling 'sys_stat'
+  202 |     int e = sys_stat(src, &st);
+      |             ^~~~~~~~~~~~~~~~~~
+user/../lib/sys.h:291:68: note: Returning without writing to 'st->type'
+  291 | static inline int sys_stat(const char *path, struct nn_stat *st) { return NN_SYSCALL2(SYS_STAT, (uintptr_t)path, (uintptr_t)st); }
+      |                                                                    ^
+user/fileutil.c:202:13: note: Returning from 'sys_stat'
+  202 |     int e = sys_stat(src, &st);
+      |             ^~~~~~~~~~~~~~~~~~
+user/fileutil.c:203:9: note: Assuming 'e' is 0
+  203 |     if (e) return fail(cmd, src, e);
+      |         ^
+user/fileutil.c:203:5: note: Taking false branch
+  203 |     if (e) return fail(cmd, src, e);
+      |     ^
+user/fileutil.c:204:17: note: The left operand of '==' is a garbage value
+  204 |     if (st.type == NN_TYPE_DIR) return fail(cmd, src, SYS_EISDIR);
+      |         ~~~~~~~ ^
+user/fileutil.c:307:37: warning: The left operand of '/' is a garbage value [core.UndefinedBinaryOperatorResult]
+  307 |         uint32_t kib = s.block_size / 256u;          /* quarter KiB units avoid overflow */
+      |                        ~~~~~~~~~~~~ ^
+user/fileutil.c:304:5: note: Loop condition is true.  Entering loop body
+  304 |     for (unsigned i = 0; i < 2; ++i) {
+      |     ^
+user/fileutil.c:306:13: note: Calling 'sys_statfs'
+  306 |         if (sys_statfs(mounts[i], &s)) { printf("%-4s      -\n", mounts[i]); continue; }
+      |             ^~~~~~~~~~~~~~~~~~~~~~~~~
+user/../lib/sys.h:298:71: note: Returning without writing to 's->block_size'
+  298 | static inline int sys_statfs(const char *path, struct nn_statfs *s) { return NN_SYSCALL2(SYS_STATFS, (uintptr_t)path, (uintptr_t)s); }
+      |                                                                       ^
+user/fileutil.c:306:13: note: Returning from 'sys_statfs'
+  306 |         if (sys_statfs(mounts[i], &s)) { printf("%-4s      -\n", mounts[i]); continue; }
+      |             ^~~~~~~~~~~~~~~~~~~~~~~~~
+user/fileutil.c:306:13: note: Assuming the condition is false
+  306 |         if (sys_statfs(mounts[i], &s)) { printf("%-4s      -\n", mounts[i]); continue; }
+      |             ^~~~~~~~~~~~~~~~~~~~~~~~~
+user/fileutil.c:306:9: note: Taking false branch
+  306 |         if (sys_statfs(mounts[i], &s)) { printf("%-4s      -\n", mounts[i]); continue; }
+      |         ^
+user/fileutil.c:307:37: note: The left operand of '/' is a garbage value
+  307 |         uint32_t kib = s.block_size / 256u;          /* quarter KiB units avoid overflow */
+      |                        ~~~~~~~~~~~~ ^
+user/fileutil.c:354:47: warning: The right operand of '^' is a garbage value [core.UndefinedBinaryOperatorResult]
+  354 |                 crc = (crc >> 4) ^ table[(crc ^ buf[k]) & 0xf];
+      |                                               ^ ~~~~~~
+user/fileutil.c:347:21: note: Assuming 'i' is < 'argc'
+  347 |     for (int i = 1; i < argc; ++i) {
+      |                     ^~~~~~~~
+user/fileutil.c:347:5: note: Loop condition is true.  Entering loop body
+  347 |     for (int i = 1; i < argc; ++i) {
+      |     ^
+user/fileutil.c:350:13: note: Assuming 'fd' is >= 0
+  350 |         if (fd < 0) { rc = fail("sum", argv[i], fd); continue; }
+      |             ^~~~~~
+user/fileutil.c:350:9: note: Taking false branch
+  350 |         if (fd < 0) { rc = fail("sum", argv[i], fd); continue; }
+      |         ^
+user/fileutil.c:352:21: note: Calling 'sys_read'
+  352 |         while ((n = sys_read(fd, buf, sizeof buf)) > 0) {
+      |                     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+user/../lib/sys.h:272:5: note: Returning without writing to '*buf'
+  272 |     return NN_SYSCALL3(SYS_READ, fd, (uintptr_t)buf, len);
+      |     ^
+user/fileutil.c:352:21: note: Returning from 'sys_read'
+  352 |         while ((n = sys_read(fd, buf, sizeof buf)) > 0) {
+      |                     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+user/fileutil.c:352:16: note: Assuming the condition is true
+  352 |         while ((n = sys_read(fd, buf, sizeof buf)) > 0) {
+      |                ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+user/fileutil.c:352:9: note: Loop condition is true.  Entering loop body
+  352 |         while ((n = sys_read(fd, buf, sizeof buf)) > 0) {
+      |         ^
+user/fileutil.c:353:18: note: 'k' initialized to 0
+  353 |             for (int k = 0; k < n; ++k) {
+      |                  ^~~~~
+user/fileutil.c:353:29: note: 'k' is < 'n'
+  353 |             for (int k = 0; k < n; ++k) {
+      |                             ^
+user/fileutil.c:353:13: note: Loop condition is true.  Entering loop body
+  353 |             for (int k = 0; k < n; ++k) {
+      |             ^
+user/fileutil.c:354:47: note: The right operand of '^' is a garbage value
+  354 |                 crc = (crc >> 4) ^ table[(crc ^ buf[k]) & 0xf];
+      |                                               ^ ~~~~~~
+user/fileutil.c:390:50: warning: The left operand of '<' is a garbage value [core.UndefinedBinaryOperatorResult]
+  390 |         printf("update area: %s", states[i.state < 3 ? i.state : 0]);
+      |                                          ~~~~~~~ ^
+user/fileutil.c:386:9: note: Assuming 'argc' is equal to 1
+  386 |     if (argc == 1) {
+      |         ^~~~~~~~~
+user/fileutil.c:386:5: note: Taking true branch
+  386 |     if (argc == 1) {
+      |     ^
+user/fileutil.c:388:17: note: Calling 'sys_fwupdate'
+  388 |         int e = sys_fwupdate(0, 0, &i);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~
+user/../lib/sys.h:330:5: note: Returning without writing to 'info->state'
+  330 |     return NN_SYSCALL3(SYS_FWUPDATE, (uintptr_t)path, flags, (uintptr_t)info);
+      |     ^
+user/fileutil.c:388:17: note: Returning from 'sys_fwupdate'
+  388 |         int e = sys_fwupdate(0, 0, &i);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~
+user/fileutil.c:389:13: note: Assuming 'e' is 0
+  389 |         if (e) return fail("fwupdate", "status", e);
+      |             ^
+user/fileutil.c:389:9: note: Taking false branch
+  389 |         if (e) return fail("fwupdate", "status", e);
+      |         ^
+user/fileutil.c:390:50: note: The left operand of '<' is a garbage value
+  390 |         printf("update area: %s", states[i.state < 3 ? i.state : 0]);
+      |                                          ~~~~~~~ ^
+user/fileutil.c:410:19: warning: Branch condition evaluates to a garbage value [core.uninitialized.Branch]
+  410 |     if (reboot && !info.bootloader) { printf("fwupdate: no bootloader in LDROM\n"); return 1; }
+      |                   ^~~~~~~~~~~~~~~~
+user/fileutil.c:386:9: note: Assuming 'argc' is not equal to 1
+  386 |     if (argc == 1) {
+      |         ^~~~~~~~~
+user/fileutil.c:386:5: note: Taking false branch
+  386 |     if (argc == 1) {
+      |     ^
+user/fileutil.c:397:9: note: Assuming 'argc' is equal to 2
+  397 |     if (argc == 2 && !strcmp(argv[1], "-c")) {
+      |         ^~~~~~~~~
+user/fileutil.c:397:9: note: Left side of '&&' is true
+user/fileutil.c:397:22: note: Assuming the condition is false
+  397 |     if (argc == 2 && !strcmp(argv[1], "-c")) {
+      |                      ^~~~~~~~~~~~~~~~~~~~~~
+user/fileutil.c:397:5: note: Taking false branch
+  397 |     if (argc == 2 && !strcmp(argv[1], "-c")) {
+      |     ^
+user/fileutil.c:406:9: note: Assuming the condition is false
+  406 |     if (!strcmp(argv[i], "-n")) { reboot = 0; ++i; }
+      |         ^~~~~~~~~~~~~~~~~~~~~~
+user/fileutil.c:406:5: note: Taking false branch
+  406 |     if (!strcmp(argv[i], "-n")) { reboot = 0; ++i; }
+      |     ^
+user/fileutil.c:407:5: note: Taking false branch
+  407 |     if (i + 1 != argc) { printf("usage: fwupdate [-n] FILE | fwupdate -c\n"); return 1; }
+      |     ^
+user/fileutil.c:409:5: note: Calling 'sys_fwupdate'
+  409 |     sys_fwupdate(0, 0, &info);
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~
+user/../lib/sys.h:330:5: note: Returning without writing to 'info->bootloader'
+  330 |     return NN_SYSCALL3(SYS_FWUPDATE, (uintptr_t)path, flags, (uintptr_t)info);
+      |     ^
+user/fileutil.c:409:5: note: Returning from 'sys_fwupdate'
+  409 |     sys_fwupdate(0, 0, &info);
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~
+user/fileutil.c:410:9: note: 'reboot' is 1
+  410 |     if (reboot && !info.bootloader) { printf("fwupdate: no bootloader in LDROM\n"); return 1; }
+      |         ^~~~~~
+user/fileutil.c:410:9: note: Left side of '&&' is true
+user/fileutil.c:410:19: note: Branch condition evaluates to a garbage value
+  410 |     if (reboot && !info.bootloader) { printf("fwupdate: no bootloader in LDROM\n"); return 1; }
+      |                   ^~~~~~~~~~~~~~~~
+8 warnings generated.

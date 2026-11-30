@@ -1,0 +1,256 @@
+{
+  "date": "2026-10-20",
+  "baseline": "08e9d18",
+  "full_build": "make -B -j4 all boot sdk host-test",
+  "build_passed": true,
+  "custom_checks": 104425,
+  "failed_checks": 0,
+  "shell_integration_cases": 53,
+  "remote_server_cases": 6,
+  "suites": [
+    {
+      "name": "test_lib",
+      "checks": 22,
+      "failed": 0
+    },
+    {
+      "name": "test_aeabi",
+      "checks": 12981,
+      "failed": 0
+    },
+    {
+      "name": "test_input",
+      "checks": 41,
+      "failed": 0
+    },
+    {
+      "name": "test_kmem",
+      "checks": 60,
+      "failed": 0
+    },
+    {
+      "name": "test_task",
+      "checks": 40,
+      "failed": 0
+    },
+    {
+      "name": "test_tty",
+      "checks": 27,
+      "failed": 0
+    },
+    {
+      "name": "test_tty_io",
+      "checks": 54,
+      "failed": 0
+    },
+    {
+      "name": "test_console",
+      "checks": 2638,
+      "failed": 0
+    },
+    {
+      "name": "test_shparse",
+      "checks": 133,
+      "failed": 0
+    },
+    {
+      "name": "test_http",
+      "checks": 59,
+      "failed": 0
+    },
+    {
+      "name": "test_time",
+      "checks": 80243,
+      "failed": 0
+    },
+    {
+      "name": "test_ed",
+      "checks": 90,
+      "failed": 0
+    },
+    {
+      "name": "test_rootfs",
+      "checks": 7,
+      "failed": 0
+    },
+    {
+      "name": "test_usbfs",
+      "checks": 236,
+      "failed": 0
+    },
+    {
+      "name": "test_boot",
+      "checks": 36,
+      "failed": 0
+    },
+    {
+      "name": "test_nnv",
+      "checks": 4190,
+      "failed": 0
+    },
+    {
+      "name": "test_xip",
+      "checks": 69,
+      "failed": 0
+    },
+    {
+      "name": "test_scrollback",
+      "checks": 29,
+      "failed": 0
+    },
+    {
+      "name": "test_url",
+      "checks": 83,
+      "failed": 0
+    },
+    {
+      "name": "test_spi",
+      "checks": 26,
+      "failed": 0
+    },
+    {
+      "name": "test_ch376",
+      "checks": 125,
+      "failed": 0
+    },
+    {
+      "name": "test_w5500",
+      "checks": 104,
+      "failed": 0
+    },
+    {
+      "name": "test_inputev",
+      "checks": 157,
+      "failed": 0
+    },
+    {
+      "name": "test_audio",
+      "checks": 38,
+      "failed": 0
+    },
+    {
+      "name": "test_socket",
+      "checks": 40,
+      "failed": 0
+    },
+    {
+      "name": "test_dns",
+      "checks": 11,
+      "failed": 0
+    },
+    {
+      "name": "test_dhcp",
+      "checks": 318,
+      "failed": 0
+    },
+    {
+      "name": "test_wget",
+      "checks": 5,
+      "failed": 0
+    },
+    {
+      "name": "test_remote",
+      "checks": 116,
+      "failed": 0
+    },
+    {
+      "name": "test_netcmd",
+      "checks": 142,
+      "failed": 0
+    },
+    {
+      "name": "test_shprintf",
+      "checks": 1751,
+      "failed": 0
+    },
+    {
+      "name": "test_modules",
+      "checks": 391,
+      "failed": 0
+    },
+    {
+      "name": "test_mknxe",
+      "checks": 52,
+      "failed": 0
+    },
+    {
+      "name": "test_games",
+      "checks": 18,
+      "failed": 0
+    },
+    {
+      "name": "test_nnscreen",
+      "checks": 86,
+      "failed": 0
+    },
+    {
+      "name": "test_nnshare",
+      "checks": 7,
+      "failed": 0
+    }
+  ],
+  "images": [
+    {
+      "name": "before",
+      "bytes": 105336,
+      "crc32": "832adb21",
+      "xip_base": "0x19c00",
+      "xip_bytes": 25600
+    },
+    {
+      "name": "after",
+      "bytes": 105800,
+      "crc32": "ffe12e25",
+      "xip_base": "0x19e00",
+      "xip_bytes": 25088
+    }
+  ],
+  "static_ram_bytes": 2872,
+  "heap_bytes": 13000,
+  "python_syntax_files": 38,
+  "asan": "unavailable: GCC and Clang runtime allocator address-space reservation failed before running tests",
+  "board_flashed": true,
+  "board_tests_run": true,
+  "board_checks": {
+    "passed": 106,
+    "total": 106,
+    "groups": [
+      {
+        "file": "board-results.json",
+        "passed": 62,
+        "total": 62
+      },
+      {
+        "file": "deep-results.json",
+        "passed": 18,
+        "total": 18
+      },
+      {
+        "file": "extra-results.json",
+        "passed": 15,
+        "total": 15
+      },
+      {
+        "file": "targeted-results.json",
+        "passed": 11,
+        "total": 11
+      }
+    ],
+    "division_assertions": 693,
+    "usb_assertions": 14
+  },
+  "board_prior_image": {
+    "bytes": 105336,
+    "crc32": "6894e079"
+  },
+  "board_final_image": {
+    "bytes": 105800,
+    "crc32": "ffe12e25"
+  },
+  "board_final_health": "board/final-health.json",
+  "board_limits": [
+    "No intentional fault/watchdog/power-cut tests",
+    "Input events injected via diagnostic API",
+    "Malformed DHCP/SPI failures and scheduler sequence wrap verified on host models"
+  ]
+}

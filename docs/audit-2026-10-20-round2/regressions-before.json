@@ -1,0 +1,27 @@
+[
+  {
+    "test": "net",
+    "exit": 1,
+    "output": "test_net: 7 checks, 5 failed\ntests/host/test_net.c:31: net_send(5, buf, sizeof buf) == -1, expected -4\ntests/host/test_net.c:32: waits == 2001, expected 3\ntests/host/test_net.c:33: CHECK failed: jiffies < 100\ntests/host/test_net.c:35: net_send(5, buf, sizeof buf) == 16, expected -4\ntests/host/test_net.c:36: writes == 16, expected 3\n"
+  },
+  {
+    "test": "launch",
+    "exit": 1,
+    "output": "test_launch: 111 checks, 14 failed\ntests/host/test_launch.c:74: CHECK failed: launch_active()\ntests/host/test_launch.c:75: CHECK failed: launch_active()\ntests/host/test_launch.c:76: launch_program(&req) == 23, expected -16\ntests/host/test_launch.c:77: CHECK failed: !launch_active()\ntests/host/test_launch.c:60: launch_program(&req) == -16, expected 24\ntests/host/test_launch.c:74: CHECK failed: launch_active()\ntests/host/test_launch.c:75: CHECK failed: launch_active()\ntests/host/test_launch.c:76: launch_program(&req) == 24, expected -16\ntests/host/test_launch.c:77: CHECK failed: !launch_active()\ntests/host/test_launch.c:60: launch_program(&req) == -16, expected 25\ntests/host/test_launch.c:74: CHECK failed: launch_active()\ntests/host/test_launch.c:75: CHECK failed: launch_active()\ntests/host/test_launch.c:76: launch_program(&req) == 25, expected -16\ntests/host/test_launch.c:77: CHECK failed: !launch_active()\n"
+  },
+  {
+    "test": "socket",
+    "exit": 1,
+    "output": "test_socket: 43 checks, 3 failed\ntests/host/test_socket.c:152: rd_sock(buf, sizeof buf) == -11, expected -4\ntests/host/test_socket.c:153: skips == 8, expected 1\ntests/host/test_socket.c:156: files[fd]->mnt->ops->write(files[fd], \"x\", 1) == 1, expected -4\n"
+  },
+  {
+    "test": "lib",
+    "exit": 1,
+    "output": "format \"%*d\": got \"7\" (1), expected \"7   \"\ntests/host/test_lib.c:48: CHECK failed: fmt_is(\"7   \", \"%*d\", -4, 7)\nformat \"%0*s\": got \"a\" (1), expected \"a   \"\ntests/host/test_lib.c:49: CHECK failed: fmt_is(\"a   \", \"%0*s\", -4, \"a\")\nlib/fmt.c:43:63: runtime error: signed integer overflow: 999999999 * 10 cannot be represented in type 'int'\n"
+  },
+  {
+    "test": "vfs_path",
+    "exit": 1,
+    "output": "tests/host/test_vfs_path.c:10: CHECK failed: !strcmp(b, \"guard\")\ntests/host/test_vfs_path.c:12: CHECK failed: !strcmp(b, \"guard\")\nfs/vfs.c:25:32: runtime error: load of null pointer of type 'const char'\n"
+  }
+]

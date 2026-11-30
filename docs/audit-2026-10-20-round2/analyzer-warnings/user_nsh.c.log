@@ -1,0 +1,370 @@
+user/nsh.c:70:34: warning: The left operand of '<' is a garbage value [core.UndefinedBinaryOperatorResult]
+   70 |                    info[i].state < 5 ? states[info[i].state] : "?", info[i].stack_used, info[i].stack_size,
+      |                    ~~~~~~~~~~~~~ ^
+user/nsh.c:67:32: note: Calling 'sys_ps'
+   67 |     for (int skip = 0, n; (n = sys_ps(info, 4, skip)) > 0; skip += n)
+      |                                ^~~~~~~~~~~~~~~~~~~~~
+user/../lib/sys.h:276:5: note: Returning without writing to 'out->state'
+  276 |     return NN_SYSCALL3(SYS_PS, (uintptr_t)out, max, skip);
+      |     ^
+user/nsh.c:67:32: note: Returning from 'sys_ps'
+   67 |     for (int skip = 0, n; (n = sys_ps(info, 4, skip)) > 0; skip += n)
+      |                                ^~~~~~~~~~~~~~~~~~~~~
+user/nsh.c:67:27: note: Assuming the condition is true
+   67 |     for (int skip = 0, n; (n = sys_ps(info, 4, skip)) > 0; skip += n)
+      |                           ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+user/nsh.c:67:5: note: Loop condition is true.  Entering loop body
+   67 |     for (int skip = 0, n; (n = sys_ps(info, 4, skip)) > 0; skip += n)
+      |     ^
+user/nsh.c:68:25: note: 'i' is < 'n'
+   68 |         for (int i = 0; i < n; ++i)
+      |                         ^
+user/nsh.c:68:9: note: Loop condition is true.  Entering loop body
+   68 |         for (int i = 0; i < n; ++i)
+      |         ^
+user/nsh.c:70:34: note: The left operand of '<' is a garbage value
+   70 |                    info[i].state < 5 ? states[info[i].state] : "?", info[i].stack_used, info[i].stack_size,
+      |                    ~~~~~~~~~~~~~ ^
+user/nsh.c:82:5: warning: 2nd function call argument is an uninitialized value [core.CallAndMessage]
+   82 |     printf("heap: total %u B, free %u B, largest block %u B, %u free blocks\n",
+      |     ^
+   83 |            m.total, m.free, m.largest, m.free_blocks);
+      |            ~~~~~~~
+user/nsh.c:78:17: note: Assuming 'argc' is <= 1
+   78 |     int reset = argc > 1 && !strcmp(argv[1], "-r"), low = reset || (argc > 1 && !strcmp(argv[1], "-l"));
+      |                 ^~~~~~~~
+user/nsh.c:78:26: note: Left side of '&&' is false
+   78 |     int reset = argc > 1 && !strcmp(argv[1], "-r"), low = reset || (argc > 1 && !strcmp(argv[1], "-l"));
+      |                          ^
+user/nsh.c:78:59: note: 'reset' is 0
+   78 |     int reset = argc > 1 && !strcmp(argv[1], "-r"), low = reset || (argc > 1 && !strcmp(argv[1], "-l"));
+      |                                                           ^~~~~
+user/nsh.c:78:59: note: Left side of '||' is false
+user/nsh.c:78:69: note: 'argc' is <= 1
+   78 |     int reset = argc > 1 && !strcmp(argv[1], "-r"), low = reset || (argc > 1 && !strcmp(argv[1], "-l"));
+      |                                                                     ^~~~
+user/nsh.c:78:78: note: Left side of '&&' is false
+   78 |     int reset = argc > 1 && !strcmp(argv[1], "-r"), low = reset || (argc > 1 && !strcmp(argv[1], "-l"));
+      |                                                                              ^
+user/nsh.c:79:9: note: 'argc' is <= 2
+   79 |     if (argc > 2 || (argc > 1 && !low)) { printf("usage: free [-l | -r]\n"); return 2; }
+      |         ^~~~
+user/nsh.c:79:9: note: Left side of '||' is false
+user/nsh.c:79:22: note: 'argc' is <= 1
+   79 |     if (argc > 2 || (argc > 1 && !low)) { printf("usage: free [-l | -r]\n"); return 2; }
+      |                      ^~~~
+user/nsh.c:79:31: note: Left side of '&&' is false
+   79 |     if (argc > 2 || (argc > 1 && !low)) { printf("usage: free [-l | -r]\n"); return 2; }
+      |                               ^
+user/nsh.c:80:9: note: 'reset' is 0
+   80 |     if (reset) sys_meminfo_reset(&m);
+      |         ^~~~~
+user/nsh.c:80:5: note: Taking false branch
+   80 |     if (reset) sys_meminfo_reset(&m);
+      |     ^
+user/nsh.c:81:10: note: Calling 'sys_meminfo'
+   81 |     else sys_meminfo(&m);
+      |          ^~~~~~~~~~~~~~~
+user/../lib/sys.h:279:109: note: Returning without writing to 'out->total'
+  279 | static inline void sys_meminfo(struct kmem_stats *out) { (void)NN_SYSCALL2(SYS_MEMINFO, (uintptr_t)out, 0); }
+      |                                                                                                             ^
+user/nsh.c:81:10: note: Returning from 'sys_meminfo'
+   81 |     else sys_meminfo(&m);
+      |          ^~~~~~~~~~~~~~~
+user/nsh.c:82:5: note: 2nd function call argument is an uninitialized value
+   82 |     printf("heap: total %u B, free %u B, largest block %u B, %u free blocks\n",
+      |     ^
+   83 |            m.total, m.free, m.largest, m.free_blocks);
+      |            ~~~~~~~
+user/nsh.c:396:21: warning: The left operand of '==' is a garbage value [core.UndefinedBinaryOperatorResult]
+  396 |         if (!e || c == '\n') { if (e) got = 1; break; }
+      |                     ^
+user/nsh.c:745:39: note: Calling 'run_shell'
+  745 | void nsh_boot(void *arg) { (void)arg; run_shell(0); boot_done = 1; }
+      |                                       ^~~~~~~~~~~~
+user/nsh.c:689:9: note: Assuming 's' is non-null
+  689 |     if (!s) { printf("nsh: out of memory\n"); return; }
+      |         ^~
+user/nsh.c:689:5: note: Taking false branch
+  689 |     if (!s) { printf("nsh: out of memory\n"); return; }
+      |     ^
+user/nsh.c:691:9: note: 'interactive' is 0
+  691 |     if (interactive) {
+      |         ^~~~~~~~~~~
+user/nsh.c:691:5: note: Taking false branch
+  691 |     if (interactive) {
+      |     ^
+user/nsh.c:695:12: note: 'interactive' is 0
+  695 |     while (interactive || s->depth) {
+      |            ^~~~~~~~~~~
+user/nsh.c:695:12: note: Left side of '||' is false
+user/nsh.c:695:5: note: Loop condition is true.  Entering loop body
+  695 |     while (interactive || s->depth) {
+      |     ^
+user/nsh.c:698:13: note: 'scripted' is 1
+  698 |         if (scripted) {
+      |             ^~~~~~~~
+user/nsh.c:698:9: note: Taking true branch
+  698 |         if (scripted) {
+      |         ^
+user/nsh.c:699:17: note: Assuming the condition is false
+  699 |             if (nn_interrupted()) {
+      |                 ^~~~~~~~~~~~~~~~
+user/nsh.c:699:13: note: Taking false branch
+  699 |             if (nn_interrupted()) {
+      |             ^
+user/nsh.c:704:22: note: Assuming 'at' is < 0
+  704 |             offset = at < 0 ? 0xffffffffu : (uint32_t)at - (s->slen - s->spos);
+      |                      ^~~~~~
+user/nsh.c:704:22: note: '?' condition is true
+user/nsh.c:705:21: note: Calling 'script_line'
+  705 |             int n = script_line(s);
+      |                     ^~~~~~~~~~~~~~
+user/nsh.c:392:5: note: Loop condition is true.  Entering loop body
+  392 |     for (;;) {
+      |     ^
+user/nsh.c:393:9: note: 'c' declared without an initial value
+  393 |         char c;
+      |         ^~~~~~
+user/nsh.c:394:17: note: Calling 'script_byte'
+  394 |         int e = script_byte(s, &c);
+      |                 ^~~~~~~~~~~~~~~~~~
+user/nsh.c:376:9: note: Assuming field 'sbuf' is null
+  376 |     if (!s->sbuf) return sys_read(current_script(s)->fd, c, 1);
+      |         ^~~~~~~~
+user/nsh.c:376:5: note: Taking true branch
+  376 |     if (!s->sbuf) return sys_read(current_script(s)->fd, c, 1);
+      |     ^
+user/nsh.c:376:26: note: Calling 'sys_read'
+  376 |     if (!s->sbuf) return sys_read(current_script(s)->fd, c, 1);
+      |                          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+user/../lib/sys.h:272:5: note: Returning without writing to '*buf'
+  272 |     return NN_SYSCALL3(SYS_READ, fd, (uintptr_t)buf, len);
+      |     ^
+user/nsh.c:376:26: note: Returning from 'sys_read'
+  376 |     if (!s->sbuf) return sys_read(current_script(s)->fd, c, 1);
+      |                          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+user/nsh.c:376:19: note: Returning without writing to '*c'
+  376 |     if (!s->sbuf) return sys_read(current_script(s)->fd, c, 1);
+      |                   ^
+user/nsh.c:394:17: note: Returning from 'script_byte'
+  394 |         int e = script_byte(s, &c);
+      |                 ^~~~~~~~~~~~~~~~~~
+user/nsh.c:395:13: note: Assuming 'e' is >= 0
+  395 |         if (e < 0) return e;
+      |             ^~~~~
+user/nsh.c:395:9: note: Taking false branch
+  395 |         if (e < 0) return e;
+      |         ^
+user/nsh.c:396:13: note: Assuming 'e' is not equal to 0
+  396 |         if (!e || c == '\n') { if (e) got = 1; break; }
+      |             ^~
+user/nsh.c:396:13: note: Left side of '||' is false
+user/nsh.c:396:21: note: The left operand of '==' is a garbage value
+  396 |         if (!e || c == '\n') { if (e) got = 1; break; }
+      |                   ~ ^
+user/nsh.c:508:43: warning: The left operand of '==' is a garbage value [core.UndefinedBinaryOperatorResult]
+  508 |     return !sys_stat(buf, &st) && st.type == NN_TYPE_FILE ? buf : 0;
+      |                                           ^
+user/nsh.c:520:21: note: Assuming 'i' is < 'n'
+  520 |     for (int i = 0; i < n; ++i) {
+      |                     ^~~~~
+user/nsh.c:520:5: note: Loop condition is true.  Entering loop body
+  520 |     for (int i = 0; i < n; ++i) {
+      |     ^
+user/nsh.c:522:13: note: Assuming the condition is true
+  522 |         if (!c[i] && program_path(s->cmd->cmd[i].argv[0], path)) continue;
+      |             ^~~~~
+user/nsh.c:522:13: note: Left side of '&&' is true
+user/nsh.c:522:22: note: Calling 'program_path'
+  522 |         if (!c[i] && program_path(s->cmd->cmd[i].argv[0], path)) continue;
+      |                      ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+user/nsh.c:500:9: note: Assuming the condition is true
+  500 |     if (strchr(name, '/')) {
+      |         ^~~~~~~~~~~~~~~~~
+user/nsh.c:500:5: note: Taking true branch
+  500 |     if (strchr(name, '/')) {
+      |     ^
+user/nsh.c:501:13: note: Assuming the condition is false
+  501 |         if (strlen(name) >= NN_PATH_MAX) return 0;
+      |             ^~~~~~~~~~~~~~~~~~~~~~~~~~~
+user/nsh.c:501:9: note: Taking false branch
+  501 |         if (strlen(name) >= NN_PATH_MAX) return 0;
+      |         ^
+user/nsh.c:508:13: note: Calling 'sys_stat'
+  508 |     return !sys_stat(buf, &st) && st.type == NN_TYPE_FILE ? buf : 0;
+      |             ^~~~~~~~~~~~~~~~~~
+user/../lib/sys.h:291:68: note: Returning without writing to 'st->type'
+  291 | static inline int sys_stat(const char *path, struct nn_stat *st) { return NN_SYSCALL2(SYS_STAT, (uintptr_t)path, (uintptr_t)st); }
+      |                                                                    ^
+user/nsh.c:508:13: note: Returning from 'sys_stat'
+  508 |     return !sys_stat(buf, &st) && st.type == NN_TYPE_FILE ? buf : 0;
+      |             ^~~~~~~~~~~~~~~~~~
+user/nsh.c:508:12: note: Assuming the condition is true
+  508 |     return !sys_stat(buf, &st) && st.type == NN_TYPE_FILE ? buf : 0;
+      |            ^~~~~~~~~~~~~~~~~~~
+user/nsh.c:508:12: note: Left side of '&&' is true
+user/nsh.c:508:43: note: The left operand of '==' is a garbage value
+  508 |     return !sys_stat(buf, &st) && st.type == NN_TYPE_FILE ? buf : 0;
+      |                                   ~~~~~~~ ^
+user/nsh.c:539:44: warning: Assigned value is garbage or undefined [core.uninitialized.Assign]
+  539 |         int in = i ? pipes[i - 1][0] : -1, out = i < n - 1 ? pipes[i][1] : -1, opened[SH_REDIRS + 1], nopen = 0;
+      |                                            ^     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+user/nsh.c:520:21: note: Assuming 'i' is < 'n'
+  520 |     for (int i = 0; i < n; ++i) {
+      |                     ^~~~~
+user/nsh.c:520:5: note: Loop condition is true.  Entering loop body
+  520 |     for (int i = 0; i < n; ++i) {
+      |     ^
+user/nsh.c:522:13: note: Assuming the condition is false
+  522 |         if (!c[i] && program_path(s->cmd->cmd[i].argv[0], path)) continue;
+      |             ^~~~~
+user/nsh.c:522:19: note: Left side of '&&' is false
+  522 |         if (!c[i] && program_path(s->cmd->cmd[i].argv[0], path)) continue;
+      |                   ^
+user/nsh.c:523:9: note: Taking false branch
+  523 |         if (!c[i]) { printf("nsh: %s: command not found\n", s->cmd->cmd[i].argv[0]); return 127; }
+      |         ^
+user/nsh.c:524:13: note: Assuming field 'run' is non-null
+  524 |         if (!c[i]->run || c[i]->run == cmd_cd) {
+      |             ^~~~~~~~~~
+user/nsh.c:524:13: note: Left side of '||' is false
+user/nsh.c:524:27: note: Assuming field 'run' is not equal to cmd_cd
+  524 |         if (!c[i]->run || c[i]->run == cmd_cd) {
+      |                           ^~~~~~~~~~~~~~~~~~~
+user/nsh.c:524:9: note: Taking false branch
+  524 |         if (!c[i]->run || c[i]->run == cmd_cd) {
+      |         ^
+user/nsh.c:520:21: note: Assuming 'i' is < 'n'
+  520 |     for (int i = 0; i < n; ++i) {
+      |                     ^~~~~
+user/nsh.c:520:5: note: Loop condition is true.  Entering loop body
+  520 |     for (int i = 0; i < n; ++i) {
+      |     ^
+user/nsh.c:522:13: note: Assuming the condition is false
+  522 |         if (!c[i] && program_path(s->cmd->cmd[i].argv[0], path)) continue;
+      |             ^~~~~
+user/nsh.c:522:19: note: Left side of '&&' is false
+  522 |         if (!c[i] && program_path(s->cmd->cmd[i].argv[0], path)) continue;
+      |                   ^
+user/nsh.c:523:9: note: Taking false branch
+  523 |         if (!c[i]) { printf("nsh: %s: command not found\n", s->cmd->cmd[i].argv[0]); return 127; }
+      |         ^
+user/nsh.c:524:13: note: Assuming field 'run' is non-null
+  524 |         if (!c[i]->run || c[i]->run == cmd_cd) {
+      |             ^~~~~~~~~~
+user/nsh.c:524:13: note: Left side of '||' is false
+user/nsh.c:524:27: note: Assuming field 'run' is not equal to cmd_cd
+  524 |         if (!c[i]->run || c[i]->run == cmd_cd) {
+      |                           ^~~~~~~~~~~~~~~~~~~
+user/nsh.c:524:9: note: Taking false branch
+  524 |         if (!c[i]->run || c[i]->run == cmd_cd) {
+      |         ^
+user/nsh.c:520:21: note: Assuming 'i' is >= 'n'
+  520 |     for (int i = 0; i < n; ++i) {
+      |                     ^~~~~
+user/nsh.c:520:5: note: Loop condition is false. Execution continues on line 529
+  520 |     for (int i = 0; i < n; ++i) {
+      |     ^
+user/nsh.c:530:9: note: Assuming 'background' is 0
+  530 |     if (background) {
+      |         ^~~~~~~~~~
+user/nsh.c:530:5: note: Taking false branch
+  530 |     if (background) {
+      |     ^
+user/nsh.c:535:5: note: Loop condition is true.  Entering loop body
+  535 |     for (int i = 0; i < n - 1; ++i) {
+      |     ^
+user/nsh.c:536:13: note: Calling 'sys_pipe'
+  536 |         if (sys_pipe(pipes[i]) < 0) { printf("nsh: cannot create a pipe\n"); n = i + 1; ok = 0; break; }
+      |             ^~~~~~~~~~~~~~~~~~
+user/nsh.c:536:13: note: Returning from 'sys_pipe'
+  536 |         if (sys_pipe(pipes[i]) < 0) { printf("nsh: cannot create a pipe\n"); n = i + 1; ok = 0; break; }
+      |             ^~~~~~~~~~~~~~~~~~
+user/nsh.c:536:13: note: Assuming the condition is false
+  536 |         if (sys_pipe(pipes[i]) < 0) { printf("nsh: cannot create a pipe\n"); n = i + 1; ok = 0; break; }
+      |             ^~~~~~~~~~~~~~~~~~~~~~
+user/nsh.c:536:9: note: Taking false branch
+  536 |         if (sys_pipe(pipes[i]) < 0) { printf("nsh: cannot create a pipe\n"); n = i + 1; ok = 0; break; }
+      |         ^
+user/nsh.c:535:5: note: Loop condition is false. Execution continues on line 538
+  535 |     for (int i = 0; i < n - 1; ++i) {
+      |     ^
+user/nsh.c:538:21: note: 'ok' is 1
+  538 |     for (int i = 0; ok && i < n; ++i) {
+      |                     ^~
+user/nsh.c:538:21: note: Left side of '&&' is true
+user/nsh.c:538:5: note: Loop condition is true.  Entering loop body
+  538 |     for (int i = 0; ok && i < n; ++i) {
+      |     ^
+user/nsh.c:539:18: note: 'i' is 0
+  539 |         int in = i ? pipes[i - 1][0] : -1, out = i < n - 1 ? pipes[i][1] : -1, opened[SH_REDIRS + 1], nopen = 0;
+      |                  ^
+user/nsh.c:539:18: note: '?' condition is false
+user/nsh.c:539:50: note: '?' condition is true
+  539 |         int in = i ? pipes[i - 1][0] : -1, out = i < n - 1 ? pipes[i][1] : -1, opened[SH_REDIRS + 1], nopen = 0;
+      |                                                  ^
+user/nsh.c:539:44: note: Assigned value is garbage or undefined
+  539 |         int in = i ? pipes[i - 1][0] : -1, out = i < n - 1 ? pipes[i][1] : -1, opened[SH_REDIRS + 1], nopen = 0;
+      |                                            ^     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+user/nsh.c:564:39: warning: 1st function call argument is an uninitialized value [core.CallAndMessage]
+  564 |     for (int i = 0; i < n - 1; ++i) { sys_close(pipes[i][0]); sys_close(pipes[i][1]); }
+      |                                       ^         ~~~~~~~~~~~
+user/nsh.c:520:21: note: Assuming 'i' is >= 'n'
+  520 |     for (int i = 0; i < n; ++i) {
+      |                     ^~~~~
+user/nsh.c:520:5: note: Loop condition is false. Execution continues on line 529
+  520 |     for (int i = 0; i < n; ++i) {
+      |     ^
+user/nsh.c:530:9: note: Assuming 'background' is 0
+  530 |     if (background) {
+      |         ^~~~~~~~~~
+user/nsh.c:530:5: note: Taking false branch
+  530 |     if (background) {
+      |     ^
+user/nsh.c:535:21: note: Assuming the condition is true
+  535 |     for (int i = 0; i < n - 1; ++i) {
+      |                     ^~~~~~~~~
+user/nsh.c:535:5: note: Loop condition is true.  Entering loop body
+  535 |     for (int i = 0; i < n - 1; ++i) {
+      |     ^
+user/nsh.c:536:13: note: Calling 'sys_pipe'
+  536 |         if (sys_pipe(pipes[i]) < 0) { printf("nsh: cannot create a pipe\n"); n = i + 1; ok = 0; break; }
+      |             ^~~~~~~~~~~~~~~~~~
+user/../lib/sys.h:312:42: note: Returning without writing to '*fds'
+  312 | static inline int sys_pipe(int fds[2]) { return NN_SYSCALL1(SYS_PIPE, (uintptr_t)fds); }
+      |                                          ^
+user/nsh.c:536:13: note: Returning from 'sys_pipe'
+  536 |         if (sys_pipe(pipes[i]) < 0) { printf("nsh: cannot create a pipe\n"); n = i + 1; ok = 0; break; }
+      |             ^~~~~~~~~~~~~~~~~~
+user/nsh.c:536:13: note: Assuming the condition is false
+  536 |         if (sys_pipe(pipes[i]) < 0) { printf("nsh: cannot create a pipe\n"); n = i + 1; ok = 0; break; }
+      |             ^~~~~~~~~~~~~~~~~~~~~~
+user/nsh.c:536:9: note: Taking false branch
+  536 |         if (sys_pipe(pipes[i]) < 0) { printf("nsh: cannot create a pipe\n"); n = i + 1; ok = 0; break; }
+      |         ^
+user/nsh.c:535:5: note: Loop condition is true.  Entering loop body
+  535 |     for (int i = 0; i < n - 1; ++i) {
+      |     ^
+user/nsh.c:536:13: note: Assuming the condition is true
+  536 |         if (sys_pipe(pipes[i]) < 0) { printf("nsh: cannot create a pipe\n"); n = i + 1; ok = 0; break; }
+      |             ^~~~~~~~~~~~~~~~~~~~~~
+user/nsh.c:536:9: note: Taking true branch
+  536 |         if (sys_pipe(pipes[i]) < 0) { printf("nsh: cannot create a pipe\n"); n = i + 1; ok = 0; break; }
+      |         ^
+user/nsh.c:536:97: note:  Execution continues on line 538
+  536 |         if (sys_pipe(pipes[i]) < 0) { printf("nsh: cannot create a pipe\n"); n = i + 1; ok = 0; break; }
+      |                                                                                                 ^
+user/nsh.c:538:21: note: 'ok' is 0
+  538 |     for (int i = 0; ok && i < n; ++i) {
+      |                     ^~
+user/nsh.c:538:24: note: Left side of '&&' is false
+  538 |     for (int i = 0; ok && i < n; ++i) {
+      |                        ^
+user/nsh.c:564:5: note: Loop condition is true.  Entering loop body
+  564 |     for (int i = 0; i < n - 1; ++i) { sys_close(pipes[i][0]); sys_close(pipes[i][1]); }
+      |     ^
+user/nsh.c:564:39: note: 1st function call argument is an uninitialized value
+  564 |     for (int i = 0; i < n - 1; ++i) { sys_close(pipes[i][0]); sys_close(pipes[i][1]); }
+      |                                       ^         ~~~~~~~~~~~
+6 warnings generated.

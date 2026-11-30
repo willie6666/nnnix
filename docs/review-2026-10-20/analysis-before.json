@@ -1,0 +1,486 @@
+[
+  {
+    "file": "arch/nuc140/board.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "arch/nuc140/clock.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "arch/nuc140/fault.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "arch/nuc140/fmc.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "arch/nuc140/startup.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "arch/nuc140/switch.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "arch/nuc140/wdt.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "bin/ed.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "bin/edcore.c",
+    "exit": 0,
+    "warnings": [
+      "bin/edcore.c:64:17: warning: Null pointer passed as 2nd argument to memory copy function [unix.cstring.NullArg]"
+    ]
+  },
+  {
+    "file": "bin/flappy.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "bin/game.c",
+    "exit": 0,
+    "warnings": [
+      "bin/game.c:82:25: warning: The left operand of '==' is a garbage value [core.UndefinedBinaryOperatorResult]"
+    ]
+  },
+  {
+    "file": "bin/host.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "bin/main.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "bin/ping.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "bin/play.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "bin/remote.c",
+    "exit": 0,
+    "warnings": [
+      "bin/remote.c:124:46: warning: The left operand of '!=' is a garbage value [core.UndefinedBinaryOperatorResult]",
+      "bin/remote.c:140:13: warning: Branch condition evaluates to a garbage value [core.uninitialized.Branch]",
+      "bin/remote.c:171:21: warning: The left operand of '==' is a garbage value [core.UndefinedBinaryOperatorResult]"
+    ]
+  },
+  {
+    "file": "bin/snake.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "bin/tetris.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "bin/textutil.c",
+    "exit": 0,
+    "warnings": [
+      "bin/textutil.c:140:24: warning: The left operand of '==' is a garbage value [core.UndefinedBinaryOperatorResult]"
+    ]
+  },
+  {
+    "file": "bin/url.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "bin/wget.c",
+    "exit": 0,
+    "warnings": [
+      "bin/wget.c:55:13: warning: Branch condition evaluates to a garbage value [core.uninitialized.Branch]",
+      "bin/wget.c:147:33: warning: The left operand of '|' is a garbage value [core.UndefinedBinaryOperatorResult]"
+    ]
+  },
+  {
+    "file": "boot/boot.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "boot/update.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "drivers/audio.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "drivers/ch376.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "drivers/ch9350.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "drivers/font3x5.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "drivers/font5x7.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "drivers/hidkey.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "drivers/kbd.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "drivers/lcd.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "drivers/rtc.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "drivers/spi.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "drivers/spiflash.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "drivers/uart.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "drivers/w5500.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "fs/devfs.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "fs/lfs_port.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "fs/pipe.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "fs/procfs.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "fs/rootfs.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "fs/usbfs.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "fs/vfs.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "kernel/console.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "kernel/diag.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "kernel/exec.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "kernel/fwupdate.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "kernel/input.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "kernel/inputev.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "kernel/kd.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "kernel/klog.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "kernel/kmem.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "kernel/ledit.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "kernel/main.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "kernel/modules.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "kernel/nnlib.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "kernel/panic.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "kernel/scrollback.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "kernel/sync.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "kernel/syscall.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "kernel/task.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "kernel/tty.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "kernel/vt.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "kernel/xip.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "lib/aeabi.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "lib/dns.c",
+    "exit": 0,
+    "warnings": [
+      "lib/dns.c:87:20: warning: The left operand of '|' is a garbage value [core.UndefinedBinaryOperatorResult]"
+    ]
+  },
+  {
+    "file": "lib/fmt.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "lib/stdio.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "lib/string.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "lib/time.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "net/dhcp.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "net/http.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "net/httpd.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "net/net.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "net/netcfg.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "net/socket.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "net/telnet.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "net/telnetd.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "user/demo.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "user/fileutil.c",
+    "exit": 0,
+    "warnings": [
+      "user/fileutil.c:58:44: warning: The left operand of '==' is a garbage value [core.UndefinedBinaryOperatorResult]",
+      "user/fileutil.c:107:21: warning: The left operand of '!=' is a garbage value [core.UndefinedBinaryOperatorResult]",
+      "user/fileutil.c:163:73: warning: Branch condition evaluates to a garbage value [core.uninitialized.Branch]",
+      "user/fileutil.c:204:17: warning: The left operand of '==' is a garbage value [core.UndefinedBinaryOperatorResult]",
+      "user/fileutil.c:305:37: warning: The left operand of '/' is a garbage value [core.UndefinedBinaryOperatorResult]",
+      "user/fileutil.c:352:47: warning: The right operand of '^' is a garbage value [core.UndefinedBinaryOperatorResult]",
+      "user/fileutil.c:387:50: warning: The left operand of '<' is a garbage value [core.UndefinedBinaryOperatorResult]",
+      "user/fileutil.c:407:19: warning: Branch condition evaluates to a garbage value [core.uninitialized.Branch]"
+    ]
+  },
+  {
+    "file": "user/netutil.c",
+    "exit": 0,
+    "warnings": [
+      "user/netutil.c:116:19: warning: The left operand of '&' is a garbage value [core.UndefinedBinaryOperatorResult]",
+      "user/netutil.c:179:49: warning: The left operand of '&' is a garbage value [core.UndefinedBinaryOperatorResult]",
+      "user/netutil.c:211:79: warning: The left operand of '>>' is a garbage value [core.UndefinedBinaryOperatorResult]",
+      "user/netutil.c:217:24: warning: The left expression of the compound assignment is an uninitialized value. The computed value will also be garbage [core.uninitialized.Assign]",
+      "user/netutil.c:218:21: warning: The left expression of the compound assignment is an uninitialized value. The computed value will also be garbage [core.uninitialized.Assign]",
+      "user/netutil.c:250:66: warning: The left operand of '==' is a garbage value [core.UndefinedBinaryOperatorResult]",
+      "user/netutil.c:296:13: warning: Branch condition evaluates to a garbage value [core.uninitialized.Branch]",
+      "user/netutil.c:342:17: warning: 1st function call argument is an uninitialized value [core.CallAndMessage]",
+      "user/netutil.c:400:17: warning: Branch condition evaluates to a garbage value [core.uninitialized.Branch]"
+    ]
+  },
+  {
+    "file": "user/nsh.c",
+    "exit": 0,
+    "warnings": [
+      "user/nsh.c:70:34: warning: The left operand of '<' is a garbage value [core.UndefinedBinaryOperatorResult]",
+      "user/nsh.c:82:5: warning: 2nd function call argument is an uninitialized value [core.CallAndMessage]",
+      "user/nsh.c:395:21: warning: The left operand of '==' is a garbage value [core.UndefinedBinaryOperatorResult]",
+      "user/nsh.c:507:43: warning: The left operand of '==' is a garbage value [core.UndefinedBinaryOperatorResult]",
+      "user/nsh.c:538:44: warning: Assigned value is garbage or undefined [core.uninitialized.Assign]",
+      "user/nsh.c:563:39: warning: 1st function call argument is an uninitialized value [core.CallAndMessage]"
+    ]
+  },
+  {
+    "file": "user/shflow.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "user/shparse.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "user/shprintf.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "user/shtest.c",
+    "exit": 0,
+    "warnings": [
+      "user/shtest.c:41:81: warning: The left operand of '==' is a garbage value [core.UndefinedBinaryOperatorResult]",
+      "user/shtest.c:42:58: warning: The left operand of '==' is a garbage value [core.UndefinedBinaryOperatorResult]",
+      "user/shtest.c:42:109: warning: The left operand of '>' is a garbage value [core.UndefinedBinaryOperatorResult]"
+    ]
+  },
+  {
+    "file": "user/sysctl.c",
+    "exit": 0,
+    "warnings": [
+      "user/sysctl.c:36:48: warning: The left operand of '&' is a garbage value [core.UndefinedBinaryOperatorResult]",
+      "user/sysctl.c:52:48: warning: The left operand of '|' is a garbage value [core.UndefinedBinaryOperatorResult]",
+      "user/sysctl.c:52:70: warning: The left operand of '&' is a garbage value [core.UndefinedBinaryOperatorResult]"
+    ]
+  }
+]

@@ -1,0 +1,35 @@
+PASS  full type-ahead Ctrl-C 0.005 s
+PASS  escape then Ctrl-C 
+PASS  overflow drops whole line sleep 1
+nnnix$ echo KEEP
+PASS  jobs redirection   b'[1] running  sleep\n'
+PASS  bad redirection no kill nsh: /proc/uptime: read-only file system
+PASS  kill redirection   
+PASS  wait redirection   b'[1] done  sleep\n'
+PASS  job resources freed 
+PASS  disconnect script setup 
+PASS  disconnect script cleanup PID NAME     PRI STATE  STACK USED/SIZE   CPU MS
+    1 idle       7 run            80/256      86390
+    2 fsd        4 wait         1312/1664     35370
+    3 kd         2 wait          612/1024       661
+  115 nsh        5 run           968/1152       161
+PASS  disconnect program setup 
+PASS  disconnect program cleanup PID NAME     PRI STATE  STACK USED/SIZE   CPU MS
+    1 idle       7 run            80/256      86493
+    2 fsd        4 wait         1312/1664     35439
+    3 kd         2 wait          612/1024       692
+  115 nsh        5 run           984/1152       197
+PASS  console loop setup 
+PASS  console off cancels loop 
+PASS  console ask restored 
+PASS  deep resources freed heap: total 13000 B, free 7360 B, largest block 7360 B, 1 free blocks
+used: 4096 B task stacks (4 tasks), 1544 B other
+STACKS:   PID NAME     PRI STATE  STACK USED/SIZE   CPU MS
+    1 idle       7 run            80/256      87898
+    2 fsd        4 wait         1312/1664     35461
+    3 kd         2 wait          612/1024       778
+  115 nsh        5 run           984/1152       273
+
+PASS  crash record empty 
+PASS  serial without faults 
+TOTAL 18 PASS 18

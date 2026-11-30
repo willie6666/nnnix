@@ -1,0 +1,14 @@
+{
+  "network": "eth0: up 100M full\r\n inet 192.168.2.214/24\r\n gw 192.168.2.1\r\n dns 192.168.2.1\r\n mac 02:37:65:55:00:01\r\n dhcp bound from 192.168.2.1, 40615 s left\r\n",
+  "settings": "console=ask\r\nconsole_font=small\r\nconsole_history=512\r\nidle_logout=0\r\ntelnet_max=3\r\nwatchdog=26\r\ntelnetd=on\r\nhttpd=on\r\n",
+  "heap_before_display": "heap: total 12992 B, free 7352 B, largest block 7352 B, 1 free blocks\r\nused: 4096 B task stacks (4 tasks), 1544 B other\r\n",
+  "tasks_with_diagnostic": "  pid name     pri state  stack used/size  cpu ms\n    1 idle       7 run       64/256     2555750\n    2 fsd        4 wait    1240/1664      26612\n    3 kd         2 wait     620/1024       1092\n   60 diag       3 run      556/1152          1\n   59 fontdemo   5 run      664/2048         70\nheap 4216/12992 B free, largest 4080; switches 255118; msp 208/512 B\n",
+  "status_with_diagnostic": "nnnix m7-boot-29-g08e9d18-dirty uptime 2589335 ms\nreset 0x22 msp 208/512 B static ram 2880 B heap free 4216 B\nmodules power 1 ch376 1 w5500 1 link 0xf\nuart1 2365 B err 0 drop 0 spi timeouts 0\n",
+  "lcd": "fontdemo running standalone; Enter/Escape/SW_INT exits",
+  "firmware_bytes": 106476,
+  "firmware_crc32": "526aefad",
+  "demo_nxe_bytes": 2912,
+  "demo_nxe_sha256": "62fb6bf43d73b99ab169cf4a4f865ac34ccd819a99e43a379a2c273a3b32ba82",
+  "frame_fnv1a": "5051a5c7",
+  "board_cases_passed": 26
+}

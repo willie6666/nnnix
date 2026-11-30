@@ -53,6 +53,8 @@ enum {
     SYS_EXEC    = 41,  /* exec(const struct nn_exec *) -> pid: load an NXE program as a child task */
     SYS_FWUPDATE = 42, /* fwupdate(path, NN_FW_*, struct nn_fwinfo *): stage a firmware image, or report */
     SYS_GROW    = 43,  /* grow(pointer, bytes) -> 0 if the block now holds that many bytes in place, else -1 */
+    SYS_LAUNCH  = 44,  /* launch(nn_exec *) -> pid: shell hands off, then must return/exit */
+    SYS_LCDMODE = 45,  /* lcdmode(NN_LCD_*): only the /dev/lcd writer; restored on close */
     SYS_COUNT
 };
 #define SYS_REBOOT_MAGIC 0x1d0cu
@@ -90,6 +92,10 @@ enum {
 #define SEEK_SET 0
 #define SEEK_CUR 1
 #define SEEK_END 2
+
+/* Flags for sys_lcdmode; closing the display restores normal scan and pixels.
+ * FAST selects the controller's documented faster scan, not a measured Hz. */
+enum { NN_LCD_NORMAL = 0, NN_LCD_ALL_ON = 1, NN_LCD_INVERT = 2, NN_LCD_FAST = 4 };
 
 #define NN_PATH_MAX 64
 #define NN_NAME_MAX 32
@@ -334,6 +340,10 @@ static inline int sys_netcfg(struct nn_netcfg *c, int op) { return NN_SYSCALL2(S
 static inline int sys_sysctl(int key, int value) { return NN_SYSCALL2(SYS_SYSCTL, key, value); }
 static inline int sys_mkfs(const char *path) { return NN_SYSCALL1(SYS_MKFS, (uintptr_t)path); }
 static inline int sys_exec(const struct nn_exec *e) { return NN_SYSCALL1(SYS_EXEC, (uintptr_t)e); }
+/* Shell handoff: no redirected fds; success requires the caller to exit.
+ * Ordinary loaded programs use sys_exec and cannot call sys_launch. */
+static inline int sys_launch(const struct nn_exec *e) { return NN_SYSCALL1(SYS_LAUNCH, (uintptr_t)e); }
+static inline int sys_lcdmode(unsigned mode) { return NN_SYSCALL1(SYS_LCDMODE, mode); }
 static inline int sys_fwupdate(const char *path, int flags, struct nn_fwinfo *info)
 {
     return NN_SYSCALL3(SYS_FWUPDATE, (uintptr_t)path, flags, (uintptr_t)info);

@@ -1,0 +1,47 @@
+[
+  [
+    "separate executable uses archive and two USB font handles",
+    true,
+    "reuse: OK, two handles, glyph bytes 18, ink 258"
+  ],
+  [
+    "reuse heap restored",
+    true,
+    ""
+  ],
+  [
+    "missing glyph substitutes fallback",
+    true,
+    "fontdemo: 12x12, 38 glyphs, missing 1, frame 9cedb91c; Enter/Esc or SW_INT ends"
+  ],
+  [
+    "fallback pixels exact",
+    true,
+    ""
+  ],
+  [
+    "fallback heap restored",
+    true,
+    ""
+  ],
+  [
+    "SW_INT stops full-font standalone",
+    true,
+    ""
+  ],
+  [
+    "SW_INT heap restored",
+    true,
+    ""
+  ],
+  [
+    "no crash",
+    true,
+    ""
+  ],
+  [
+    "no UART faults",
+    true,
+    ""
+  ]
+]

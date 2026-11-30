@@ -1,0 +1,106 @@
+user/sysctl.c:36:48: warning: The left operand of '&' is a garbage value [core.UndefinedBinaryOperatorResult]
+   36 |         printf("%s=%s\n", s->name, (c.services & s->key) ? "on" : "off");
+      |                                                ^
+user/sysctl.c:76:9: note: Assuming 'argc' is equal to 1
+   76 |     if (argc == 1) {
+      |         ^~~~~~~~~
+user/sysctl.c:76:5: note: Taking true branch
+   76 |     if (argc == 1) {
+      |     ^
+user/sysctl.c:77:9: note: Loop condition is true.  Entering loop body
+   77 |         for (unsigned i = 0; i < COUNT; ++i) show(&settings[i]);
+      |         ^
+user/sysctl.c:77:46: note: Calling 'show'
+   77 |         for (unsigned i = 0; i < COUNT; ++i) show(&settings[i]);
+      |                                              ^~~~~~~~~~~~~~~~~~
+user/sysctl.c:33:9: note: Assuming field 'kind' is equal to KIND_SERVICE
+   33 |     if (s->kind == KIND_SERVICE) {
+      |         ^~~~~~~~~~~~~~~~~~~~~~~
+user/sysctl.c:33:5: note: Taking true branch
+   33 |     if (s->kind == KIND_SERVICE) {
+      |     ^
+user/sysctl.c:35:9: note: Calling 'sys_netcfg'
+   35 |         sys_netcfg(&c, NN_NET_GET);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~
+user/../lib/sys.h:321:61: note: Returning without writing to 'c->services'
+  321 | static inline int sys_netcfg(struct nn_netcfg *c, int op) { return NN_SYSCALL2(SYS_NETCFG, (uintptr_t)c, op); }
+      |                                                             ^
+user/sysctl.c:35:9: note: Returning from 'sys_netcfg'
+   35 |         sys_netcfg(&c, NN_NET_GET);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~
+user/sysctl.c:36:48: note: The left operand of '&' is a garbage value
+   36 |         printf("%s=%s\n", s->name, (c.services & s->key) ? "on" : "off");
+      |                                     ~~~~~~~~~~ ^
+user/sysctl.c:52:48: warning: The left operand of '|' is a garbage value [core.UndefinedBinaryOperatorResult]
+   52 |         c.services = (uint8_t)(on ? c.services | s->key : c.services & ~s->key);
+      |                                     ~~~~~~~~~~ ^
+user/sysctl.c:47:9: note: Assuming field 'kind' is equal to KIND_SERVICE
+   47 |     if (s->kind == KIND_SERVICE) {
+      |         ^~~~~~~~~~~~~~~~~~~~~~~
+user/sysctl.c:47:5: note: Taking true branch
+   47 |     if (s->kind == KIND_SERVICE) {
+      |     ^
+user/sysctl.c:48:18: note: '?' condition is true
+   48 |         int on = !strcmp(value, "on") ? 1 : !strcmp(value, "off") ? 0 : -1;
+      |                  ^
+user/sysctl.c:49:13: note: 'on' is >= 0
+   49 |         if (on < 0) return SYS_EINVAL;
+      |             ^~
+user/sysctl.c:49:9: note: Taking false branch
+   49 |         if (on < 0) return SYS_EINVAL;
+      |         ^
+user/sysctl.c:51:9: note: Calling 'sys_netcfg'
+   51 |         sys_netcfg(&c, NN_NET_GET);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~
+user/../lib/sys.h:321:61: note: Returning without writing to 'c->services'
+  321 | static inline int sys_netcfg(struct nn_netcfg *c, int op) { return NN_SYSCALL2(SYS_NETCFG, (uintptr_t)c, op); }
+      |                                                             ^
+user/sysctl.c:51:9: note: Returning from 'sys_netcfg'
+   51 |         sys_netcfg(&c, NN_NET_GET);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~
+user/sysctl.c:52:32: note: 'on' is 1
+   52 |         c.services = (uint8_t)(on ? c.services | s->key : c.services & ~s->key);
+      |                                ^~
+user/sysctl.c:52:32: note: '?' condition is true
+user/sysctl.c:52:48: note: The left operand of '|' is a garbage value
+   52 |         c.services = (uint8_t)(on ? c.services | s->key : c.services & ~s->key);
+      |                                     ~~~~~~~~~~ ^
+user/sysctl.c:52:70: warning: The left operand of '&' is a garbage value [core.UndefinedBinaryOperatorResult]
+   52 |         c.services = (uint8_t)(on ? c.services | s->key : c.services & ~s->key);
+      |                                                           ~~~~~~~~~~ ^
+user/sysctl.c:47:9: note: Assuming field 'kind' is equal to KIND_SERVICE
+   47 |     if (s->kind == KIND_SERVICE) {
+      |         ^~~~~~~~~~~~~~~~~~~~~~~
+user/sysctl.c:47:5: note: Taking true branch
+   47 |     if (s->kind == KIND_SERVICE) {
+      |     ^
+user/sysctl.c:48:18: note: Assuming the condition is false
+   48 |         int on = !strcmp(value, "on") ? 1 : !strcmp(value, "off") ? 0 : -1;
+      |                  ^~~~~~~~~~~~~~~~~~~~
+user/sysctl.c:48:18: note: '?' condition is false
+user/sysctl.c:48:45: note: '?' condition is true
+   48 |         int on = !strcmp(value, "on") ? 1 : !strcmp(value, "off") ? 0 : -1;
+      |                                             ^
+user/sysctl.c:49:13: note: 'on' is >= 0
+   49 |         if (on < 0) return SYS_EINVAL;
+      |             ^~
+user/sysctl.c:49:9: note: Taking false branch
+   49 |         if (on < 0) return SYS_EINVAL;
+      |         ^
+user/sysctl.c:51:9: note: Calling 'sys_netcfg'
+   51 |         sys_netcfg(&c, NN_NET_GET);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~
+user/../lib/sys.h:321:61: note: Returning without writing to 'c->services'
+  321 | static inline int sys_netcfg(struct nn_netcfg *c, int op) { return NN_SYSCALL2(SYS_NETCFG, (uintptr_t)c, op); }
+      |                                                             ^
+user/sysctl.c:51:9: note: Returning from 'sys_netcfg'
+   51 |         sys_netcfg(&c, NN_NET_GET);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~
+user/sysctl.c:52:32: note: 'on' is 0
+   52 |         c.services = (uint8_t)(on ? c.services | s->key : c.services & ~s->key);
+      |                                ^~
+user/sysctl.c:52:32: note: '?' condition is false
+user/sysctl.c:52:70: note: The left operand of '&' is a garbage value
+   52 |         c.services = (uint8_t)(on ? c.services | s->key : c.services & ~s->key);
+      |                                                           ~~~~~~~~~~ ^
+3 warnings generated.

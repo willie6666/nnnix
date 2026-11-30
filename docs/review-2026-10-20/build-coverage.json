@@ -1,0 +1,43 @@
+[
+  {
+    "args": [
+      "make",
+      "-n",
+      "-W",
+      "arch/nuc140/regs.h",
+      "boot"
+    ],
+    "passed": true
+  },
+  {
+    "args": [
+      "make",
+      "-n",
+      "-W",
+      "lib/sys.h",
+      "programs"
+    ],
+    "passed": true
+  },
+  {
+    "args": [
+      "make",
+      "-n",
+      "-W",
+      "../lib/sys.h"
+    ],
+    "passed": true
+  },
+  {
+    "target": "nuc140_app",
+    "passed": true
+  },
+  {
+    "target": "nuc140_modules",
+    "passed": true
+  },
+  {
+    "target": "nuc140_smoke",
+    "passed": true
+  }
+]

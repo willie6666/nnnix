@@ -7,6 +7,7 @@
 #include "../kernel/klog.h"
 #include "../kernel/kmem.h"
 #include "../kernel/task.h"
+#include "../kernel/launch.h"
 #include "../kernel/tty.h"
 #include "../drivers/w5500.h"
 #include "../lib/string.h"
@@ -123,7 +124,7 @@ static void finish(int i)
     kprintf("telnetd: session %d closed\n", i);
     /* Listen again at once (see diag.c: a reconnect in the gap waits 3 s);
      * telnetd_poll closes it again if the service is off or full. */
-    if (net_services & NN_SVC_TELNETD) w5500_tcp_listen(NET_SOCK_TELNET + i, PORT);
+    if ((net_services & NN_SVC_TELNETD) && !launch_active()) w5500_tcp_listen(NET_SOCK_TELNET + i, PORT);
 }
 
 void telnetd_poll(void)
@@ -138,7 +139,7 @@ void telnetd_poll(void)
              * Buffered input is still drained before session_poll returns EOF. */
             else if (w5500_status(s->sn) != W5500_SOCK_ESTABLISHED) s->flags |= SESSION_HANGUP;
         }
-        else if (listener_poll(&listeners[i], (net_services & NN_SVC_TELNETD) && active < max_sessions)) {
+        else if (listener_poll(&listeners[i], (net_services & NN_SVC_TELNETD) && !launch_active() && active < max_sessions)) {
             start(i);
             active++;
         }

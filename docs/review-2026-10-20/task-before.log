@@ -1,0 +1,13 @@
+test_task: 40 checks, 12 failed
+/tmp/nnnix-review-evidence/test_task.c:44: CHECK failed: pick() == &b
+/tmp/nnnix-review-evidence/test_task.c:47: CHECK failed: task_self() == &b
+/tmp/nnnix-review-evidence/test_task.c:49: b.last_run == 4294967295, expected 2
+/tmp/nnnix-review-evidence/test_task.c:50: CHECK failed: task_self() == &c
+/tmp/nnnix-review-evidence/test_task.c:51: CHECK failed: task_self() == &a
+/tmp/nnnix-review-evidence/test_task.c:61: CHECK failed: cur() == order[i]
+/tmp/nnnix-review-evidence/test_task.c:61: CHECK failed: cur() == order[i]
+/tmp/nnnix-review-evidence/test_task.c:61: CHECK failed: cur() == order[i]
+/tmp/nnnix-review-evidence/test_task.c:61: CHECK failed: cur() == order[i]
+/tmp/nnnix-review-evidence/test_task.c:61: CHECK failed: cur() == order[i]
+/tmp/nnnix-review-evidence/test_task.c:61: CHECK failed: cur() == order[i]
+/tmp/nnnix-review-evidence/test_task.c:61: CHECK failed: cur() == order[i]

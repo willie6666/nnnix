@@ -36,13 +36,15 @@ uint64_t __aeabi_uidivmod(uint32_t n, uint32_t d)
 int32_t __aeabi_idiv(int32_t n, int32_t d)
 {
     uint32_t r, q = udivmod(n < 0 ? -(uint32_t)n : (uint32_t)n, d < 0 ? -(uint32_t)d : (uint32_t)d, &r);
-    return (n < 0) != (d < 0) ? -(int32_t)q : (int32_t)q;
+    /* Negate as unsigned: INT32_MIN / 1 is valid, and its magnitude is
+     * 0x80000000, which cannot be negated after conversion to int32_t. */
+    return (int32_t)((n < 0) != (d < 0) ? 0u - q : q);
 }
 
 uint64_t __aeabi_idivmod(int32_t n, int32_t d)
 {
     uint32_t r, q = udivmod(n < 0 ? -(uint32_t)n : (uint32_t)n, d < 0 ? -(uint32_t)d : (uint32_t)d, &r);
-    int32_t sq = (n < 0) != (d < 0) ? -(int32_t)q : (int32_t)q;
-    int32_t sr = n < 0 ? -(int32_t)r : (int32_t)r;      /* remainder takes the dividend's sign */
-    return ((uint64_t)(uint32_t)sr << 32) | (uint32_t)sq;
+    uint32_t sq = (n < 0) != (d < 0) ? 0u - q : q;
+    uint32_t sr = n < 0 ? 0u - r : r;      /* remainder takes the dividend's sign */
+    return ((uint64_t)sr << 32) | sq;
 }

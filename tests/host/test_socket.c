@@ -17,6 +17,8 @@
 static uint8_t rx[512];
 static uint32_t rd, wr, reopens;
 static int fail_recv = -1, fail_skip;   /* fail_recv: which recv call fails (0: the next), -1 none */
+static int skips, kill_after_skip;
+static struct task me;
 static uint16_t port = 5353;
 static uint8_t active_mode = W5500_MODE_UDP;
 
@@ -47,6 +49,7 @@ int w5500_skip(int sn, uint16_t n)
     if (fail_skip) { fail_skip = 0; return -1; }
     if (n > wr - rd) n = (uint16_t)(wr - rd);
     rd += n;
+    if (++skips == kill_after_skip) me.killed = 1;
     return 0;
 }
 int w5500_open(int sn, uint8_t mode, uint16_t p) { (void)sn; active_mode = mode; port = p; rd = wr = 0; reopens++; return 0; }
@@ -68,12 +71,11 @@ int w5500_tcp_listen(int sn, uint16_t p) { (void)sn; (void)p; return 0; }
 /* ---- the rest of the kernel ---- */
 volatile uint32_t jiffies;
 const uint8_t net_buffers_kib[8] = { 4, 2, 2, 2, 2, 2, 1, 1 };
-static struct task me;
 struct task *task_self(void) { return &me; }
 void *kmalloc(size_t n) { return malloc(n); }
 void kfree(void *p) { free(p); }
 void mutex_lock(struct mutex *m) { (void)m; }
-int mutex_lock_killable(struct mutex *m) { (void)m; return 0; }
+int mutex_lock_killable(struct mutex *m) { (void)m; return me.killed ? -EINTR_TASK : 0; }
 void mutex_unlock(struct mutex *m) { (void)m; }
 int net_send(int sn, const void *b, uint32_t n) { (void)sn; (void)b; return (int)n; }
 void net_close(int sn) { (void)sn; }
@@ -144,6 +146,15 @@ int main(void)
     CHECK_EQ_INT(rd_sock(buf, sizeof buf), SYS_EAGAIN);
     datagram(peer, 53, "GOOD");
     CHECK_EQ_INT(rd_sock(buf, sizeof buf), 4);
+    /* A stream of other senders must not keep cancellation inside read(). */
+    rd = wr = 0; skips = 0; kill_after_skip = 1;
+    for (int i = 0; i < 8; ++i) datagram(stranger, 53, "BAD");
+    CHECK_EQ_INT(rd_sock(buf, sizeof buf), SYS_EINTR);
+    CHECK_EQ_INT(skips, 1);
+    me.killed = 0; kill_after_skip = 0; rd = wr = 0;
+    me.killed = 1;
+    CHECK_EQ_INT(files[fd]->mnt->ops->write(files[fd], "x", 1), SYS_EINTR);
+    me.killed = 0;
     struct file *f = files[fd];
     f->mnt->ops->close(f); free(f); files[fd] = 0;
 

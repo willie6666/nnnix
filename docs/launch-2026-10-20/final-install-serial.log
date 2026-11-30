@@ -1,0 +1,26 @@
+[  186.747] telnetd: session 1 closed
+[  186.748] telnetd: session 0 (pid 242) from 198.18.0.1:34984
+[  191.092] fwupdate: staged /home/.launch-update.bin, 106476 bytes, crc 57789967
+[  191.094] fwupdate: restarting through the bootloader
+
+boot: nnnix bootloader m7-boot-2-g8fcfdf6
+boot: installing update
+boot: APROM written and verified
+boot: starting APROM
+[    0.000] 
+[    0.000] nnnix m7-boot-29-g08e9d18-dirty NUC140VE3CN pdid 0x20014018 hclk 50191800 Hz
+[    0.003] reset cause 0x20: system
+[    0.028] spiflash: jedec id ef4015, 2048 KiB
+[    0.028] xip: APROM 0x1a000-0x20000 (24 KiB) for programs, 8 kept
+[    0.033] ram: static 2880 B, msp 512 B, heap 12992 B (8384 B free after tasks)
+[    0.240] modules: power on
+[    0.302] ch376: present, version 0x44
+[    0.302] w5500: present, ip 198.18.0.2/30
+[    0.304] w5500: link down
+[    0.307] rtc: 32.768 kHz crystal running, 2005-01-01 05:59:10 UTC
+[    0.313] diag: listening on tcp port 5000
+[    0.317] httpd: listening on tcp port 8080
+[    0.405] rootfs: littlefs, 1916 KiB, 1052 KiB used
+[    0.462] telnetd: listening on tcp port 23
+[    2.040] w5500: link up 100M full
+[    2.512] telnetd: session 0 (pid 5) from 198.18.0.1:46046

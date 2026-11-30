@@ -65,10 +65,15 @@ static int r16_checked(uint16_t a, uint8_t b, uint16_t *v)
 static int w16(uint16_t a, uint8_t b, uint16_t v) { uint8_t x[2] = { (uint8_t)(v >> 8), (uint8_t)v }; return wr(a, b, x, 2); }
 static uint16_t r16_stable(uint16_t a, uint8_t b)
 {
-    /* FSR/RSR may change between the two byte reads. */
+    /* FSR/RSR may change between the two byte reads. A faulty or constantly
+     * changing register must not trap kd here; zero lets the caller retry. */
     uint16_t x = r16(a, b), y;
-    while ((y = r16(a, b)) != x) x = y;
-    return x;
+    for (unsigned tries = 0; tries < 16; ++tries) {
+        y = r16(a, b);
+        if (y == x) return x;
+        x = y;
+    }
+    return 0;
 }
 /* 0 once the chip has taken the command (Sn_CR reads 0 again), -1 if the
  * write failed or it did not within 100 ms. */
@@ -266,6 +271,7 @@ static int wait_send_ok(int sn, uint32_t timeout_ms)
     if (!send_pending[sn]) return 0;
     uint32_t start = jiffies;
     for (;;) {
+        if (sched_running() && task_self()->killed) return -1;
         uint8_t ir = read_events(sn);
         if (ir & IR_SEND_OK) {
             consume(sn, IR_SEND_OK);

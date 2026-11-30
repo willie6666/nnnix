@@ -1,0 +1,5 @@
+make -C sdk
+make: Nothing to be done for 'boot'.
+make[1]: Entering directory '/home/pi/storage/nuc140/nnnix/sdk'
+make[1]: Nothing to be done for 'all'.
+make[1]: Leaving directory '/home/pi/storage/nuc140/nnnix/sdk'

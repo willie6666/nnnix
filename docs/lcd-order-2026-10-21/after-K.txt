@@ -1,0 +1,6 @@
+  pid name     pri state  stack used/size  cpu ms
+    1 idle       7 run       64/256     1177940
+    2 fsd        4 wait    1240/1664       5685
+    3 kd         2 wait     620/1024       1161
+   90 diag       3 run      556/1152          1
+heap 7984/12984 B free, largest 7984; switches 425733; msp 216/512 B

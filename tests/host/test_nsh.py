@@ -36,6 +36,61 @@ class ShellTests(unittest.TestCase):
         out = self.run_shell(f'sh {path}\necho result=$?', *options, allow_stderr=allow_stderr)
         return out, int(re.search(r'result=(\d+)', out)[1])
 
+    def test_launch_arguments_and_shell_exit(self):
+        game = self.file('game', '')
+        out = self.run_shell(f'launch {game} "two words" 3\necho BAD', '--launch-ok')
+        self.assertIn(f'handoff: <{game}> <two words> <3>', out)
+        self.assertIn('releasing shell', out)
+        self.assertNotIn('BAD', out)
+
+    def test_launch_failure_keeps_shell(self):
+        game = self.file('game', '')
+        for option in ['--launch-oom', '--launch-busy']:
+            with self.subTest(option=option):
+                out = self.run_shell(f'launch {game}\necho status=$?\necho retained', option)
+                self.assertIn('status=1', out)
+                self.assertIn('retained', out)
+                self.assertNotIn('releasing shell', out)
+
+    def test_launch_missing_or_invalid_usage(self):
+        for command, status in [('launch', 2), ('launch /no-such-game', 127)]:
+            with self.subTest(command=command):
+                out = self.run_shell(command + '\necho status=$?', '--launch-ok')
+                self.assertIn(f'status={status}', out)
+                self.assertNotIn('handoff:', out)
+
+    def test_launch_redirect_pipeline_background_rejected(self):
+        game = self.file('game', '')
+        target = self.root / 'unwanted'
+        for command in [f'launch {game} > {target}', f'launch {game} | echo BAD', f'launch {game} &']:
+            with self.subTest(command=command):
+                out = self.run_shell(command + '\necho retained', '--launch-ok')
+                self.assertNotIn('handoff:', out)
+                self.assertIn('retained', out)
+                self.assertFalse(target.exists())
+
+    def test_launch_exits_all_nested_scripts(self):
+        game = self.file('game', '')
+        child = self.file('child', f'if true; then\nlaunch {game}\necho BAD-child\nfi\n')
+        parent = self.file('parent', f'sh {child}\necho BAD-parent\n')
+        out = self.run_shell(f'sh {parent}\necho BAD-shell', '--launch-ok')
+        self.assertIn('releasing shell', out)
+        self.assertNotIn('BAD', out)
+
+    def test_launch_in_boot_script(self):
+        game = self.file('game', '')
+        boot = self.file('rc', f'launch {game}\necho BAD-boot\n')
+        out = self.run_shell('', '--boot', str(boot), '--launch-ok')
+        self.assertIn('releasing shell', out)
+        self.assertNotIn('BAD', out)
+
+    def test_launch_condition_rejected(self):
+        game = self.file('game', '')
+        out, _ = self.script(f'if launch {game}; then\necho BAD\nfi\necho retained\n', '--launch-ok')
+        self.assertNotIn('handoff:', out)
+        self.assertNotIn('BAD', out)
+        self.assertIn('retained', out)
+
     def test_if_elif_else(self):
         out, status = self.script('if false; then\necho BAD\nelif true; then\necho selected\n'
                                   'elif true\nthen\necho BAD\nelse\necho BAD\nfi\n')
@@ -422,6 +477,17 @@ class ShellTests(unittest.TestCase):
         out = self.run_shell('cat > /dev/null\n\x03\necho code=$?\necho alive')
         self.assertIn('code=130', out)
         self.assertIn('alive', out)
+
+    def test_file_command_cancellation_stops_script(self):
+        for command in ('cp', 'mv', 'sum'):
+            with self.subTest(command=command):
+                data = self.file('data', b'a' * 1024)
+                target = self.root / 'copy'
+                args = str(data) if command == 'sum' else f'{data} {target}'
+                out, status = self.script(f'{command} {args}\necho BAD\n', '--interrupt-read')
+                self.assertEqual(status, 130, out)
+                self.assertNotIn('BAD', out)
+                self.assertTrue(data.exists())   # mv must retain an incompletely copied source
 
 
 if __name__ == '__main__':

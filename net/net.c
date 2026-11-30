@@ -24,6 +24,7 @@ int net_send(int sn, const void *buf, uint32_t n)
     const uint8_t *p = buf;
     uint32_t left = n, last = jiffies;
     while (left) {
+        if (task_self()->killed) return -EINTR_TASK;
         uint16_t room = w5500_tx_room(sn);
         if (!room) {
             /* Space comes back as the peer acknowledges; there is no event for that. */
@@ -42,6 +43,7 @@ int net_send(int sn, const void *buf, uint32_t n)
 
 void net_close(int sn)
 {
+    if (task_self()->killed) { w5500_close(sn); return; }
     w5500_flush(sn, 1000);
     w5500_disconnect(sn, 1000);
 }

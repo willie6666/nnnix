@@ -1,0 +1,51 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include <stdint.h>
+#include "../../drivers/lcd.h"
+#include "../../arch/nuc140/regs.h"
+#include "check.h"
+
+static struct { uint32_t addr; volatile uint32_t value; } regs[32];
+static uint16_t words[1200];
+static unsigned count;
+static int stuck;
+volatile uint32_t *host_reg(uint32_t addr);
+#undef REG
+#define REG(a) (*host_reg(a))
+volatile uint32_t *host_reg(uint32_t addr)
+{
+    unsigned i = 0;
+    while (i < 31 && regs[i].addr && regs[i].addr != addr) ++i;
+    if (!regs[i].addr) regs[i].addr = addr;
+    if (addr == 0x40134000u && (regs[i].value & 1u) && !stuck) {
+        regs[i].value &= ~1u;
+        if (count < 1200) words[count++] = (uint16_t)*host_reg(0x40134020u);
+    }
+    return &regs[i].value;
+}
+int main(void)
+{
+    CHECK_EQ_INT(lcd_set_mode(1), 0); CHECK_EQ_INT(count, 1); CHECK_EQ_INT(words[0], 0xa5);
+    CHECK(GPIO_DOUT(PORTD) & BIT(8));
+    CHECK_EQ_INT(lcd_set_mode(0), 0); CHECK_EQ_INT(count, 2); CHECK_EQ_INT(words[1], 0xa4);
+    CHECK_EQ_INT(lcd_set_mode(4), 0); CHECK_EQ_INT(words[count-1], 0xa1);
+    CHECK_EQ_INT(lcd_set_mode(5), 0); CHECK_EQ_INT(words[count-1], 0xa5);
+    unsigned saved = count;
+    CHECK_EQ_INT(lcd_set_mode(5), 0); CHECK_EQ_INT(count, saved);
+    CHECK_EQ_INT(lcd_set_mode(6), 0); CHECK_EQ_INT(words[saved], 0xa7); CHECK_EQ_INT(words[saved+1], 0xa4);
+    saved = count;
+    CHECK_EQ_INT(lcd_set_mode(8), -1); CHECK_EQ_INT(count, saved);
+    count = 0;
+    lcd_clear();
+    CHECK_EQ_INT(count, 3 + 8 * 135); CHECK_EQ_INT(words[0], 0xa4);
+    CHECK_EQ_INT(words[1], 0xa6); CHECK_EQ_INT(words[2], 0xa0);
+    for (unsigned page = 0; page < 8; ++page)
+        for (unsigned x = 0; x < 132; ++x) CHECK_EQ_INT(words[3 + page * 135 + 3 + x], 0x100);
+    CHECK(GPIO_DOUT(PORTD) & BIT(8));
+    stuck = 1;
+    CHECK_EQ_INT(lcd_set_mode(1), -1); CHECK_EQ_INT(lcd_timeouts(), 1);
+    CHECK(GPIO_DOUT(PORTD) & BIT(8));
+    stuck = 0;
+    CHECK_EQ_INT(lcd_set_mode(0), 0); CHECK_EQ_INT(lcd_timeouts(), 1);
+    CHECK_EQ_INT(words[count-3], 0xa0); CHECK_EQ_INT(words[count-2], 0xa6); CHECK_EQ_INT(words[count-1], 0xa4);
+    return check_summary("test_lcd");
+}

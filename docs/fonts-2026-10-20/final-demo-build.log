@@ -1,0 +1,6 @@
+make: Entering directory '/home/pi/storage/nuc140/nnnix/sdk'
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fno-exceptions -fropi -frwpi -Wall -Wextra -std=c11 -I./include -I./../lib -MMD -MP -c ./examples/fontdemo.c -o build/fontdemo.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fno-exceptions -fropi -frwpi -Wall -Wextra -std=c11 -I./include -I./../lib -nostdlib -fuse-ld=lld -Wl,-T,./nxe.ld,--emit-relocs,--gc-sections build/crt0.o build/fontdemo.o build/libnnfont.a -o build/fontdemo.elf
+python3 ./../tools/mknxe.py --stack 2048 build/fontdemo.elf build/fontdemo.nxe
+build/fontdemo.nxe: text 2872 B, data 0 B, bss 4 B, relocations 0 + 0, file 2912 B
+make: Leaving directory '/home/pi/storage/nuc140/nnnix/sdk'

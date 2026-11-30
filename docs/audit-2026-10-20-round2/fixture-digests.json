@@ -1,0 +1,78 @@
+[
+  {
+    "path": "/home/pattern.nnv",
+    "status": 200,
+    "bytes": 498,
+    "sha256": "641517bc19dc3f8cddb7cb6f534a54d4d7597b2f849759f83d52b0f86e5231ed"
+  },
+  {
+    "path": "/home/bounce.nnv",
+    "status": 200,
+    "bytes": 8321,
+    "sha256": "9bf71239f4907192afe765a61e3bc41007be0690a77523921eb6346bd449c0bd"
+  },
+  {
+    "path": "/home/mixed.nnv",
+    "status": 200,
+    "bytes": 11976,
+    "sha256": "efbfef2c82f456a6d9ab65de89f4dabaa5eda7a5aabad02003b8e738309f6c51"
+  },
+  {
+    "path": "/home/tone.nnv",
+    "status": 200,
+    "bytes": 18486,
+    "sha256": "e16b1679a4470bc25cbbcbcd5ef98a2cc466207e51d3626e1645e086b1de8d9a"
+  },
+  {
+    "path": "/bin/hello",
+    "status": 200,
+    "bytes": 272,
+    "sha256": "17e6c7fa35aaaed13c3e62edceb754fb1a8cc564cde75ee2069780cbcd1d2225"
+  },
+  {
+    "path": "/bin/upper",
+    "status": 200,
+    "bytes": 160,
+    "sha256": "c435a7e18dacadccacdcd3815c17c9a4d566b6a6e0ca855ed9f9565a091413eb"
+  },
+  {
+    "path": "/bin/primes",
+    "status": 200,
+    "bytes": 608,
+    "sha256": "4da1c57fb1464d0f0edbf2cb17b8123895ea0b3ba0d002678dd59c5a5308792f"
+  },
+  {
+    "path": "/bin/spawn",
+    "status": 200,
+    "bytes": 524,
+    "sha256": "381f2b2aa61f4e637da1933cf610350248264b3eb9b061c78985748e2875a5c3"
+  },
+  {
+    "path": "/bin/memtest",
+    "status": 200,
+    "bytes": 448,
+    "sha256": "c7538078c8a6b3abf437016c992ae2a4a67abc9f4b0f76deb60dfcd9c4757f18"
+  },
+  {
+    "path": "/bin/relocs",
+    "status": 200,
+    "bytes": 684,
+    "sha256": "22f738f4f4976611d076c17006fa370c662ec31b79299d0631d80a240b8bc317"
+  },
+  {
+    "path": "/bin/audioshare",
+    "status": 200,
+    "bytes": 548,
+    "sha256": "645d300742ea056ec4d8df3f8b73cd329ffc04fad910979659c3a85bec6fb272"
+  },
+  {
+    "path": "/bin/readzero",
+    "status": 200,
+    "bytes": 308,
+    "sha256": "b0c02b4e53341dd530c0b0e856974b8f493e4cba6f8d4c9b2c60c02bfd0e0e0c"
+  },
+  {
+    "path": "/etc/rc",
+    "status": 404
+  }
+]

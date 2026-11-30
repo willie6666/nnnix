@@ -1,0 +1,9 @@
+[ 2164.290] telnetd: session 0 (pid 36) from 192.168.2.178:42354
+[ 2168.059] telnetd: session 0 closed
+[ 2168.059] launch: start 43
+[ 2169.022] fontdemo: 12x12, 30503 glyphs, missing 0, frame 5051a5c7; Enter/Esc or SW_INT ends
+[ 2169.059] board keys 0x200
+[ 2169.093] input: SW_INT: ending pid 43 (/dev/input)
+[ 2169.159] launch: exit 130
+[ 2169.278] board keys 0x000
+[ 2169.459] telnetd: session 0 (pid 46) from 192.168.2.178:42364

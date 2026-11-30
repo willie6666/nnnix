@@ -1,0 +1,33 @@
+[    6.412] telnetd: session 0 (pid 5) from 198.18.0.1:55226
+[   12.912] telnetd: session 0 closed
+[   12.912] launch: start 17
+[   12.923] audit: sending
+[   13.663] board keys 0x200
+[   13.713] board keys 0x000
+[   19.963] launch: exit 0
+[   20.813] telnetd: session 0 (pid 20) from 198.18.0.1:39528
+[   21.263] telnetd: session 0 closed
+[   21.263] launch: start 21
+[   21.274] stack 20002328 [00000380 55530000] 5354434b 5354434b 5354434b; below 20001aa0 size 2176 tag 55530000
+
+*** PANIC: stack overflow audit-send 696 pc 7cb0 lr 47c7 pc=000051e9
+*** rebooting
+[    0.000] 
+[    0.000] nnnix m7-boot-29-g08e9d18-dirty NUC140VE3CN pdid 0x20014018 hclk 50191800 Hz
+[    0.003] reset cause 0x20: system
+[    0.007] last crash #1: panic: stack overflow audit-send 696 pc 7cb0 lr 47c7 (pc=000051e9 sp=20003f38 at 21274 ms)
+[    0.038] spiflash: jedec id ef4015, 2048 KiB
+[    0.038] xip: APROM 0x1a000-0x20000 (24 KiB) for programs, 9 kept
+[    0.043] ram: static 2880 B, msp 512 B, heap 12992 B (8384 B free after tasks)
+[    0.250] modules: power on
+[    0.312] ch376: present, version 0x44
+[    0.312] w5500: present, ip 198.18.0.2/30
+[    0.314] w5500: link down
+[    0.317] rtc: 32.768 kHz crystal running, 2005-01-01 06:57:48 UTC
+[    0.323] diag: listening on tcp port 5000
+[    0.327] httpd: listening on tcp port 8080
+[    0.420] rootfs: littlefs, 1916 KiB, 948 KiB used
+[    0.472] telnetd: listening on tcp port 23
+[    3.050] w5500: link down
+[    4.050] w5500: link up 100M full
+[    5.972] telnetd: session 0 (pid 5) from 198.18.0.1:45622

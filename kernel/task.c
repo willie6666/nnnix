@@ -3,6 +3,7 @@
 #include "tty.h"
 #include "xip.h"
 #include "exec.h"
+#include "launch.h"
 #include "kmem.h"
 #include "klog.h"
 #include "panic.h"
@@ -111,7 +112,8 @@ static struct task *pick(void)
         if (!t || t->state != TASK_READY) continue;
         if (!best || t->prio < best->prio ||
             (t->prio == best->prio && (t->preempted > best->preempted ||
-                                       (t->preempted == best->preempted && t->last_run < best->last_run))))
+                                       (t->preempted == best->preempted &&
+                                        switch_seq - t->last_run > switch_seq - best->last_run))))
             best = t;
     }
     return best;
@@ -254,7 +256,7 @@ void task_exit(int code)
             if (c->interruptible) sched_wake(c, -EINTR_TASK);
         }
     }
-    t->exit_code = code;
+    t->exit_code = t->user && t->killed ? 130 : code;
     t->state = TASK_ZOMBIE;
     struct task *w;
     while ((w = waitq_pop(&t->exit_wq))) sched_wake(w, 0);
@@ -310,10 +312,12 @@ int task_stack_peaks(uint16_t sizes[], uint16_t used[], int max)
         uint32_t s = irq_save();
         struct task *t = tasks[i];
         uint16_t pid = t ? t->pid : 0;
+        int has_stack = t && t->stack;
         irq_restore(s);
-        int32_t u = t && t->stack ? untouched_words(t, pid) : -1;
+        int32_t u = has_stack ? untouched_words(t, pid) : -1;
         s = irq_save();
-        if (u >= 0 && tasks[i] == t) note_peak(t->stack_size, t->stack_size - (uint32_t)u * 4u);
+        if (u >= 0 && tasks[i] == t && t->pid == pid)
+            note_peak(t->stack_size, t->stack_size - (uint32_t)u * 4u);
         irq_restore(s);
     }
     uint32_t s = irq_save();
@@ -339,7 +343,7 @@ void task_report_leftovers(void)
 }
 
 /* Frees the struct too: no pointer to t may be used afterwards. Called with
- * interrupts on, by the only task that frees this zombie (its joiner, or idle
+ * interrupts on, by the only task that frees this zombie (its joiner, or kd
  * for a detached one): the parts that must be atomic take the lock briefly,
  * and the program allocations the task left behind are freed while it is
  * still in the table, so its pid stays taken and a new task cannot get it
@@ -375,6 +379,7 @@ static void task_free(struct task *t, uint32_t peak)
     kfree(owned);
     xip_release(image);
     kfree(block);
+    launch_task_reaped(t_pid);
 }
 
 int task_join(struct task *t, uint32_t *cpu_ms)
@@ -499,7 +504,7 @@ int task_tty_users(const struct tty *tty)
     int n = 0;
     uint32_t s = irq_save();
     for (int i = 0; i < TASK_MAX; ++i)
-        if (tasks[i] && tasks[i]->state != TASK_ZOMBIE && tasks[i]->tty == tty) ++n;
+        if (tasks[i] && tasks[i]->tty == tty && (tty || tasks[i]->user)) ++n;
     irq_restore(s);
     return n;
 }
@@ -529,20 +534,26 @@ int task_list(struct task_info *out, int max, int skip)
     return n;
 }
 
+/* Called only by kd: idle can be starved by a CPU-bound user program. */
+void task_reap_detached(void)
+{
+    for (int i = 0; i < TASK_MAX; ++i) {
+        uint32_t s = irq_save();
+        struct task *t = tasks[i];
+        int reap = t && t->state == TASK_ZOMBIE && t->detached;
+        irq_restore(s);
+        if (reap) task_free(t, stack_peak(t));
+    }
+}
+
 /* ---- idle ---- */
 static void idle_main(void *arg)
 {
     (void)arg;
     for (;;) {
-        for (int i = 0; i < TASK_MAX; ++i) {
-            uint32_t s = irq_save();
-            struct task *t = tasks[i];
-            int reap = t && t->state == TASK_ZOMBIE && t->detached;
-            irq_restore(s);
-            if (!reap) continue;
-            task_free(t, stack_peak(t));            /* only idle frees detached zombies; it must not log (block) */
-        }
+#ifndef NNNIX_HOST
         __asm volatile("wfi");
+#endif
     }
 }
 

@@ -1,0 +1,266 @@
+[
+  {
+    "name": "std-44",
+    "complete_updates": 38,
+    "ram_bytes_per_update": 1024,
+    "addressed_runs_per_update": 8,
+    "write_us": {
+      "count": 38,
+      "min": 4574.5833333333285,
+      "mean": 4605.322368421051,
+      "max": 4753.333333333314
+    },
+    "pulse_us": {
+      "dark_us": {
+        "count": 18,
+        "min": 10990.583333333343,
+        "mean": 10991.513888888894,
+        "max": 10992.416666666686
+      },
+      "light_us": {
+        "count": 19,
+        "min": 13989.583333333328,
+        "mean": 13990.583333333328,
+        "max": 13991.666666666686
+      },
+      "period_us": {
+        "count": 18,
+        "min": 24980.83333333333,
+        "mean": 24982.12037037037,
+        "max": 24983.75
+      }
+    },
+    "malformed_bursts": 0
+  },
+  {
+    "name": "std-56",
+    "complete_updates": 38,
+    "ram_bytes_per_update": 1024,
+    "addressed_runs_per_update": 8,
+    "write_us": {
+      "count": 38,
+      "min": 4574.5833333333285,
+      "mean": 4639.072368421055,
+      "max": 4805.75
+    },
+    "pulse_us": {
+      "dark_us": {
+        "count": 18,
+        "min": 13989.0,
+        "mean": 13989.91666666667,
+        "max": 13990.666666666686
+      },
+      "light_us": {
+        "count": 19,
+        "min": 10971.166666666666,
+        "mean": 10992.706140350874,
+        "max": 11013.833333333328
+      },
+      "period_us": {
+        "count": 18,
+        "min": 24981.583333333343,
+        "mean": 24983.81944444444,
+        "max": 25004.083333333332
+      }
+    },
+    "malformed_bursts": 0
+  },
+  {
+    "name": "rev-44",
+    "complete_updates": 39,
+    "ram_bytes_per_update": 1024,
+    "addressed_runs_per_update": 8,
+    "write_us": {
+      "count": 39,
+      "min": 4756.75,
+      "mean": 4779.856837606831,
+      "max": 4844.916666666666
+    },
+    "pulse_us": {
+      "dark_us": {
+        "count": 19,
+        "min": 10991.166666666628,
+        "mean": 10991.982456140351,
+        "max": 10992.666666666668
+      },
+      "light_us": {
+        "count": 19,
+        "min": 13989.916666666686,
+        "mean": 13991.109649122805,
+        "max": 13991.833333333314
+      },
+      "period_us": {
+        "count": 18,
+        "min": 24981.5,
+        "mean": 24983.115740740745,
+        "max": 24984.25
+      }
+    },
+    "malformed_bursts": 0
+  },
+  {
+    "name": "rev-56",
+    "complete_updates": 38,
+    "ram_bytes_per_update": 1024,
+    "addressed_runs_per_update": 8,
+    "write_us": {
+      "count": 38,
+      "min": 4756.8333333333285,
+      "mean": 4817.083333333325,
+      "max": 4978.249999999985
+    },
+    "pulse_us": {
+      "dark_us": {
+        "count": 18,
+        "min": 13989.083333333314,
+        "mean": 13992.643518518522,
+        "max": 13995.666666666686
+      },
+      "light_us": {
+        "count": 19,
+        "min": 10987.166666666686,
+        "mean": 10990.592105263155,
+        "max": 10993.583333333314
+      },
+      "period_us": {
+        "count": 18,
+        "min": 24981.25,
+        "mean": 24983.11111111111,
+        "max": 24984.75
+      }
+    },
+    "malformed_bursts": 0
+  },
+  {
+    "name": "ltr-44",
+    "complete_updates": 38,
+    "ram_bytes_per_update": 1024,
+    "addressed_runs_per_update": 64,
+    "write_us": {
+      "count": 38,
+      "min": 6954.250000000058,
+      "mean": 7017.131578947375,
+      "max": 7187.8333333333285
+    },
+    "pulse_us": {
+      "dark_us": {
+        "count": 18,
+        "min": 10982.416666666686,
+        "mean": 10989.870370370374,
+        "max": 10993.416666666668
+      },
+      "light_us": {
+        "count": 19,
+        "min": 13990.583333333314,
+        "mean": 13993.552631578945,
+        "max": 14000.916666666657
+      },
+      "period_us": {
+        "count": 18,
+        "min": 24973.0,
+        "mean": 24983.49074074074,
+        "max": 24992.916666666657
+      }
+    },
+    "malformed_bursts": 0
+  },
+  {
+    "name": "ltr-56",
+    "complete_updates": 38,
+    "ram_bytes_per_update": 1024,
+    "addressed_runs_per_update": 64,
+    "write_us": {
+      "count": 38,
+      "min": 6954.5,
+      "mean": 7028.682017543859,
+      "max": 7187.166666666686
+    },
+    "pulse_us": {
+      "dark_us": {
+        "count": 18,
+        "min": 13985.25,
+        "mean": 13988.7962962963,
+        "max": 13990.666666666686
+      },
+      "light_us": {
+        "count": 19,
+        "min": 10991.916666666686,
+        "mean": 10993.640350877191,
+        "max": 10996.75
+      },
+      "period_us": {
+        "count": 18,
+        "min": 24977.25,
+        "mean": 24982.458333333332,
+        "max": 24987.416666666686
+      }
+    },
+    "malformed_bursts": 0
+  },
+  {
+    "name": "rtl-44",
+    "complete_updates": 39,
+    "ram_bytes_per_update": 1024,
+    "addressed_runs_per_update": 64,
+    "write_us": {
+      "count": 39,
+      "min": 6954.416666666628,
+      "mean": 7021.348290598292,
+      "max": 7187.5
+    },
+    "pulse_us": {
+      "dark_us": {
+        "count": 19,
+        "min": 10982.833333333372,
+        "mean": 10990.486842105267,
+        "max": 10997.333333333332
+      },
+      "light_us": {
+        "count": 19,
+        "min": 13986.916666666666,
+        "mean": 13992.640350877191,
+        "max": 14000.833333333314
+      },
+      "period_us": {
+        "count": 18,
+        "min": 24973.916666666686,
+        "mean": 24983.412037037036,
+        "max": 24993.166666666628
+      }
+    },
+    "malformed_bursts": 0
+  },
+  {
+    "name": "rtl-56",
+    "complete_updates": 38,
+    "ram_bytes_per_update": 1024,
+    "addressed_runs_per_update": 64,
+    "write_us": {
+      "count": 38,
+      "min": 6953.583333333343,
+      "mean": 7027.848684210529,
+      "max": 7186.333333333314
+    },
+    "pulse_us": {
+      "dark_us": {
+        "count": 18,
+        "min": 13989.833333333343,
+        "mean": 13992.736111111117,
+        "max": 13995.0
+      },
+      "light_us": {
+        "count": 19,
+        "min": 10986.083333333328,
+        "mean": 10987.77631578947,
+        "max": 10991.0
+      },
+      "period_us": {
+        "count": 18,
+        "min": 24975.999999999993,
+        "mean": 24980.550925925927,
+        "max": 24985.416666666686
+      }
+    },
+    "malformed_bursts": 0
+  }
+]

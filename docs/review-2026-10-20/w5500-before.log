@@ -1,0 +1,5 @@
+test_w5500: 1068 checks, 4 failed
+/home/pi/storage/nuc140/nnnix/tests/host/test_w5500.c:38: tx ? w5500_tx_free(5) : w5500_rx_available(5) == 1234, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_w5500.c:39: CHECK failed: reads <= 17
+/home/pi/storage/nuc140/nnnix/tests/host/test_w5500.c:38: tx ? w5500_tx_free(5) : w5500_rx_available(5) == 1234, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_w5500.c:39: CHECK failed: reads <= 17

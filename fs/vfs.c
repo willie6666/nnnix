@@ -21,6 +21,8 @@ static struct mount mounts[] = {
 /* ---- paths ---- */
 int vfs_abspath(const char *cwd, const char *path, char *out, uint32_t size)
 {
+    if (!path || !*path) return SYS_ENOENT;
+    if (size < 2) return SYS_ENAMETOOLONG;
     uint32_t len = 0;
     const char *src[2] = { path[0] == '/' ? "" : (cwd ? cwd : "/"), path };
     out[0] = 0;
@@ -45,7 +47,7 @@ int vfs_abspath(const char *cwd, const char *path, char *out, uint32_t size)
             out[len] = 0;
         }
     }
-    if (!len) { if (size < 2) return SYS_ENAMETOOLONG; out[len++] = '/'; out[len] = 0; }
+    if (!len) { out[len++] = '/'; out[len] = 0; }
     return (int)len;
 }
 
@@ -135,7 +137,6 @@ static int do_statfs(struct vreq *r) { return OPS(r)->statfs ? OPS(r)->statfs(r-
 /* Resolve a user path; returns the mount and fills r->path (inside abs). */
 static int resolve(const char *path, char *abs, struct vreq *r)
 {
-    if (!path || !*path) return SYS_ENOENT;
     int n = vfs_abspath(task_self()->cwd, path, abs, NN_PATH_MAX);
     if (n < 0) return n;
     r->m = lookup(abs, &r->path);

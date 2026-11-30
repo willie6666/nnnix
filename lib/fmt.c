@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "fmt.h"
 #include <stdint.h>
+#include <limits.h>
 
 struct out { void (*sink)(void *ctx, char c); void *ctx; size_t len; };
 
@@ -39,8 +40,17 @@ int nn_vformat(void (*sink)(void *ctx, char c), void *ctx, const char *fmt, va_l
             else break;
         }
         ++fmt;
-        if (*fmt == '*') { width = va_arg(ap, int); ++fmt; }
-        else while (*fmt >= '0' && *fmt <= '9') width = width * 10 + (*fmt++ - '0');
+        if (*fmt == '*') {
+            width = va_arg(ap, int); ++fmt;
+            if (width < 0) {
+                if (width == INT_MIN) return -1;
+                left = 1; width = -width;
+            }
+        } else while (*fmt >= '0' && *fmt <= '9') {
+            int digit = *fmt++ - '0';
+            if (width > INT_MAX / 10 || (width == INT_MAX / 10 && digit > INT_MAX % 10)) return -1;
+            width = width * 10 + digit;
+        }
         while (*fmt == 'l') ++fmt;
         switch (*fmt) {
         case 'd': case 'i': {

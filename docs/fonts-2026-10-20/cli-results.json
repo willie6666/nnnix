@@ -1,0 +1,7 @@
+[
+  [
+    "repeated timeout uses final value and restores heap",
+    true,
+    "1.365 s; fontdemo: 12x12, 38 glyphs, missing 0, frame 5051a5c7; Enter/Esc or SW_INT ends"
+  ]
+]

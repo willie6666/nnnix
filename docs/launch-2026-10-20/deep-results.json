@@ -1,0 +1,92 @@
+[
+  [
+    "full type-ahead Ctrl-C",
+    true,
+    "0.005 s"
+  ],
+  [
+    "escape then Ctrl-C",
+    true,
+    ""
+  ],
+  [
+    "overflow drops whole line",
+    true,
+    "sleep 1\r\nnnnix$ echo KEEP"
+  ],
+  [
+    "jobs redirection",
+    true,
+    "b'[1] running  sleep\\n'"
+  ],
+  [
+    "bad redirection no kill",
+    true,
+    "nsh: /proc/uptime: read-only file system"
+  ],
+  [
+    "kill redirection",
+    true,
+    ""
+  ],
+  [
+    "wait redirection",
+    true,
+    "b'[1] done  sleep\\n'"
+  ],
+  [
+    "job resources freed",
+    true,
+    ""
+  ],
+  [
+    "disconnect script setup",
+    true,
+    ""
+  ],
+  [
+    "disconnect script cleanup",
+    true,
+    "PID NAME     PRI STATE  STACK USED/SIZE   CPU MS\r\n    1 idle       7 run            80/256      82771\r\n    2 fsd        4 wait         1240/1664     35524\r\n    3 kd         2 wait          612/1024       701\r\n  115 nsh        5 run           992/1152       168"
+  ],
+  [
+    "disconnect program setup",
+    true,
+    ""
+  ],
+  [
+    "disconnect program cleanup",
+    true,
+    "PID NAME     PRI STATE  STACK USED/SIZE   CPU MS\r\n    1 idle       7 run            80/256      82892\r\n    2 fsd        4 wait         1240/1664     35565\r\n    3 kd         2 wait          612/1024       724\r\n  115 nsh        5 run          1000/1152       213"
+  ],
+  [
+    "console loop setup",
+    true,
+    ""
+  ],
+  [
+    "console off cancels loop",
+    true,
+    ""
+  ],
+  [
+    "console ask restored",
+    true,
+    ""
+  ],
+  [
+    "deep resources freed",
+    true,
+    "heap: total 12992 B, free 7352 B, largest block 7352 B, 1 free blocks\r\nused: 4096 B task stacks (4 tasks), 1544 B other"
+  ],
+  [
+    "crash record empty",
+    true,
+    ""
+  ],
+  [
+    "serial without faults",
+    true,
+    ""
+  ]
+]

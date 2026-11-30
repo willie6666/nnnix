@@ -1,0 +1,9 @@
+[  138.929] telnetd: session 0 (pid 115) from 198.18.0.1:51928
+[  142.379] telnetd: session 1 (pid 125) from 198.18.0.1:51942
+[  142.979] telnetd: session 1 closed
+[  143.079] telnetd: session 1 (pid 126) from 198.18.0.1:49510
+[  143.729] telnetd: session 1 closed
+[  143.829] injected 1 bytes
+[  144.379] injected 24 bytes
+[  144.805] console: off
+[  144.992] console: ask

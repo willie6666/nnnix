@@ -1,0 +1,51 @@
+[
+  {
+    "file": "net/dhcp.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "drivers/ch376.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "drivers/w5500.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "fs/usbfs.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "kernel/task.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "kernel/xip.c",
+    "exit": 0,
+    "warnings": []
+  },
+  {
+    "file": "user/fileutil.c",
+    "exit": 0,
+    "warnings": [
+      "user/fileutil.c:58:44: warning: The left operand of '==' is a garbage value [core.UndefinedBinaryOperatorResult]",
+      "user/fileutil.c:107:21: warning: The left operand of '!=' is a garbage value [core.UndefinedBinaryOperatorResult]",
+      "user/fileutil.c:163:73: warning: Branch condition evaluates to a garbage value [core.uninitialized.Branch]",
+      "user/fileutil.c:204:17: warning: The left operand of '==' is a garbage value [core.UndefinedBinaryOperatorResult]",
+      "user/fileutil.c:307:37: warning: The left operand of '/' is a garbage value [core.UndefinedBinaryOperatorResult]",
+      "user/fileutil.c:354:47: warning: The right operand of '^' is a garbage value [core.UndefinedBinaryOperatorResult]",
+      "user/fileutil.c:390:50: warning: The left operand of '<' is a garbage value [core.UndefinedBinaryOperatorResult]",
+      "user/fileutil.c:410:19: warning: Branch condition evaluates to a garbage value [core.uninitialized.Branch]"
+    ]
+  },
+  {
+    "file": "lib/aeabi.c",
+    "exit": 0,
+    "warnings": []
+  }
+]

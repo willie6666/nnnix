@@ -1,0 +1,400 @@
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -MMD -MP -c sdk/crt0.c -o build/prog/crt0.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -DMAIN=cmd_play -MMD -MP -c bin/main.c -o build/prog/main_play.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -MMD -MP -c bin/play.c -o build/prog/play.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -DMAIN=cmd_ed -MMD -MP -c bin/main.c -o build/prog/main_ed.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -MMD -MP -c bin/ed.c -o build/prog/ed.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -MMD -MP -c bin/edcore.c -o build/prog/edcore.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -DMAIN=cmd_wc -MMD -MP -c bin/main.c -o build/prog/main_wc.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -MMD -MP -c bin/textutil.c -o build/prog/textutil.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -DMAIN=cmd_head -MMD -MP -c bin/main.c -o build/prog/main_head.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -DMAIN=cmd_tail -MMD -MP -c bin/main.c -o build/prog/main_tail.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -DMAIN=cmd_grep -MMD -MP -c bin/main.c -o build/prog/main_grep.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -DMAIN=cmd_hexdump -MMD -MP -c bin/main.c -o build/prog/main_hexdump.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -DMAIN=cmd_wget -MMD -MP -c bin/main.c -o build/prog/main_wget.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -MMD -MP -c bin/wget.c -o build/prog/wget.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -MMD -MP -c lib/dns.c -o build/prog/lib/dns.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -MMD -MP -c bin/url.c -o build/prog/url.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -DMAIN=cmd_host -MMD -MP -c bin/main.c -o build/prog/main_host.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -MMD -MP -c bin/host.c -o build/prog/host.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -DMAIN=cmd_snake -MMD -MP -c bin/main.c -o build/prog/main_snake.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -MMD -MP -c bin/snake.c -o build/prog/snake.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -MMD -MP -c bin/game.c -o build/prog/game.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -DMAIN=cmd_tetris -MMD -MP -c bin/main.c -o build/prog/main_tetris.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -MMD -MP -c bin/tetris.c -o build/prog/tetris.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -DMAIN=cmd_flappy -MMD -MP -c bin/main.c -o build/prog/main_flappy.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -MMD -MP -c bin/flappy.c -o build/prog/flappy.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -DMAIN=cmd_remote -MMD -MP -c bin/main.c -o build/prog/main_remote.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -MMD -MP -c bin/remote.c -o build/prog/remote.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -DMAIN=cmd_ping -MMD -MP -c bin/main.c -o build/prog/main_ping.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -MMD -MP -c bin/ping.c -o build/prog/ping.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -Os -DBOOT_VERSION='"m7-boot-29-g08e9d18-dirty"' -MMD -MP -c boot/boot.c -o build/boot/boot.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -Os -DBOOT_VERSION='"m7-boot-29-g08e9d18-dirty"' -MMD -MP -c boot/update.c -o build/boot/update.o
+make -C sdk
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin tests/host/test_lib.c lib/fmt.c lib/string.c -o build/host/test_lib
+make[1]: Entering directory '/home/pi/storage/nuc140/nnnix/sdk'
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fno-exceptions -fropi -frwpi -Wall -Wextra -std=c11 -I./include -I./../lib -MMD -MP -c ./examples/audioshare.c -o build/audioshare.o
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/test_aeabi.c lib/aeabi.c -o build/host/test_aeabi
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fno-exceptions -fropi -frwpi -Wall -Wextra -std=c11 -I./include -I./../lib -MMD -MP -c crt0.c -o build/crt0.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fno-exceptions -fropi -frwpi -Wall -Wextra -std=c11 -I./include -I./../lib -MMD -MP -c ./examples/hello.c -o build/hello.o
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST tests/host/test_input.c drivers/ch9350.c drivers/hidkey.c -o build/host/test_input
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fno-exceptions -fropi -frwpi -Wall -Wextra -std=c11 -I./include -I./../lib -MMD -MP -c ./examples/keys.c -o build/keys.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fno-exceptions -fropi -frwpi -Wall -Wextra -std=c11 -I./include -I./../lib -MMD -MP -c ./examples/memtest.c -o build/memtest.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fno-exceptions -fropi -frwpi -Wall -Wextra -std=c11 -I./include -I./../lib -MMD -MP -c ./examples/primes.c -o build/primes.o
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/test_kmem.c kernel/kmem.c -o build/host/test_kmem
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fno-exceptions -fropi -frwpi -Wall -Wextra -std=c11 -I./include -I./../lib -MMD -MP -c ./examples/readzero.c -o build/readzero.o
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/test_task.c -o build/host/test_task
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fno-exceptions -fropi -frwpi -Wall -Wextra -std=c11 -I./include -I./../lib -MMD -MP -c ./examples/relocs.c -o build/relocs.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fno-exceptions -fropi -frwpi -Wall -Wextra -std=c11 -I./include -I./../lib -MMD -MP -c ./examples/spawn.c -o build/spawn.o
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/test_tty.c kernel/ledit.c net/telnet.c -o build/host/test_tty
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fno-exceptions -fropi -frwpi -Wall -Wextra -std=c11 -I./include -I./../lib -MMD -MP -c ./examples/upper.c -o build/upper.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fno-exceptions -fropi -frwpi -Wall -Wextra -std=c11 -I./include -I./../lib -nostdlib -fuse-ld=lld -Wl,-T,./nxe.ld,--emit-relocs,--gc-sections build/crt0.o build/audioshare.o -o build/audioshare.elf
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fno-exceptions -fropi -frwpi -Wall -Wextra -std=c11 -I./include -I./../lib -nostdlib -fuse-ld=lld -Wl,-T,./nxe.ld,--emit-relocs,--gc-sections build/crt0.o build/hello.o -o build/hello.elf
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fno-exceptions -fropi -frwpi -Wall -Wextra -std=c11 -I./include -I./../lib -nostdlib -fuse-ld=lld -Wl,-T,./nxe.ld,--emit-relocs,--gc-sections build/crt0.o build/keys.o -o build/keys.elf
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fno-exceptions -fropi -frwpi -Wall -Wextra -std=c11 -I./include -I./../lib -nostdlib -fuse-ld=lld -Wl,-T,./nxe.ld,--emit-relocs,--gc-sections build/crt0.o build/memtest.o -o build/memtest.elf
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fno-exceptions -fropi -frwpi -Wall -Wextra -std=c11 -I./include -I./../lib -nostdlib -fuse-ld=lld -Wl,-T,./nxe.ld,--emit-relocs,--gc-sections build/crt0.o build/primes.o -o build/primes.elf
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fno-exceptions -fropi -frwpi -Wall -Wextra -std=c11 -I./include -I./../lib -nostdlib -fuse-ld=lld -Wl,-T,./nxe.ld,--emit-relocs,--gc-sections build/crt0.o build/readzero.o -o build/readzero.elf
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/test_tty_io.c kernel/tty.c kernel/ledit.c -o build/host/test_tty_io
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/test_console.c kernel/vt.c drivers/kbd.c drivers/hidkey.c -o build/host/test_console
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fno-exceptions -fropi -frwpi -Wall -Wextra -std=c11 -I./include -I./../lib -nostdlib -fuse-ld=lld -Wl,-T,./nxe.ld,--emit-relocs,--gc-sections build/crt0.o build/relocs.o -o build/relocs.elf
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fno-exceptions -fropi -frwpi -Wall -Wextra -std=c11 -I./include -I./../lib -nostdlib -fuse-ld=lld -Wl,-T,./nxe.ld,--emit-relocs,--gc-sections build/crt0.o build/spawn.o -o build/spawn.elf
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/test_shparse.c user/shparse.c -o build/host/test_shparse
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fno-exceptions -fropi -frwpi -Wall -Wextra -std=c11 -I./include -I./../lib -nostdlib -fuse-ld=lld -Wl,-T,./nxe.ld,--emit-relocs,--gc-sections build/crt0.o build/upper.o -o build/upper.elf
+python3 ./../tools/mknxe.py --stack 0 build/audioshare.elf build/audioshare.nxe
+build/audioshare.nxe: text 504 B, data 0 B, bss 1020 B, relocations 1 + 0, file 548 B
+python3 ./../tools/mknxe.py --stack 0 build/hello.elf build/hello.nxe
+build/hello.nxe: text 232 B, data 0 B, bss 8 B, relocations 0 + 0, file 272 B
+python3 ./../tools/mknxe.py --stack 0 build/keys.elf build/keys.nxe
+build/keys.nxe: text 780 B, data 0 B, bss 4 B, relocations 0 + 0, file 820 B
+python3 ./../tools/mknxe.py --stack 0 build/memtest.elf build/memtest.nxe
+build/memtest.nxe: text 408 B, data 0 B, bss 4 B, relocations 0 + 0, file 448 B
+python3 ./../tools/mknxe.py --stack 0 build/primes.elf build/primes.nxe
+python3 ./../tools/mknxe.py --stack 0 build/readzero.elf build/readzero.nxe
+build/primes.nxe: text 568 B, data 0 B, bss 4 B, relocations 0 + 0, file 608 B
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/test_http.c net/http.c -o build/host/test_http
+build/readzero.nxe: text 268 B, data 0 B, bss 4 B, relocations 0 + 0, file 308 B
+python3 ./../tools/mknxe.py --stack 0 build/relocs.elf build/relocs.nxe
+python3 ./../tools/mknxe.py --stack 0 build/spawn.elf build/spawn.nxe
+build/relocs.nxe: text 596 B, data 20 B, bss 24 B, relocations 4 + 3, file 684 B
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/test_time.c lib/time.c -o build/host/test_time
+python3 ./../tools/mknxe.py --stack 0 build/upper.elf build/upper.nxe
+build/spawn.nxe: text 480 B, data 0 B, bss 12 B, relocations 1 + 0, file 524 B
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/test_ed.c bin/edcore.c lib/fmt.c -o build/host/test_ed
+build/upper.nxe: text 120 B, data 0 B, bss 68 B, relocations 0 + 0, file 160 B
+make[1]: Leaving directory '/home/pi/storage/nuc140/nnnix/sdk'
+cc -std=c11 -Wall -Wextra -g -DNNNIX_HOST -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -fsanitize=undefined -fno-sanitize-recover=undefined -c tests/host/test_rootfs.c -o build/host/test_rootfs.t.o
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/test_usbfs.c fs/usbfs.c -o build/host/test_usbfs
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/test_boot.c boot/update.c -o build/host/test_boot
+cc -std=c11 -w -g -DNNNIX_HOST -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -fsanitize=undefined -fno-sanitize-recover=undefined -c fs/rootfs.c -o build/host/test_rootfs.r.o
+cc -std=c11 -w -g -DNNNIX_HOST -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -fsanitize=undefined -fno-sanitize-recover=undefined -c fs/lfs_port.c -o build/host/test_rootfs.p.o
+cc -std=c11 -w -g -DNNNIX_HOST -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -fsanitize=undefined -fno-sanitize-recover=undefined -c third_party/littlefs/lfs.c -o build/host/test_rootfs.l.o
+python3 tools/mknnv.py demo pattern build/host/nnv_pattern.nnv --raw build/host/nnv_pattern.raw
+python3 tools/mknnv.py demo bounce build/host/nnv_bounce.nnv --raw build/host/nnv_bounce.raw
+build/host/nnv_pattern.nnv: 1 frame(s), 498 bytes
+python3 tools/mknnv.py demo mixed build/host/nnv_mixed.nnv --raw build/host/nnv_mixed.raw
+python3 tools/mknnv.py demo tone build/host/nnv_tone.nnv --raw build/host/nnv_tone.raw
+build/host/nnv_bounce.nnv: 200 frame(s), 8321 bytes
+build/host/nnv_mixed.nnv: 60 frame(s), 11976 bytes
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/test_xip.c kernel/xip.c -o build/host/test_xip
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/test_scrollback.c kernel/scrollback.c -o build/host/test_scrollback
+build/host/nnv_tone.nnv: 120 frame(s), sound 4.0 s, 18486 bytes
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/test_url.c bin/url.c lib/string.c -o build/host/test_url
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/test_spi.c drivers/spi.c -o build/host/test_spi
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/test_ch376.c drivers/ch376.c -o build/host/test_ch376
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/test_w5500.c drivers/w5500.c -o build/host/test_w5500
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/test_inputev.c kernel/inputev.c drivers/hidkey.c -o build/host/test_inputev
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/test_audio.c -o build/host/test_audio
+cc -fsanitize=undefined build/host/test_rootfs.t.o build/host/test_rootfs.r.o build/host/test_rootfs.p.o build/host/test_rootfs.l.o -o build/host/test_rootfs
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/test_socket.c net/socket.c -o build/host/test_socket
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -no-pie -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/test_dns.c lib/dns.c lib/string.c -o build/host/test_dns
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/test_dhcp.c net/dhcp.c -o build/host/test_dhcp
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -no-pie -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/test_wget.c bin/wget.c bin/url.c lib/dns.c lib/string.c -o build/host/test_wget
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -no-pie -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/test_remote.c bin/remote.c lib/string.c -o build/host/test_remote
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -no-pie -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/test_netcmd.c bin/ping.c user/netutil.c lib/dns.c lib/time.c lib/string.c -o build/host/test_netcmd
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -no-pie -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/test_shprintf.c user/shprintf.c user/shtest.c lib/stdio.c lib/fmt.c lib/string.c -o build/host/test_shprintf
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/test_modules.c kernel/modules.c -o build/host/test_modules
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -DGAME=cmd_snake -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/game_sim.c bin/snake.c bin/game.c lib/fmt.c drivers/font3x5.c drivers/font5x7.c -o build/host/sim_snake
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -DGAME=cmd_tetris -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/game_sim.c bin/tetris.c bin/game.c lib/fmt.c drivers/font3x5.c drivers/font5x7.c -o build/host/sim_tetris
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -DGAME=cmd_flappy -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/game_sim.c bin/flappy.c bin/game.c lib/fmt.c drivers/font3x5.c drivers/font5x7.c -o build/host/sim_flappy
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -no-pie -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/nsh_sim.c user/nsh.c user/fileutil.c user/shparse.c user/shflow.c user/shtest.c user/shprintf.c lib/fmt.c lib/stdio.c lib/string.c -o build/host/sim_nsh
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c arch/nuc140/board.c -o build/arch/nuc140/board.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c arch/nuc140/clock.c -o build/arch/nuc140/clock.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c arch/nuc140/fault.c -o build/arch/nuc140/fault.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c arch/nuc140/fmc.c -o build/arch/nuc140/fmc.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c arch/nuc140/startup.c -o build/arch/nuc140/startup.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c arch/nuc140/switch.c -o build/arch/nuc140/switch.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c arch/nuc140/wdt.c -o build/arch/nuc140/wdt.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c kernel/console.c -o build/kernel/console.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c kernel/diag.c -o build/kernel/diag.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c kernel/exec.c -o build/kernel/exec.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c kernel/fwupdate.c -o build/kernel/fwupdate.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c kernel/input.c -o build/kernel/input.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c kernel/inputev.c -o build/kernel/inputev.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c kernel/kd.c -o build/kernel/kd.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c kernel/klog.c -o build/kernel/klog.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c kernel/kmem.c -o build/kernel/kmem.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c kernel/ledit.c -o build/kernel/ledit.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c kernel/main.c -o build/kernel/main.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c kernel/modules.c -o build/kernel/modules.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c kernel/nnlib.c -o build/kernel/nnlib.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c kernel/panic.c -o build/kernel/panic.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c kernel/scrollback.c -o build/kernel/scrollback.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c kernel/sync.c -o build/kernel/sync.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c kernel/syscall.c -o build/kernel/syscall.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c kernel/task.c -o build/kernel/task.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c kernel/tty.c -o build/kernel/tty.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c kernel/vt.c -o build/kernel/vt.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c kernel/xip.c -o build/kernel/xip.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c drivers/audio.c -o build/drivers/audio.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c drivers/ch376.c -o build/drivers/ch376.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c drivers/ch9350.c -o build/drivers/ch9350.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c drivers/font3x5.c -o build/drivers/font3x5.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c drivers/font5x7.c -o build/drivers/font5x7.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c drivers/hidkey.c -o build/drivers/hidkey.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c drivers/kbd.c -o build/drivers/kbd.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c drivers/lcd.c -o build/drivers/lcd.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c drivers/rtc.c -o build/drivers/rtc.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c drivers/spi.c -o build/drivers/spi.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c drivers/spiflash.c -o build/drivers/spiflash.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c drivers/uart.c -o build/drivers/uart.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c drivers/w5500.c -o build/drivers/w5500.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c lib/aeabi.c -o build/lib/aeabi.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c lib/dns.c -o build/lib/dns.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c lib/fmt.c -o build/lib/fmt.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c lib/stdio.c -o build/lib/stdio.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c lib/string.c -o build/lib/string.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c lib/time.c -o build/lib/time.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c net/dhcp.c -o build/net/dhcp.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c net/http.c -o build/net/http.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c net/httpd.c -o build/net/httpd.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c net/net.c -o build/net/net.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c net/netcfg.c -o build/net/netcfg.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c net/socket.c -o build/net/socket.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c net/telnet.c -o build/net/telnet.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c net/telnetd.c -o build/net/telnetd.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c fs/devfs.c -o build/fs/devfs.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c fs/lfs_port.c -o build/fs/lfs_port.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c fs/pipe.c -o build/fs/pipe.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c fs/procfs.c -o build/fs/procfs.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c fs/rootfs.c -o build/fs/rootfs.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c fs/usbfs.c -o build/fs/usbfs.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c fs/vfs.c -o build/fs/vfs.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c user/demo.c -o build/user/demo.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c user/fileutil.c -o build/user/fileutil.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c user/netutil.c -o build/user/netutil.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c user/nsh.c -o build/user/nsh.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c user/shflow.c -o build/user/shflow.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c user/shparse.c -o build/user/shparse.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c user/shprintf.c -o build/user/shprintf.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c user/shtest.c -o build/user/shtest.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -MMD -MP -c user/sysctl.c -o build/user/sysctl.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -Wno-error -w -MMD -MP -c third_party/littlefs/lfs.c -o build/third_party/littlefs/lfs.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -nostdlib -fuse-ld=lld -Wl,-T,sdk/nxe.ld,--emit-relocs,--gc-sections build/prog/crt0.o build/prog/main_play.o build/prog/play.o -o build/bin/play.elf
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -nostdlib -fuse-ld=lld -Wl,-T,sdk/nxe.ld,--emit-relocs,--gc-sections build/prog/crt0.o build/prog/main_ed.o build/prog/ed.o build/prog/edcore.o -o build/bin/ed.elf
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -nostdlib -fuse-ld=lld -Wl,-T,sdk/nxe.ld,--emit-relocs,--gc-sections build/prog/crt0.o build/prog/main_wc.o build/prog/textutil.o -o build/bin/wc.elf
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -nostdlib -fuse-ld=lld -Wl,-T,sdk/nxe.ld,--emit-relocs,--gc-sections build/prog/crt0.o build/prog/main_head.o build/prog/textutil.o -o build/bin/head.elf
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -nostdlib -fuse-ld=lld -Wl,-T,sdk/nxe.ld,--emit-relocs,--gc-sections build/prog/crt0.o build/prog/main_tail.o build/prog/textutil.o -o build/bin/tail.elf
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -nostdlib -fuse-ld=lld -Wl,-T,sdk/nxe.ld,--emit-relocs,--gc-sections build/prog/crt0.o build/prog/main_grep.o build/prog/textutil.o -o build/bin/grep.elf
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -nostdlib -fuse-ld=lld -Wl,-T,sdk/nxe.ld,--emit-relocs,--gc-sections build/prog/crt0.o build/prog/main_hexdump.o build/prog/textutil.o -o build/bin/hexdump.elf
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -nostdlib -fuse-ld=lld -Wl,-T,sdk/nxe.ld,--emit-relocs,--gc-sections build/prog/crt0.o build/prog/main_wget.o build/prog/wget.o build/prog/lib/dns.o build/prog/url.o -o build/bin/wget.elf
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -nostdlib -fuse-ld=lld -Wl,-T,sdk/nxe.ld,--emit-relocs,--gc-sections build/prog/crt0.o build/prog/main_host.o build/prog/host.o build/prog/lib/dns.o -o build/bin/host.elf
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -nostdlib -fuse-ld=lld -Wl,-T,sdk/nxe.ld,--emit-relocs,--gc-sections build/prog/crt0.o build/prog/main_snake.o build/prog/snake.o build/prog/game.o -o build/bin/snake.elf
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -nostdlib -fuse-ld=lld -Wl,-T,sdk/nxe.ld,--emit-relocs,--gc-sections build/prog/crt0.o build/prog/main_tetris.o build/prog/tetris.o build/prog/game.o -o build/bin/tetris.elf
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -nostdlib -fuse-ld=lld -Wl,-T,sdk/nxe.ld,--emit-relocs,--gc-sections build/prog/crt0.o build/prog/main_flappy.o build/prog/flappy.o build/prog/game.o -o build/bin/flappy.elf
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -nostdlib -fuse-ld=lld -Wl,-T,sdk/nxe.ld,--emit-relocs,--gc-sections build/prog/crt0.o build/prog/main_remote.o build/prog/remote.o -o build/bin/remote.elf
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib -nostdlib -fuse-ld=lld -Wl,-T,sdk/nxe.ld,--emit-relocs,--gc-sections build/prog/crt0.o build/prog/main_ping.o build/prog/ping.o build/prog/lib/dns.o -o build/bin/ping.elf
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -Os -nostdlib -fuse-ld=lld -Wl,-T,boot/link.ld,--gc-sections build/boot/boot.o build/boot/update.o -o build/boot.elf
+cc -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined tests/host/test_nnv.c -o build/host/test_nnv
+python3 tools/mknxe.py build/bin/play.elf build/bin/play.nxe
+python3 tools/mknxe.py build/bin/ed.elf build/bin/ed.nxe
+build/bin/play.nxe: text 2636 B, data 0 B, bss 4 B, relocations 0 + 0, file 2676 B
+python3 tools/mknxe.py build/bin/wc.elf build/bin/wc.nxe
+build/bin/ed.nxe: text 5372 B, data 0 B, bss 4 B, relocations 0 + 0, file 5412 B
+python3 tools/mknxe.py build/bin/head.elf build/bin/head.nxe
+build/bin/wc.nxe: text 608 B, data 0 B, bss 4 B, relocations 0 + 0, file 648 B
+python3 tools/mknxe.py build/bin/tail.elf build/bin/tail.nxe
+build/bin/head.nxe: text 1360 B, data 0 B, bss 4 B, relocations 0 + 0, file 1400 B
+python3 tools/mknxe.py build/bin/grep.elf build/bin/grep.nxe
+build/bin/tail.nxe: text 1360 B, data 0 B, bss 4 B, relocations 0 + 0, file 1400 B
+python3 tools/mknxe.py build/bin/hexdump.elf build/bin/hexdump.nxe
+build/bin/grep.nxe: text 1000 B, data 0 B, bss 4 B, relocations 0 + 0, file 1040 B
+python3 tools/mknxe.py build/bin/wget.elf build/bin/wget.nxe
+build/bin/hexdump.nxe: text 636 B, data 0 B, bss 4 B, relocations 0 + 0, file 676 B
+python3 tools/mknxe.py build/bin/host.elf build/bin/host.nxe
+build/bin/wget.nxe: text 6132 B, data 0 B, bss 4 B, relocations 0 + 0, file 6172 B
+python3 tools/mknxe.py build/bin/snake.elf build/bin/snake.nxe
+python3 tools/mknxe.py build/bin/tetris.elf build/bin/tetris.nxe
+build/bin/host.nxe: text 1416 B, data 0 B, bss 4 B, relocations 0 + 0, file 1456 B
+python3 tools/mknxe.py build/bin/flappy.elf build/bin/flappy.nxe
+build/bin/snake.nxe: text 3104 B, data 8 B, bss 1532 B, relocations 0 + 0, file 3152 B
+python3 tools/mknxe.py build/bin/remote.elf build/bin/remote.nxe
+build/bin/tetris.nxe: text 3768 B, data 8 B, bss 1124 B, relocations 0 + 0, file 3816 B
+python3 tools/mknxe.py build/bin/ping.elf build/bin/ping.nxe
+build/bin/flappy.nxe: text 3068 B, data 8 B, bss 1084 B, relocations 0 + 0, file 3116 B
+llvm-objcopy -O binary build/boot.elf build/boot.bin
+build/bin/remote.nxe: text 2748 B, data 0 B, bss 4 B, relocations 0 + 0, file 2788 B
+== build/host/test_lib
+test_lib: 22 checks, 0 failed
+== build/host/test_aeabi
+test_aeabi: 12981 checks, 0 failed
+== build/host/test_input
+test_input: 41 checks, 0 failed
+== build/host/test_kmem
+boot.bin: 2392 bytes of 4096
+build/bin/ping.nxe: text 2648 B, data 0 B, bss 4 B, relocations 0 + 0, file 2688 B
+test_kmem: 60 checks, 0 failed
+== build/host/test_task
+test_task: 40 checks, 0 failed
+== build/host/test_tty
+test_tty: 27 checks, 0 failed
+== build/host/test_tty_io
+test_tty_io: 54 checks, 0 failed
+== build/host/test_console
+test_console: 2638 checks, 0 failed
+== build/host/test_shparse
+test_shparse: 133 checks, 0 failed
+== build/host/test_http
+test_http: 59 checks, 0 failed
+== build/host/test_time
+test_time: 80243 checks, 0 failed
+== build/host/test_ed
+test_ed: 90 checks, 0 failed
+== build/host/test_rootfs
+test_rootfs: 7 checks, 0 failed
+== build/host/test_usbfs
+test_usbfs: 236 checks, 0 failed
+== build/host/test_boot
+test_boot: 36 checks, 0 failed
+== build/host/test_nnv
+test_nnv: 4190 checks, 0 failed
+== build/host/test_xip
+test_xip: 69 checks, 0 failed
+== build/host/test_scrollback
+test_scrollback: 29 checks, 0 failed
+== build/host/test_url
+test_url: 83 checks, 0 failed
+== build/host/test_spi
+test_spi: 26 checks, 0 failed
+== build/host/test_ch376
+test_ch376: 125 checks, 0 failed
+== build/host/test_w5500
+test_w5500: 104 checks, 0 failed
+== build/host/test_inputev
+test_inputev: 157 checks, 0 failed
+== build/host/test_audio
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Oz -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"m7-boot-29-g08e9d18-dirty"' -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs -nostdlib -fuse-ld=lld -Wl,-T,arch/nuc140/link.ld,--gc-sections,-Map,build/nnnix.map build/arch/nuc140/board.o build/arch/nuc140/clock.o build/arch/nuc140/fault.o build/arch/nuc140/fmc.o build/arch/nuc140/startup.o build/arch/nuc140/switch.o build/arch/nuc140/wdt.o build/kernel/console.o build/kernel/diag.o build/kernel/exec.o build/kernel/fwupdate.o build/kernel/input.o build/kernel/inputev.o build/kernel/kd.o build/kernel/klog.o build/kernel/kmem.o build/kernel/ledit.o build/kernel/main.o build/kernel/modules.o build/kernel/nnlib.o build/kernel/panic.o build/kernel/scrollback.o build/kernel/sync.o build/kernel/syscall.o build/kernel/task.o build/kernel/tty.o build/kernel/vt.o build/kernel/xip.o build/drivers/audio.o build/drivers/ch376.o build/drivers/ch9350.o build/drivers/font3x5.o build/drivers/font5x7.o build/drivers/hidkey.o build/drivers/kbd.o build/drivers/lcd.o build/drivers/rtc.o build/drivers/spi.o build/drivers/spiflash.o build/drivers/uart.o build/drivers/w5500.o build/lib/aeabi.o build/lib/dns.o build/lib/fmt.o build/lib/stdio.o build/lib/string.o build/lib/time.o build/net/dhcp.o build/net/http.o build/net/httpd.o build/net/net.o build/net/netcfg.o build/net/socket.o build/net/telnet.o build/net/telnetd.o build/fs/devfs.o build/fs/lfs_port.o build/fs/pipe.o build/fs/procfs.o build/fs/rootfs.o build/fs/usbfs.o build/fs/vfs.o build/user/demo.o build/user/fileutil.o build/user/netutil.o build/user/nsh.o build/user/shflow.o build/user/shparse.o build/user/shprintf.o build/user/shtest.o build/user/sysctl.o build/third_party/littlefs/lfs.o -o build/nnnix.elf
+   text	   data	    bss	    dec	    hex	filename
+ 105540	    260	   2612	 108412	  1a77c	build/nnnix.elf
+llvm-objcopy -O binary build/nnnix.elf build/nnnix.bin
+test_audio: 38 checks, 0 failed
+== build/host/test_socket
+test_socket: 40 checks, 0 failed
+== build/host/test_dns
+test_dns: 11 checks, 0 failed
+== build/host/test_dhcp
+test_dhcp: 318 checks, 0 failed
+== build/host/test_wget
+wget: /home/x: error
+test_wget: 5 checks, 0 failed
+== build/host/test_remote
+remote: connecting to 198.18.0.1:4321
+remote: connected; SW_INT ends
+remote: 1 frames, 1043 bytes in 0.000 s, 1 events sent
+remote: connecting to 198.18.0.1:4321
+remote: connection refused or timed out
+remote: connecting to 198.18.0.1:4321
+remote: connection refused or timed out
+remote: connecting to 198.18.0.1:4321
+remote: connecting to 198.18.0.1:4321
+remote: socket: error
+remote: connecting to 198.18.0.1:4321
+remote: connected; SW_INT ends
+remote: 1 frames, 1043 bytes in 0.000 s, 1 events sent
+remote: connecting to 198.18.0.1:4321
+remote: connected; SW_INT ends
+remote: the stream was cut short
+remote: 0 frames, 20 bytes in 0.000 s, 1 events sent
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)
+test_remote: 116 checks, 0 failed
+== build/host/test_netcmd
+PING 198.18.0.1 (198.18.0.1): 56 data bytes
+64 bytes from 198.18.0.1: icmp_seq=1 time=0 ms
+64 bytes from 198.18.0.1: icmp_seq=2 time=0 ms
+2 packets transmitted, 2 received, 0% packet loss
+PING web.test (198.18.0.1): 56 data bytes
+64 bytes from 198.18.0.1: icmp_seq=1 time=0 ms
+1 packets transmitted, 1 received, 0% packet loss
+PING 198.18.0.1 (198.18.0.1): 56 data bytes
+Request timeout for icmp_seq=1
+Request timeout for icmp_seq=2
+2 packets transmitted, 0 received, 100% packet loss
+PING 198.18.0.1 (198.18.0.1): 56 data bytes
+1 packets transmitted, 0 received, 100% packet loss
+PING 198.18.0.1 (198.18.0.1): 56 data bytes
+1 packets transmitted, 0 received, 100% packet loss
+ping: error
+PING 198.18.0.1 (198.18.0.1): 56 data bytes
+1 packets transmitted, 0 received, 100% packet loss
+ping: error
+ping: web.test: invalid name or no DNS server (ifconfig or dhcp)
+ping: web.test: no such host
+ping: web.test: error
+usage: ping [-c COUNT] [-W SECONDS] HOST
+usage: ping [-c COUNT] [-W SECONDS] HOST
+usage: ping [-c COUNT] [-W SECONDS] HOST
+usage: ping [-c COUNT] [-W SECONDS] HOST
+usage: ping [-c COUNT] [-W SECONDS] HOST
+usage: ping [-c COUNT] [-W SECONDS] HOST
+2030-01-02 03:04:05 UTC
+ntpdate: offset 193553445 s
+ntpdate: web.test: invalid name or no DNS server (ifconfig or dhcp)
+ntpdate: web.test: no such host
+ntpdate: web.test: error
+2030-01-02 03:04:05 UTC
+ntpdate: offset 193553445 s
+ntpdate: no answer
+test_netcmd: 142 checks, 0 failed
+== build/host/test_shprintf
+test_shprintf: 1751 checks, 0 failed
+== build/host/test_modules
+test_modules: 391 checks, 0 failed
+== tests/host/test_mknxe.py
+test_mknxe: 52 checks, 0 failed
+== tests/host/test_games.py
+test_games: 18 checks, 0 failed
+== tests/host/test_nsh.py
+.....................................................
+----------------------------------------------------------------------
+Ran 53 tests in 0.920s
+
+OK
+== tests/host/test_nnscreen.py
+nninput: mouse mode: relative
+nninput: mouse mode: absolute
+nninput: Invalid key event
+nnscreen: DMA-BUF unavailable; falling back to shared-memory capture
+nnscreen: DMA-BUF could not be mapped; falling back to shared-memory capture
+test_nnscreen: 86 checks, 0 failed
+== tests/host/test_nnremote.py
+......
+----------------------------------------------------------------------
+Ran 6 tests in 2.638s
+
+OK
+== tests/host/test_nnshare.py
+test_nnshare: 7 checks, 0 failed

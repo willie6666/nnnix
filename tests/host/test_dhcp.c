@@ -1,0 +1,191 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Run the DHCP client against W5500 datagrams, including transport failures. */
+#include "../../net/net.h"
+#include "../../kernel/modules.h"
+#include "check.h"
+#include <string.h>
+
+volatile uint32_t jiffies;
+struct w5500_netcfg net_cfg = { .mac = { 2, 3, 4, 5, 6, 7 } };
+static uint8_t rx[2048], tx[512], sent[512];
+static unsigned rx_at, rx_len, tx_len;
+static int opens, binds, fail_recv, fail_skip, short_recv;
+static const uint8_t server[4] = { 192, 168, 1, 1 };
+static const uint8_t address[4] = { 192, 168, 1, 42 };
+
+void kd_notify(void) { }
+void kprintf(const char *fmt, ...) { (void)fmt; }
+int w5500_open(int sn, uint8_t mode, uint16_t port)
+{
+    (void)sn; (void)mode; (void)port;
+    ++opens; rx_at = rx_len = tx_len = 0;
+    return 0;
+}
+void w5500_close(int sn) { (void)sn; rx_at = rx_len = 0; }
+void w5500_set_peer(int sn, const uint8_t ip[4], uint16_t port) { (void)sn; (void)ip; (void)port; }
+int w5500_write(int sn, const void *p, uint16_t n)
+{
+    (void)sn;
+    if (tx_len + n > sizeof tx) return -1;
+    memcpy(tx + tx_len, p, n); tx_len += n;
+    return 0;
+}
+int w5500_push(int sn)
+{
+    (void)sn; memcpy(sent, tx, tx_len); tx_len = 0;
+    return 0;
+}
+uint16_t w5500_rx_available(int sn) { (void)sn; return (uint16_t)(rx_len - rx_at); }
+int w5500_recv(int sn, void *p, uint16_t n)
+{
+    (void)sn;
+    if (fail_recv && --fail_recv == 0) return -1;
+    if (short_recv) { n = (uint16_t)short_recv; short_recv = 0; }
+    if (n > rx_len - rx_at) n = (uint16_t)(rx_len - rx_at);
+    memcpy(p, rx + rx_at, n); rx_at += n;
+    return n;
+}
+int w5500_skip(int sn, uint16_t n)
+{
+    (void)sn;
+    if (fail_skip && --fail_skip == 0) return -1;
+    if (n > rx_len - rx_at) n = (uint16_t)(rx_len - rx_at);
+    rx_at += n;
+    return 0;
+}
+void net_set_lease(const uint8_t ip[4], const uint8_t mask[4], const uint8_t gw[4], const uint8_t dns[4])
+{
+    (void)dns; memcpy(net_cfg.ip, ip, 4); memcpy(net_cfg.mask, mask, 4); memcpy(net_cfg.gateway, gw, 4);
+    ++binds;
+}
+static int state(void)
+{
+    struct nn_netcfg c = { 0 };
+    dhcp_status(&c);
+    return c.dhcp;
+}
+static void start(void)
+{
+    dhcp_stop(); dhcp_poll();
+    binds = fail_recv = fail_skip = short_recv = 0;
+    memset(net_cfg.ip, 0, 4);
+    dhcp_start(); dhcp_poll();
+}
+static unsigned reply(uint8_t *p, int type)
+{
+    memset(p, 0, 512);
+    p[0] = 2; p[1] = 1; p[2] = 6;
+    memcpy(p + 4, sent + 4, 4);   /* the last request's transaction ID */
+    memcpy(p + 16, address, 4);
+    memcpy(p + 28, net_cfg.mac, 6);
+    static const uint8_t options[] = {
+        99, 130, 83, 99, 53, 1, 0, 54, 4, 192, 168, 1, 1,
+        1, 4, 255, 255, 255, 0, 51, 4, 0, 0, 0, 60, 255
+    };
+    memcpy(p + 236, options, sizeof options);
+    p[242] = (uint8_t)type;
+    return 236 + sizeof options;
+}
+static void queue(const uint8_t *p, unsigned n, unsigned port)
+{
+    memcpy(rx, server, 4);
+    rx[4] = (uint8_t)(port >> 8); rx[5] = (uint8_t)port;
+    rx[6] = (uint8_t)(n >> 8); rx[7] = (uint8_t)n;
+    memcpy(rx + 8, p, n); rx_at = 0; rx_len = n + 8;
+}
+static void offered(void)
+{
+    uint8_t p[512];
+    start(); queue(p, reply(p, 2), 67); dhcp_poll();
+    CHECK_EQ_INT(state(), NN_DHCP_REQUESTING);
+}
+
+int main(void)
+{
+    uint8_t p[512];
+    unsigned n;
+    jiffies = 100;
+    offered(); queue(p, reply(p, 5), 67); dhcp_poll();
+    CHECK_EQ_INT(state(), NN_DHCP_BOUND);
+    CHECK_EQ_INT(binds, 1);
+    CHECK(!memcmp(net_cfg.ip, address, 4));
+    jiffies += 30000; dhcp_poll();
+    CHECK_EQ_INT(state(), NN_DHCP_RENEWING);
+    queue(p, reply(p, 5), 67); dhcp_poll();
+    CHECK_EQ_INT(state(), NN_DHCP_BOUND);
+
+    /* Ignore a packet from a non-server port, even with the right xid. */
+    start(); queue(p, reply(p, 2), 68); dhcp_poll();
+    CHECK_EQ_INT(state(), NN_DHCP_SELECTING);
+
+    /* Wrong BOOTP identity, cookie, MAC or xid. */
+    const unsigned fields[] = { 0, 1, 2, 4, 28, 236 };
+    for (unsigned i = 0; i < sizeof fields / sizeof *fields; ++i) {
+        start(); n = reply(p, 2); p[fields[i]] ^= 1;
+        queue(p, n, 67); dhcp_poll();
+        CHECK_EQ_INT(state(), NN_DHCP_SELECTING);
+    }
+
+    /* Every possible truncation, including EOF in an option and no END. */
+    for (unsigned cut = 0; cut < 262; ++cut) {
+        start(); reply(p, 2); queue(p, cut, 67); dhcp_poll();
+        CHECK_EQ_INT(state(), NN_DHCP_SELECTING);
+    }
+    /* A declared datagram longer than what is in the hardware buffer. */
+    start(); n = reply(p, 2); queue(p, n, 67); rx[7]++;
+    int before = opens;
+    dhcp_poll();
+    CHECK_EQ_INT(state(), NN_DHCP_SELECTING);
+    CHECK_EQ_INT(opens, before + 1);
+
+    for (int bytes = 1; bytes < 8; ++bytes) {
+        start(); queue(p, reply(p, 2), 67); short_recv = bytes;
+        before = opens; dhcp_poll();
+        CHECK_EQ_INT(state(), NN_DHCP_SELECTING);
+        CHECK_EQ_INT(opens, before + 1);
+    }
+
+    /* Bad lengths for known options, and unknown options extending past EOF. */
+    const unsigned lengths[] = { 241, 244, 250, 256 };
+    for (unsigned i = 0; i < sizeof lengths / sizeof *lengths; ++i) {
+        start(); n = reply(p, 2); p[lengths[i]] = 0;
+        queue(p, n, 67); dhcp_poll();
+        CHECK_EQ_INT(state(), NN_DHCP_SELECTING);
+    }
+    start(); n = reply(p, 2); p[n - 1] = 200; p[n++] = 100;
+    queue(p, n, 67); dhcp_poll();
+    CHECK_EQ_INT(state(), NN_DHCP_SELECTING);
+
+    /* A reply from another server cannot complete the selected request. */
+    offered(); n = reply(p, 5); p[248] = 2;
+    queue(p, n, 67); dhcp_poll();
+    CHECK_EQ_INT(state(), NN_DHCP_REQUESTING);
+    CHECK_EQ_INT(binds, 0);
+
+    /* Negative/short reads and failed skips require resynchronisation. */
+    for (int step = 1; step <= 7; ++step) {
+        start(); n = reply(p, 2); queue(p, n, 67); fail_recv = step;
+        before = opens; dhcp_poll();
+        CHECK_EQ_INT(state(), NN_DHCP_SELECTING);
+        CHECK_EQ_INT(opens, before + 1);
+    }
+    start(); n = reply(p, 2); queue(p, n, 67); fail_skip = 1;
+    before = opens; dhcp_poll();
+    CHECK_EQ_INT(state(), NN_DHCP_SELECTING);
+    CHECK_EQ_INT(opens, before + 1);
+
+    /* A malformed packet must not consume a following valid datagram. */
+    start(); n = reply(p, 2); p[256] = 100; queue(p, n, 67);
+    uint8_t first[512]; unsigned first_n = rx_len;
+    memcpy(first, rx, first_n);
+    queue(p, reply(p, 2), 67);
+    memmove(rx + first_n, rx, rx_len); memcpy(rx, first, first_n); rx_len += first_n;
+    dhcp_poll();
+    CHECK_EQ_INT(state(), NN_DHCP_REQUESTING);
+
+    /* Leave work for the next daemon poll under a continuous packet stream. */
+    start(); memset(rx, 0, 40); rx_at = 0; rx_len = 40;
+    dhcp_poll(); CHECK_EQ_INT(rx_len - rx_at, 8);
+    dhcp_poll(); CHECK_EQ_INT(rx_len - rx_at, 0);
+    return check_summary("test_dhcp");
+}

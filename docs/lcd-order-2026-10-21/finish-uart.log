@@ -1,0 +1,27 @@
+[ 1786.947] board keys 0x200
+[ 1786.987] input: SW_INT: ending pid 92 (/dev/input)
+[ 1787.047] launch: exit 130
+[ 1787.166] board keys 0x000
+[ 1787.647] telnetd: session 0 (pid 97) from 192.168.2.178:55672
+[ 1788.040] pid 92: freed 1 blocks it left allocated
+[ 1790.138] telnetd: session 0 closed
+[ 1790.188] nnnix m7-boot-29-g08e9d18-dirty uptime 1790188 ms
+[ 1790.189] reset 0x20 msp 216/512 B static ram 2884 B heap free 7984 B
+[ 1790.195] modules power 1 ch376 1 w5500 1 link 0xf
+[ 1790.199] uart1 3668 B err 0 drop 0 spi timeouts 0
+[ 1790.238]   pid name     pri state  stack used/size  cpu ms
+[ 1790.239]     1 idle       7 run       64/256     1322912
+[ 1790.244]     2 fsd        4 wait    1240/1664       6062
+[ 1790.249]     3 kd         2 wait     620/1024       1244
+[ 1790.254]   100 diag       3 run      556/1152          1
+[ 1790.260] heap 7984/12984 B free, largest 7984; switches 526188; msp 216/512 B
+[ 1790.288] telnetd: session 0 (pid 101) from 192.168.2.178:55688
+[ 1790.549] telnetd: session 0 closed
+[ 1790.549] launch: start 102
+[ 1790.552] graycal: 75 Hz, shade 1 7/16, shade 2 9/16; Q/A:1 W/S:2, arrows:Hz, Esc:exit
+[ 1790.799]   pid name     pri state  stack used/size  cpu ms
+[ 1790.800]     1 idle       7 run       64/256     1323122
+[ 1790.805]     2 fsd        4 wait    1240/1664       6100
+[ 1790.810]     3 kd         2 wait     620/1024       1255
+[ 1790.815]   103 diag       3 run      556/1152          1
+[ 1790.821]   102 graycal    5 run      728/2048        122

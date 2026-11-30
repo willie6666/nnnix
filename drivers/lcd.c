@@ -3,6 +3,11 @@
  * mapping, display on). */
 #include "lcd.h"
 #include "../arch/nuc140/regs.h"
+#ifdef NNNIX_HOST
+volatile uint32_t *host_reg(uint32_t addr);
+#undef REG
+#define REG(a) (*host_reg(a))
+#endif
 
 #define SPI3_BASE 0x40134000u
 #define DIVIDER   7u                 /* 50.19 MHz / 16 = 3.1 MHz */
@@ -16,6 +21,7 @@ static void cs(int active)
 /* A transfer the controller never finished cannot be reported to whoever
  * draws; it is counted for the kernel daemon's statistics line. */
 static uint32_t timeouts;
+static uint8_t mode_cache;           /* last successful NN_LCD_*; 0xff after an error */
 uint32_t lcd_timeouts(void) { return timeouts; }
 
 static void send9(uint32_t v)
@@ -62,11 +68,32 @@ void lcd_init(void)
 void lcd_clear(void)
 {
     cs(1);
+    uint32_t before = timeouts;
+    command(0xa4);                                  /* restore RAM pixels after an override */
+    command(0xa6);                                  /* normal polarity */
+    command(0xa0);                                  /* default controller scan rate */
+    mode_cache = timeouts == before ? 0 : 0xff;
     for (uint8_t page = 0; page < 8; ++page) {
         address(page, 0);
         for (int i = 0; i < 132; ++i) data(0);
     }
     cs(0);
+}
+
+int lcd_set_mode(unsigned mode)
+{
+    if (mode > 7) return -1;
+    if (mode == mode_cache) return 0;
+    uint32_t before = timeouts;
+    cs(1);
+    /* Change scan rate only when requested. Re-sending A0/A1 at every PWM
+     * edge could itself disturb the timing being investigated. */
+    if (mode_cache == 0xff || ((mode ^ mode_cache) & 4u)) command((mode & 4u) ? 0xa1 : 0xa0);
+    if (mode_cache == 0xff || ((mode ^ mode_cache) & 2u)) command((mode & 2u) ? 0xa7 : 0xa6);
+    if (mode_cache == 0xff || ((mode ^ mode_cache) & 1u)) command((mode & 1u) ? 0xa5 : 0xa4);
+    cs(0);
+    mode_cache = timeouts == before ? (uint8_t)mode : 0xff;
+    return timeouts == before ? 0 : -1;
 }
 
 /* Logical x is controller column 129 - x: a run from x_hi downwards goes out

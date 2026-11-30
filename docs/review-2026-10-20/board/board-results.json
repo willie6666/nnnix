@@ -1,0 +1,312 @@
+[
+  [
+    "network TX",
+    true,
+    "131072 bytes, 430 KiB/s"
+  ],
+  [
+    "network RX",
+    true,
+    "(131072, 0, 251)"
+  ],
+  [
+    "preemption",
+    true,
+    "demo 1000 ms: hog_a cpu 500 ms loops 165652, hog_b cpu 500 ms loops 165859\ndemo ticker: worst late 0 ms, cpu 0 ms; context switches 228"
+  ],
+  [
+    "round robin",
+    true,
+    "demo 1000 ms: hog_a cpu 500 ms loops 165652, hog_b cpu 500 ms loops 165859\ndemo ticker: worst late 0 ms, cpu 0 ms; context switches 228"
+  ],
+  [
+    "run /bin/hello",
+    true,
+    "hello from a loaded program, pid 49 | argv[1] = one | argv[2] = two | 2"
+  ],
+  [
+    "programs in pipes",
+    true,
+    "hello from a loaded program, pid 50 | SHOUT PLEASE | 2 10 48"
+  ],
+  [
+    "program library",
+    true,
+    "1229 primes up to 10000, the largest 9973 (8 ms) | 5133 primes up to 50000, the largest 49999 (43 ms) | primes: out of memory"
+  ],
+  [
+    "program in background",
+    true,
+    "[1] 59 | 2262 primes up to 20000, the largest 19997 (19 ms) | [1] done  primes"
+  ],
+  [
+    "ctrl-c program",
+    true,
+    "upper echoed a line, ^C ended it"
+  ],
+  [
+    "bad programs",
+    true,
+    "nsh: damaged: cannot start (not an executable (NXE) file) | nsh: badentry: cannot start (not an executable (NXE) file) | nsh: short: cannot start (not an executable (NXE) file) | nsh: text: cannot start (not an executable (NXE) file) | nsh: nosuch: command not found"
+  ],
+  [
+    "program children",
+    true,
+    "worker 62 started | worker done | worker 64 started | 2262 primes up to 20000, the largest 19997 (16 ms) | worker 67 started | memtest: 16 blocks of 256 B, intact"
+  ],
+  [
+    "program from usb",
+    true,
+    "hello from a loaded program, pid 69 | argv[1] = from | argv[2] = usb"
+  ],
+  [
+    "program memory freed",
+    true,
+    "heap: total 13000 B, free 7360 B, largest block 7360 B, 1 free blocks | used: 4096 B task stacks (4 tasks), 1544 B other"
+  ],
+  [
+    "xip area",
+    true,
+    "25088 B of APROM (49 pages) for programs"
+  ],
+  [
+    "program in APROM",
+    true,
+    "two runs, one slot written (6 -> 7); text, data and bss relocations ok"
+  ],
+  [
+    "one text, two runs",
+    true,
+    "a second run while the first sleeps: each its own data"
+  ],
+  [
+    "APROM full",
+    true,
+    "a 24 KiB program written in 1.5 s; the other slots gave way"
+  ],
+  [
+    "no room: text in RAM",
+    true,
+    "3 running programs fill APROM; r1 ran from RAM, theirs untouched"
+  ],
+  [
+    "room again",
+    true,
+    "after they ended, r1 got a slot"
+  ],
+  [
+    "xip memory freed",
+    true,
+    "heap as before"
+  ],
+  [
+    "kept across reboot",
+    true,
+    "[    0.028] xip: APROM 0x19e00-0x20000 (24 KiB) for programs, 3 kept"
+  ],
+  [
+    "xip without faults",
+    true,
+    ""
+  ],
+  [
+    "xip uploads",
+    true,
+    "[201, 201, 201, 201, 201, 201, 201]"
+  ],
+  [
+    "play video",
+    true,
+    "2.73 s for 60 frames at 40 ms; 0"
+  ],
+  [
+    "play from nc",
+    true,
+    "nc -l 1234 | play -v | play: 60 frames in 2.400 s, 0 late | 0 | nc -l 1234 | play -s -v | play: 120 frames in 3.999 s, 0 late | 0 | nc -l 1234 | play  | play: standard input: cut short: 1 of 60 frames | 1"
+  ],
+  [
+    "lcd one writer",
+    true,
+    "play: /dev/lcd: busy | nsh: /dev/lcd: busy | null@ | zero@ | tty@ | led@ | lcd@ | audio@ | input@ | adpcm@ | [1] done  sleep | 0"
+  ],
+  [
+    "picture and ctrl-c",
+    true,
+    "^C took 0.04 s; 0"
+  ],
+  [
+    "audio device",
+    true,
+    "2 s of samples in 2.05 s; nsh: /dev/audio: busy | nsh: /dev/adpcm: busy | [1] done  sleep | 0 | 1"
+  ],
+  [
+    "play with sound",
+    true,
+    "^C took 0.05 s; play: 120 frames in 3.999 s, 0 late | 0"
+  ],
+  [
+    "audio shared file",
+    true,
+    "audioshare: 16000 samples written | [   48.481] audio: 16000 samples played, 0 short, latency up to 8 us, interrupt up to 192 cycles, 2048 B ring"
+  ],
+  [
+    "play cut short",
+    true,
+    "play: /home/cut.nnv: cut short: 1 of 60 frames | 1 | play: /home/cut.nnv: cut short: 1 of 60 frames | play: /home/headonly.nnv: cut short: 0 of 60 frames"
+  ],
+  [
+    "play last frame",
+    true,
+    "2.16 s; play: 2 frames in 2.000 s, 0 late"
+  ],
+  [
+    "play bad files",
+    true,
+    "play: /home/damaged.nnv: damaged after 0 frames | 1 | play: /home/notnnv.nnv: not an NNV file | play: /home/nosuch.nnv: no such file or directory | usage: play [-l] [-w] [-s] [-v] [FILE]   (-l only with a FILE; without one, standard input)"
+  ],
+  [
+    "play memory freed",
+    true,
+    "heap: total 13000 B, free 7360 B, largest block 7360 B, 1 free blocks | used: 4096 B task stacks (4 tasks), 1544 B other"
+  ],
+  [
+    "play during a usb copy",
+    true,
+    "play: 120 frames in 4.003 s, 2 late; fsd 1920 ms of cpu in 6.1 s"
+  ],
+  [
+    "killed program exits cleanly",
+    true,
+    "heap: total 13000 B, free 7360 B, largest block 7360 B, 1 free blocks | used: 4096 B task stacks (4 tasks), 1544 B other"
+  ],
+  [
+    "interrupt latency",
+    true,
+    "audio interrupt held off at most 14 us during ps and /proc"
+  ],
+  [
+    "input events",
+    true,
+    "keys 9 | keys: reading /dev/input (a number of events) | key 0x04 down 'a' | key 0x04 up  | key 0xe1 down  | key 0x04 down 'A' | key 0xe1 up  | key 0x04 up  | mouse buttons 1 dx 5 dy -3 wheel 0 | pad 5 down | pad 9 down"
+  ],
+  [
+    "remote cut short",
+    true,
+    "remote 198.18.0.1 24461 | remote: connecting to 198.18.0.1:24461 | remote: connected; SW_INT ends | remote: the stream was cut short | 1"
+  ],
+  [
+    "remote",
+    true,
+    "events [(1, 4, 1, 97, 0, 0), (1, 4, 0, 0, 0, 0), (2, 1, 0, 0, 5, -3), (2, 0, 0, 0, 0, 0), (3, 2, 1, 0, 0, 0), (3, 2, 0, 0, 0, 0)]; remote: 2 frames, 26 bytes in 0.472 s, 6 events sent"
+  ],
+  [
+    "input SW_INT",
+    true,
+    "a second reader gets EBUSY; SW_INT ended `keys spin` (no system calls) [   76.800] input: SW_INT: ending pid 70 (/dev/input)"
+  ],
+  [
+    "kill spinning program",
+    true,
+    "kill/wait ended a program making no system calls in 0.020 s"
+  ],
+  [
+    "ctrl-c spinning program",
+    true,
+    "Ctrl-C ended a program making no system calls in 0.023 s, status 130"
+  ],
+  [
+    "input games",
+    true,
+    "snake, tetris and flappy end with Esc; SW_INT ends snake while it holds /dev/lcd and /dev/input; heap as before"
+  ],
+  [
+    "lcd command removed",
+    true,
+    ""
+  ],
+  [
+    "lcd executable removed",
+    true,
+    ""
+  ],
+  [
+    "printf NUL and numeric bytes",
+    true,
+    "b'\\x00\\xff\\x80\\x00A'"
+  ],
+  [
+    "printf rejects byte overflow",
+    true,
+    ""
+  ],
+  [
+    "printf bad input writes no bytes",
+    true,
+    ""
+  ],
+  [
+    "script emits all 256 bytes",
+    true,
+    ""
+  ],
+  [
+    "printf binary pipeline",
+    true,
+    ""
+  ],
+  [
+    "script rectangle EOF pixels",
+    true,
+    ""
+  ],
+  [
+    "script rectangle EOF owns display",
+    true,
+    ""
+  ],
+  [
+    "script rectangle EOF cleanup",
+    true,
+    "0"
+  ],
+  [
+    "script rectangle Ctrl-C pixels",
+    true,
+    ""
+  ],
+  [
+    "script rectangle Ctrl-C owns display",
+    true,
+    ""
+  ],
+  [
+    "script rectangle Ctrl-C cleanup",
+    true,
+    "130"
+  ],
+  [
+    "script rectangle SW_INT pixels",
+    true,
+    ""
+  ],
+  [
+    "script rectangle SW_INT owns display",
+    true,
+    ""
+  ],
+  [
+    "script rectangle SW_INT cleanup",
+    true,
+    "130"
+  ],
+  [
+    "binary scripts resources freed",
+    true,
+    "heap: total 13000 B, free 7360 B, largest block 7360 B, 1 free blocks\r\nused: 4096 B task stacks (4 tasks), 1544 B other"
+  ],
+  [
+    "no board faults",
+    true,
+    ""
+  ]
+]

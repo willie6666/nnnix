@@ -1,0 +1,91 @@
+{
+  "files": 96,
+  "warnings": 41,
+  "errors": 0,
+  "diagnostics": [
+    {
+      "file": "lib/dns.c",
+      "exit": 0,
+      "warnings": 1,
+      "errors": 0
+    },
+    {
+      "file": "user/shtest.c",
+      "exit": 0,
+      "warnings": 3,
+      "errors": 0
+    },
+    {
+      "file": "user/netutil.c",
+      "exit": 0,
+      "warnings": 9,
+      "errors": 0
+    },
+    {
+      "file": "user/fileutil.c",
+      "exit": 0,
+      "warnings": 8,
+      "errors": 0
+    },
+    {
+      "file": "user/sysctl.c",
+      "exit": 0,
+      "warnings": 3,
+      "errors": 0
+    },
+    {
+      "file": "user/nsh.c",
+      "exit": 0,
+      "warnings": 6,
+      "errors": 0
+    },
+    {
+      "file": "bin/remote.c",
+      "exit": 0,
+      "warnings": 3,
+      "errors": 0
+    },
+    {
+      "file": "bin/wget.c",
+      "exit": 0,
+      "warnings": 2,
+      "errors": 0
+    },
+    {
+      "file": "bin/game.c",
+      "exit": 0,
+      "warnings": 1,
+      "errors": 0
+    },
+    {
+      "file": "bin/edcore.c",
+      "exit": 0,
+      "warnings": 1,
+      "errors": 0
+    },
+    {
+      "file": "bin/textutil.c",
+      "exit": 0,
+      "warnings": 1,
+      "errors": 0
+    },
+    {
+      "file": "sdk/examples/readzero.c",
+      "exit": 0,
+      "warnings": 1,
+      "errors": 0
+    },
+    {
+      "file": "sdk/examples/primes.c",
+      "exit": 0,
+      "warnings": 1,
+      "errors": 0
+    },
+    {
+      "file": "sdk/examples/keys.c",
+      "exit": 0,
+      "warnings": 1,
+      "errors": 0
+    }
+  ]
+}

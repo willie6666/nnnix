@@ -1,0 +1,244 @@
+user/shtest.c:41:81: warning: The left operand of '==' is a garbage value [core.UndefinedBinaryOperatorResult]
+   41 |             yes = !e && (!strcmp(a[0], "-e") || (!strcmp(a[0], "-f") && st.type == NN_TYPE_FILE) ||
+      |                                                                         ~~~~~~~ ^
+user/shtest.c:28:9: note: Assuming the condition is false
+   28 |     if (!strcmp(argv[0], "[")) {
+      |         ^~~~~~~~~~~~~~~~~~~~~
+user/shtest.c:28:5: note: Taking false branch
+   28 |     if (!strcmp(argv[0], "[")) {
+      |     ^
+user/shtest.c:32:9: note: Assuming 'n' is > 1
+   32 |     if (n > 1 && !strcmp(a[0], "!")) { negate = 1; ++a; --n; }
+      |         ^~~~~
+user/shtest.c:32:9: note: Left side of '&&' is true
+user/shtest.c:32:18: note: Assuming the condition is false
+   32 |     if (n > 1 && !strcmp(a[0], "!")) { negate = 1; ++a; --n; }
+      |                  ^~~~~~~~~~~~~~~~~~
+user/shtest.c:32:5: note: Taking false branch
+   32 |     if (n > 1 && !strcmp(a[0], "!")) { negate = 1; ++a; --n; }
+      |     ^
+user/shtest.c:33:10: note: 'n' is not equal to 0
+   33 |     if (!n) yes = 0;
+      |          ^
+user/shtest.c:33:5: note: Taking false branch
+   33 |     if (!n) yes = 0;
+      |     ^
+user/shtest.c:34:14: note: 'n' is not equal to 1
+   34 |     else if (n == 1) yes = a[0][0] != 0;
+      |              ^
+user/shtest.c:34:10: note: Taking false branch
+   34 |     else if (n == 1) yes = a[0][0] != 0;
+      |          ^
+user/shtest.c:35:14: note: Assuming 'n' is equal to 2
+   35 |     else if (n == 2) {
+      |              ^~~~~~
+user/shtest.c:35:10: note: Taking true branch
+   35 |     else if (n == 2) {
+      |          ^
+user/shtest.c:36:13: note: Assuming the condition is false
+   36 |         if (!strcmp(a[0], "-n")) yes = a[1][0] != 0;
+      |             ^~~~~~~~~~~~~~~~~~~
+user/shtest.c:36:9: note: Taking false branch
+   36 |         if (!strcmp(a[0], "-n")) yes = a[1][0] != 0;
+      |         ^
+user/shtest.c:37:18: note: Assuming the condition is false
+   37 |         else if (!strcmp(a[0], "-z")) yes = a[1][0] == 0;
+      |                  ^~~~~~~~~~~~~~~~~~~
+user/shtest.c:37:14: note: Taking false branch
+   37 |         else if (!strcmp(a[0], "-z")) yes = a[1][0] == 0;
+      |              ^
+user/shtest.c:38:38: note: Left side of '||' is true
+   38 |         else if (!strcmp(a[0], "-e") || !strcmp(a[0], "-f") || !strcmp(a[0], "-d") || !strcmp(a[0], "-s")) {
+      |                                      ^
+user/shtest.c:40:21: note: Calling 'sys_stat'
+   40 |             int e = sys_stat(a[1], &st);
+      |                     ^~~~~~~~~~~~~~~~~~~
+user/../lib/sys.h:291:68: note: Returning without writing to 'st->type'
+  291 | static inline int sys_stat(const char *path, struct nn_stat *st) { return NN_SYSCALL2(SYS_STAT, (uintptr_t)path, (uintptr_t)st); }
+      |                                                                    ^
+user/shtest.c:40:21: note: Returning from 'sys_stat'
+   40 |             int e = sys_stat(a[1], &st);
+      |                     ^~~~~~~~~~~~~~~~~~~
+user/shtest.c:41:19: note: Assuming 'e' is 0
+   41 |             yes = !e && (!strcmp(a[0], "-e") || (!strcmp(a[0], "-f") && st.type == NN_TYPE_FILE) ||
+      |                   ^~
+user/shtest.c:41:19: note: Left side of '&&' is true
+user/shtest.c:41:26: note: Assuming the condition is false
+   41 |             yes = !e && (!strcmp(a[0], "-e") || (!strcmp(a[0], "-f") && st.type == NN_TYPE_FILE) ||
+      |                          ^~~~~~~~~~~~~~~~~~~
+user/shtest.c:41:26: note: Left side of '||' is false
+user/shtest.c:41:50: note: Left side of '&&' is true
+   41 |             yes = !e && (!strcmp(a[0], "-e") || (!strcmp(a[0], "-f") && st.type == NN_TYPE_FILE) ||
+      |                                                  ^
+user/shtest.c:41:81: note: The left operand of '==' is a garbage value
+   41 |             yes = !e && (!strcmp(a[0], "-e") || (!strcmp(a[0], "-f") && st.type == NN_TYPE_FILE) ||
+      |                                                                         ~~~~~~~ ^
+user/shtest.c:42:58: warning: The left operand of '==' is a garbage value [core.UndefinedBinaryOperatorResult]
+   42 |                          (!strcmp(a[0], "-d") && st.type == NN_TYPE_DIR) || (!strcmp(a[0], "-s") && st.size > 0));
+      |                                                  ~~~~~~~ ^
+user/shtest.c:28:9: note: Assuming the condition is false
+   28 |     if (!strcmp(argv[0], "[")) {
+      |         ^~~~~~~~~~~~~~~~~~~~~
+user/shtest.c:28:5: note: Taking false branch
+   28 |     if (!strcmp(argv[0], "[")) {
+      |     ^
+user/shtest.c:32:9: note: Assuming 'n' is > 1
+   32 |     if (n > 1 && !strcmp(a[0], "!")) { negate = 1; ++a; --n; }
+      |         ^~~~~
+user/shtest.c:32:9: note: Left side of '&&' is true
+user/shtest.c:32:18: note: Assuming the condition is false
+   32 |     if (n > 1 && !strcmp(a[0], "!")) { negate = 1; ++a; --n; }
+      |                  ^~~~~~~~~~~~~~~~~~
+user/shtest.c:32:5: note: Taking false branch
+   32 |     if (n > 1 && !strcmp(a[0], "!")) { negate = 1; ++a; --n; }
+      |     ^
+user/shtest.c:33:10: note: 'n' is not equal to 0
+   33 |     if (!n) yes = 0;
+      |          ^
+user/shtest.c:33:5: note: Taking false branch
+   33 |     if (!n) yes = 0;
+      |     ^
+user/shtest.c:34:14: note: 'n' is not equal to 1
+   34 |     else if (n == 1) yes = a[0][0] != 0;
+      |              ^
+user/shtest.c:34:10: note: Taking false branch
+   34 |     else if (n == 1) yes = a[0][0] != 0;
+      |          ^
+user/shtest.c:35:14: note: Assuming 'n' is equal to 2
+   35 |     else if (n == 2) {
+      |              ^~~~~~
+user/shtest.c:35:10: note: Taking true branch
+   35 |     else if (n == 2) {
+      |          ^
+user/shtest.c:36:13: note: Assuming the condition is false
+   36 |         if (!strcmp(a[0], "-n")) yes = a[1][0] != 0;
+      |             ^~~~~~~~~~~~~~~~~~~
+user/shtest.c:36:9: note: Taking false branch
+   36 |         if (!strcmp(a[0], "-n")) yes = a[1][0] != 0;
+      |         ^
+user/shtest.c:37:18: note: Assuming the condition is false
+   37 |         else if (!strcmp(a[0], "-z")) yes = a[1][0] == 0;
+      |                  ^~~~~~~~~~~~~~~~~~~
+user/shtest.c:37:14: note: Taking false branch
+   37 |         else if (!strcmp(a[0], "-z")) yes = a[1][0] == 0;
+      |              ^
+user/shtest.c:38:38: note: Left side of '||' is true
+   38 |         else if (!strcmp(a[0], "-e") || !strcmp(a[0], "-f") || !strcmp(a[0], "-d") || !strcmp(a[0], "-s")) {
+      |                                      ^
+user/shtest.c:40:21: note: Calling 'sys_stat'
+   40 |             int e = sys_stat(a[1], &st);
+      |                     ^~~~~~~~~~~~~~~~~~~
+user/../lib/sys.h:291:68: note: Returning without writing to 'st->type'
+  291 | static inline int sys_stat(const char *path, struct nn_stat *st) { return NN_SYSCALL2(SYS_STAT, (uintptr_t)path, (uintptr_t)st); }
+      |                                                                    ^
+user/shtest.c:40:21: note: Returning from 'sys_stat'
+   40 |             int e = sys_stat(a[1], &st);
+      |                     ^~~~~~~~~~~~~~~~~~~
+user/shtest.c:41:19: note: Assuming 'e' is 0
+   41 |             yes = !e && (!strcmp(a[0], "-e") || (!strcmp(a[0], "-f") && st.type == NN_TYPE_FILE) ||
+      |                   ^~
+user/shtest.c:41:19: note: Left side of '&&' is true
+user/shtest.c:41:26: note: Assuming the condition is false
+   41 |             yes = !e && (!strcmp(a[0], "-e") || (!strcmp(a[0], "-f") && st.type == NN_TYPE_FILE) ||
+      |                          ^~~~~~~~~~~~~~~~~~~
+user/shtest.c:41:26: note: Left side of '||' is false
+user/shtest.c:41:50: note: Assuming the condition is false
+   41 |             yes = !e && (!strcmp(a[0], "-e") || (!strcmp(a[0], "-f") && st.type == NN_TYPE_FILE) ||
+      |                                                  ^~~~~~~~~~~~~~~~~~~
+user/shtest.c:41:70: note: Left side of '&&' is false
+   41 |             yes = !e && (!strcmp(a[0], "-e") || (!strcmp(a[0], "-f") && st.type == NN_TYPE_FILE) ||
+      |                                                                      ^
+user/shtest.c:42:27: note: Left side of '&&' is true
+   42 |                          (!strcmp(a[0], "-d") && st.type == NN_TYPE_DIR) || (!strcmp(a[0], "-s") && st.size > 0));
+      |                           ^
+user/shtest.c:42:58: note: The left operand of '==' is a garbage value
+   42 |                          (!strcmp(a[0], "-d") && st.type == NN_TYPE_DIR) || (!strcmp(a[0], "-s") && st.size > 0));
+      |                                                  ~~~~~~~ ^
+user/shtest.c:42:109: warning: The left operand of '>' is a garbage value [core.UndefinedBinaryOperatorResult]
+   42 |                          (!strcmp(a[0], "-d") && st.type == NN_TYPE_DIR) || (!strcmp(a[0], "-s") && st.size > 0));
+      |                                                                                                     ~~~~~~~ ^
+user/shtest.c:28:9: note: Assuming the condition is false
+   28 |     if (!strcmp(argv[0], "[")) {
+      |         ^~~~~~~~~~~~~~~~~~~~~
+user/shtest.c:28:5: note: Taking false branch
+   28 |     if (!strcmp(argv[0], "[")) {
+      |     ^
+user/shtest.c:32:9: note: Assuming 'n' is > 1
+   32 |     if (n > 1 && !strcmp(a[0], "!")) { negate = 1; ++a; --n; }
+      |         ^~~~~
+user/shtest.c:32:9: note: Left side of '&&' is true
+user/shtest.c:32:18: note: Assuming the condition is false
+   32 |     if (n > 1 && !strcmp(a[0], "!")) { negate = 1; ++a; --n; }
+      |                  ^~~~~~~~~~~~~~~~~~
+user/shtest.c:32:5: note: Taking false branch
+   32 |     if (n > 1 && !strcmp(a[0], "!")) { negate = 1; ++a; --n; }
+      |     ^
+user/shtest.c:33:10: note: 'n' is not equal to 0
+   33 |     if (!n) yes = 0;
+      |          ^
+user/shtest.c:33:5: note: Taking false branch
+   33 |     if (!n) yes = 0;
+      |     ^
+user/shtest.c:34:14: note: 'n' is not equal to 1
+   34 |     else if (n == 1) yes = a[0][0] != 0;
+      |              ^
+user/shtest.c:34:10: note: Taking false branch
+   34 |     else if (n == 1) yes = a[0][0] != 0;
+      |          ^
+user/shtest.c:35:14: note: Assuming 'n' is equal to 2
+   35 |     else if (n == 2) {
+      |              ^~~~~~
+user/shtest.c:35:10: note: Taking true branch
+   35 |     else if (n == 2) {
+      |          ^
+user/shtest.c:36:13: note: Assuming the condition is false
+   36 |         if (!strcmp(a[0], "-n")) yes = a[1][0] != 0;
+      |             ^~~~~~~~~~~~~~~~~~~
+user/shtest.c:36:9: note: Taking false branch
+   36 |         if (!strcmp(a[0], "-n")) yes = a[1][0] != 0;
+      |         ^
+user/shtest.c:37:18: note: Assuming the condition is false
+   37 |         else if (!strcmp(a[0], "-z")) yes = a[1][0] == 0;
+      |                  ^~~~~~~~~~~~~~~~~~~
+user/shtest.c:37:14: note: Taking false branch
+   37 |         else if (!strcmp(a[0], "-z")) yes = a[1][0] == 0;
+      |              ^
+user/shtest.c:38:38: note: Left side of '||' is true
+   38 |         else if (!strcmp(a[0], "-e") || !strcmp(a[0], "-f") || !strcmp(a[0], "-d") || !strcmp(a[0], "-s")) {
+      |                                      ^
+user/shtest.c:40:21: note: Calling 'sys_stat'
+   40 |             int e = sys_stat(a[1], &st);
+      |                     ^~~~~~~~~~~~~~~~~~~
+user/../lib/sys.h:291:68: note: Returning without writing to 'st->size'
+  291 | static inline int sys_stat(const char *path, struct nn_stat *st) { return NN_SYSCALL2(SYS_STAT, (uintptr_t)path, (uintptr_t)st); }
+      |                                                                    ^
+user/shtest.c:40:21: note: Returning from 'sys_stat'
+   40 |             int e = sys_stat(a[1], &st);
+      |                     ^~~~~~~~~~~~~~~~~~~
+user/shtest.c:41:19: note: Assuming 'e' is 0
+   41 |             yes = !e && (!strcmp(a[0], "-e") || (!strcmp(a[0], "-f") && st.type == NN_TYPE_FILE) ||
+      |                   ^~
+user/shtest.c:41:19: note: Left side of '&&' is true
+user/shtest.c:41:26: note: Assuming the condition is false
+   41 |             yes = !e && (!strcmp(a[0], "-e") || (!strcmp(a[0], "-f") && st.type == NN_TYPE_FILE) ||
+      |                          ^~~~~~~~~~~~~~~~~~~
+user/shtest.c:41:26: note: Left side of '||' is false
+user/shtest.c:41:50: note: Assuming the condition is false
+   41 |             yes = !e && (!strcmp(a[0], "-e") || (!strcmp(a[0], "-f") && st.type == NN_TYPE_FILE) ||
+      |                                                  ^~~~~~~~~~~~~~~~~~~
+user/shtest.c:41:70: note: Left side of '&&' is false
+   41 |             yes = !e && (!strcmp(a[0], "-e") || (!strcmp(a[0], "-f") && st.type == NN_TYPE_FILE) ||
+      |                                                                      ^
+user/shtest.c:42:27: note: Assuming the condition is false
+   42 |                          (!strcmp(a[0], "-d") && st.type == NN_TYPE_DIR) || (!strcmp(a[0], "-s") && st.size > 0));
+      |                           ^~~~~~~~~~~~~~~~~~~
+user/shtest.c:42:47: note: Left side of '&&' is false
+   42 |                          (!strcmp(a[0], "-d") && st.type == NN_TYPE_DIR) || (!strcmp(a[0], "-s") && st.size > 0));
+      |                                               ^
+user/shtest.c:42:78: note: Left side of '&&' is true
+   42 |                          (!strcmp(a[0], "-d") && st.type == NN_TYPE_DIR) || (!strcmp(a[0], "-s") && st.size > 0));
+      |                                                                              ^
+user/shtest.c:42:109: note: The left operand of '>' is a garbage value
+   42 |                          (!strcmp(a[0], "-d") && st.type == NN_TYPE_DIR) || (!strcmp(a[0], "-s") && st.size > 0));
+      |                                                                                                     ~~~~~~~ ^
+3 warnings generated.

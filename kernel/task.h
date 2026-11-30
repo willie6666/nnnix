@@ -76,6 +76,7 @@ int  task_list(struct task_info *out, int max, int skip);   /* skip the first `s
 /* Highest stack use seen per configured stack size, ended tasks included. */
 int  task_stack_peaks(uint16_t sizes[], uint16_t used[], int max);
 void task_report_leftovers(void);    /* kernel daemon: log leftover memory freed at reaping */
+void task_reap_detached(void);       /* kd only; runs even when user tasks keep the CPU busy */
 
 /* A killed user task leaves at a system call or when the scheduler has saved
  * a frame in program code. Kernel operations finish before exiting, so their
@@ -91,7 +92,8 @@ int  task_interrupt_tty(uint16_t pid);
  * dropped. 1 while the task is still there (call again), 0 once it is gone. */
 int  task_end_now(uint16_t pid);
 int  task_wait_pid(uint16_t pid, int *status, uint32_t timeout_ms);  /* pid, 0 if still running, <0 error */
-int  task_tty_users(const struct tty *tty);                          /* tasks using this terminal */
+/* Include zombies until reaped. NULL counts unbound user tasks, not kernel tasks. */
+int  task_tty_users(const struct tty *tty);
 int  sched_block_interruptible(struct waitq *q, uint32_t timeout_ms, uint32_t primask);
 uint32_t sched_switches(void);
 

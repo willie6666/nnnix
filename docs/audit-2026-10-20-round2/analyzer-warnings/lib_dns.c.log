@@ -1,0 +1,19 @@
+lib/dns.c:87:20: warning: The left operand of '|' is a garbage value [core.UndefinedBinaryOperatorResult]
+   87 |     if (!(c.dns[0] | c.dns[1] | c.dns[2] | c.dns[3])) return SYS_EINVAL;
+      |           ~~~~~~~~ ^
+lib/dns.c:84:9: note: Assuming the condition is false
+   84 |     if (!dns_parse_ip(name, ip)) return 0;
+      |         ^~~~~~~~~~~~~~~~~~~~~~~
+lib/dns.c:84:5: note: Taking false branch
+   84 |     if (!dns_parse_ip(name, ip)) return 0;
+      |     ^
+lib/dns.c:86:5: note: Calling 'sys_netcfg'
+   86 |     sys_netcfg(&c, NN_NET_GET);
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~
+lib/dns.c:86:5: note: Returning from 'sys_netcfg'
+   86 |     sys_netcfg(&c, NN_NET_GET);
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~
+lib/dns.c:87:20: note: The left operand of '|' is a garbage value
+   87 |     if (!(c.dns[0] | c.dns[1] | c.dns[2] | c.dns[3])) return SYS_EINVAL;
+      |           ~~~~~~~~ ^
+1 warning generated.

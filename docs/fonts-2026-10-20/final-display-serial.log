@@ -1,0 +1,14 @@
+[ 2587.635] telnetd: session 0 (pid 57) from 192.168.2.178:60792
+[ 2588.085] telnetd: session 0 closed
+[ 2588.085] launch: start 59
+[ 2589.047] fontdemo: 12x12, 30503 glyphs, missing 0, frame 5051a5c7; Enter/Esc or SW_INT ends
+[ 2589.285]   pid name     pri state  stack used/size  cpu ms
+[ 2589.286]     1 idle       7 run       64/256     2555750
+[ 2589.291]     2 fsd        4 wait    1240/1664      26612
+[ 2589.296]     3 kd         2 wait     620/1024       1092
+[ 2589.301]    60 diag       3 run      556/1152          1
+[ 2589.307]    59 fontdemo   5 run      664/2048         70
+[ 2589.312] heap 4216/12992 B free, largest 4080; switches 255118; msp 208/512 B
+[ 2589.335] nnnix m7-boot-29-g08e9d18-dirty uptime 2589335 ms
+[ 2589.336] reset 0x22 msp 208/512 B static ram 2880 B heap free 4216 B
+[ 2589.342] modules power 1 ch376 1 w5500 1 link 0xf

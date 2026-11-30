@@ -10,6 +10,12 @@
 #include "../kernel/sync.h"
 #include "../kernel/task.h"
 
+#ifdef NNNIX_HOST
+volatile uint32_t *host_reg(uint32_t addr);
+#undef REG
+#define REG(a) (*host_reg(a))
+#endif
+
 static struct mutex device;
 void ch376_lock(void) { mutex_lock(&device); }
 int ch376_trylock(void) { return mutex_trylock(&device); }
@@ -142,7 +148,7 @@ uint8_t ch376_write(const void *buf, uint32_t len)
         while (s == 0x1e) {
             begin(0x2d);                               /* WR_REQ_DATA */
             uint32_t n = spi_xfer8(0);
-            if (n > chunk - done) n = chunk - done;
+            if (!n || n > chunk - done) return end() ? CH376_SPI_ERROR : CH376_BAD_DATA;
             for (uint32_t i = 0; i < n; ++i) spi_xfer8(p[done + i]);
             if (end()) return CH376_SPI_ERROR;
             done += n;
@@ -172,7 +178,7 @@ uint8_t ch376_read(void *buf, uint32_t len, uint32_t *got)
                 if (done + i < chunk) p[done + i] = v;
             }
             if (end()) return CH376_SPI_ERROR;
-            if (n > chunk - done) return 0xfd;
+            if (!n || n > chunk - done) return CH376_BAD_DATA;
             done += n;
             s = op(0x3b, 0, 0);                        /* BYTE_RD_GO */
         }
@@ -191,7 +197,7 @@ uint8_t ch376_byte_locate(uint32_t offset)
     return op(0x39, arg, 4);                           /* BYTE_LOCATE */
 }
 
-uint8_t ch376_dir_create(const char *name) { set_name(name); return op(0x40, 0, 0); }
+uint8_t ch376_dir_create(const char *name) { return set_name(name) ? CH376_SPI_ERROR : op(0x40, 0, 0); }
 
 /* FILE_ERASE removes whatever is currently open: open the target itself first.
  * (Opening only its parent directory and naming the target removes the parent.) */
@@ -200,7 +206,7 @@ uint8_t ch376_erase_open(void) { return op(0x35, 0, 0); }
 /* Directory listing: open the directory first, then ch376_enum_first("*"). Each
  * CH376_ENTRY_READY status leaves one 32-byte FAT entry to fetch with
  * ch376_read_entry(); ch376_enum_next() moves on until CH376_MISS_FILE. */
-uint8_t ch376_enum_first(const char *pattern) { set_name(pattern); return op(0x32, 0, 0); }
+uint8_t ch376_enum_first(const char *pattern) { return set_name(pattern) ? CH376_SPI_ERROR : op(0x32, 0, 0); }
 uint8_t ch376_enum_next(void) { return op(0x33, 0, 0); }
 
 int ch376_read_entry(uint8_t entry[32])
@@ -223,6 +229,7 @@ uint8_t ch376_disk_query(uint32_t *total_sectors, uint32_t *free_sectors)
     uint32_t n = spi_xfer8(0);
     for (uint32_t i = 0; i < n; ++i) { uint8_t v = spi_xfer8(0); if (i < sizeof d) d[i] = v; }
     if (end()) return CH376_SPI_ERROR;
+    if (n != sizeof d) return CH376_BAD_DATA;
     *total_sectors = d[0] | (uint32_t)d[1] << 8 | (uint32_t)d[2] << 16 | (uint32_t)d[3] << 24;
     *free_sectors = d[4] | (uint32_t)d[5] << 8 | (uint32_t)d[6] << 16 | (uint32_t)d[7] << 24;
     return CH376_OK;

@@ -1,0 +1,162 @@
+[   38.812] telnetd: session 0 (pid 25) from 198.18.0.1:46874
+[   41.982] usbfs: drive mounted
+[   42.176] telnetd: session 0 closed
+[   42.176] launch: start 34
+[   42.191] probe: mode=p free=6824 largest=6776
+[   42.191] probe: shells=0 tty=0 argv=token
+[   42.213] probe: devices=OK
+[   42.235] probe: result=OK
+[   42.276] launch: exit 0
+[   42.676] telnetd: session 0 (pid 35) from 198.18.0.1:46882
+[   43.276] telnetd: session 0 closed
+[   43.276] launch: start 37
+[   43.290] probe: mode=l free=6824 largest=6776
+[   43.291] probe: shells=0 tty=0 argv=token
+[   43.313] probe: devices=OK
+[   43.313] probe: malloc6000=OK
+[   43.437] probe: result=OK
+[   43.476] launch: exit 0
+[   43.676] telnetd: session 0 (pid 38) from 198.18.0.1:46888
+[   44.126] telnetd: session 0 closed
+[   44.126] launch: start 39
+[   44.141] probe: mode=h free=6832 largest=6776
+[   44.141] probe: shells=0 tty=0 argv=token
+[   44.163] probe: devices=OK
+[   44.171] probe: UDP=12/12
+[   44.176] fed 11 bytes
+[   44.226] fed 11 bytes
+[   44.276] fed 7 bytes
+[   47.671] probe: keyboard=1 mouse=1
+[   47.692] probe: result=OK
+[   47.726] launch: exit 0
+[   48.026] telnetd: session 0 (pid 45) from 198.18.0.1:50846
+[   48.376] telnetd: session 1 (pid 46) from 198.18.0.1:50854
+[   48.526] telnetd: session 0 closed
+[   48.526] launch: start 47
+[   48.541] probe: mode=s free=4992 largest=3096
+[   48.541] probe: shells=1 tty=0 argv=token
+[   48.563] probe: devices=OK
+[   48.563] probe: spinning
+[   48.683] telnetd: session 1 closed
+[   49.026] board keys 0x200
+[   49.051] input: SW_INT: ending pid 47 (/dev/input)
+[   49.076] launch: exit 130
+[   49.226] board keys 0x000
+[   49.576] telnetd: session 0 (pid 50) from 198.18.0.1:50858
+[   50.040] pid 47: freed 1 blocks it left allocated
+[   51.026] telnetd: session 0 closed
+[   51.026] launch: start 54
+[   51.041] probe: mode=p free=6824 largest=6160
+[   51.041] probe: shells=0 tty=0 argv=token
+[   51.063] probe: devices=OK
+[   51.084] probe: result=OK
+[   51.126] launch: exit 0
+[   51.326] telnetd: session 0 (pid 55) from 198.18.0.1:50862
+[   52.776] telnetd: session 0 closed
+[   52.776] launch: start 60
+[   52.791] probe: mode=p free=6832 largest=6832
+[   52.791] probe: shells=0 tty=0 argv=nested
+[   52.813] probe: devices=OK
+[   52.835] probe: result=OK
+[   52.876] launch: exit 0
+[   53.076] telnetd: session 0 (pid 61) from 198.18.0.1:50866
+[   53.418] console: on
+[   53.468] telnetd: session 0 closed
+[   54.035] injected 29 bytes
+[   54.185] launch: start 65
+[   54.199] probe: mode=s free=6840 largest=6840
+[   54.200] probe: shells=0 tty=0 argv=lcd
+[   54.222] probe: devices=OK
+[   54.222] probe: spinning
+[   54.235]   pid name     pri state  stack used/size  cpu ms
+[   54.236]     1 idle       7 run       64/256       46166
+[   54.241]     2 fsd        4 wait    1144/1664       2035
+[   54.246]     3 kd         2 wait     612/1024        526
+[   54.251]    66 diag       3 run      556/1152          0
+[   54.257]    65 /bin/.lprob   5 run      644/1024         22
+[   54.262] heap 5168/12992 B free, largest 5168; switches 15868; msp 200/512 B
+[   54.535] injected 1 bytes
+[   54.785]   pid name     pri state  stack used/size  cpu ms
+[   54.786]     1 idle       7 run       64/256       46166
+[   54.791]     2 fsd        4 wait    1144/1664       2035
+[   54.796]     3 kd         2 wait     612/1024        526
+[   54.801]    68 diag       3 run      556/1152          0
+[   54.807]    65 /bin/.lprob   5 run      644/1024        531
+[   54.812] heap 5168/12992 B free, largest 5168; switches 15971; msp 200/512 B
+[   54.885] board keys 0x200
+[   54.910] input: SW_INT: ending pid 65 (/dev/input)
+[   54.935] launch: exit 130
+[   55.052] pid 65: freed 1 blocks it left allocated
+[   55.085] board keys 0x000
+[   55.835] telnetd: session 0 (pid 74) from 198.18.0.1:44362
+[   55.849] console: off
+[   56.061] console: ask
+[   56.442] telnetd: session 0 closed
+[   56.685] telnetd: session 0 (pid 75) from 198.18.0.1:44376
+[   57.135] telnetd: session 0 closed
+[   57.135] launch: start 76
+[   57.485]   pid name     pri state  stack used/size  cpu ms
+[   57.486]     1 idle       7 run       64/256       48483
+[   57.491]     2 fsd        4 wait    1144/1664       2079
+[   57.496]     3 kd         2 wait     612/1024        616
+[   57.501]    77 diag       3 run      556/1152          1
+[   57.507]    76 snake      5 run      436/1024         16
+[   57.512] heap 4872/12992 B free, largest 4600; switches 17080; msp 200/512 B
+[   57.585] fed 11 bytes
+[   57.610] snake: best 0
+[   57.635] launch: exit 0
+[   57.636] fed 11 bytes
+[   57.835] telnetd: session 0 (pid 80) from 198.18.0.1:44386
+�[    0.000] 
+[    0.000] nnnix m7-boot-29-g08e9d18-dirty NUC140VE3CN pdid 0x20014018 hclk 50191800 Hz
+[    0.003] reset cause 0x20: system
+[    0.028] spiflash: jedec id ef4015, 2048 KiB
+[    0.028] xip: APROM 0x1a000-0x20000 (24 KiB) for programs, 10 kept
+[    0.033] ram: static 2880 B, msp 512 B, heap 12992 B (8384 B free after tasks)
+[    0.240] modules: power on
+[    0.302] ch376: present, version 0x44
+[    0.302] w5500: present, ip 198.18.0.2/30
+[    0.304] w5500: link down
+[    0.307] rtc: 32.768 kHz crystal running, 2005-01-01 07:02:41 UTC
+[    0.313] diag: listening on tcp port 5000
+[    0.317] httpd: listening on tcp port 8080
+[    0.355] rootfs: littlefs, 1916 KiB, 956 KiB used
+[    0.412] releasing shell
+[    0.512] launch: start 5
+[    0.876] usbfs: drive mounted
+[    0.893] probe: mode=p free=6840 largest=6120
+[    0.893] probe: shells=0 tty=0 argv=boot
+[    0.915] probe: devices=OK
+[    0.936] probe: result=OK
+[    0.962] launch: exit 0
+[    1.062] telnetd: listening on tcp port 23
+[    3.040] w5500: link down
+[    4.040] w5500: link up 100M full
+[    4.512] telnetd: session 1 (pid 6) from 198.18.0.1:44402
+�[    0.000] 
+[    0.000] nnnix m7-boot-29-g08e9d18-dirty NUC140VE3CN pdid 0x20014018 hclk 50191800 Hz
+[    0.003] reset cause 0x20: system
+[    0.028] spiflash: jedec id ef4015, 2048 KiB
+[    0.028] xip: APROM 0x1a000-0x20000 (24 KiB) for programs, 10 kept
+[    0.033] ram: static 2880 B, msp 512 B, heap 12992 B (8384 B free after tasks)
+[    0.240] modules: power on
+[    0.302] ch376: present, version 0x44
+[    0.302] w5500: present, ip 198.18.0.2/30
+[    0.304] w5500: link down
+[    0.307] rtc: 32.768 kHz crystal running, 2005-01-01 07:02:46 UTC
+[    0.313] diag: listening on tcp port 5000
+[    0.317] httpd: listening on tcp port 8080
+[    0.358] rootfs: littlefs, 1916 KiB, 956 KiB used
+[    0.430] [1] 5
+[    0.466] releasing shell
+[    0.562] launch: start 6
+[    0.927] usbfs: drive mounted
+[    0.943] probe: mode=p free=6832 largest=4944
+[    0.943] probe: shells=0 tty=0 argv=bootjobs
+[    0.965] probe: devices=OK
+[    0.987] probe: result=OK
+[    1.012] launch: exit 0
+[    1.112] telnetd: listening on tcp port 23
+[    2.040] w5500: link up 100M full
+[    2.212] telnetd: session 0 (pid 7) from 198.18.0.1:41804
+[    3.299] telnetd: session 0 closed

@@ -84,48 +84,57 @@ static void transmit(void)
 
 /* ---- replies, read from the chip in pieces ---- */
 static uint16_t left;                /* bytes of the current datagram not read yet */
+static uint8_t rx_failed;            /* an SPI failure leaves the read pointer unknown */
 
 static int get(void *p, uint16_t n)
 {
-    if (n > left || w5500_recv(SN, p, n) != n) return -1;
+    if (n > left) return -1;
+    if (w5500_recv(SN, p, n) != n) { rx_failed = 1; return -1; }
     left = (uint16_t)(left - n);
     return 0;
 }
 static int skip(uint16_t n)
 {
-    if (n > left) n = left;
+    if (n > left) return -1;
+    if (w5500_skip(SN, n)) { rx_failed = 1; return -1; }
     left = (uint16_t)(left - n);
-    return w5500_skip(SN, n);
+    return 0;
 }
 
 static int parse(struct reply *r)
 {
     uint8_t b[8];
-    if (get(b, 8) || b[0] != 2 || be32(b + 4) != d.xid) return -1;   /* op htype hlen hops xid */
-    skip(8);                                            /* secs flags ciaddr */
+    if (get(b, 8) || b[0] != 2 || b[1] != 1 || b[2] != 6 || be32(b + 4) != d.xid) return -1;
+    if (skip(8)) return -1;                              /* secs flags ciaddr */
     if (get(r->yiaddr, 4)) return -1;
-    skip(8);                                            /* siaddr giaddr */
+    if (skip(8)) return -1;                              /* siaddr giaddr */
     if (get(b, 6) || memcmp(b, net_cfg.mac, 6)) return -1;
-    skip(10 + 192);                                     /* chaddr padding, sname, file */
+    if (skip(10 + 192)) return -1;                       /* chaddr padding, sname, file */
     if (get(b, 4) || be32(b) != 0x63825363u) return -1;
+    int server_seen = 0;
     for (;;) {
         uint8_t code, len, v[4] = { 0 };
-        if (get(&code, 1) || code == 255) break;
+        if (get(&code, 1)) return -1;
+        if (code == 255) return r->type && server_seen ? 0 : -1;
         if (!code) continue;
-        if (get(&len, 1)) return -1;
+        if (get(&len, 1) || len > left) return -1;
+        if ((code == 53 && (len != 1 || r->type)) ||
+            (code == 54 && (len != 4 || server_seen)) ||
+            ((code == 1 || code == 51) && len != 4) ||
+            ((code == 3 || code == 6) && (!len || len % 4))) return -1;
         uint8_t k = len < 4 ? len : 4;
-        if (get(v, k)) return -1;
-        skip((uint16_t)(len - k));
+        if (get(v, k) || skip((uint16_t)(len - k))) return -1;
         switch (code) {
         case 53: r->type = v[0]; break;
-        case 54: memcpy(r->server, v, 4); break;
+        case 54:
+            if (!(v[0] | v[1] | v[2] | v[3])) return -1;
+            memcpy(r->server, v, 4); server_seen = 1; break;
         case 1: memcpy(r->mask, v, 4); break;
         case 3: memcpy(r->router, v, 4); break;
         case 6: memcpy(r->dns, v, 4); break;
         case 51: r->lease = be32(v); break;
         }
     }
-    return r->type ? 0 : -1;
 }
 
 static void close_socket(void)
@@ -166,6 +175,7 @@ static void handle(const struct reply *r)
         d.tries = 0;
         transmit();
     } else if (d.state == NN_DHCP_REQUESTING || d.state == NN_DHCP_RENEWING) {
+        if (d.state == NN_DHCP_REQUESTING && memcmp(r->server, d.server, 4)) return;
         if (r->type == ACK) bind_lease(r);
         else if (r->type == NAK) {
             if (d.state == NN_DHCP_RENEWING) drop_address("renewal refused");
@@ -179,14 +189,15 @@ static void handle(const struct reply *r)
 
 static void receive(void)
 {
-    while (d.open && w5500_rx_available(SN) >= 8) {
+    for (int budget = 4; budget && d.open && w5500_rx_available(SN) >= 8; --budget) {
         uint8_t h[8];
         int got = w5500_recv(SN, h, 8);                /* sender address, port, length */
-        left = (uint16_t)(h[6] << 8 | h[7]);
+        left = got == 8 ? (uint16_t)(h[6] << 8 | h[7]) : 0;
+        rx_failed = got != 8 || left > w5500_rx_available(SN);
         static struct reply r;                         /* kd's stack is small */
         memset(&r, 0, sizeof r);
-        int ok = got == 8 && !parse(&r);
-        if (got != 8 || skip(left)) {                  /* the read pointer is unknown: start the socket again */
+        int ok = !rx_failed && h[4] == 0 && h[5] == 67 && !parse(&r);
+        if (rx_failed || skip(left)) {                /* the read pointer is unknown: start the socket again */
             left = 0;
             (void)w5500_open(SN, W5500_MODE_UDP, 68);
             return;

@@ -1,0 +1,6 @@
+{
+  "custom_assertions": 104585,
+  "shell_cases": 60,
+  "remote_cases": 6,
+  "undefined_sanitizer": true
+}

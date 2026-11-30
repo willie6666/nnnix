@@ -1,0 +1,87 @@
+[
+  [
+    "null spawn/chdir and O_DIRECTORY 0",
+    true,
+    "audit: arguments=OK\r\naudit: busy reaping=OK descendants=0 heap=5560/5560"
+  ],
+  [
+    "detached reaping under CPU load 0",
+    true,
+    "audit: arguments=OK\r\naudit: busy reaping=OK descendants=0 heap=5560/5560"
+  ],
+  [
+    "CPU load heap restored 0",
+    true,
+    ""
+  ],
+  [
+    "null spawn/chdir and O_DIRECTORY 1",
+    true,
+    "audit: arguments=OK\r\naudit: busy reaping=OK descendants=0 heap=5560/5560"
+  ],
+  [
+    "detached reaping under CPU load 1",
+    true,
+    "audit: arguments=OK\r\naudit: busy reaping=OK descendants=0 heap=5560/5560"
+  ],
+  [
+    "CPU load heap restored 1",
+    true,
+    ""
+  ],
+  [
+    "null spawn/chdir and O_DIRECTORY 2",
+    true,
+    "audit: arguments=OK\r\naudit: busy reaping=OK descendants=0 heap=5560/5560"
+  ],
+  [
+    "detached reaping under CPU load 2",
+    true,
+    "audit: arguments=OK\r\naudit: busy reaping=OK descendants=0 heap=5560/5560"
+  ],
+  [
+    "CPU load heap restored 2",
+    true,
+    ""
+  ],
+  [
+    "SW_INT interrupts stalled TCP write",
+    false,
+    "5.089 s"
+  ],
+  [
+    "cancelled TCP cleanup completed",
+    false,
+    "7.553 s"
+  ],
+  [
+    "cancelled TCP heap restored",
+    true,
+    "heap: total 12992 B, free 7352 B, largest block 7352 B, 1 free blocks\r\nused: 4096 B task stacks (4 tasks), 1544 B other"
+  ],
+  [
+    "logins held while descendant closes stalled TCP",
+    true,
+    ""
+  ],
+  [
+    "descendant cleanup completed",
+    false,
+    "7.763 s"
+  ],
+  [
+    "descendant heap restored",
+    true,
+    "heap: total 12992 B, free 7352 B, largest block 7352 B, 1 free blocks\r\nused: 4096 B task stacks (4 tasks), 1544 B other"
+  ],
+  [
+    "no crash record",
+    true,
+    ""
+  ],
+  [
+    "no UART faults",
+    true,
+    ""
+  ]
+]

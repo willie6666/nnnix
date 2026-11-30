@@ -108,6 +108,7 @@ static int p_open(struct mount *m, const char *path, int flags, struct file *f)
     (void)m;
     int i = find(path);
     if (i == -2) return flags & O_CREAT ? SYS_EROFS : SYS_ENOENT;
+    if ((flags & O_DIRECTORY) && i != -1) return SYS_ENOTDIR;
     if ((flags & O_ACCMODE) != O_RDONLY) return i == -1 ? SYS_EISDIR : SYS_EROFS;
     if (i == -1) { f->priv = 0; return 0; }         /* the directory */
     struct gen g = { 0, 0, 0 };

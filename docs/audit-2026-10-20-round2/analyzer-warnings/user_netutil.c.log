@@ -1,0 +1,435 @@
+user/netutil.c:116:19: warning: The left operand of '&' is a garbage value [core.UndefinedBinaryOperatorResult]
+  116 |     if (!(c->link & 8u)) printf("no chip\n");
+      |                   ^
+user/netutil.c:133:5: note: Calling 'sys_netcfg'
+  133 |     sys_netcfg(&c, NN_NET_GET);
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~
+user/../lib/sys.h:321:61: note: Returning without writing to 'c->link'
+  321 | static inline int sys_netcfg(struct nn_netcfg *c, int op) { return NN_SYSCALL2(SYS_NETCFG, (uintptr_t)c, op); }
+      |                                                             ^
+user/netutil.c:133:5: note: Returning from 'sys_netcfg'
+  133 |     sys_netcfg(&c, NN_NET_GET);
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~
+user/netutil.c:135:9: note: Assuming 'i' is >= 'argc'
+  135 |     if (i < argc && !strcmp(argv[i], "eth0")) ++i;
+      |         ^~~~~~~~
+user/netutil.c:135:18: note: Left side of '&&' is false
+  135 |     if (i < argc && !strcmp(argv[i], "eth0")) ++i;
+      |                  ^
+user/netutil.c:136:9: note: Assuming 'i' is equal to 'argc'
+  136 |     if (i == argc) { show_interface(&c); return 0; }
+      |         ^~~~~~~~~
+user/netutil.c:136:5: note: Taking true branch
+  136 |     if (i == argc) { show_interface(&c); return 0; }
+      |     ^
+user/netutil.c:136:22: note: Calling 'show_interface'
+  136 |     if (i == argc) { show_interface(&c); return 0; }
+      |                      ^~~~~~~~~~~~~~~~~~
+user/netutil.c:116:19: note: The left operand of '&' is a garbage value
+  116 |     if (!(c->link & 8u)) printf("no chip\n");
+      |           ~~~~~~~ ^
+user/netutil.c:179:49: warning: The left operand of '&' is a garbage value [core.UndefinedBinaryOperatorResult]
+  179 |     while (sys_netcfg(&c, NN_NET_GET), !(c.link & 1u)) {
+      |                                          ~~~~~~ ^
+user/netutil.c:168:9: note: Assuming 'argc' is not equal to 3
+  168 |     if (argc == 3 && !strcmp(argv[1], "-t")) {
+      |         ^~~~~~~~~
+user/netutil.c:168:19: note: Left side of '&&' is false
+  168 |     if (argc == 3 && !strcmp(argv[1], "-t")) {
+      |                   ^
+user/netutil.c:174:16: note: Assuming 'argc' is equal to 1
+  174 |     } else if (argc != 1) return usage("dhcp [-t SECONDS]");
+      |                ^~~~~~~~~
+user/netutil.c:174:12: note: Taking false branch
+  174 |     } else if (argc != 1) return usage("dhcp [-t SECONDS]");
+      |            ^
+user/netutil.c:179:12: note: Calling 'sys_netcfg'
+  179 |     while (sys_netcfg(&c, NN_NET_GET), !(c.link & 1u)) {
+      |            ^~~~~~~~~~~~~~~~~~~~~~~~~~
+user/../lib/sys.h:321:61: note: Returning without writing to 'c->link'
+  321 | static inline int sys_netcfg(struct nn_netcfg *c, int op) { return NN_SYSCALL2(SYS_NETCFG, (uintptr_t)c, op); }
+      |                                                             ^
+user/netutil.c:179:12: note: Returning from 'sys_netcfg'
+  179 |     while (sys_netcfg(&c, NN_NET_GET), !(c.link & 1u)) {
+      |            ^~~~~~~~~~~~~~~~~~~~~~~~~~
+user/netutil.c:179:49: note: The left operand of '&' is a garbage value
+  179 |     while (sys_netcfg(&c, NN_NET_GET), !(c.link & 1u)) {
+      |                                          ~~~~~~ ^
+user/netutil.c:211:79: warning: The left operand of '>>' is a garbage value [core.UndefinedBinaryOperatorResult]
+  211 |         for (int i = 0; i < 2; ++i) printf("%-8s %s\n", names[i], (c.services >> i & 1u) ? "on" : "off");
+      |                                                                    ~~~~~~~~~~ ^
+user/netutil.c:209:5: note: Calling 'sys_netcfg'
+  209 |     sys_netcfg(&c, NN_NET_GET);
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~
+user/../lib/sys.h:321:61: note: Returning without writing to 'c->services'
+  321 | static inline int sys_netcfg(struct nn_netcfg *c, int op) { return NN_SYSCALL2(SYS_NETCFG, (uintptr_t)c, op); }
+      |                                                             ^
+user/netutil.c:209:5: note: Returning from 'sys_netcfg'
+  209 |     sys_netcfg(&c, NN_NET_GET);
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~
+user/netutil.c:210:9: note: Assuming 'argc' is equal to 1
+  210 |     if (argc == 1) {
+      |         ^~~~~~~~~
+user/netutil.c:210:5: note: Taking true branch
+  210 |     if (argc == 1) {
+      |     ^
+user/netutil.c:211:9: note: Loop condition is true.  Entering loop body
+  211 |         for (int i = 0; i < 2; ++i) printf("%-8s %s\n", names[i], (c.services >> i & 1u) ? "on" : "off");
+      |         ^
+user/netutil.c:211:79: note: The left operand of '>>' is a garbage value
+  211 |         for (int i = 0; i < 2; ++i) printf("%-8s %s\n", names[i], (c.services >> i & 1u) ? "on" : "off");
+      |                                                                    ~~~~~~~~~~ ^
+user/netutil.c:217:24: warning: The left expression of the compound assignment is an uninitialized value. The computed value will also be garbage [core.uninitialized.Assign]
+  217 |     if (on) c.services |= (uint8_t)(1u << i);
+      |             ~~~~~~~~~~ ^
+user/netutil.c:209:5: note: Calling 'sys_netcfg'
+  209 |     sys_netcfg(&c, NN_NET_GET);
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~
+user/../lib/sys.h:321:61: note: Returning without writing to 'c->services'
+  321 | static inline int sys_netcfg(struct nn_netcfg *c, int op) { return NN_SYSCALL2(SYS_NETCFG, (uintptr_t)c, op); }
+      |                                                             ^
+user/netutil.c:209:5: note: Returning from 'sys_netcfg'
+  209 |     sys_netcfg(&c, NN_NET_GET);
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~
+user/netutil.c:210:9: note: Assuming 'argc' is not equal to 1
+  210 |     if (argc == 1) {
+      |         ^~~~~~~~~
+user/netutil.c:210:5: note: Taking false branch
+  210 |     if (argc == 1) {
+      |     ^
+user/netutil.c:214:13: note: Assuming 'argc' is equal to 3
+  214 |     int i = argc == 3 ? (!strcmp(argv[1], "telnetd") ? 0 : !strcmp(argv[1], "httpd") ? 1 : -1) : -1;
+      |             ^~~~~~~~~
+user/netutil.c:214:13: note: '?' condition is true
+user/netutil.c:214:26: note: '?' condition is true
+  214 |     int i = argc == 3 ? (!strcmp(argv[1], "telnetd") ? 0 : !strcmp(argv[1], "httpd") ? 1 : -1) : -1;
+      |                          ^
+user/netutil.c:215:14: note: 'argc' is equal to 3
+  215 |     int on = argc == 3 ? (!strcmp(argv[2], "start") ? 1 : !strcmp(argv[2], "stop") ? 0 : -1) : -1;
+      |              ^~~~
+user/netutil.c:215:14: note: '?' condition is true
+user/netutil.c:215:27: note: '?' condition is true
+  215 |     int on = argc == 3 ? (!strcmp(argv[2], "start") ? 1 : !strcmp(argv[2], "stop") ? 0 : -1) : -1;
+      |                           ^
+user/netutil.c:216:9: note: 'i' is >= 0
+  216 |     if (i < 0 || on < 0) return usage("service [telnetd|httpd start|stop]");
+      |         ^
+user/netutil.c:216:9: note: Left side of '||' is false
+user/netutil.c:216:18: note: 'on' is >= 0
+  216 |     if (i < 0 || on < 0) return usage("service [telnetd|httpd start|stop]");
+      |                  ^~
+user/netutil.c:216:5: note: Taking false branch
+  216 |     if (i < 0 || on < 0) return usage("service [telnetd|httpd start|stop]");
+      |     ^
+user/netutil.c:217:9: note: 'on' is 1
+  217 |     if (on) c.services |= (uint8_t)(1u << i);
+      |         ^~
+user/netutil.c:217:5: note: Taking true branch
+  217 |     if (on) c.services |= (uint8_t)(1u << i);
+      |     ^
+user/netutil.c:217:24: note: The left expression of the compound assignment is an uninitialized value. The computed value will also be garbage
+  217 |     if (on) c.services |= (uint8_t)(1u << i);
+      |             ~~~~~~~~~~ ^
+user/netutil.c:218:21: warning: The left expression of the compound assignment is an uninitialized value. The computed value will also be garbage [core.uninitialized.Assign]
+  218 |     else c.services &= (uint8_t)~(1u << i);
+      |          ~~~~~~~~~~ ^
+user/netutil.c:209:5: note: Calling 'sys_netcfg'
+  209 |     sys_netcfg(&c, NN_NET_GET);
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~
+user/../lib/sys.h:321:61: note: Returning without writing to 'c->services'
+  321 | static inline int sys_netcfg(struct nn_netcfg *c, int op) { return NN_SYSCALL2(SYS_NETCFG, (uintptr_t)c, op); }
+      |                                                             ^
+user/netutil.c:209:5: note: Returning from 'sys_netcfg'
+  209 |     sys_netcfg(&c, NN_NET_GET);
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~
+user/netutil.c:210:9: note: Assuming 'argc' is not equal to 1
+  210 |     if (argc == 1) {
+      |         ^~~~~~~~~
+user/netutil.c:210:5: note: Taking false branch
+  210 |     if (argc == 1) {
+      |     ^
+user/netutil.c:214:13: note: Assuming 'argc' is equal to 3
+  214 |     int i = argc == 3 ? (!strcmp(argv[1], "telnetd") ? 0 : !strcmp(argv[1], "httpd") ? 1 : -1) : -1;
+      |             ^~~~~~~~~
+user/netutil.c:214:13: note: '?' condition is true
+user/netutil.c:214:26: note: '?' condition is true
+  214 |     int i = argc == 3 ? (!strcmp(argv[1], "telnetd") ? 0 : !strcmp(argv[1], "httpd") ? 1 : -1) : -1;
+      |                          ^
+user/netutil.c:215:14: note: 'argc' is equal to 3
+  215 |     int on = argc == 3 ? (!strcmp(argv[2], "start") ? 1 : !strcmp(argv[2], "stop") ? 0 : -1) : -1;
+      |              ^~~~
+user/netutil.c:215:14: note: '?' condition is true
+user/netutil.c:215:27: note: Assuming the condition is false
+  215 |     int on = argc == 3 ? (!strcmp(argv[2], "start") ? 1 : !strcmp(argv[2], "stop") ? 0 : -1) : -1;
+      |                           ^~~~~~~~~~~~~~~~~~~~~~~~~
+user/netutil.c:215:27: note: '?' condition is false
+user/netutil.c:215:59: note: '?' condition is true
+  215 |     int on = argc == 3 ? (!strcmp(argv[2], "start") ? 1 : !strcmp(argv[2], "stop") ? 0 : -1) : -1;
+      |                                                           ^
+user/netutil.c:216:9: note: 'i' is >= 0
+  216 |     if (i < 0 || on < 0) return usage("service [telnetd|httpd start|stop]");
+      |         ^
+user/netutil.c:216:9: note: Left side of '||' is false
+user/netutil.c:216:18: note: 'on' is >= 0
+  216 |     if (i < 0 || on < 0) return usage("service [telnetd|httpd start|stop]");
+      |                  ^~
+user/netutil.c:216:5: note: Taking false branch
+  216 |     if (i < 0 || on < 0) return usage("service [telnetd|httpd start|stop]");
+      |     ^
+user/netutil.c:217:9: note: 'on' is 0
+  217 |     if (on) c.services |= (uint8_t)(1u << i);
+      |         ^~
+user/netutil.c:217:5: note: Taking false branch
+  217 |     if (on) c.services |= (uint8_t)(1u << i);
+      |     ^
+user/netutil.c:218:21: note: The left expression of the compound assignment is an uninitialized value. The computed value will also be garbage
+  218 |     else c.services &= (uint8_t)~(1u << i);
+      |          ~~~~~~~~~~ ^
+user/netutil.c:250:66: warning: The left operand of '==' is a garbage value [core.UndefinedBinaryOperatorResult]
+  250 |         printf("%d %-6s %-5s %-5u %-9s", sn, owners[sn], i.proto == NN_SOCK_TCP ? "tcp" : i.proto == NN_SOCK_UDP ? "udp" : i.proto == NN_SOCK_ICMP ? "icmp" : "-",
+      |                                                          ~~~~~~~ ^
+user/netutil.c:247:5: note: Loop condition is true.  Entering loop body
+  247 |     for (int sn = 0; sn < 8; ++sn) {
+      |     ^
+user/netutil.c:249:13: note: Calling 'sys_sockinfo'
+  249 |         if (sys_sockinfo(-1 - sn, &i)) continue;
+      |             ^~~~~~~~~~~~~~~~~~~~~~~~~
+user/../lib/sys.h:320:65: note: Returning without writing to 'i->proto'
+  320 | static inline int sys_sockinfo(int fd, struct nn_sockinfo *i) { return NN_SYSCALL2(SYS_SOCKINFO, fd, (uintptr_t)i); }
+      |                                                                 ^
+user/netutil.c:249:13: note: Returning from 'sys_sockinfo'
+  249 |         if (sys_sockinfo(-1 - sn, &i)) continue;
+      |             ^~~~~~~~~~~~~~~~~~~~~~~~~
+user/netutil.c:249:13: note: Assuming the condition is false
+  249 |         if (sys_sockinfo(-1 - sn, &i)) continue;
+      |             ^~~~~~~~~~~~~~~~~~~~~~~~~
+user/netutil.c:249:9: note: Taking false branch
+  249 |         if (sys_sockinfo(-1 - sn, &i)) continue;
+      |         ^
+user/netutil.c:250:66: note: The left operand of '==' is a garbage value
+  250 |         printf("%d %-6s %-5s %-5u %-9s", sn, owners[sn], i.proto == NN_SOCK_TCP ? "tcp" : i.proto == NN_SOCK_UDP ? "udp" : i.proto == NN_SOCK_ICMP ? "icmp" : "-",
+      |                                                          ~~~~~~~ ^
+user/netutil.c:296:13: warning: Branch condition evaluates to a garbage value [core.uninitialized.Branch]
+  296 |         if (i.rx) {
+      |             ^
+user/netutil.c:322:12: note: Assuming 'i' is < 'argc'
+  322 |     for (; i < argc && argv[i][0] == '-'; ++i) {
+      |            ^~~~~~~~
+user/netutil.c:322:12: note: Left side of '&&' is true
+user/netutil.c:322:24: note: Assuming the condition is true
+  322 |     for (; i < argc && argv[i][0] == '-'; ++i) {
+      |                        ^~~~~~~~~~~~~~~~~
+user/netutil.c:322:5: note: Loop condition is true.  Entering loop body
+  322 |     for (; i < argc && argv[i][0] == '-'; ++i) {
+      |     ^
+user/netutil.c:323:9: note: Taking true branch
+  323 |         if (!strcmp(argv[i], "-u")) proto = NN_SOCK_UDP;
+      |         ^
+user/netutil.c:322:12: note: Assuming 'i' is < 'argc'
+  322 |     for (; i < argc && argv[i][0] == '-'; ++i) {
+      |            ^~~~~~~~
+user/netutil.c:322:12: note: Left side of '&&' is true
+user/netutil.c:322:24: note: Assuming the condition is false
+  322 |     for (; i < argc && argv[i][0] == '-'; ++i) {
+      |                        ^~~~~~~~~~~~~~~~~
+user/netutil.c:322:5: note: Loop condition is false. Execution continues on line 327
+  322 |     for (; i < argc && argv[i][0] == '-'; ++i) {
+      |     ^
+user/netutil.c:329:9: note: 'listen' is 0
+  329 |     if (listen ? i + 1 != argc || parse_port(argv[i], &a.port)
+      |         ^~~~~~
+user/netutil.c:329:9: note: '?' condition is false
+user/netutil.c:330:18: note: Assuming the condition is false
+  330 |                : i + 2 != argc || dns_parse_ip(argv[i], a.ip) || parse_port(argv[i + 1], &a.port))
+      |                  ^~~~~~~~~~~~~
+user/netutil.c:330:18: note: Left side of '||' is false
+user/netutil.c:330:35: note: Assuming the condition is false
+  330 |                : i + 2 != argc || dns_parse_ip(argv[i], a.ip) || parse_port(argv[i + 1], &a.port))
+      |                                   ^~~~~~~~~~~~~~~~~~~~~~~~~~~
+user/netutil.c:330:18: note: Left side of '||' is false
+  330 |                : i + 2 != argc || dns_parse_ip(argv[i], a.ip) || parse_port(argv[i + 1], &a.port))
+      |                  ^
+user/netutil.c:329:9: note: Assuming the condition is false
+  329 |     if (listen ? i + 1 != argc || parse_port(argv[i], &a.port)
+      |         ^~~~~~
+user/netutil.c:329:5: note: Taking false branch
+  329 |     if (listen ? i + 1 != argc || parse_port(argv[i], &a.port)
+      |     ^
+user/netutil.c:334:9: note: Assuming 'fd' is >= 0
+  334 |     if (fd < 0) { nc_error(errstr(fd), 0); return 1; }
+      |         ^~~~~~
+user/netutil.c:334:5: note: Taking false branch
+  334 |     if (fd < 0) { nc_error(errstr(fd), 0); return 1; }
+      |     ^
+user/netutil.c:335:13: note: 'listen' is 0
+  335 |     int e = listen ? sys_listen(fd, a.port) : sys_connect(fd, &a);
+      |             ^~~~~~
+user/netutil.c:335:13: note: '?' condition is false
+user/netutil.c:337:9: note: Assuming 'e' is 0
+  337 |     if (e) { nc_error(errstr(e), 0); goto out; }
+      |         ^
+user/netutil.c:337:5: note: Taking false branch
+  337 |     if (e) { nc_error(errstr(e), 0); goto out; }
+      |     ^
+user/netutil.c:338:9: note: 'proto' is not equal to NN_SOCK_TCP
+  338 |     if (proto == NN_SOCK_TCP) {                        /* wait for the connection */
+      |         ^~~~~
+user/netutil.c:338:5: note: Taking false branch
+  338 |     if (proto == NN_SOCK_TCP) {                        /* wait for the connection */
+      |     ^
+user/netutil.c:349:9: note: Assuming 'tty' is not equal to 0
+  349 |     if (tty && sys_isatty(1) != 1) {
+      |         ^~~
+user/netutil.c:349:9: note: Left side of '&&' is true
+user/netutil.c:349:16: note: Assuming the condition is true
+  349 |     if (tty && sys_isatty(1) != 1) {
+      |                ^~~~~~~~~~~~~~~~~~
+user/netutil.c:349:5: note: Taking true branch
+  349 |     if (tty && sys_isatty(1) != 1) {
+      |     ^
+user/netutil.c:352:14: note: Calling 'nc_pump'
+  352 |         rc = nc_pump(fd, proto, 0, 0, 0);
+      |              ^~~~~~~~~~~~~~~~~~~~~~~~~~~
+user/netutil.c:293:5: note: Loop condition is true.  Entering loop body
+  293 |     for (;;) {
+      |     ^
+user/netutil.c:295:13: note: Calling 'sys_sockinfo'
+  295 |         if (sys_sockinfo(fd, &i)) return 1;
+      |             ^~~~~~~~~~~~~~~~~~~~
+user/../lib/sys.h:320:65: note: Returning without writing to 'i->rx', which participates in a condition later
+  320 | static inline int sys_sockinfo(int fd, struct nn_sockinfo *i) { return NN_SYSCALL2(SYS_SOCKINFO, fd, (uintptr_t)i); }
+      |                                                                 ^
+user/../lib/sys.h:320:65: note: Returning without writing to 'i->rx'
+user/netutil.c:295:13: note: Returning from 'sys_sockinfo'
+  295 |         if (sys_sockinfo(fd, &i)) return 1;
+      |             ^~~~~~~~~~~~~~~~~~~~
+user/netutil.c:295:13: note: Assuming the condition is false
+  295 |         if (sys_sockinfo(fd, &i)) return 1;
+      |             ^~~~~~~~~~~~~~~~~~~~
+user/netutil.c:295:9: note: Taking false branch
+  295 |         if (sys_sockinfo(fd, &i)) return 1;
+      |         ^
+user/netutil.c:296:13: note: Branch condition evaluates to a garbage value
+  296 |         if (i.rx) {
+      |             ^~~~
+user/netutil.c:342:17: warning: 1st function call argument is an uninitialized value [core.CallAndMessage]
+  342 |             if (connected(info.state)) break;
+      |                 ^         ~~~~~~~~~~
+user/netutil.c:322:12: note: Assuming 'i' is < 'argc'
+  322 |     for (; i < argc && argv[i][0] == '-'; ++i) {
+      |            ^~~~~~~~
+user/netutil.c:322:12: note: Left side of '&&' is true
+user/netutil.c:322:24: note: Assuming the condition is false
+  322 |     for (; i < argc && argv[i][0] == '-'; ++i) {
+      |                        ^~~~~~~~~~~~~~~~~
+user/netutil.c:322:5: note: Loop condition is false. Execution continues on line 327
+  322 |     for (; i < argc && argv[i][0] == '-'; ++i) {
+      |     ^
+user/netutil.c:329:9: note: 'listen' is 0
+  329 |     if (listen ? i + 1 != argc || parse_port(argv[i], &a.port)
+      |         ^~~~~~
+user/netutil.c:329:9: note: '?' condition is false
+user/netutil.c:330:18: note: Assuming the condition is false
+  330 |                : i + 2 != argc || dns_parse_ip(argv[i], a.ip) || parse_port(argv[i + 1], &a.port))
+      |                  ^~~~~~~~~~~~~
+user/netutil.c:330:18: note: Left side of '||' is false
+user/netutil.c:330:35: note: Assuming the condition is false
+  330 |                : i + 2 != argc || dns_parse_ip(argv[i], a.ip) || parse_port(argv[i + 1], &a.port))
+      |                                   ^~~~~~~~~~~~~~~~~~~~~~~~~~~
+user/netutil.c:330:18: note: Left side of '||' is false
+  330 |                : i + 2 != argc || dns_parse_ip(argv[i], a.ip) || parse_port(argv[i + 1], &a.port))
+      |                  ^
+user/netutil.c:329:9: note: Assuming the condition is false
+  329 |     if (listen ? i + 1 != argc || parse_port(argv[i], &a.port)
+      |         ^~~~~~
+user/netutil.c:329:5: note: Taking false branch
+  329 |     if (listen ? i + 1 != argc || parse_port(argv[i], &a.port)
+      |     ^
+user/netutil.c:334:9: note: Assuming 'fd' is >= 0
+  334 |     if (fd < 0) { nc_error(errstr(fd), 0); return 1; }
+      |         ^~~~~~
+user/netutil.c:334:5: note: Taking false branch
+  334 |     if (fd < 0) { nc_error(errstr(fd), 0); return 1; }
+      |     ^
+user/netutil.c:335:13: note: 'listen' is 0
+  335 |     int e = listen ? sys_listen(fd, a.port) : sys_connect(fd, &a);
+      |             ^~~~~~
+user/netutil.c:335:13: note: '?' condition is false
+user/netutil.c:337:9: note: Assuming 'e' is 0
+  337 |     if (e) { nc_error(errstr(e), 0); goto out; }
+      |         ^
+user/netutil.c:337:5: note: Taking false branch
+  337 |     if (e) { nc_error(errstr(e), 0); goto out; }
+      |     ^
+user/netutil.c:338:9: note: 'proto' is equal to NN_SOCK_TCP
+  338 |     if (proto == NN_SOCK_TCP) {                        /* wait for the connection */
+      |         ^~~~~
+user/netutil.c:338:5: note: Taking true branch
+  338 |     if (proto == NN_SOCK_TCP) {                        /* wait for the connection */
+      |     ^
+user/netutil.c:339:9: note: Loop condition is true.  Entering loop body
+  339 |         for (;;) {
+      |         ^
+user/netutil.c:341:13: note: Calling 'sys_sockinfo'
+  341 |             sys_sockinfo(fd, &info);
+      |             ^~~~~~~~~~~~~~~~~~~~~~~
+user/../lib/sys.h:320:65: note: Returning without writing to 'i->state'
+  320 | static inline int sys_sockinfo(int fd, struct nn_sockinfo *i) { return NN_SYSCALL2(SYS_SOCKINFO, fd, (uintptr_t)i); }
+      |                                                                 ^
+user/netutil.c:341:13: note: Returning from 'sys_sockinfo'
+  341 |             sys_sockinfo(fd, &info);
+      |             ^~~~~~~~~~~~~~~~~~~~~~~
+user/netutil.c:342:17: note: 1st function call argument is an uninitialized value
+  342 |             if (connected(info.state)) break;
+      |                 ^         ~~~~~~~~~~
+user/netutil.c:400:17: warning: Branch condition evaluates to a garbage value [core.uninitialized.Branch]
+  400 |             if (!i.rx) {
+      |                 ^~~~~
+user/netutil.c:375:9: note: Assuming 'argc' is equal to 2
+  375 |     if (argc != 2) return usage("ntpdate SERVER");
+      |         ^~~~~~~~~
+user/netutil.c:375:5: note: Taking false branch
+  375 |     if (argc != 2) return usage("ntpdate SERVER");
+      |     ^
+user/netutil.c:378:9: note: Assuming 'resolved' is 0
+  378 |     if (resolved) {
+      |         ^~~~~~~~
+user/netutil.c:378:5: note: Taking false branch
+  378 |     if (resolved) {
+      |     ^
+user/netutil.c:384:9: note: Assuming 'fd' is >= 0
+  384 |     if (fd < 0) { printf("ntpdate: %s\n", errstr(fd)); return 1; }
+      |         ^~~~~~
+user/netutil.c:384:5: note: Taking false branch
+  384 |     if (fd < 0) { printf("ntpdate: %s\n", errstr(fd)); return 1; }
+      |     ^
+user/netutil.c:386:27: note: Assuming 'e' is 0
+  386 |     for (int attempt = 0; !e && attempt < 3; ++attempt) {
+      |                           ^~
+user/netutil.c:386:27: note: Left side of '&&' is true
+user/netutil.c:386:5: note: Loop condition is true.  Entering loop body
+  386 |     for (int attempt = 0; !e && attempt < 3; ++attempt) {
+      |     ^
+user/netutil.c:395:13: note: Assuming 'e' is >= 0
+  395 |         if (e < 0) break;
+      |             ^~~~~
+user/netutil.c:395:9: note: Taking false branch
+  395 |         if (e < 0) break;
+      |         ^
+user/netutil.c:397:9: note: Loop condition is true.  Entering loop body
+  397 |         for (uint32_t start = sys_uptime(); sys_uptime() - start < 2000u;) {
+      |         ^
+user/netutil.c:399:13: note: Calling 'sys_sockinfo'
+  399 |             sys_sockinfo(fd, &i);
+      |             ^~~~~~~~~~~~~~~~~~~~
+user/../lib/sys.h:320:65: note: Returning without writing to 'i->rx', which participates in a condition later
+  320 | static inline int sys_sockinfo(int fd, struct nn_sockinfo *i) { return NN_SYSCALL2(SYS_SOCKINFO, fd, (uintptr_t)i); }
+      |                                                                 ^
+user/../lib/sys.h:320:65: note: Returning without writing to 'i->rx'
+user/netutil.c:399:13: note: Returning from 'sys_sockinfo'
+  399 |             sys_sockinfo(fd, &i);
+      |             ^~~~~~~~~~~~~~~~~~~~
+user/netutil.c:400:17: note: Branch condition evaluates to a garbage value
+  400 |             if (!i.rx) {
+      |                 ^~~~~
+9 warnings generated.

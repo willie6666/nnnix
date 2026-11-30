@@ -1,0 +1,174 @@
+PASS  failed launch retains shell: launch usage: launch PROGRAM [ARG...]
+PASS  failed launch retains shell: launch /no-such-game nsh: /no-such-game: command not found
+PASS  failed launch retains shell: launch /home/.lbad nsh: /home/.lbad: not an executable (NXE) file
+PASS  failed launch retains shell: launch /bin/.loom nsh: /bin/.loom: out of memory
+PASS  failed launch heap rollback 
+PASS  ordinary program unchanged probe: mode=p free=4984 largest=4936
+probe: shells=1 tty=1 argv=token
+probe: devices=OK
+probe: result=OK
+PASS  standalone resources and argv [    6.316] telnetd: session 0 closed
+[    6.316] launch: start 15
+[    6.331] probe: mode=p free=6824 largest=6776
+[    6.331] probe: shells=0 tty=0 argv=token
+[    6.353] probe: devices=OK
+[    6.374] probe: result=OK
+[    6.416] launch: exit 0
+PASS  1840-byte saving   4984 -> 6824; saved 1840
+PASS  starts after Telnet session freed [    6.316] telnetd: session 0 closed
+[    6.316] launch: start 15
+[    6.331] probe: mode=p free=6824 largest=6776
+[    6.331] probe: shells=0 tty=0 argv=token
+[    6.353] probe: devices=OK
+[    6.374] probe: result=OK
+[    6.416] launch: exit 0
+PASS  ordinary exit restores heap 
+PASS  6000 bytes unavailable with shell probe: mode=l free=4984 largest=4936
+probe: shells=1 tty=1 argv=token
+probe: devices=OK
+probe: malloc6000=FAIL
+probe: result=FAIL
+PASS  6000 bytes usable standalone [    7.416] telnetd: session 0 closed
+[    7.416] launch: start 18
+[    7.431] probe: mode=l free=6824 largest=6776
+[    7.431] probe: shells=0 tty=0 argv=token
+[    7.453] probe: devices=OK
+[    7.453] probe: malloc6000=OK
+[    7.578] probe: result=OK
+[    7.616] launch: exit 0
+PASS  standalone UDP round trip 
+PASS  new Telnet logins suppressed 
+PASS  keyboard and mouse standalone [    8.466] telnetd: session 0 closed
+[    8.466] launch: start 20
+[    8.481] probe: mode=h free=6832 largest=6776
+[    8.481] probe: shells=0 tty=0 argv=token
+[    8.503] probe: devices=OK
+[    8.510] probe: UDP=12/12
+[    8.516] fed 11 bytes
+[    8.566] fed 11 bytes
+[    8.616] fed 7 bytes
+[   12.011] probe: keyboard=1 mouse=1
+[   12.032] probe: result=OK
+[   12.066] launch: exit 0
+PASS  LCD prompt returns after game nnnix console
+
+Press Enter to
+log in.
+
+
+
+
+
+PASS  device and network allocations reclaimed 
+PASS  second launch rejected without closing shell nsh: /bin/hello: busy
+PASS  SW_INT stops standalone spinning code [   12.716] telnetd: session 1 (pid 27) from 198.18.0.1:42916
+[   12.866] telnetd: session 0 closed
+[   12.866] launch: start 28
+[   12.880] probe: mode=s free=4992 largest=3096
+[   12.881] probe: shells=1 tty=0 argv=token
+[   12.903] probe: devices=OK
+[   12.903] probe: spinning
+[   13.029] telnetd: session 1 closed
+[   13.166] board keys 0x200
+[   13.191] input: SW_INT: ending pid 28 (/dev/input)
+[   13.216] launch: exit 130
+PASS  forced exit restores heap 
+PASS  old background input owner fully reclaimed before start [   15.216] telnetd: session 0 closed
+[   15.216] launch: start 35
+[   15.231] probe: mode=p free=6824 largest=6160
+[   15.231] probe: shells=0 tty=0 argv=token
+[   15.253] probe: devices=OK
+[   15.274] probe: result=OK
+[   15.316] launch: exit 0
+PASS  background handoff heap reclaimed 
+PASS  nested script hands off and closes all sources [   17.216] telnetd: session 0 closed
+[   17.216] launch: start 41
+[   17.230] probe: mode=p free=6832 largest=6832
+[   17.231] probe: shells=0 tty=0 argv=nested
+[   17.253] probe: devices=OK
+[   17.274] probe: result=OK
+[   17.316] launch: exit 0
+PASS  script allocations reclaimed 
+PASS  LCD launch suppresses console=on respawn   pid name     pri state  stack used/size  cpu ms
+    1 idle       7 run       96/256       14891
+    2 fsd        4 wait    1176/1664       2319
+    3 kd         2 wait     612/1024        388
+   47 diag       3 run      556/1152          0
+   46 /bin/.lprob   5 run      636/1024         21
+heap 5168/12992 B free, largest 5168; switches 8178; msp 168/512 B
+
+PASS  Enter cannot recreate shell while running 
+PASS  console=on restored after exit 
+nnnix m7-boot-29-g08e
+9d18-dirty NUC140VE3C
+N
+Type 'help' for a lis
+t of commands.
+nnnix$
+
+
+PASS  LCD handoff free bytes reclaimed heap: total 12992 B, free 7352 B, largest block 5208 B, 2 free blocks
+used: 4096 B task stacks (4 tasks), 1544 B other
+PASS  LCD handoff coalesces after reconnect 
+PASS  existing snake works standalone   pid name     pri state  stack used/size  cpu ms
+    1 idle       7 run       96/256       17426
+    2 fsd        4 wait    1176/1664       2385
+    3 kd         2 wait     612/1024        475
+   58 diag       3 run      556/1152          0
+   57 snake      5 run      436/1024         16
+heap 4872/12992 B free, largest 4600; switches 9359; msp 168/512 B
+
+PASS  boot script standalone �[    0.000] 
+[    0.000] nnnix m7-boot-29-g08e9d18-dirty NUC140VE3CN pdid 0x20014018 hclk 50191800 Hz
+[    0.003] reset cause 0x20: system
+[    0.028] spiflash: jedec id ef4015, 2048 KiB
+[    0.028] xip: APROM 0x1a000-0x20000 (24 KiB) for programs, 10 kept
+[    0.033] ram: static 2880 B, msp 512 B, heap 12992 B (8384 B free after tasks)
+[    0.240] modules: power on
+[    0.302] ch376: present, version 0x44
+[    0.302] w5500: present, ip 198.18.0.2/30
+[    0.304] w5500: link down
+[    0.307] rtc: 32.768 kHz crystal running, 2005-01-01 05:59:33 UTC
+[    0.313] diag: listening on tcp port 5000
+[    0.317] httpd: listening on tcp port 8080
+[    0.466] rootfs: littlefs, 1916 KiB, 956 KiB used
+[    0.530] releasing shell
+[    0.612] launch: start 5
+[    0.976] usbfs: drive mounted
+[    0.992] probe: mode=p free=6840 largest=6120
+[    0.993] probe: shells=0 tty=0 argv=boot
+[    1.014] probe: devices=OK
+[    1.035] probe: result=OK
+[    1.062] launch: exit 0
+PASS  boot handoff heap reclaimed 
+PASS  boot background input owner reclaimed �[    0.000] 
+[    0.000] nnnix m7-boot-29-g08e9d18-dirty NUC140VE3CN pdid 0x20014018 hclk 50191800 Hz
+[    0.003] reset cause 0x20: system
+[    0.028] spiflash: jedec id ef4015, 2048 KiB
+[    0.028] xip: APROM 0x1a000-0x20000 (24 KiB) for programs, 10 kept
+[    0.033] ram: static 2880 B, msp 512 B, heap 12992 B (8384 B free after tasks)
+[    0.240] modules: power on
+[    0.302] ch376: present, version 0x44
+[    0.302] w5500: present, ip 198.18.0.2/30
+[    0.304] w5500: link down
+[    0.307] rtc: 32.768 kHz crystal running, 2005-01-01 05:59:38 UTC
+[    0.313] diag: listening on tcp port 5000
+[    0.317] httpd: listening on tcp port 8080
+[    0.469] rootfs: littlefs, 1916 KiB, 956 KiB used
+[    0.552] [1] 5
+[    0.597] releasing shell
+[    0.662] launch: start 6
+[    1.026] usbfs: drive mounted
+[    1.042] probe: mode=p free=6832 largest=4944
+[    1.043] probe: shells=0 tty=0 argv=bootjobs
+[    1.065] probe: devices=OK
+[    1.086] probe: result=OK
+[    1.112] launch: exit 0
+PASS  boot background handoff heap reclaimed 
+PASS  settings unchanged 
+PASS  no crash record    
+PASS  no UART faults     
+FINAL FREE: heap: total 12992 B, free 7352 B, largest block 7352 B, 1 free blocks
+used: 4096 B task stacks (4 tasks), 1544 B other
+
+TOTAL 37 PASS 37

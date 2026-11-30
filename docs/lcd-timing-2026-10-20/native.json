@@ -1,0 +1,55 @@
+[
+  {
+    "command": "/bin/.gray2probe",
+    "output": "gray2probe: 15 checks 0 failed\r\n",
+    "status": "0"
+  },
+  {
+    "command": "lcdphase -p 0",
+    "output": "usage: lcdphase [-t SECS] [-m apo|inv|ram] [-p US|-r HZ] [-d 0..100] [-f] [-a] [-q]\r\n",
+    "status": "2"
+  },
+  {
+    "command": "lcdphase -r 0",
+    "output": "usage: lcdphase [-t SECS] [-m apo|inv|ram] [-p US|-r HZ] [-d 0..100] [-f] [-a] [-q]\r\n",
+    "status": "2"
+  },
+  {
+    "command": "lcdphase -d 101",
+    "output": "usage: lcdphase [-t SECS] [-m apo|inv|ram] [-p US|-r HZ] [-d 0..100] [-f] [-a] [-q]\r\n",
+    "status": "2"
+  },
+  {
+    "command": "lcdphase -m ram -r 250",
+    "output": "usage: lcdphase [-t SECS] [-m apo|inv|ram] [-p US|-r HZ] [-d 0..100] [-f] [-a] [-q]\r\n",
+    "status": "2"
+  },
+  {
+    "command": "lcdphase -t 1 -m inv -f",
+    "output": "lcdphase: INV S1 period 25000 us (40.000 Hz) duty 50% AB1 auto 0\r\nlcdphase: 31 cycles/762 ms 40.6 Hz, dark/light 387252/375346 us, late>100us 0 max 25 us restart 0\r\n",
+    "status": "0"
+  },
+  {
+    "command": "graycal -t 1 -r 75",
+    "output": "graycal: 75 Hz, shade 1 7/16, shade 2 9/16; Q/A:1 W/S:2, arrows:Hz, Esc:exit\r\ngraycal: 80 frames / 1056 ms, late 0\r\n",
+    "status": "0"
+  },
+  {
+    "command": "fontdemo -t 1 /usb/WQY12.NNF",
+    "output": "fontdemo: 12x12, 30503 glyphs, missing 0, frame 5051a5c7; Enter/Esc or SW_INT ends\r\n",
+    "status": "0"
+  },
+  {
+    "ctrl_c_status": "130"
+  },
+  {
+    "while_solid": "  pid name     pri state  stack used/size  cpu ms\n    1 idle       7 run       64/256      446531\n    2 fsd        4 wait    1040/1664       3478\n    3 kd         2 wait     620/1024        590\n   52 diag       3 run      556/1152          1\n   51 lcdphase   5 run      704/2048          8\nheap 3280/12984 B free, largest 3048; switches 62855; msp 208/512 B\n"
+  },
+  {
+    "sw_int_press": "board keys 0x200\n"
+  },
+  {
+    "final_S": "nnnix m7-boot-29-g08e9d18-dirty uptime 467206 ms\nreset 0x20 msp 208/512 B static ram 2884 B heap free 7984 B\nmodules power 1 ch376 1 w5500 1 link 0xf\nuart1 0 B err 0 drop 0 spi timeouts 0\n",
+    "final_K": "  pid name     pri state  stack used/size  cpu ms\n    1 idle       7 run       64/256      446894\n    2 fsd        4 wait    1240/1664       5067\n    3 kd         2 wait     620/1024        619\n   58 diag       3 run      556/1152          1\nheap 7984/12984 B free, largest 7984; switches 63322; msp 208/512 B\n"
+  }
+]

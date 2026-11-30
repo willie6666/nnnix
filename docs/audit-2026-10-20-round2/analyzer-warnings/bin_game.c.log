@@ -1,0 +1,46 @@
+bin/game.c:82:25: warning: The left operand of '==' is a garbage value [core.UndefinedBinaryOperatorResult]
+   82 |             if (e->type == NN_INPUT_KEY) {
+      |                         ^
+bin/game.c:189:9: note: Assuming the condition is false
+  189 |     if (score > *best) *best = score;
+      |         ^~~~~~~~~~~~~
+bin/game.c:189:5: note: Taking false branch
+  189 |     if (score > *best) *best = score;
+      |     ^
+bin/game.c:199:5: note: Calling 'game_show_until'
+  199 |     game_show_until(sys_uptime() + 400u);            /* a moment before a key counts */
+      |     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+bin/game.c:111:5: note: Calling 'game_wait_until'
+  111 |     game_wait_until(at);
+      |     ^~~~~~~~~~~~~~~~~~~
+bin/game.c:116:5: note: Loop condition is true.  Entering loop body
+  116 |     for (;;) {
+      |     ^
+bin/game.c:117:9: note: Calling 'game_poll'
+  117 |         game_poll();
+      |         ^~~~~~~~~~~
+bin/game.c:78:17: note: Calling 'sys_read'
+   78 |     while ((n = sys_read(in, ev, sizeof ev)) > 0)
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~
+bin/../lib/sys.h:272:5: note: Returning without writing to 'buf->type'
+  272 |     return NN_SYSCALL3(SYS_READ, fd, (uintptr_t)buf, len);
+      |     ^
+bin/game.c:78:17: note: Returning from 'sys_read'
+   78 |     while ((n = sys_read(in, ev, sizeof ev)) > 0)
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~
+bin/game.c:78:12: note: Assuming the condition is true
+   78 |     while ((n = sys_read(in, ev, sizeof ev)) > 0)
+      |            ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+bin/game.c:78:5: note: Loop condition is true.  Entering loop body
+   78 |     while ((n = sys_read(in, ev, sizeof ev)) > 0)
+      |     ^
+bin/game.c:79:25: note: Assuming the condition is true
+   79 |         for (int i = 0; i < n / (int)sizeof ev[0]; ++i) {
+      |                         ^~~~~~~~~~~~~~~~~~~~~~~~~
+bin/game.c:79:9: note: Loop condition is true.  Entering loop body
+   79 |         for (int i = 0; i < n / (int)sizeof ev[0]; ++i) {
+      |         ^
+bin/game.c:82:25: note: The left operand of '==' is a garbage value
+   82 |             if (e->type == NN_INPUT_KEY) {
+      |                 ~~~~~~~ ^
+1 warning generated.

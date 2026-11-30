@@ -19,7 +19,7 @@ sys.dont_write_bytecode = True
 
 
 def transfer(args):
-    c = http.client.HTTPConnection(args.host, args.port, timeout=10)
+    c = http.client.HTTPConnection(args.host, args.port, timeout=args.timeout)
     temporary = None
     try:
         if args.action == 'put':
@@ -65,11 +65,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--host', default='198.18.0.2')
     parser.add_argument('--port', type=int, default=8080)
+    parser.add_argument('--timeout', type=float, default=10, help='socket timeout in seconds (use 90 for large fonts)')
     parser.add_argument('--iface', help='temporarily use this unused adapter (requires root)')
     parser.add_argument('action', choices=('get', 'put'))
     parser.add_argument('source')
     parser.add_argument('dest')
     args = parser.parse_args()
+    if not 0 < args.timeout <= 3600:
+        parser.error('--timeout must be greater than 0 and at most 3600 seconds')
     remote = args.source if args.action == 'get' else args.dest
     if not remote.startswith(('/home/', '/bin/')):
         parser.error('remote path must start with /home/ or /bin/')

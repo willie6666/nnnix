@@ -47,6 +47,7 @@ static int d_open(struct mount *m, const char *path, int flags, struct file *f)
     (void)m;
     int dev = find(path);
     if (dev < 0) return flags & O_CREAT ? SYS_EROFS : dev;
+    if ((flags & O_DIRECTORY) && dev != DEV_DIR) return SYS_ENOTDIR;
     if (dev == DEV_DIR && (flags & O_ACCMODE) != O_RDONLY) return SYS_EISDIR;
     if (dev == DEV_TTY && !task_self()->tty) return SYS_ENODEV;
     if ((dev == DEV_LCD || dev == DEV_AUDIO || dev == DEV_ADPCM || dev == DEV_TONE) && (flags & O_ACCMODE) != O_RDONLY) {

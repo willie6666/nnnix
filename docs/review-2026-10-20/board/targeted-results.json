@@ -1,0 +1,57 @@
+[
+  [
+    "firmware division ABI",
+    true,
+    "division: 693 checks, 0 failed"
+  ],
+  [
+    "USB flags and FAT entries",
+    true,
+    "usbflags: 14 checks, 0 failed"
+  ],
+  [
+    "cp cancels script",
+    true,
+    "status 130; 0.006 s; next command skipped=True, source retained=True; partial bytes=6144; sh /home/.rv20.sh"
+  ],
+  [
+    "mv cancels script",
+    true,
+    "status 130; 0.005 s; next command skipped=True, source retained=True; partial bytes=1792; sh /home/.rv20.sh"
+  ],
+  [
+    "sum cancels script",
+    true,
+    "status 130; 0.003 s; next command skipped=True, source retained=True; partial bytes=None; sh /home/.rv20.sh"
+  ],
+  [
+    "USB directory and capacity",
+    true,
+    "FS      KiB   used   free | /       1904   1344    560 | /usb 15343968   1400 15342568"
+  ],
+  [
+    "DHCP real peer",
+    true,
+    "dhcp: 198.18.0.2/30 from 198.18.0.1, lease 3600 s | eth0: up 100M full |  inet 198.18.0.2/30 |  gw 198.18.0.1 |  dns 198.18.0.1 |  mac 02:37:65:55:00:01 |  dhcp bound from 198.18.0.1, 3600 s left"
+  ],
+  [
+    "static network restored",
+    true,
+    ""
+  ],
+  [
+    "task statistics churn",
+    true,
+    ""
+  ],
+  [
+    "targeted heap reclaimed",
+    true,
+    "heap: total 13000 B, free 7360 B, largest block 7360 B, 1 free blocks | used: 4096 B task stacks (4 tasks), 1544 B other"
+  ],
+  [
+    "targeted no faults",
+    true,
+    ""
+  ]
+]

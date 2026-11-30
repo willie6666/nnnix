@@ -1,0 +1,6 @@
+[ 2584.809] board keys 0x200
+[ 2584.831] input: SW_INT: ending pid 49 (/dev/input)
+[ 2584.859] launch: exit 130
+[ 2585.009] board keys 0x000
+[ 2585.040] pid 49: freed 1 blocks it left allocated
+[ 2585.209] telnetd: session 0 (pid 54) from 192.168.2.178:60780

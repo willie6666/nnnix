@@ -1,0 +1,11 @@
+{
+  "uname": "nnnix m7-boot-29-g08e9d18-dirty NUC140VE3CN\r\n",
+  "fwupdate": "update area: installed, 105800 bytes, crc ffe12e25\r\nbootloader: in LDROM\r\npower-on boot: LDROM (bootloader)\r\n",
+  "sysctl": "console=ask\r\nconsole_font=normal\r\nconsole_history=512\r\nidle_logout=0\r\ntelnet_max=3\r\nwatchdog=26\r\ntelnetd=on\r\nhttpd=on\r\n",
+  "ifconfig": "eth0: up 100M full\r\n inet 198.18.0.2/30\r\n gw 0.0.0.0\r\n dns 0.0.0.0\r\n mac 02:37:65:55:00:01\r\n dhcp off\r\n",
+  "free": "heap: total 13000 B, free 7360 B, largest block 7360 B, 1 free blocks\r\nused: 4096 B task stacks (4 tasks), 1544 B other\r\n",
+  "ls /home": ".nsh-box.raw     1024\r\nbadapple.nnv   692158\r\nbounce.nnv       8321\r\nmandel.nnv       1028\r\nmixed.nnv       11976\r\nnsh-examples/\r\npattern.nnv       498\r\ntestsrc.nnv     28756\r\ntone.nnv        18486\r\n",
+  "ls /usb": "badapple.nnv   692158\r\nba.nnv         692158\r\nd                  54\r\n",
+  "ls /etc": "tz                  3\r\n",
+  "cat /proc/crash": ""
+}

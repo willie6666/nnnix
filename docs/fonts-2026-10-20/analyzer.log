@@ -1,0 +1,5 @@
+warning: Path diagnostic report is not generated. Current output format does not support diagnostics that cross file boundaries. Refer to --analyzer-output for valid output formats
+sdk/lib/nnfont.c:9:44: warning: The left operand of '<<' is a garbage value [core.UndefinedBinaryOperatorResult]
+    9 |     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+      |                                       ~~~~ ^
+1 warning generated.

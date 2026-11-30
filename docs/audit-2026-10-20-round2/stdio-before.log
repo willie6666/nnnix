@@ -1,0 +1,6 @@
+tests/host/test_stdio.c:25: printf("%s", text) == 96, expected -32
+tests/host/test_stdio.c:26: calls == 12, expected 2
+tests/host/test_stdio.c:26: bytes == 71, expected 7
+tests/host/test_stdio.c:28: printf("%s", text) == 96, expected -5
+tests/host/test_stdio.c:29: calls == 11, expected 1
+tests/host/test_stdio.c:29: bytes == 64, expected 0

@@ -1,0 +1,28 @@
+sdk/examples/readzero.c:13:9: warning: 1st function call argument is an uninitialized value [core.CallAndMessage]
+   13 |     if (sys_read(fds[0], &c, 0) != 0) bad = 1;       /* empty, writer open: must not wait */
+      |         ^        ~~~~~~
+sdk/examples/readzero.c:11:9: note: Assuming the condition is false
+   11 |     if (sys_read(0, &c, 0) != 0) bad = 1;            /* the terminal, or whatever stdin is */
+      |         ^~~~~~~~~~~~~~~~~~~~~~~
+sdk/examples/readzero.c:11:5: note: Taking false branch
+   11 |     if (sys_read(0, &c, 0) != 0) bad = 1;            /* the terminal, or whatever stdin is */
+      |     ^
+sdk/examples/readzero.c:12:9: note: Calling 'sys_pipe'
+   12 |     if (sys_pipe(fds) < 0) { puts("readzero: no pipe"); return 1; }
+      |         ^~~~~~~~~~~~~
+lib/sys.h:312:42: note: Returning without writing to '*fds'
+  312 | static inline int sys_pipe(int fds[2]) { return NN_SYSCALL1(SYS_PIPE, (uintptr_t)fds); }
+      |                                          ^
+sdk/examples/readzero.c:12:9: note: Returning from 'sys_pipe'
+   12 |     if (sys_pipe(fds) < 0) { puts("readzero: no pipe"); return 1; }
+      |         ^~~~~~~~~~~~~
+sdk/examples/readzero.c:12:9: note: Assuming the condition is false
+   12 |     if (sys_pipe(fds) < 0) { puts("readzero: no pipe"); return 1; }
+      |         ^~~~~~~~~~~~~~~~~
+sdk/examples/readzero.c:12:5: note: Taking false branch
+   12 |     if (sys_pipe(fds) < 0) { puts("readzero: no pipe"); return 1; }
+      |     ^
+sdk/examples/readzero.c:13:9: note: 1st function call argument is an uninitialized value
+   13 |     if (sys_read(fds[0], &c, 0) != 0) bad = 1;       /* empty, writer open: must not wait */
+      |         ^        ~~~~~~
+1 warning generated.

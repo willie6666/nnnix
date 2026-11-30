@@ -1,0 +1,5 @@
+test_xip: 69 checks, 4 failed
+/home/pi/storage/nuc140/nnnix/tests/host/test_xip.c:176: xip_write(r + PAGE - XIP_HEADER + 4, &w, 1) == 0, expected -1
+/home/pi/storage/nuc140/nnnix/tests/host/test_xip.c:177: xip_write(r + 2 * PAGE, &w, 1) == 0, expected -1
+/home/pi/storage/nuc140/nnnix/tests/host/test_xip.c:178: writes == 8962, expected 8960
+/home/pi/storage/nuc140/nnnix/tests/host/test_xip.c:215: writes == 9507, expected 9506

@@ -26,6 +26,13 @@ A command that is not built in is looked up as `/bin/NAME`; a name with a `/`
 they work in pipelines, with redirection, in the background (`&`), and stop on
 Ctrl-C or `kill`.
 
+`launch NAME [ARG...]` starts a program without keeping its shell. The
+program starts after the calling shell is reclaimed; it reads game input
+through `/dev/input` and writes pictures to `/dev/lcd`. It has no terminal,
+so stdout/stderr go to the UART kernel log. Use `malloc` after entry for large
+buffers: initial data/bss and the stack must fit during loading, while the
+shell still exists. See [standalone execution](../docs/USER_ENV.md#running-without-a-shell).
+
 ## Writing a program
 
 ```c
@@ -51,11 +58,25 @@ Put it in `sdk/examples/` (or build it from the current directory with
   memory, which stay until the last of them has ended. When the program ends,
   its children are stopped at their next system call.
 - `examples/memtest.c` checks that heap blocks keep their contents over time.
+- `examples/graydemo.c` compares temporal and spatial dithering;
+  `examples/graycal.c` calibrates two intermediate shades with `nngray.h`.
+  `examples/lcdpwm.c` is a NUC140-specific global-switching experiment requiring
+  the new `sys_lcdmode` syscall. See [LCD grayscale experiments](../docs/GRAYSCALE.md)
+  for measurements and the observed flicker limitations.
+  `examples/lcdphase.c` compares global-on commands, inversion and full-frame
+  writes with two controller scan settings and microsecond period adjustment;
+  see [logic analyzer measurements](../docs/LCD_TIMING_2026-10-20.md).
+  Its `-b` preset compares four RAM write orders at S1/40 Hz/44% to investigate
+  [moving diagonal bands](../docs/LCD_ORDER_2026-10-21.md).
 - `examples/relocs.c` holds every kind of address a program can have in its
   tables and checks them as it runs (a test).
 - `examples/audioshare.c` has a worker and the program write to one open
   `/dev/audio` at once (a test; its samples are silent).
 - `examples/readzero.c` checks that reads of 0 bytes return at once (a test).
+- `examples/fontdemo.c` displays UTF-8 text using an NNF font from a file;
+  `nnfont.h` and `build/libnnfont.a` let other programs look up glyph pixels
+  and draw them into a monochrome canvas. The SDK links the archive on demand.
+  See [file fonts and the WenQuanYi demo](../docs/FONTS.md).
 - `examples/keys.c` prints the events of `/dev/input`: keyboard keys pressed
   and released, the mouse, the board's keypad ([docs/USER_ENV.md](../docs/USER_ENV.md),
   "Keyboard, mouse and keys for programs").
@@ -80,11 +101,15 @@ The system's own programs (`play`, `ed`, `wc`, `head`, `tail`, `grep`,
 ## Limits
 
 - Code (text: code and read-only data): at most 64 KiB, and the APROM above the
-  firmware holds about 28.5 KiB of programs at a time (what the firmware leaves). Data and bss: at most
+  firmware currently holds about 24 KiB of programs at a time (what the firmware leaves). Data and bss: at most
   8 KiB, in RAM. Each program also gets a task stack, 1 KiB by default
   (`make STACK=2048`), and a few hundred bytes of kernel bookkeeping. When
   every page of the APROM area belongs to a program that is running, a new
   program's code goes to RAM instead (and must then fit there too).
+  System calls and library functions use that same task stack. Include their
+  call depth when sizing it, especially with large local arrays and nested
+  device or filesystem operations. Use `ps` and `/proc/stacks` to check peak
+  usage under load; the default 1 KiB is intended for simple programs.
 - Build with `-fropi -frwpi` (the SDK's Makefile does): r9 holds the address of
   the program's data and must not be used otherwise. Debug information (`-g`)
   does not link with `-frwpi` and is left out.

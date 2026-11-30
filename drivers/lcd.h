@@ -9,6 +9,7 @@
  * text itself (kernel/console.c). */
 void lcd_init(void);
 void lcd_clear(void);
+int lcd_set_mode(unsigned mode);     /* NN_LCD_* flags, 0 or -1 on SPI timeout */
 /* Pixel columns of one page from x_hi down to lower x, one byte each (bit 0
  * the top row): begin, a byte per column, end. */
 void lcd_run_begin(int page, int x_hi);

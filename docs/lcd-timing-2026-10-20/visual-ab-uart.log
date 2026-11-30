@@ -1,0 +1,37 @@
+[  496.906] telnetd: session 0 (pid 59) from 192.168.2.178:47006
+[  497.006] telnetd: session 0 closed
+[  497.006] launch: start 60
+[  497.013] lcdphase: APO S0 period 25000 us (40.000 Hz) duty 50% AB1 auto 1
+[  505.276] lcdphase: 321 cycles/8012 ms 40.0 Hz, dark/light 4011916/4000630 us, late>100us 0 max 24 us restart 0
+[  505.287] lcdphase: APO S1 period 25000 us (40.000 Hz) duty 50% AB2 auto 1
+[  513.550] lcdphase: 321 cycles/8012 ms 40.0 Hz, dark/light 4010556/4001986 us, late>100us 0 max 24 us restart 0
+[  513.561] lcdphase: APO S1 period 20000 us (50.000 Hz) duty 50% AB3 auto 1
+[  521.822] lcdphase: 401 cycles/8010 ms 50.0 Hz, dark/light 4010383/3999667 us, late>100us 0 max 24 us restart 0
+[  521.832] lcdphase: APO S0 period 20000 us (50.000 Hz) duty 50% AB4 auto 1
+[  530.094] lcdphase: 401 cycles/8010 ms 50.0 Hz, dark/light 4009583/4000463 us, late>100us 0 max 24 us restart 0
+[  530.105] lcdphase: APO S0 period 25000 us (40.000 Hz) duty 50% AB1 auto 1
+[  537.969] lcdphase: 305 cycles/7612 ms 40.0 Hz, dark/light 3807788/3804895 us, late>100us 1 max 131 us restart 1
+[  537.979] lcdphase: APO S0 period 25000 us (40.000 Hz) duty 0% AB1 auto 1
+[  539.877] lcdphase: APO S0 period 25000 us (40.000 Hz) duty 44% AB1 auto 1
+[  540.040] stat: uart1 52 B err 0 drop 0, ch9350 bad 0, mouse 0, spi timeouts 0 (flash 0, lcd 0), w5500 missed send_ok 0, msp 208 B
+[  541.789] lcdphase: 67 cycles/1661 ms 40.3 Hz, dark/light 736983/924074 us, late>100us 0 max 24 us restart 0
+[  541.799] lcdphase: APO S0 period 25000 us (40.000 Hz) duty 56% AB1 auto 1
+[  543.614] lcdphase: 63 cycles/1564 ms 40.2 Hz, dark/light 880965/683087 us, late>100us 0 max 71 us restart 0
+[  543.624] lcdphase: APO S0 period 25000 us (40.000 Hz) duty 100% AB1 auto 1
+[  547.992] lcdphase: APO S0 period 25000 us (40.000 Hz) duty 0% AB1 auto 1
+[  556.249] lcdphase: APO S1 period 25000 us (40.000 Hz) duty 0% AB2 auto 1
+[  556.996] lcdphase: APO S1 period 20000 us (50.000 Hz) duty 0% AB3 auto 0
+[  557.833] lcdphase: APO S0 period 20000 us (50.000 Hz) duty 0% AB4 auto 0
+[  560.370] lcdphase: APO S0 period 20001 us (49.997 Hz) duty 0% AB4 auto 0
+[  561.357] lcdphase: APO S0 period 20000 us (50.000 Hz) duty 0% AB4 auto 0
+[  569.554] lcdphase: APO S0 period 20000 us (50.000 Hz) duty 44% AB4 auto 0
+[  572.174] lcdphase: 119 cycles/2368 ms 50.2 Hz, dark/light 1048373/1320488 us, late>100us 0 max 24 us restart 0
+[  572.184] lcdphase: APO S0 period 20000 us (50.000 Hz) duty 56% AB4 auto 0
+[  579.467] lcdphase: 352 cycles/7031 ms 50.0 Hz, dark/light 3945542/3085884 us, late>100us 1 max 171 us restart 1
+[  579.478] lcdphase: APO S0 period 20000 us (50.000 Hz) duty 100% AB4 auto 0
+[  580.765] lcdphase: APO S0 period 20000 us (50.000 Hz) duty 56% AB4 auto 0
+[  581.547] lcdphase: 27 cycles/531 ms 50.8 Hz, dark/light 302586/228845 us, late>100us 1 max 176 us restart 1
+[  581.558] lcdphase: APO S0 period 20000 us (50.000 Hz) duty 44% AB4 auto 0
+[  582.278] lcdphase: 24 cycles/468 ms 51.2 Hz, dark/light 211411/257450 us, late>100us 0 max 24 us restart 0
+[  582.288] lcdphase: APO S0 period 20000 us (50.000 Hz) duty 0% AB4 auto 0
+[  583.565] lcdphase: APO S0 period 20000 us (50.000 Hz) duty 44% AB4 auto 0

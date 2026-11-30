@@ -1,0 +1,578 @@
+[
+  {
+    "file": "arch/nuc140/fmc.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "arch/nuc140/switch.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "arch/nuc140/startup.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "arch/nuc140/fault.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "arch/nuc140/wdt.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "arch/nuc140/board.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "arch/nuc140/clock.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "boot/boot.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "boot/update.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "kernel/exec.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "kernel/vt.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "kernel/kmem.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "kernel/nnlib.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "kernel/klog.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "kernel/scrollback.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "kernel/fwupdate.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "kernel/xip.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "kernel/tty.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "kernel/launch.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "kernel/modules.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "kernel/kd.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "kernel/diag.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "kernel/inputev.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "kernel/task.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "kernel/panic.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "kernel/syscall.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "kernel/ledit.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "kernel/sync.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "kernel/input.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "kernel/console.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "kernel/main.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "drivers/rtc.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "drivers/uart.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "drivers/ch376.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "drivers/hidkey.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "drivers/w5500.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "drivers/spi.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "drivers/lcd.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "drivers/spiflash.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "drivers/audio.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "drivers/font3x5.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "drivers/ch9350.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "drivers/font5x7.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "drivers/kbd.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "fs/devfs.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "fs/vfs.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "fs/rootfs.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "fs/lfs_port.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "fs/pipe.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "fs/usbfs.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "fs/procfs.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "net/telnetd.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "net/dhcp.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "net/http.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "net/net.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "net/socket.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "net/httpd.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "net/netcfg.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "net/telnet.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "lib/dns.c",
+    "exit": 0,
+    "warnings": 1,
+    "errors": 0
+  },
+  {
+    "file": "lib/aeabi.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "lib/string.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "lib/time.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "lib/fmt.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "lib/stdio.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "user/shparse.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "user/shtest.c",
+    "exit": 0,
+    "warnings": 3,
+    "errors": 0
+  },
+  {
+    "file": "user/netutil.c",
+    "exit": 0,
+    "warnings": 9,
+    "errors": 0
+  },
+  {
+    "file": "user/fileutil.c",
+    "exit": 0,
+    "warnings": 8,
+    "errors": 0
+  },
+  {
+    "file": "user/demo.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "user/sysctl.c",
+    "exit": 0,
+    "warnings": 3,
+    "errors": 0
+  },
+  {
+    "file": "user/nsh.c",
+    "exit": 0,
+    "warnings": 6,
+    "errors": 0
+  },
+  {
+    "file": "user/shprintf.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "user/shflow.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "bin/remote.c",
+    "exit": 0,
+    "warnings": 3,
+    "errors": 0
+  },
+  {
+    "file": "bin/wget.c",
+    "exit": 0,
+    "warnings": 2,
+    "errors": 0
+  },
+  {
+    "file": "bin/flappy.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "bin/url.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "bin/snake.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "bin/game.c",
+    "exit": 0,
+    "warnings": 1,
+    "errors": 0
+  },
+  {
+    "file": "bin/ping.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "bin/tetris.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "bin/ed.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "bin/play.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "bin/edcore.c",
+    "exit": 0,
+    "warnings": 1,
+    "errors": 0
+  },
+  {
+    "file": "bin/host.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "bin/textutil.c",
+    "exit": 0,
+    "warnings": 1,
+    "errors": 0
+  },
+  {
+    "file": "sdk/examples/memtest.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "sdk/examples/readzero.c",
+    "exit": 0,
+    "warnings": 1,
+    "errors": 0
+  },
+  {
+    "file": "sdk/examples/spawn.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "sdk/examples/primes.c",
+    "exit": 0,
+    "warnings": 1,
+    "errors": 0
+  },
+  {
+    "file": "sdk/examples/audioshare.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "sdk/examples/upper.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "sdk/examples/hello.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  {
+    "file": "sdk/examples/keys.c",
+    "exit": 0,
+    "warnings": 1,
+    "errors": 0
+  },
+  {
+    "file": "sdk/examples/relocs.c",
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  }
+]

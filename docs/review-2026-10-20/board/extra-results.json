@@ -1,0 +1,77 @@
+[
+  [
+    "nested scripts /home/.rv",
+    true,
+    "child=0\r\nafter-1\r\nchild=1\r\nafter-2\r\nchild=2\r\nafter-3\r\nchild=3\r\nafter-4\r\nparent=space arg\r\n0"
+  ],
+  [
+    "nested scripts /usb/rv",
+    true,
+    "child=0\r\nafter-1\r\nchild=1\r\nafter-2\r\nchild=2\r\nafter-3\r\nchild=3\r\nafter-4\r\nparent=space arg\r\n0"
+  ],
+  [
+    "console bitmap Ctrl-C",
+    true,
+    ""
+  ],
+  [
+    "console release Ctrl-C",
+    true,
+    "awRectangle ready; Ctrl-D, Ctrl-C or INT tofinish.^Cnnnix$ echo status=$?status=130nnnix$"
+  ],
+  [
+    "console bitmap SW_INT",
+    true,
+    ""
+  ],
+  [
+    "console release SW_INT",
+    true,
+    "awRectangle ready; Ctrl-D, Ctrl-C or INT tofinish.^Cnnnix$ echo status=$?status=130nnnix$"
+  ],
+  [
+    "console bitmap EOF",
+    true,
+    ""
+  ],
+  [
+    "console release EOF",
+    true,
+    "30.sh /home/.rv4530.rawRectangle ready; Ctrl-D, Ctrl-C or INT tofinish.nnnix$ echo status=$?status=0nnnix$"
+  ],
+  [
+    "LCD plus telnet heap",
+    true,
+    "heap: total 13000 B, free 5216 B, largest block 5216 B, 1 free blocks\r\nused: 5248 B task stacks (5 tasks), 2536 B other"
+  ],
+  [
+    "stack headroom",
+    true,
+    "80/256 B"
+  ],
+  [
+    "stack headroom",
+    true,
+    "1312/1664 B"
+  ],
+  [
+    "stack headroom",
+    true,
+    "612/1024 B"
+  ],
+  [
+    "stack headroom",
+    true,
+    "968/1152 B"
+  ],
+  [
+    "stack headroom",
+    true,
+    "864/1152 B"
+  ],
+  [
+    "extra resources freed",
+    true,
+    "heap: total 13000 B, free 7360 B, largest block 7360 B, 1 free blocks\r\nused: 4096 B task stacks (4 tasks), 1544 B other"
+  ]
+]

@@ -1,0 +1,39 @@
+test_ch376: 125 checks, 38 failed
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:47: e == 252, expected 253
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:48: unexpected == 1, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:47: e == 252, expected 253
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:48: unexpected == 1, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:47: e == 252, expected 253
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:48: unexpected == 1, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:56: unexpected == 1, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:56: unexpected == 1, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:63: ch376_disk_query(&total, &free_sectors) == 20, expected 253
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:64: total == 0, expected 123
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:65: free_sectors == 0, expected 456
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:63: ch376_disk_query(&total, &free_sectors) == 20, expected 253
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:64: total == 0, expected 123
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:65: free_sectors == 0, expected 456
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:63: ch376_disk_query(&total, &free_sectors) == 20, expected 253
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:64: total == 0, expected 123
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:65: free_sectors == 0, expected 456
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:63: ch376_disk_query(&total, &free_sectors) == 20, expected 253
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:64: total == 0, expected 123
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:65: free_sectors == 0, expected 456
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:63: ch376_disk_query(&total, &free_sectors) == 20, expected 253
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:64: total == 0, expected 123
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:65: free_sectors == 0, expected 456
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:63: ch376_disk_query(&total, &free_sectors) == 20, expected 253
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:64: total == 0, expected 123
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:65: free_sectors == 0, expected 456
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:63: ch376_disk_query(&total, &free_sectors) == 20, expected 253
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:64: total == 0, expected 123
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:65: free_sectors == 0, expected 456
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:63: ch376_disk_query(&total, &free_sectors) == 20, expected 253
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:64: total == 0, expected 123
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:65: free_sectors == 0, expected 456
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:63: ch376_disk_query(&total, &free_sectors) == 20, expected 253
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:64: total == 0, expected 123
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:65: free_sectors == 0, expected 456
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:63: ch376_disk_query(&total, &free_sectors) == 20, expected 253
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:64: total == 0, expected 123
+/home/pi/storage/nuc140/nnnix/tests/host/test_ch376.c:65: free_sectors == 0, expected 456

@@ -11,6 +11,7 @@
 #include "panic.h"
 #include "sync.h"
 #include "task.h"
+#include "launch.h"
 #include "../arch/nuc140/arch.h"
 #include "../drivers/spi.h"
 #include "../drivers/uart.h"
@@ -72,6 +73,7 @@ static void kd_main(void *arg)
         if (modules.w5500) w5500_collect();
         if (due(poll_at)) {
             poll_at = jiffies + POLL_MS;
+            task_reap_detached();
             if (modules.w5500) {
                 diag_poll();
                 dhcp_poll();
@@ -79,6 +81,7 @@ static void kd_main(void *arg)
                 if (logins_open()) telnetd_poll();
             }
             if (logins_open()) console_poll();
+            launch_poll();
         }
         if (due(second_at)) {
             second_at += 1000u;

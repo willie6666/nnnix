@@ -1,0 +1,8 @@
+{
+  "sysctl": "console=ask\r\nconsole_font=small\r\nconsole_history=512\r\nidle_logout=0\r\ntelnet_max=3\r\nwatchdog=26\r\ntelnetd=on\r\nhttpd=on\r\n",
+  "cat /etc/rc": "dhcp\r\n",
+  "fwupdate": "update area: installed, 106644 bytes, crc 7bb6541d\r\nbootloader: in LDROM\r\npower-on boot: LDROM (bootloader)\r\n",
+  "cat /proc/crash": "",
+  "free": "heap: total 12992 B, free 7352 B, largest block 7352 B, 1 free blocks\r\nused: 4096 B task stacks (4 tasks), 1544 B other\r\n",
+  "cat /proc/stacks": "stack_size peak_used\r\n1152 1000\r\n2048 880\r\n256 64\r\n1664 1040\r\n1024 620\r\n"
+}

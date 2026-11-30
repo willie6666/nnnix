@@ -1,0 +1,26 @@
+cp:
+
+nnnix host simulation
+Type 'help' for a list of commands.
+nnnix$ cp: /tmp/nnr/data: interrupted
+BAD
+nnnix$ result=0
+nnnix$ logout
+
+mv:
+
+nnnix host simulation
+Type 'help' for a list of commands.
+nnnix$ mv: /tmp/nnr/data: interrupted
+BAD
+nnnix$ result=0
+nnnix$ logout
+
+sum:
+
+nnnix host simulation
+Type 'help' for a list of commands.
+nnnix$ sum: /tmp/nnr/data: interrupted
+BAD
+nnnix$ result=0
+nnnix$ logout

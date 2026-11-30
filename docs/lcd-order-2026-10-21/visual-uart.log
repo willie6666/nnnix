@@ -1,0 +1,18 @@
+�с7984; switches 425733; msp 216/512 B
+[ 1495.997] telnetd: session 0 (pid 91) from 192.168.2.178:38614
+[ 1496.097] telnetd: session 0 closed
+[ 1496.097] launch: start 92
+[ 1496.104] lcdphase: RAM S1 period 25000 us (40.000 Hz) duty 44% STD AB1 auto 1 orders 1
+[ 1500.040] stat: uart1 3668 B err 0 drop 0, ch9350 bad 0, mouse 0, spi timeouts 0 (flash 0, lcd 0), w5500 missed send_ok 0, msp 216 B
+[ 1504.372] lcdphase: 321 cycles/8015 ms 40.0 Hz, dark/light 3540689/4475060 us, late>100us 1 max 4530 us restart 0 txmax 4858 us
+[ 1504.384] lcdphase: RAM S1 period 25000 us (40.000 Hz) duty 44% REV AB1 auto 1 orders 1
+[ 1512.652] lcdphase: 321 cycles/8016 ms 40.0 Hz, dark/light 3560712/4455362 us, late>100us 161 max 212 us restart 0 txmax 4985 us
+[ 1512.666] lcdphase: RAM S1 period 25000 us (40.000 Hz) duty 44% LTR AB1 auto 1 orders 1
+[ 1520.937] lcdphase: 321 cycles/8018 ms 40.0 Hz, dark/light 3530977/4487083 us, late>100us 0 max 25 us restart 0 txmax 7234 us
+[ 1520.951] lcdphase: RAM S1 period 25000 us (40.000 Hz) duty 44% RTL AB1 auto 1 orders 1
+[ 1529.222] lcdphase: 321 cycles/8018 ms 40.0 Hz, dark/light 3532166/4485899 us, late>100us 8 max 155 us restart 0 txmax 7236 us
+[ 1529.234] lcdphase: RAM S1 period 25000 us (40.000 Hz) duty 44% STD AB1 auto 1 orders 1
+[ 1537.502] lcdphase: 321 cycles/8015 ms 40.0 Hz, dark/light 3560671/4455186 us, late>100us 161 max 207 us restart 0 txmax 4797 us
+[ 1537.514] lcdphase: RAM S1 period 25000 us (40.000 Hz) duty 44% REV AB1 auto 1 orders 1
+[ 1545.782] lcdphase: 321 cycles/8015 ms 40.0 Hz, dark/light 3535910/4479952 us, late>100us 0 max 71 us restart 0 txmax 4894 us
+[ 1545.796] lcdphase: RAM S1 period 25000 us (40.000 Hz) duty 44% LTR AB1 auto 1 orders 1

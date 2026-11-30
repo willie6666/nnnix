@@ -1,0 +1,4 @@
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fno-exceptions -fropi -frwpi -Wall -Wextra -std=c11 -I../../sdk/include -I../../sdk/../lib -MMD -MP -c reuse.c -o build/reuse.o
+clang --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -fno-exceptions -fropi -frwpi -Wall -Wextra -std=c11 -I../../sdk/include -I../../sdk/../lib -nostdlib -fuse-ld=lld -Wl,-T,../../sdk/nxe.ld,--emit-relocs,--gc-sections build/crt0.o build/reuse.o build/libnnfont.a -o build/reuse.elf
+python3 ../../sdk/../tools/mknxe.py --stack 0 build/reuse.elf build/reuse.nxe
+build/reuse.nxe: text 1132 B, data 0 B, bss 4 B, relocations 0 + 0, file 1172 B

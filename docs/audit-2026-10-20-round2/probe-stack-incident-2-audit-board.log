@@ -1,0 +1,27 @@
+PASS  null spawn/chdir and O_DIRECTORY 0 audit: arguments=OK
+audit: busy reaping=OK descendants=0 heap=5560/5560
+PASS  detached reaping under CPU load 0 audit: arguments=OK
+audit: busy reaping=OK descendants=0 heap=5560/5560
+PASS  CPU load heap restored 0 
+PASS  null spawn/chdir and O_DIRECTORY 1 audit: arguments=OK
+audit: busy reaping=OK descendants=0 heap=5560/5560
+PASS  detached reaping under CPU load 1 audit: arguments=OK
+audit: busy reaping=OK descendants=0 heap=5560/5560
+PASS  CPU load heap restored 1 
+PASS  null spawn/chdir and O_DIRECTORY 2 audit: arguments=OK
+audit: busy reaping=OK descendants=0 heap=5560/5560
+PASS  detached reaping under CPU load 2 audit: arguments=OK
+audit: busy reaping=OK descendants=0 heap=5560/5560
+PASS  CPU load heap restored 2 
+FAIL  SW_INT interrupts stalled TCP write 5.089 s
+FAIL  cancelled TCP cleanup completed 7.504 s
+PASS  cancelled TCP heap restored heap: total 12992 B, free 7352 B, largest block 7352 B, 1 free blocks
+used: 4096 B task stacks (4 tasks), 1544 B other
+FINAL FREE: heap: total 12992 B, free 7352 B, largest block 7352 B, 1 free blocks
+used: 4096 B task stacks (4 tasks), 1544 B other
+
+Traceback (most recent call last):
+  File "/home/pi/storage/nuc140/nnnix/build/audit-2026-10-20-round2/audit-board.py", line 48, in <module>
+    assert serial.wait_for(message,6,mark) is not None
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError

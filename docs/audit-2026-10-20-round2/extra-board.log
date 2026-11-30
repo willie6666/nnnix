@@ -1,0 +1,43 @@
+PASS  nested scripts /home/.rv child=0
+after-1
+child=1
+after-2
+child=2
+after-3
+child=3
+after-4
+parent=space arg
+0
+PASS  nested scripts /usb/rv child=0
+after-1
+child=1
+after-2
+child=2
+after-3
+child=3
+after-4
+parent=space arg
+0
+PASS  console bitmap Ctrl-C 
+PASS  console release Ctrl-C awRectangle ready; Ctrl-D, Ctrl-C or INT tofinish.^Cnnnix$ echo status=$?status=130nnnix$
+PASS  console bitmap SW_INT 
+PASS  console release SW_INT awRectangle ready; Ctrl-D, Ctrl-C or INT tofinish.^Cnnnix$ echo status=$?status=130nnnix$
+PASS  console bitmap EOF 
+PASS  console release EOF 51.sh /home/.rv5351.rawRectangle ready; Ctrl-D, Ctrl-C or INT tofinish.nnnix$ echo status=$?status=0nnnix$
+PASS  LCD plus telnet heap heap: total 12992 B, free 5208 B, largest block 5208 B, 1 free blocks
+used: 5248 B task stacks (5 tasks), 2536 B other
+CONSOLE STACKS:   PID NAME     PRI STATE  STACK USED/SIZE   CPU MS
+    1 idle       7 run            64/256      99173
+    2 fsd        4 wait         1216/1664     48089
+    3 kd         2 wait          612/1024      1018
+  133 nsh        5 run          1000/1152       318
+  144 nsh        5 wait          888/1152      9798
+
+PASS  stack headroom     64/256 B
+PASS  stack headroom     1216/1664 B
+PASS  stack headroom     612/1024 B
+PASS  stack headroom     1000/1152 B
+PASS  stack headroom     888/1152 B
+PASS  extra resources freed heap: total 12992 B, free 7352 B, largest block 7352 B, 1 free blocks
+used: 4096 B task stacks (4 tasks), 1544 B other
+TOTAL 15 PASS 15

@@ -1,0 +1,10 @@
+PASS  separate executable uses archive and two USB font handles reuse: OK, two handles, glyph bytes 18, ink 258
+PASS  reuse heap restored 
+PASS  missing glyph substitutes fallback fontdemo: 12x12, 38 glyphs, missing 1, frame 9cedb91c; Enter/Esc or SW_INT ends
+PASS  fallback pixels exact 
+PASS  fallback heap restored 
+PASS  SW_INT stops full-font standalone 
+PASS  SW_INT heap restored 
+PASS  no crash           
+PASS  no UART faults     
+TOTAL 9 PASS 9

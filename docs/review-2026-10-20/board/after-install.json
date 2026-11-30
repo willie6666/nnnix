@@ -1,0 +1,8 @@
+{
+  "uname": "nnnix m7-boot-29-g08e9d18-dirty NUC140VE3CN\r\n",
+  "fwupdate": "update area: installed, 105800 bytes, crc ffe12e25\r\nbootloader: in LDROM\r\npower-on boot: LDROM (bootloader)\r\n",
+  "free": "heap: total 13000 B, free 7360 B, largest block 7360 B, 1 free blocks\r\nused: 4096 B task stacks (4 tasks), 1544 B other\r\n",
+  "cat /proc/modules": "power 1\r\nch376 1\r\nw5500 1\r\nlink 0xf\r\n",
+  "cat /proc/crash": "",
+  "cat /proc/xip": "area 0x19e00 25088\r\nused 19456\r\nwritten 0\r\ndamaged 0\r\naddr size crc users\r\n0x1a000 2636 78eba15c 0\r\n0x1ac00 504 20ea37e1 0\r\n0x1b000 780 246065b5 0\r\n0x1b400 2748 d9197370 0\r\n0x1c000 3104 6977fc8b 0\r\n0x1ce00 3768 7a1924c2 0\r\n0x1de00 3068 b0cf557f 0\r\n"
+}

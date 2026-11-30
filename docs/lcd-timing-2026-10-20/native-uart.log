@@ -1,0 +1,36 @@
+[  454.238] telnetd: session 0 (pid 38) from 192.168.2.178:39530
+[  457.626] usbfs: drive mounted
+[  460.224] telnetd: session 0 closed
+[  460.225] telnetd: session 1 (pid 48) from 192.168.2.178:49574
+[  460.406] telnetd: session 1 closed
+[  460.406] launch: start 49
+[  460.412] lcdphase: APO S0 period 4000 us (250.000 Hz) duty 50% AB1 auto 0
+[  463.407] lcdphase: 749 cycles/2994 ms 250.1 Hz, dark/light 1503456/1490595 us, late>100us 0 max 26 us restart 0
+[  463.456] launch: exit 0
+[  464.456] telnetd: session 0 (pid 50) from 192.168.2.178:49582
+[  464.606] telnetd: session 0 closed
+[  464.606] launch: start 51
+[  464.613] lcdphase: INV S1 period 25000 us (40.000 Hz) duty 100% AB1 auto 0
+[  465.156]   pid name     pri state  stack used/size  cpu ms
+[  465.157]     1 idle       7 run       64/256      446531
+[  465.162]     2 fsd        4 wait    1040/1664       3478
+[  465.167]     3 kd         2 wait     620/1024        590
+[  465.172]    52 diag       3 run      556/1152          1
+[  465.178]    51 lcdphase   5 run      704/2048          8
+[  465.183] heap 3280/12984 B free, largest 3048; switches 62855; msp 208/512 B
+[  465.206] board keys 0x200
+[  465.236] input: SW_INT: ending pid 51 (/dev/input)
+[  465.306] launch: exit 130
+[  465.425] board keys 0x000
+[  465.456] telnetd: session 0 (pid 55) from 192.168.2.178:49584
+[  466.040] pid 51: freed 1 blocks it left allocated
+[  467.166] telnetd: session 0 closed
+[  467.206] nnnix m7-boot-29-g08e9d18-dirty uptime 467206 ms
+[  467.207] reset 0x20 msp 208/512 B static ram 2884 B heap free 7984 B
+[  467.213] modules power 1 ch376 1 w5500 1 link 0xf
+[  467.217] uart1 0 B err 0 drop 0 spi timeouts 0
+[  467.256]   pid name     pri state  stack used/size  cpu ms
+[  467.257]     1 idle       7 run       64/256      446894
+[  467.262]     2 fsd        4 wait    1240/1664       5067
+[  467.267]     3 kd         2 wait     620/1024        619
+[  467.272]    58 diag       3 run      556/1152          1

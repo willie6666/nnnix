@@ -13,11 +13,13 @@ static union { long double align; unsigned char bytes[2048]; } heap[64];
 static unsigned char used[64];
 static FILE *fds[8];
 static uint32_t now, interrupt_at;
-static int fail_seek, fail_rewind, fail_close, no_buffer;
+static int fail_seek, fail_rewind, fail_close, no_buffer, interrupt_read;
+static int read_interrupted;
 static const char *boot_path;
 static const char *lcd_frames;
 static FILE *lcd_file;
 static int lcd_busy, lcd_fail_write, lcd_fail_seek, lcd_short_write;
+static int launch_result = SYS_ENOSYS;
 
 static void drop(int fd)
 {
@@ -42,6 +44,14 @@ static void drop(int fd)
 intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
 {
     switch (n) {
+    case SYS_LAUNCH: {
+        const struct nn_exec *req = (const struct nn_exec *)a;
+        if (req->fd_in != -1 || req->fd_out != -1 || req->argc < 1) abort();
+        printf("handoff:");
+        for (int i = 0; i < req->argc; ++i) printf(" <%s>", req->argv[i]);
+        printf("\n");
+        return launch_result;
+    }
     case SYS_ALLOC:
         if (no_buffer && a == 64) return 0;
         if (a > 2048) abort();
@@ -86,6 +96,11 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
             if (strchr((char *)b, 0x04)) return 0;
             return (intptr_t)strlen((char *)b);
         }
+        if (interrupt_read && !read_interrupted && ftell(fds[a]) >= 128 && c == 128) {
+            read_interrupted = 1;
+            interrupt_at = now ? now : 1;
+            if (!now) now = 1;
+        }
         return (intptr_t)fread((void *)b, 1, (size_t)c, fds[a]);
     case SYS_WRITE:
         if (a < 0 || a >= 8 || !fds[a]) return SYS_EBADF;
@@ -126,11 +141,15 @@ STUB(dhcp) STUB(service) STUB(netstat) STUB(nc) STUB(ntpdate) STUB(sysctl)
 int main(int argc, char **argv)
 {
     for (int i = 1; i < argc; ++i) {
-        if (!strcmp(argv[i], "--boot") && i + 1 < argc) boot_path = argv[++i];
+        if (!strcmp(argv[i], "--launch-ok")) launch_result = 23;
+        else if (!strcmp(argv[i], "--launch-oom")) launch_result = SYS_ENOMEM;
+        else if (!strcmp(argv[i], "--launch-busy")) launch_result = SYS_EBUSY;
+        else if (!strcmp(argv[i], "--boot") && i + 1 < argc) boot_path = argv[++i];
         else if (!strcmp(argv[i], "--fail-seek")) fail_seek = 1;
         else if (!strcmp(argv[i], "--fail-rewind")) fail_rewind = 1;
         else if (!strcmp(argv[i], "--fail-close")) fail_close = 1;
         else if (!strcmp(argv[i], "--no-buffer")) no_buffer = 1;
+        else if (!strcmp(argv[i], "--interrupt-read")) interrupt_read = 1;
         else if (!strcmp(argv[i], "--lcd-frames") && i + 1 < argc) lcd_frames = argv[++i];
         else if (!strcmp(argv[i], "--lcd-busy")) lcd_busy = 1;
         else if (!strcmp(argv[i], "--lcd-fail-write")) lcd_fail_write = 1;

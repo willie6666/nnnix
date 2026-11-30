@@ -200,14 +200,14 @@ static int u_open(struct mount *m, const char *path, int flags, struct file *f)
             }
         } else if (s != CH376_MISS_FILE) {
             e = status_error(s);
-        } else if (!(flags & O_CREAT)) {
+        } else if (!(flags & O_CREAT) || (flags & O_DIRECTORY)) {
             e = SYS_ENOENT;
         }
         if (!e && s == CH376_MISS_FILE) {          /* create */
             uint8_t p = walk(u->path, 1);
             if (p != CH376_OPEN_DIR) e = p == CH376_MISS_FILE ? SYS_ENOENT : status_error(p);
             else if (ch376_create(last_name(u->path)) != CH376_OK) e = SYS_EIO;
-            else { ch376_close(1); u->size = 0; }
+            else { if (ch376_close(1) != CH376_OK) e = SYS_EIO; u->size = 0; }
         }
     }
     if (!e) {
@@ -320,7 +320,7 @@ static int u_readdir(struct file *f, struct nn_dirent *d)
         }
         listing = 0;
         while (s == CH376_ENTRY_READY) {
-            if (ch376_read_entry(ent) < 0) { e = SYS_EIO; break; }
+            if (ch376_read_entry(ent) != sizeof ent) { e = SYS_EIO; break; }
             int skip = ent[0] == 0xe5 || ent[0] == '.' || (ent[11] & 0x08) || ent[11] == 0x0f;
             if (!skip && index++ == f->pos) {
                 uint32_t k = 0;
@@ -378,7 +378,8 @@ static int u_mkdir(struct mount *m, const char *path)
     char p83[NN_PATH_MAX];
     int e = to83(path, p83);
     if (e) return e;
-    if (!u_stat(m, path, &st)) return SYS_EEXIST;
+    e = u_stat(m, path, &st);
+    if (e != SYS_ENOENT) return e ? e : SYS_EEXIST;
     ch376_lock();
     e = ensure();
     if (!e) {

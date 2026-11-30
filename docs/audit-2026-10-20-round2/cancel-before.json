@@ -1,0 +1,12 @@
+[
+  {
+    "test": "w5500",
+    "exit": 1,
+    "output": "test_w5500: 20028 checks, 2 failed\ntests/host/test_w5500.c:58: waits == 5001, expected 3\ntests/host/test_w5500.c:58: CHECK failed: jiffies < 100\n"
+  },
+  {
+    "test": "task",
+    "exit": 1,
+    "output": "test_task: 55 checks, 1 failed\ntests/host/test_task.c:106: a.exit_code == 0, expected 130\n"
+  }
+]

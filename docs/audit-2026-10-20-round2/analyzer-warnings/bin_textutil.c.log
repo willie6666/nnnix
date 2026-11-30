@@ -1,0 +1,111 @@
+bin/textutil.c:140:24: warning: The left operand of '==' is a garbage value [core.UndefinedBinaryOperatorResult]
+  140 |             if (buf[i] == '\n' && at + i != end - 1 && !--lines) { start = at + i + 1; break; }
+      |                        ^
+bin/textutil.c:167:46: note: Calling 'ends'
+  167 | int cmd_tail(int argc, char **argv) { return ends(argc, argv, 1); }
+      |                                              ^~~~~~~~~~~~~~~~~~~
+bin/textutil.c:153:9: note: Calling 'count_arg'
+  153 |     if (count_arg(argc, argv, &n, &first)) { printf("usage: %s [-n COUNT] [FILE...]\n", argv[0]); return 1; }
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+bin/textutil.c:55:5: note: The value 10 is assigned to 'n', which participates in a condition later
+   55 |     *count = 10; *first = 1;
+      |     ^~~~~~~~~~~
+bin/textutil.c:56:9: note: Assuming 'argc' is <= 1
+   56 |     if (argc <= 1 || strcmp(argv[1], "-n")) return 0;
+      |         ^~~~~~~~~
+bin/textutil.c:56:19: note: Left side of '||' is true
+   56 |     if (argc <= 1 || strcmp(argv[1], "-n")) return 0;
+      |                   ^
+bin/textutil.c:153:9: note: Returning from 'count_arg'
+  153 |     if (count_arg(argc, argv, &n, &first)) { printf("usage: %s [-n COUNT] [FILE...]\n", argv[0]); return 1; }
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+bin/textutil.c:153:5: note: Taking false branch
+  153 |     if (count_arg(argc, argv, &n, &first)) { printf("usage: %s [-n COUNT] [FILE...]\n", argv[0]); return 1; }
+      |     ^
+bin/textutil.c:155:18: note: 'first' is >= 'argc'
+  155 |     for (int i = first < argc ? first : 0; i < argc; ++i) {
+      |                  ^~~~~
+bin/textutil.c:155:18: note: '?' condition is false
+bin/textutil.c:155:44: note: Assuming 'i' is < 'argc'
+  155 |     for (int i = first < argc ? first : 0; i < argc; ++i) {
+      |                                            ^~~~~~~~
+bin/textutil.c:155:5: note: Loop condition is true.  Entering loop body
+  155 |     for (int i = first < argc ? first : 0; i < argc; ++i) {
+      |     ^
+bin/textutil.c:156:18: note: 'i' is 0
+  156 |         int fd = i ? sys_open(argv[i], O_RDONLY) : 0;
+      |                  ^
+bin/textutil.c:156:18: note: '?' condition is false
+bin/textutil.c:157:13: note: 'fd' is >= 0
+  157 |         if (fd < 0) { rc = error(argv[0], argv[i], fd); continue; }
+      |             ^~
+bin/textutil.c:157:9: note: Taking false branch
+  157 |         if (fd < 0) { rc = error(argv[0], argv[i], fd); continue; }
+      |         ^
+bin/textutil.c:158:17: note: 'tail' is 1
+  158 |         int e = tail ? tail_fd(fd, n) : head_fd(fd, n);
+      |                 ^~~~
+bin/textutil.c:158:17: note: '?' condition is true
+bin/textutil.c:158:24: note: Calling 'tail_fd'
+  158 |         int e = tail ? tail_fd(fd, n) : head_fd(fd, n);
+      |                        ^~~~~~~~~~~~~~
+bin/textutil.c:123:10: note: 'lines' is 10
+  123 |     if (!lines) return 0;
+      |          ^~~~~
+bin/textutil.c:123:5: note: Taking false branch
+  123 |     if (!lines) return 0;
+      |     ^
+bin/textutil.c:125:9: note: Assuming 'end' is >= 0
+  125 |     if (end < 0) return tail_stream(fd, lines);
+      |         ^~~~~~~
+bin/textutil.c:125:5: note: Taking false branch
+  125 |     if (end < 0) return tail_stream(fd, lines);
+      |     ^
+bin/textutil.c:128:12: note: Assuming 'at' is > 0
+  128 |     while (at > 0 && !start) {
+      |            ^~~~~~
+bin/textutil.c:128:12: note: Left side of '&&' is true
+bin/textutil.c:128:5: note: Loop condition is true.  Entering loop body
+  128 |     while (at > 0 && !start) {
+      |     ^
+bin/textutil.c:129:17: note: Assuming the condition is false
+  129 |         int n = at < (int)sizeof buf ? at : (int)sizeof buf;
+      |                 ^~~~~~~~~~~~~~~~~~~~
+bin/textutil.c:129:17: note: '?' condition is false
+bin/textutil.c:132:13: note: Assuming 'e' is >= 0
+  132 |         if (e < 0) return e;
+      |             ^~~~~
+bin/textutil.c:132:9: note: Taking false branch
+  132 |         if (e < 0) return e;
+      |         ^
+bin/textutil.c:134:9: note: Loop condition is true.  Entering loop body
+  134 |         while (got < n) {
+      |         ^
+bin/textutil.c:135:17: note: Calling 'sys_read'
+  135 |             e = sys_read(fd, buf + got, (size_t)(n - got));
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+bin/textutil.c:135:17: note: Returning from 'sys_read'
+  135 |             e = sys_read(fd, buf + got, (size_t)(n - got));
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+bin/textutil.c:136:17: note: Assuming 'e' is > 0
+  136 |             if (e <= 0) return e < 0 ? e : SYS_EIO;
+      |                 ^~~~~~
+bin/textutil.c:136:13: note: Taking false branch
+  136 |             if (e <= 0) return e < 0 ? e : SYS_EIO;
+      |             ^
+bin/textutil.c:134:16: note: Assuming 'got' is >= 'n'
+  134 |         while (got < n) {
+      |                ^~~~~~~
+bin/textutil.c:134:9: note: Loop condition is false. Execution continues on line 139
+  134 |         while (got < n) {
+      |         ^
+bin/textutil.c:139:14: note: 'i' initialized to 63
+  139 |         for (int i = n - 1; i >= 0; --i)
+      |              ^~~~~
+bin/textutil.c:139:9: note: Loop condition is true.  Entering loop body
+  139 |         for (int i = n - 1; i >= 0; --i)
+      |         ^
+bin/textutil.c:140:24: note: The left operand of '==' is a garbage value
+  140 |             if (buf[i] == '\n' && at + i != end - 1 && !--lines) { start = at + i + 1; break; }
+      |                 ~~~~~~ ^
+1 warning generated.

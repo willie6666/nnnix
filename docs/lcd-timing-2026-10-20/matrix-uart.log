@@ -1,0 +1,37 @@
+[  380.787] telnetd: session 0 (pid 24) from 192.168.2.178:58808
+[  380.937] telnetd: session 0 closed
+[  380.937] launch: start 25
+[  380.942] lcdphase: APO S0 period 25000 us (40.000 Hz) duty 50% AB1 auto 0
+[  386.957] lcdphase: 241 cycles/6012 ms 40.0 Hz, dark/light 3014865/2997694 us, late>100us 0 max 27 us restart 0
+[  386.987] launch: exit 0
+[  387.137] telnetd: session 0 (pid 26) from 192.168.2.178:41588
+[  387.287] telnetd: session 0 closed
+[  387.287] launch: start 27
+[  387.293] lcdphase: APO S1 period 25000 us (40.000 Hz) duty 50% AB1 auto 0
+[  393.307] lcdphase: 241 cycles/6012 ms 40.0 Hz, dark/light 3014861/2997694 us, late>100us 0 max 27 us restart 0
+[  393.337] launch: exit 0
+[  393.487] telnetd: session 0 (pid 28) from 192.168.2.178:41590
+[  393.637] telnetd: session 0 closed
+[  393.637] launch: start 29
+[  393.642] lcdphase: INV S0 period 25000 us (40.000 Hz) duty 50% AB1 auto 0
+[  399.657] lcdphase: 241 cycles/6013 ms 40.0 Hz, dark/light 3014871/2997694 us, late>100us 0 max 27 us restart 0
+[  399.687] launch: exit 0
+[  399.837] telnetd: session 0 (pid 30) from 192.168.2.178:54348
+[  399.987] telnetd: session 0 closed
+[  399.987] launch: start 31
+[  399.993] lcdphase: INV S1 period 25000 us (40.000 Hz) duty 50% AB1 auto 0
+[  406.007] lcdphase: 241 cycles/6012 ms 40.0 Hz, dark/light 3014862/2997694 us, late>100us 0 max 27 us restart 0
+[  406.037] launch: exit 0
+[  406.187] telnetd: session 0 (pid 32) from 192.168.2.178:54354
+[  406.337] telnetd: session 0 closed
+[  406.337] launch: start 33
+[  406.343] lcdphase: RAM S0 period 25000 us (40.000 Hz) duty 50% AB1 auto 0
+[  412.361] lcdphase: 241 cycles/6017 ms 40.0 Hz, dark/light 3015136/3002017 us, late>100us 0 max 27 us restart 0
+[  412.437] launch: exit 0
+[  414.587] telnetd: session 0 (pid 34) from 192.168.2.178:50518
+[  414.737] telnetd: session 0 closed
+[  414.737] launch: start 35
+[  414.743] lcdphase: RAM S1 period 25000 us (40.000 Hz) duty 50% AB1 auto 0
+[  420.040] stat: uart1 0 B err 0 drop 0, ch9350 bad 0, mouse 0, spi timeouts 0 (flash 0, lcd 0), w5500 missed send_ok 0, msp 208 B
+[  420.738] lcdphase: 240 cycles/5994 ms 40.0 Hz, dark/light 3002496/2991712 us, late>100us 1 max 1870 us restart 1
+[  420.787] launch: exit 0

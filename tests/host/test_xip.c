@@ -172,6 +172,10 @@ int main(void)
     CHECK(r != 0);
     CHECK_EQ_INT(xip_write(r - 4, &w, 1), -1);   /* the header is written by xip_commit only */
     CHECK_EQ_INT(xip_write(r + PAGE - XIP_HEADER, &w, 1), -1);
+    int before_writes = writes;
+    CHECK_EQ_INT(xip_write(r + PAGE - XIP_HEADER + 4, &w, 1), -1);
+    CHECK_EQ_INT(xip_write(r + 2 * PAGE, &w, 1), -1);
+    CHECK_EQ_INT(writes, before_writes);       /* underflow must not reach another slot */
     CHECK_EQ_INT(xip_write(r + 2, &w, 1), -1);
     CHECK_EQ_INT(xip_commit(r, 600, 0x4321), -1);   /* another size: another span */
     CHECK_EQ_INT(xip_commit(r + PAGE, 100, 0x4321), -1);
@@ -206,5 +210,8 @@ int main(void)
     CHECK(!xip_find(0x6666, 1000));
     CHECK_EQ_INT(install(1000, 0x6666, 50) != 0, 1);   /* written again */
     CHECK(xip_find(0x6666, 1000));
+    before_writes = writes;
+    CHECK_EQ_INT(xip_write(0x1c020, &w, 1), -1);  /* no active reservation after commit */
+    CHECK_EQ_INT(writes, before_writes);
     return check_summary("test_xip");
 }

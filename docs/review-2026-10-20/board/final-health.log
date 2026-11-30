@@ -1,0 +1,32 @@
+fixture originals restored/verified: []
+new-kernel self-update: 5.4 s; update area: installed, 105800 bytes, crc ffe12e25 | bootloader: in LDROM | power-on boot: LDROM (bootloader)
+final network TX KiB/s: [413.23, 441.29, 442.24]
+nnnix m7-boot-29-g08e9d18-dirty uptime 3862 ms
+reset 0x20 msp 168/512 B static ram 2872 B heap free 8000 B
+modules power 1 ch376 1 w5500 1 link 0xf
+uart1 0 B err 0 drop 0 spi timeouts 0
+
+{
+  "uname": "nnnix m7-boot-29-g08e9d18-dirty NUC140VE3CN\r\n",
+  "fwupdate": "update area: installed, 105800 bytes, crc ffe12e25\r\nbootloader: in LDROM\r\npower-on boot: LDROM (bootloader)\r\n",
+  "free": "heap: total 13000 B, free 7360 B, largest block 7360 B, 1 free blocks\r\nused: 4096 B task stacks (4 tasks), 1544 B other\r\n",
+  "ifconfig": "eth0: up 100M full\r\n inet 198.18.0.2/30\r\n gw 0.0.0.0\r\n dns 0.0.0.0\r\n mac 02:37:65:55:00:01\r\n dhcp off\r\n",
+  "sysctl": "console=ask\r\nconsole_font=normal\r\nconsole_history=512\r\nidle_logout=0\r\ntelnet_max=3\r\nwatchdog=26\r\ntelnetd=on\r\nhttpd=on\r\n",
+  "ls /home": ".nsh-box.raw     1024\r\nbadapple.nnv   692158\r\nbounce.nnv       8321\r\nmandel.nnv       1028\r\nmixed.nnv       11976\r\nnsh-examples/\r\npattern.nnv       498\r\ntestsrc.nnv     28756\r\ntone.nnv        18486\r\n",
+  "ls /usb": "badapple.nnv   692158\r\nba.nnv         692158\r\nd                  54\r\n",
+  "ls /etc": "tz                  3\r\n",
+  "cat /proc/crash": "",
+  "cat /proc/stacks": "stack_size peak_used\r\n1152 968\r\n256 80\r\n1664 924\r\n1024 532\r\n",
+  "ps": "  PID NAME     PRI STATE  STACK USED/SIZE   CPU MS\r\n    1 idle       7 run            80/256       3164\r\n    2 fsd        4 wait          924/1664       631\r\n    3 kd         2 wait          532/1024        98\r\n   10 nsh        5 run           968/1152        81\r\n",
+  "status": "nnnix m7-boot-29-g08e9d18-dirty uptime 3862 ms\nreset 0x20 msp 168/512 B static ram 2872 B heap free 8000 B\nmodules power 1 ch376 1 w5500 1 link 0xf\nuart1 0 B err 0 drop 0 spi timeouts 0\n",
+  "tx_kib_s": [
+    413.23,
+    441.29,
+    442.24
+  ],
+  "user_listings_unchanged": true,
+  "settings_unchanged": true,
+  "network_unchanged": true,
+  "heap_restored": true,
+  "self_update_same_image": true
+}

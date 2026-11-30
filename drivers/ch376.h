@@ -13,6 +13,7 @@
 #define CH376_TIMEOUT     0xff
 #define CH376_ENTRY_READY 0x1d
 #define CH376_SPI_ERROR   0xfc       /* ours: the SPI transfer failed (spi.h) */
+#define CH376_BAD_DATA    0xfd       /* ours: an invalid/no-progress data response */
 
 /* Multi-step operations (mount, open, read/write, close) must hold the device lock. */
 void     ch376_lock(void);

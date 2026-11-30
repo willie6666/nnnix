@@ -1,0 +1,226 @@
+bin/remote.c:124:46: warning: The left operand of '!=' is a garbage value [core.UndefinedBinaryOperatorResult]
+  124 |         if (!sys_sockinfo(fd, &i) && i.state != NN_SS_ESTABLISHED) return -1;   /* closed: see the stream */
+      |                                              ^
+bin/remote.c:134:5: note: Loop condition is true.  Entering loop body
+  134 |     for (;;) {
+      |     ^
+bin/remote.c:135:18: note: Calling 'send_events'
+  135 |         int rc = send_events(r, input, fd);
+      |                  ^~~~~~~~~~~~~~~~~~~~~~~~~
+bin/remote.c:118:9: note: Assuming the condition is false
+  118 |     if (n == SYS_EAGAIN) return 0;
+      |         ^~~~~~~~~~~~~~~
+bin/remote.c:118:5: note: Taking false branch
+  118 |     if (n == SYS_EAGAIN) return 0;
+      |     ^
+bin/remote.c:119:9: note: Assuming 'n' is not equal to 0
+  119 |     if (n == 0) return 130;
+      |         ^~~~~~
+bin/remote.c:119:5: note: Taking false branch
+  119 |     if (n == 0) return 130;
+      |     ^
+bin/remote.c:120:9: note: Assuming 'n' is >= 0
+  120 |     if (n < 0) { printf("remote: /dev/input: %s\n", errstr(n)); return 1; }
+      |         ^~~~~
+bin/remote.c:120:5: note: Taking false branch
+  120 |     if (n < 0) { printf("remote: /dev/input: %s\n", errstr(n)); return 1; }
+      |     ^
+bin/remote.c:122:9: note: Assuming 'w' is not equal to 'n'
+  122 |     if (w != n) {
+      |         ^~~~~~
+bin/remote.c:122:5: note: Taking true branch
+  122 |     if (w != n) {
+      |     ^
+bin/remote.c:124:14: note: Calling 'sys_sockinfo'
+  124 |         if (!sys_sockinfo(fd, &i) && i.state != NN_SS_ESTABLISHED) return -1;   /* closed: see the stream */
+      |              ^~~~~~~~~~~~~~~~~~~~
+bin/../lib/sys.h:320:65: note: Returning without writing to 'i->state'
+  320 | static inline int sys_sockinfo(int fd, struct nn_sockinfo *i) { return NN_SYSCALL2(SYS_SOCKINFO, fd, (uintptr_t)i); }
+      |                                                                 ^
+bin/remote.c:124:14: note: Returning from 'sys_sockinfo'
+  124 |         if (!sys_sockinfo(fd, &i) && i.state != NN_SS_ESTABLISHED) return -1;   /* closed: see the stream */
+      |              ^~~~~~~~~~~~~~~~~~~~
+bin/remote.c:124:13: note: Assuming the condition is true
+  124 |         if (!sys_sockinfo(fd, &i) && i.state != NN_SS_ESTABLISHED) return -1;   /* closed: see the stream */
+      |             ^~~~~~~~~~~~~~~~~~~~~
+bin/remote.c:124:13: note: Left side of '&&' is true
+bin/remote.c:124:46: note: The left operand of '!=' is a garbage value
+  124 |         if (!sys_sockinfo(fd, &i) && i.state != NN_SS_ESTABLISHED) return -1;   /* closed: see the stream */
+      |                                      ~~~~~~~ ^
+bin/remote.c:140:13: warning: Branch condition evaluates to a garbage value [core.uninitialized.Branch]
+  140 |         if (i.rx) {
+      |             ^~~~
+bin/remote.c:134:5: note: Loop condition is true.  Entering loop body
+  134 |     for (;;) {
+      |     ^
+bin/remote.c:136:13: note: 'rc' is <= 0
+  136 |         if (rc > 0) return rc;
+      |             ^~
+bin/remote.c:136:9: note: Taking false branch
+  136 |         if (rc > 0) return rc;
+      |         ^
+bin/remote.c:137:13: note: 'rc' is >= 0
+  137 |         if (rc < 0) return stream_end(r);
+      |             ^~
+bin/remote.c:137:9: note: Taking false branch
+  137 |         if (rc < 0) return stream_end(r);
+      |         ^
+bin/remote.c:139:13: note: Calling 'sys_sockinfo'
+  139 |         if (sys_sockinfo(fd, &i)) return 1;
+      |             ^~~~~~~~~~~~~~~~~~~~
+bin/../lib/sys.h:320:65: note: Returning without writing to 'i->rx', which participates in a condition later
+  320 | static inline int sys_sockinfo(int fd, struct nn_sockinfo *i) { return NN_SYSCALL2(SYS_SOCKINFO, fd, (uintptr_t)i); }
+      |                                                                 ^
+bin/../lib/sys.h:320:65: note: Returning without writing to 'i->rx'
+bin/remote.c:139:13: note: Returning from 'sys_sockinfo'
+  139 |         if (sys_sockinfo(fd, &i)) return 1;
+      |             ^~~~~~~~~~~~~~~~~~~~
+bin/remote.c:139:13: note: Assuming the condition is false
+  139 |         if (sys_sockinfo(fd, &i)) return 1;
+      |             ^~~~~~~~~~~~~~~~~~~~
+bin/remote.c:139:9: note: Taking false branch
+  139 |         if (sys_sockinfo(fd, &i)) return 1;
+      |         ^
+bin/remote.c:140:13: note: Branch condition evaluates to a garbage value
+  140 |         if (i.rx) {
+      |             ^~~~
+bin/remote.c:171:21: warning: The left operand of '==' is a garbage value [core.UndefinedBinaryOperatorResult]
+  171 |         if (i.state == NN_SS_ESTABLISHED || i.state == NN_SS_CLOSE_WAIT) break;
+      |                     ^
+bin/remote.c:222:21: note: Assuming 'i' is < 'argc'
+  222 |     for (int i = 1; i < argc; ++i) {
+      |                     ^~~~~~~~
+bin/remote.c:222:5: note: Loop condition is true.  Entering loop body
+  222 |     for (int i = 1; i < argc; ++i) {
+      |     ^
+bin/remote.c:223:13: note: Assuming the condition is false
+  223 |         if (!strcmp(argv[i], "-v")) { verbose = 1; continue; }
+      |             ^~~~~~~~~~~~~~~~~~~~~~
+bin/remote.c:223:9: note: Taking false branch
+  223 |         if (!strcmp(argv[i], "-v")) { verbose = 1; continue; }
+      |         ^
+bin/remote.c:224:13: note: 'count' is not equal to 2
+  224 |         if (count == 2) { bad = 1; break; }
+      |             ^~~~~
+bin/remote.c:224:9: note: Taking false branch
+  224 |         if (count == 2) { bad = 1; break; }
+      |         ^
+bin/remote.c:222:21: note: Assuming 'i' is < 'argc'
+  222 |     for (int i = 1; i < argc; ++i) {
+      |                     ^~~~~~~~
+bin/remote.c:222:5: note: Loop condition is true.  Entering loop body
+  222 |     for (int i = 1; i < argc; ++i) {
+      |     ^
+bin/remote.c:223:13: note: Assuming the condition is false
+  223 |         if (!strcmp(argv[i], "-v")) { verbose = 1; continue; }
+      |             ^~~~~~~~~~~~~~~~~~~~~~
+bin/remote.c:223:9: note: Taking false branch
+  223 |         if (!strcmp(argv[i], "-v")) { verbose = 1; continue; }
+      |         ^
+bin/remote.c:224:13: note: 'count' is not equal to 2
+  224 |         if (count == 2) { bad = 1; break; }
+      |             ^~~~~
+bin/remote.c:224:9: note: Taking false branch
+  224 |         if (count == 2) { bad = 1; break; }
+      |         ^
+bin/remote.c:222:21: note: Assuming 'i' is >= 'argc'
+  222 |     for (int i = 1; i < argc; ++i) {
+      |                     ^~~~~~~~
+bin/remote.c:222:5: note: Loop condition is false. Execution continues on line 227
+  222 |     for (int i = 1; i < argc; ++i) {
+      |     ^
+bin/remote.c:228:9: note: 'count' is equal to 2
+  228 |     if (count == 2) {
+      |         ^~~~~
+bin/remote.c:228:5: note: Taking true branch
+  228 |     if (count == 2) {
+      |     ^
+bin/remote.c:229:16: note: Assuming the condition is false
+  229 |         bad |= parse_ip(args[0], addr.ip) != 0;
+      |                ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+bin/remote.c:231:16: note: Assuming the condition is true
+  231 |         for (; *s >= '0' && *s <= '9' && port < 65536u; ++s)
+      |                ^~~~~~~~~
+bin/remote.c:231:16: note: Left side of '&&' is true
+bin/remote.c:231:29: note: Assuming the condition is true
+  231 |         for (; *s >= '0' && *s <= '9' && port < 65536u; ++s)
+      |                             ^~~~~~~~~
+bin/remote.c:231:16: note: Left side of '&&' is true
+  231 |         for (; *s >= '0' && *s <= '9' && port < 65536u; ++s)
+      |                ^
+bin/remote.c:231:9: note: Loop condition is true.  Entering loop body
+  231 |         for (; *s >= '0' && *s <= '9' && port < 65536u; ++s)
+      |         ^
+bin/remote.c:231:16: note: Assuming the condition is false
+  231 |         for (; *s >= '0' && *s <= '9' && port < 65536u; ++s)
+      |                ^~~~~~~~~
+bin/remote.c:231:26: note: Left side of '&&' is false
+  231 |         for (; *s >= '0' && *s <= '9' && port < 65536u; ++s)
+      |                          ^
+bin/remote.c:233:16: note: Assuming the condition is false
+  233 |         bad |= *s || s == args[1] || !port || port > 65535u;
+      |                ^~
+bin/remote.c:233:16: note: Left side of '||' is false
+bin/remote.c:233:16: note: Left side of '||' is false
+bin/remote.c:233:38: note: Assuming 'port' is not equal to 0
+  233 |         bad |= *s || s == args[1] || !port || port > 65535u;
+      |                                      ^~~~~
+bin/remote.c:233:16: note: Left side of '||' is false
+  233 |         bad |= *s || s == args[1] || !port || port > 65535u;
+      |                ^
+bin/remote.c:233:47: note: 'port' is <= 65535
+  233 |         bad |= *s || s == args[1] || !port || port > 65535u;
+      |                                               ^~~~
+bin/remote.c:235:9: note: 'bad' is 0
+  235 |     if (bad || count != 2) {
+      |         ^~~
+bin/remote.c:235:9: note: Left side of '||' is false
+bin/remote.c:235:16: note: 'count' is equal to 2
+  235 |     if (bad || count != 2) {
+      |                ^~~~~
+bin/remote.c:235:5: note: Taking false branch
+  235 |     if (bad || count != 2) {
+      |     ^
+bin/remote.c:241:9: note: Assuming 'r' is non-null
+  241 |     if (!r) { printf("remote: %s\n", errstr(SYS_ENOMEM)); return 1; }
+      |         ^~
+bin/remote.c:241:5: note: Taking false branch
+  241 |     if (!r) { printf("remote: %s\n", errstr(SYS_ENOMEM)); return 1; }
+      |     ^
+bin/remote.c:245:14: note: Calling 'run'
+  245 |     int rc = run(r, &addr, verbose);
+      |              ^~~~~~~~~~~~~~~~~~~~~~
+bin/remote.c:162:9: note: Assuming 'fd' is >= 0
+  162 |     if (fd < 0) { printf("remote: %s\n", errstr(fd)); return 1; }
+      |         ^~~~~~
+bin/remote.c:162:5: note: Taking false branch
+  162 |     if (fd < 0) { printf("remote: %s\n", errstr(fd)); return 1; }
+      |     ^
+bin/remote.c:164:9: note: Assuming 'e' is 0
+  164 |     if (e) { printf("remote: connect: %s\n", errstr(e)); goto out; }
+      |         ^
+bin/remote.c:164:5: note: Taking false branch
+  164 |     if (e) { printf("remote: connect: %s\n", errstr(e)); goto out; }
+      |     ^
+bin/remote.c:168:5: note: Loop condition is true.  Entering loop body
+  168 |     for (uint32_t start = sys_uptime();;) {
+      |     ^
+bin/remote.c:169:13: note: Calling 'sys_sockinfo'
+  169 |         e = sys_sockinfo(fd, &i);
+      |             ^~~~~~~~~~~~~~~~~~~~
+bin/../lib/sys.h:320:65: note: Returning without writing to 'i->state'
+  320 | static inline int sys_sockinfo(int fd, struct nn_sockinfo *i) { return NN_SYSCALL2(SYS_SOCKINFO, fd, (uintptr_t)i); }
+      |                                                                 ^
+bin/remote.c:169:13: note: Returning from 'sys_sockinfo'
+  169 |         e = sys_sockinfo(fd, &i);
+      |             ^~~~~~~~~~~~~~~~~~~~
+bin/remote.c:170:13: note: Assuming 'e' is 0
+  170 |         if (e) { printf("remote: socket: %s\n", errstr(e)); goto out; }
+      |             ^
+bin/remote.c:170:9: note: Taking false branch
+  170 |         if (e) { printf("remote: socket: %s\n", errstr(e)); goto out; }
+      |         ^
+bin/remote.c:171:21: note: The left operand of '==' is a garbage value
+  171 |         if (i.state == NN_SS_ESTABLISHED || i.state == NN_SS_CLOSE_WAIT) break;
+      |             ~~~~~~~ ^
+3 warnings generated.

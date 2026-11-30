@@ -1,0 +1,25 @@
+Traceback (most recent call last):
+  File "/home/pi/storage/nuc140/nnnix/build/audit-2026-10-20-round2/audit-board.py", line 39, in <module>
+    text=t.cmd(path,10);status=t.cmd('echo $?').strip()
+         ^^^^^^^^^^^^^^
+  File "/home/pi/storage/nuc140/nnnix/tools/nntest.py", line 237, in cmd
+    out = self.read_until(self.PROMPT, timeout)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/pi/storage/nuc140/nnnix/tools/nntest.py", line 224, in read_until
+    data = self.sock.recv(4096)
+           ^^^^^^^^^^^^^^^^^^^^
+TimeoutError: timed out
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/pi/storage/nuc140/nnnix/build/audit-2026-10-20-round2/audit-board.py", line 73, in <module>
+    if owned:t.cmd('rm '+path)
+             ^^^^^^^^^^^^^^^^^
+  File "/home/pi/storage/nuc140/nnnix/tools/nntest.py", line 237, in cmd
+    out = self.read_until(self.PROMPT, timeout)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/pi/storage/nuc140/nnnix/tools/nntest.py", line 224, in read_until
+    data = self.sock.recv(4096)
+           ^^^^^^^^^^^^^^^^^^^^
+ConnectionResetError: [Errno 104] Connection reset by peer

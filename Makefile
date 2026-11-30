@@ -26,7 +26,7 @@ LDFLAGS = -nostdlib -fuse-ld=lld -Wl,-T,arch/nuc140/link.ld,--gc-sections,-Map,b
 SRCS = $(wildcard arch/nuc140/*.c kernel/*.c drivers/*.c lib/*.c net/*.c fs/*.c user/*.c) third_party/littlefs/lfs.c
 OBJS = $(SRCS:%.c=build/%.o)
 
-.PHONY: all flash test host-test size clean sdk boot programs
+.PHONY: all flash test host-test size clean sdk boot programs fonts
 all: build/nnnix.bin programs
 $(OBJS): build/.kernel-opt
 
@@ -90,10 +90,10 @@ build/prog/%.o: bin/%.c
 	$(CLANG) $(PROG_CFLAGS) -MMD -MP -c $< -o $@
 build/prog/crt0.o: sdk/crt0.c sdk/include/nnnix.h
 	@mkdir -p $(dir $@)
-	$(CLANG) $(PROG_CFLAGS) -c $< -o $@
+	$(CLANG) $(PROG_CFLAGS) -MMD -MP -c $< -o $@
 build/prog/main_%.o: bin/main.c
 	@mkdir -p $(dir $@)
-	$(CLANG) $(PROG_CFLAGS) -DMAIN=cmd_$* -c $< -o $@
+	$(CLANG) $(PROG_CFLAGS) -DMAIN=cmd_$* -MMD -MP -c $< -o $@
 build/prog/lib/%.o: lib/%.c
 	@mkdir -p $(dir $@)
 	$(CLANG) $(PROG_CFLAGS) -MMD -MP -c $< -o $@
@@ -111,7 +111,7 @@ BOOT_OBJS = build/boot/boot.o build/boot/update.o
 BOOT_CFLAGS = $(filter-out $(OPT),$(CFLAGS)) -Os
 build/boot/%.o: boot/%.c lib/fwupdate.h boot/update.h build/.version
 	@mkdir -p $(dir $@)
-	$(CLANG) $(BOOT_CFLAGS) -DBOOT_VERSION='"$(VERSION)"' -c $< -o $@
+	$(CLANG) $(BOOT_CFLAGS) -DBOOT_VERSION='"$(VERSION)"' -MMD -MP -c $< -o $@
 build/boot.elf: $(BOOT_OBJS) boot/link.ld
 	$(CLANG) $(BOOT_CFLAGS) -nostdlib -fuse-ld=lld -Wl,-T,boot/link.ld,--gc-sections $(BOOT_OBJS) -o $@
 build/boot.bin: build/boot.elf
@@ -124,19 +124,70 @@ boot: build/boot.bin
 sdk:
 	$(MAKE) -C sdk
 
+# Explicit network download; ordinary builds and host tests remain offline.
+fonts:
+	$(PYTHON) tools/prepare_wqy.py
+
 test: build/nnnix.bin programs sdk
 	sudo $(PYTHON) tools/nntest.py --flash build/nnnix.bin
 
-HOST_TESTS = build/host/test_lib build/host/test_input build/host/test_kmem build/host/test_tty build/host/test_tty_io build/host/test_console build/host/test_shparse build/host/test_http \
+HOST_TESTS = build/host/test_lib build/host/test_aeabi build/host/test_input build/host/test_kmem build/host/test_task build/host/test_launch build/host/test_tty build/host/test_tty_io build/host/test_console build/host/test_shparse build/host/test_http \
              build/host/test_time build/host/test_ed build/host/test_rootfs build/host/test_usbfs build/host/test_boot build/host/test_nnv build/host/test_xip build/host/test_scrollback \
-             build/host/test_url build/host/test_spi build/host/test_inputev build/host/test_audio build/host/test_socket build/host/test_dns build/host/test_wget build/host/test_remote build/host/test_netcmd build/host/test_shprintf build/host/test_modules
+             build/host/test_url build/host/test_spi build/host/test_ch376 build/host/test_w5500 build/host/test_inputev build/host/test_audio build/host/test_socket build/host/test_dns build/host/test_dhcp build/host/test_wget build/host/test_remote build/host/test_netcmd build/host/test_shprintf build/host/test_modules
+HOST_TESTS += build/host/test_net build/host/test_vfs_path build/host/test_stdio
+HOST_TESTS += build/host/test_nnfont
+HOST_TESTS += build/host/test_nngray
+HOST_TESTS += build/host/test_lcd build/host/test_lcdmode
+HOST_TESTS += build/host/test_lcdphase
+HOST_TESTS += build/host/test_grayfreq
+build/host/test_grayfreq: tests/host/test_grayfreq.c sdk/examples/grayfreq.c sdk/include/nngray.h drivers/font3x5.c
+	@mkdir -p build/host
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -iquote sdk/include -iquote lib -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=undefined -fno-sanitize-recover=undefined $< drivers/font3x5.c -o $@
+
+build/host/test_lcdphase: tests/host/test_lcdphase.c sdk/examples/lcdphase.c
+	@mkdir -p build/host
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -iquote sdk/include -iquote lib -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=undefined -fno-sanitize-recover=undefined $< -o $@
+
+build/host/test_lcd: tests/host/test_lcd.c drivers/lcd.c
+	@mkdir -p build/host
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+
+build/host/test_lcdmode: tests/host/test_lcdmode.c kernel/console.c
+	@mkdir -p build/host
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=undefined -fno-sanitize-recover=undefined $< -o $@
+
+build/host/test_nngray: tests/host/test_nngray.c sdk/include/nngray.h
+	@mkdir -p build/host
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $< -o $@
+
+build/host/test_nnfont: tests/host/test_nnfont.c sdk/lib/nnfont.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -iquote sdk/include -iquote lib -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+build/host/test_stdio: tests/host/test_stdio.c lib/stdio.c lib/fmt.c lib/string.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+build/host/test_net: tests/host/test_net.c net/net.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -ffunction-sections -Wl,--gc-sections -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+build/host/test_vfs_path: tests/host/test_vfs_path.c fs/vfs.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
 build/host/test_lib: tests/host/test_lib.c lib/fmt.c lib/string.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+build/host/test_aeabi: tests/host/test_aeabi.c lib/aeabi.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
 build/host/test_input: tests/host/test_input.c drivers/ch9350.c drivers/hidkey.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST $^ -o $@
 build/host/test_kmem: tests/host/test_kmem.c kernel/kmem.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+build/host/test_task: tests/host/test_task.c kernel/task.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=undefined -fno-sanitize-recover=undefined $< -o $@
+build/host/test_launch: tests/host/test_launch.c kernel/launch.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
 build/host/test_tty: tests/host/test_tty.c kernel/ledit.c net/telnet.c
@@ -179,6 +230,9 @@ build/host/test_inputev: tests/host/test_inputev.c kernel/inputev.c drivers/hidk
 build/host/test_socket: tests/host/test_socket.c net/socket.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+build/host/test_dhcp: tests/host/test_dhcp.c net/dhcp.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
 # -no-pie: the program's sys_alloc passes pointers through 32 bits, as on the board.
 build/host/test_dns: tests/host/test_dns.c lib/dns.c lib/string.c
 	@mkdir -p $(dir $@)
@@ -198,6 +252,12 @@ build/host/test_wget: tests/host/test_wget.c bin/wget.c bin/url.c lib/dns.c lib/
 build/host/test_spi: tests/host/test_spi.c drivers/spi.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+build/host/test_ch376: tests/host/test_ch376.c drivers/ch376.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+build/host/test_w5500: tests/host/test_w5500.c drivers/w5500.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=undefined -fno-sanitize-recover=undefined $< -o $@
 build/host/test_xip: tests/host/test_xip.c kernel/xip.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
@@ -211,9 +271,9 @@ LFS_HOST = -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs
 build/host/test_rootfs: tests/host/test_rootfs.c fs/rootfs.c fs/lfs_port.c third_party/littlefs/lfs.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -g -DNNNIX_HOST $(LFS_HOST) -fsanitize=undefined -fno-sanitize-recover=undefined -c tests/host/test_rootfs.c -o $@.t.o
-	$(HOSTCC) -std=c11 -w -g -DNNNIX_HOST $(LFS_HOST) -c fs/rootfs.c -o $@.r.o
-	$(HOSTCC) -std=c11 -w -g -DNNNIX_HOST $(LFS_HOST) -c fs/lfs_port.c -o $@.p.o
-	$(HOSTCC) -std=c11 -w -g -DNNNIX_HOST $(LFS_HOST) -c third_party/littlefs/lfs.c -o $@.l.o
+	$(HOSTCC) -std=c11 -w -g -DNNNIX_HOST $(LFS_HOST) -fsanitize=undefined -fno-sanitize-recover=undefined -c fs/rootfs.c -o $@.r.o
+	$(HOSTCC) -std=c11 -w -g -DNNNIX_HOST $(LFS_HOST) -fsanitize=undefined -fno-sanitize-recover=undefined -c fs/lfs_port.c -o $@.p.o
+	$(HOSTCC) -std=c11 -w -g -DNNNIX_HOST $(LFS_HOST) -fsanitize=undefined -fno-sanitize-recover=undefined -c third_party/littlefs/lfs.c -o $@.l.o
 	$(HOSTCC) -fsanitize=undefined $@.t.o $@.r.o $@.p.o $@.l.o -o $@
 build/host/test_usbfs: tests/host/test_usbfs.c fs/usbfs.c
 	@mkdir -p $(dir $@)
@@ -233,6 +293,7 @@ build/host/test_audio: tests/host/test_audio.c drivers/audioring.h lib/nnv.h bui
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $< -o $@
 host-test: $(HOST_TESTS) build/bin/wget.elf $(GAMES:%=build/host/sim_%) build/host/sim_nsh build/host/sim_textutil
 	@for t in $(HOST_TESTS); do echo "== $$t"; (cd tests/host && ../../$$t) || exit 1; done
+	@echo "== tests/host/test_mknnf.py"; $(PYTHON) tests/host/test_mknnf.py
 	@echo "== tests/host/test_mknxe.py"; $(PYTHON) tests/host/test_mknxe.py build/bin/wget.elf
 	@echo "== tests/host/test_mkslide.py"; $(PYTHON) tests/host/test_mkslide.py
 	@echo "== tests/host/test_games.py"; $(PYTHON) tests/host/test_games.py
@@ -249,4 +310,4 @@ size: build/nnnix.bin programs
 clean:
 	rm -rf build
 
--include $(OBJS:.o=.d) $(wildcard build/prog/*.d build/prog/lib/*.d)
+-include $(OBJS:.o=.d) $(wildcard build/prog/*.d build/prog/lib/*.d build/boot/*.d)

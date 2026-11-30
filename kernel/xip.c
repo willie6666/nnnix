@@ -155,7 +155,8 @@ uint32_t xip_begin(uint32_t size)
 
 int xip_write(uint32_t addr, const uint32_t *words, uint32_t n)
 {
-    if (addr < room_at + HEADER || addr % 4u || n > (room_end - addr) / 4u) return -1;
+    if (!room_end || addr < room_at + HEADER || addr > room_end || addr % 4u ||
+        n > (room_end - addr) / 4u) return -1;
     for (uint32_t i = 0; i < n; ++i, addr += 4u) {
         if (words[i] != ~0u && fmc_write(addr, words[i])) return -1;   /* erased words already read ~0 */
         if (*(volatile const uint32_t *)(const void *)AP(addr) != words[i]) return -1;

@@ -210,6 +210,7 @@ static int copy_file(const char *cmd, const char *src, const char *dst)
     e = copy_fd(in, out);
     sys_close(in);
     int c = sys_close(out);
+    if (e == SYS_EINTR) return 130;
     if (e < 0) return fail(cmd, src, e);
     if (c < 0) return fail(cmd, to, c);
     return 0;
@@ -230,7 +231,8 @@ int cmd_mv(int argc, char **argv)
     if (same_file(argv[1], to)) return 0;           /* moving a file onto itself: nothing to do */
     int e = sys_rename(argv[1], to);
     if (e == SYS_EXDEV || e == SYS_ENOSYS) {         /* across file systems: copy, then remove */
-        if (copy_file("mv", argv[1], argv[2])) return 1;   /* the source stays unless the copy closed cleanly */
+        int copied = copy_file("mv", argv[1], argv[2]);
+        if (copied) return copied;   /* the source stays unless the copy closed cleanly */
         e = sys_unlink(argv[1]);
     }
     return e ? fail("mv", argv[1], e) : 0;
@@ -356,6 +358,7 @@ int cmd_sum(int argc, char **argv)
             if (nn_interrupted()) { n = SYS_EINTR; break; }
         }
         sys_close(fd);
+        if (n == SYS_EINTR) return 130;
         if (n < 0) { rc = fail("sum", argv[i], n); continue; }
         uint32_t ms = sys_uptime() - t0;
         printf("%08x %u %s %u ms\n", ~crc, size, argv[i], ms);

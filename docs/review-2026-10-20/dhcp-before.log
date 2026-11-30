@@ -1,0 +1,22 @@
+test_dhcp: 318 checks, 21 failed
+/home/pi/storage/nuc140/nnnix/tests/host/test_dhcp.c:119: state() == 2, expected 1
+/home/pi/storage/nuc140/nnnix/tests/host/test_dhcp.c:126: state() == 2, expected 1
+/home/pi/storage/nuc140/nnnix/tests/host/test_dhcp.c:126: state() == 2, expected 1
+/home/pi/storage/nuc140/nnnix/tests/host/test_dhcp.c:132: state() == 2, expected 1
+/home/pi/storage/nuc140/nnnix/tests/host/test_dhcp.c:132: state() == 2, expected 1
+/home/pi/storage/nuc140/nnnix/tests/host/test_dhcp.c:132: state() == 2, expected 1
+/home/pi/storage/nuc140/nnnix/tests/host/test_dhcp.c:132: state() == 2, expected 1
+/home/pi/storage/nuc140/nnnix/tests/host/test_dhcp.c:138: state() == 2, expected 1
+/home/pi/storage/nuc140/nnnix/tests/host/test_dhcp.c:139: opens == 272, expected 273
+/home/pi/storage/nuc140/nnnix/tests/host/test_dhcp.c:153: state() == 2, expected 1
+/home/pi/storage/nuc140/nnnix/tests/host/test_dhcp.c:153: state() == 2, expected 1
+/home/pi/storage/nuc140/nnnix/tests/host/test_dhcp.c:162: state() == 3, expected 2
+/home/pi/storage/nuc140/nnnix/tests/host/test_dhcp.c:163: binds == 1, expected 0
+/home/pi/storage/nuc140/nnnix/tests/host/test_dhcp.c:170: opens == 295, expected 296
+/home/pi/storage/nuc140/nnnix/tests/host/test_dhcp.c:170: opens == 296, expected 297
+/home/pi/storage/nuc140/nnnix/tests/host/test_dhcp.c:170: opens == 297, expected 298
+/home/pi/storage/nuc140/nnnix/tests/host/test_dhcp.c:170: opens == 298, expected 299
+/home/pi/storage/nuc140/nnnix/tests/host/test_dhcp.c:170: opens == 299, expected 300
+/home/pi/storage/nuc140/nnnix/tests/host/test_dhcp.c:170: opens == 300, expected 301
+/home/pi/storage/nuc140/nnnix/tests/host/test_dhcp.c:175: opens == 301, expected 302
+/home/pi/storage/nuc140/nnnix/tests/host/test_dhcp.c:188: rx_len - rx_at == 0, expected 8

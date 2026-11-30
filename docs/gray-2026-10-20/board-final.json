@@ -1,0 +1,197 @@
+[
+  {
+    "name": "SW_INT stops global override",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "temporary probe path free",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "upload mode probe",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "/home/.grayprobe",
+    "ok": true,
+    "detail": "grayprobe: 10 passed"
+  },
+  {
+    "name": "mode ownership and close/reopen",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "rm /home/.grayprobe",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "probe heap restored",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "graydemo -r 241",
+    "ok": true,
+    "detail": "usage: graydemo [-t SECONDS:0..3600] [-r PHASE_HZ:0..240] [-M]"
+  },
+  {
+    "name": "graycal -r 0",
+    "ok": true,
+    "detail": "usage: graycal [-t 0..3600] [-r 1..180] [-l 0..16] [-d 0..16]"
+  },
+  {
+    "name": "graycal -l 17",
+    "ok": true,
+    "detail": "usage: graycal [-t 0..3600] [-r 1..180] [-l 0..16] [-d 0..16]"
+  },
+  {
+    "name": "graycal -d 999999999999999",
+    "ok": true,
+    "detail": "usage: graycal [-t 0..3600] [-r 1..180] [-l 0..16] [-d 0..16]"
+  },
+  {
+    "name": "lcdpwm -r 9",
+    "ok": true,
+    "detail": "usage: lcdpwm [-t 0..3600] [-r 10..1000] [-d 0..100]"
+  },
+  {
+    "name": "lcdpwm -d 101",
+    "ok": true,
+    "detail": "usage: lcdpwm [-t 0..3600] [-r 10..1000] [-d 0..100]"
+  },
+  {
+    "name": "graydemo -t 1 -r 45",
+    "ok": true,
+    "detail": "graydemo: SYNC/MIX/DOT rows; 0/1/2/3 columns. 3072 B frames, 2048 B stack\r\ngraydemo: 1..9 or keypad selects Hz; arrows adjust; Space moves; Enter/Esc/SW_INT ends\r\ngraydemo: target 45, elapsed 1065 ms, frames 48, phase 45.0 Hz, cycle 15.0 Hz\r\ngraydemo: write 194 ms, peak 5 ms, late 0; hold 354/355/355 ms"
+  },
+  {
+    "name": "graycal -t 2 -r 45",
+    "ok": true,
+    "detail": "graycal: 45 Hz, shade 1 7/16, shade 2 9/16; Q/A:1 W/S:2, arrows:Hz, Esc:exit\r\ngraycal: 96 frames / 2128 ms, late 0"
+  },
+  {
+    "name": "graycal -t 2 -r 75",
+    "ok": true,
+    "detail": "graycal: 75 Hz, shade 1 7/16, shade 2 9/16; Q/A:1 W/S:2, arrows:Hz, Esc:exit\r\ngraycal: 160 frames / 2128 ms, late 0"
+  },
+  {
+    "name": "lcdpwm -t 1 -r 40 -d 44",
+    "ok": true,
+    "detail": "lcdpwm: global 40 Hz, black 44%; arrows:Hz/duty, 1..4:levels, Esc:exit\r\nlcdpwm: 41 cycles / 1011 ms, 40.5 Hz; black 451059 us, white 560014 us"
+  },
+  {
+    "name": "lcdpwm -t 1 -r 40 -d 56",
+    "ok": true,
+    "detail": "lcdpwm: global 40 Hz, black 56%; arrows:Hz/duty, 1..4:levels, Esc:exit\r\nlcdpwm: 41 cycles / 1015 ms, 40.3 Hz; black 573752 us, white 440351 us"
+  },
+  {
+    "name": "fontdemo -t 1",
+    "ok": true,
+    "detail": "fontdemo: 12x12, 30503 glyphs, missing 0, frame 5051a5c7; Enter/Esc or SW_INT ends"
+  },
+  {
+    "name": "timed demos restore heap",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "Ctrl-C while all pixels overridden",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "Ctrl-C heap restored",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "keyboard shade 1 8/16",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "keyboard shade 1 7/16",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "keyboard shade 2 10/16",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "keyboard shade 2 9/16",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "keyboard graycal: 90 Hz",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "keyboard graycal: 75 Hz",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "Escape exits standalone calibrator",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "keyboard test heap restored",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "SW_INT exits calibrator",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "SW_INT heap restored",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "sysctl preserved",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "cat /etc/rc preserved",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "fwupdate preserved",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "no crash record",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "no UART faults or OOM in standalone tests",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "standalone calibrator ready",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "HTTP works during calibrator",
+    "ok": true,
+    "detail": ""
+  }
+]

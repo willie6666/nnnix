@@ -1,0 +1,69 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* The real driver, with scripted SPI replies and INT held active. */
+#include "../../drivers/ch376.h"
+#include "../../drivers/spi.h"
+#include "../../kernel/sync.h"
+#include "check.h"
+#include <string.h>
+
+volatile uint32_t jiffies;
+static volatile uint32_t pins;
+volatile uint32_t *host_reg(uint32_t addr) { (void)addr; return &pins; }
+void delay_us(uint32_t us) { (void)us; }
+void msleep(uint32_t ms) { jiffies += ms; }
+int sched_running(void) { return 0; }
+void mutex_lock(struct mutex *m) { (void)m; }
+int mutex_trylock(struct mutex *m) { (void)m; return 1; }
+void mutex_unlock(struct mutex *m) { (void)m; }
+void sem_give(struct sem *s) { (void)s; }
+int sem_take(struct sem *s, uint32_t ms) { (void)s; jiffies += ms; return 0; }
+
+static struct transaction { uint8_t cmd, reply, error; } steps[8];
+static unsigned count, at, byte, unexpected;
+static void reset(void) { count = at = byte = unexpected = 0; }
+static void expect(unsigned cmd, unsigned reply, int error)
+{
+    steps[count++] = (struct transaction){ (uint8_t)cmd, (uint8_t)reply, (uint8_t)error };
+}
+void spi_select(int dev) { (void)dev; byte = 0; }
+uint8_t spi_xfer8(uint8_t v)
+{
+    if (at >= count) { ++unexpected; return 0; }
+    if (!byte++) { CHECK_EQ_INT(v, steps[at].cmd); return 0; }
+    return byte == 2 ? steps[at].reply : 0;
+}
+int spi_end(void) { return at < count ? steps[at++].error ? -1 : 0 : -1; }
+
+int main(void)
+{
+    uint8_t buf[4]; uint32_t got;
+    for (int write = 0; write < 2; ++write) {
+        for (int n = 0; n <= 2; ++n) {
+            reset(); expect(write ? 0x3c : 0x3a, 0, 0);
+            expect(0x22, write ? 0x1e : 0x1d, 0);
+            expect(write ? 0x2d : 0x27, (unsigned)n, 0);
+            if (n == 1) { expect(write ? 0x3d : 0x3b, 0, 0); expect(0x22, CH376_OK, 0); }
+            int e = write ? ch376_write("x", 1) : ch376_read(buf, 1, &got);
+            CHECK_EQ_INT(e, n == 1 ? CH376_OK : CH376_BAD_DATA);
+            CHECK_EQ_INT(unexpected, 0);
+            CHECK_EQ_INT(at, count);
+        }
+    }
+    /* A name transfer failure must not issue a create/enumerate command. */
+    for (int dir = 0; dir < 2; ++dir) {
+        reset(); expect(0x2f, 0, 1);
+        CHECK_EQ_INT(dir ? ch376_dir_create("NEW") : ch376_enum_first("*"), CH376_SPI_ERROR);
+        CHECK_EQ_INT(unexpected, 0);
+        CHECK_EQ_INT(at, count);
+    }
+    /* DISK_QUERY must provide all nine bytes before either result is used. */
+    for (unsigned n = 0; n <= 10; ++n) {
+        reset(); expect(0x3f, 0, 0); expect(0x22, CH376_OK, 0); expect(0x27, n, 0);
+        uint32_t total = 123, free_sectors = 456;
+        CHECK_EQ_INT(ch376_disk_query(&total, &free_sectors), n == 9 ? CH376_OK : CH376_BAD_DATA);
+        CHECK_EQ_INT(total, n == 9 ? 0 : 123);
+        CHECK_EQ_INT(free_sectors, n == 9 ? 0 : 456);
+        CHECK_EQ_INT(unexpected, 0);
+    }
+    return check_summary("test_ch376");
+}

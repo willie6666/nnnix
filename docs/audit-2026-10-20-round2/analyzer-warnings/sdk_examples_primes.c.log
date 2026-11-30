@@ -1,0 +1,32 @@
+sdk/examples/primes.c:27:5: warning: Potential leak of memory pointed to by 'odd' [unix.Malloc]
+   27 |     printf("%u primes up to %u, the largest %u (%u ms)\n", count, limit, last, sys_uptime() - start);
+      |     ^
+sdk/examples/primes.c:9:9: note: Assuming 'argc' is > 1
+    9 |     if (argc > 1) {
+      |         ^~~~~~~~
+sdk/examples/primes.c:9:5: note: Taking true branch
+    9 |     if (argc > 1) {
+      |     ^
+sdk/examples/primes.c:11:9: note: Loop condition is false. Execution continues on line 16
+   11 |         for (const char *p = argv[1]; *p; ++p) {
+      |         ^
+sdk/examples/primes.c:16:20: note: Memory is allocated
+   16 |     uint8_t *odd = malloc(limit / 16u + 1u);  /* one bit per odd number */
+      |                    ^~~~~~~~~~~~~~~~~~~~~~~~
+sdk/examples/primes.c:17:9: note: Assuming 'odd' is non-null
+   17 |     if (!odd) { printf("primes: %s\n", errstr(SYS_ENOMEM)); return 1; }
+      |         ^~~~
+sdk/examples/primes.c:17:5: note: Taking false branch
+   17 |     if (!odd) { printf("primes: %s\n", errstr(SYS_ENOMEM)); return 1; }
+      |     ^
+sdk/examples/primes.c:19:41: note: 'limit' is < 2
+   19 |     uint32_t count = limit >= 2, last = limit >= 2 ? 2 : 0, start = sys_uptime();
+      |                                         ^~~~~
+sdk/examples/primes.c:19:41: note: '?' condition is false
+sdk/examples/primes.c:20:5: note: Loop condition is false. Execution continues on line 27
+   20 |     for (uint32_t n = 3; n <= limit; n += 2) {
+      |     ^
+sdk/examples/primes.c:27:5: note: Potential leak of memory pointed to by 'odd'
+   27 |     printf("%u primes up to %u, the largest %u (%u ms)\n", count, limit, last, sys_uptime() - start);
+      |     ^
+1 warning generated.

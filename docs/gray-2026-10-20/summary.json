@@ -1,0 +1,28 @@
+{
+  "date": "2026-10-20",
+  "host_suites": 45,
+  "host_checks": 240442,
+  "host_failed": 0,
+  "board_cases": 39,
+  "board_failed": 0,
+  "firmware": {
+    "bytes": 106644,
+    "crc32": "7bb6541d"
+  },
+  "files": {
+    "graydemo": {
+      "bytes": 3144,
+      "sha256": "452dd904b165d120db85cca614801ac8bb692597d901b07b5c09b273a2062794"
+    },
+    "graycal": {
+      "bytes": 2464,
+      "sha256": "9a77c4d382b0f18e08f50edd13c2eaece103d60d861c1d93f58398867f0b4e65"
+    },
+    "lcdpwm": {
+      "bytes": 2412,
+      "sha256": "e125000ccbad3caa51ff0b1afd5689e5fccba0776c466c92a20c91afe94d6313"
+    }
+  },
+  "final_display": "launch graycal -r 75 -l 7 -d 9",
+  "optical_result": "MIX usable with visible fine dots; global PWM rejected: flicker and rolling brightness, including 40 Hz"
+}

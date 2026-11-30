@@ -1,0 +1,54 @@
+sdk/examples/keys.c:25:25: warning: The left operand of '==' is a garbage value [core.UndefinedBinaryOperatorResult]
+   25 |             if (e->type == NN_INPUT_KEY)
+      |                 ~~~~~~~ ^
+sdk/examples/keys.c:11:9: note: Assuming 'fd' is >= 0
+   11 |     if (fd < 0) { printf("keys: /dev/input: %s\n", errstr(fd)); return 1; }
+      |         ^~~~~~
+sdk/examples/keys.c:11:5: note: Taking false branch
+   11 |     if (fd < 0) { printf("keys: /dev/input: %s\n", errstr(fd)); return 1; }
+      |     ^
+sdk/examples/keys.c:12:9: note: Assuming 'argc' is <= 1
+   12 |     if (argc > 1 && !strcmp(argv[1], "spin")) {
+      |         ^~~~~~~~
+sdk/examples/keys.c:12:18: note: Left side of '&&' is false
+   12 |     if (argc > 1 && !strcmp(argv[1], "spin")) {
+      |                  ^
+sdk/examples/keys.c:17:26: note: 'argc' is <= 1
+   17 |     for (const char *p = argc > 1 ? argv[1] : ""; *p >= '0' && *p <= '9'; ++p) left = left * 10 + (*p - '0');
+      |                          ^~~~
+sdk/examples/keys.c:17:26: note: '?' condition is false
+sdk/examples/keys.c:17:61: note: Left side of '&&' is false
+   17 |     for (const char *p = argc > 1 ? argv[1] : ""; *p >= '0' && *p <= '9'; ++p) left = left * 10 + (*p - '0');
+      |                                                             ^
+sdk/examples/keys.c:18:47: note: 'left' is 0
+   18 |     printf("keys: reading /dev/input (%s)\n", left ? "a number of events" : "Esc ends");
+      |                                               ^~~~
+sdk/examples/keys.c:18:47: note: '?' condition is false
+sdk/examples/keys.c:20:5: note: Loop condition is true.  Entering loop body
+   20 |     for (;;) {
+      |     ^
+sdk/examples/keys.c:21:17: note: Calling 'sys_read'
+   21 |         int n = sys_read(fd, ev, sizeof ev);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~
+lib/sys.h:272:5: note: Returning without writing to 'buf->type'
+  272 |     return NN_SYSCALL3(SYS_READ, fd, (uintptr_t)buf, len);
+      |     ^
+sdk/examples/keys.c:21:17: note: Returning from 'sys_read'
+   21 |         int n = sys_read(fd, ev, sizeof ev);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~
+sdk/examples/keys.c:22:13: note: Assuming 'n' is > 0
+   22 |         if (n <= 0) break;
+      |             ^~~~~~
+sdk/examples/keys.c:22:9: note: Taking false branch
+   22 |         if (n <= 0) break;
+      |         ^
+sdk/examples/keys.c:23:25: note: Assuming the condition is true
+   23 |         for (int i = 0; i < n / (int)sizeof ev[0]; ++i) {
+      |                         ^~~~~~~~~~~~~~~~~~~~~~~~~
+sdk/examples/keys.c:23:9: note: Loop condition is true.  Entering loop body
+   23 |         for (int i = 0; i < n / (int)sizeof ev[0]; ++i) {
+      |         ^
+sdk/examples/keys.c:25:25: note: The left operand of '==' is a garbage value
+   25 |             if (e->type == NN_INPUT_KEY)
+      |                 ~~~~~~~ ^
+1 warning generated.

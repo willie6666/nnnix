@@ -1,10 +1,11 @@
 # A 3D Minecraft client for the board: version choice and plan
 
-Created 2026-12-14. Status (2026-12-14): **phases 0-5 done, phase 6 in part, phase 7 not
-started.** `vox` runs on the board: it joins the server on the Mac, draws the world in 3D at
-4-6 frames/s, walks, jumps, breaks and places blocks, and starts from the launcher (Games >
-Vox). Not done: chat on the screen, other players, and keeping columns beyond the window
-(phase 7). Results are in "Phases 2-6: what was built" below.
+Created 2026-12-14. Status (2026-12-14): **phases 0-5 and 7 done, phase 6 in part.** `vox`
+runs on the board: it joins the server on the Mac (now the default terrain: hills, caves,
+water, trees), keeps every column it is sent in flash, draws the world in 3D at 2-3
+frames/s on hills (4-6 on superflat), walks, jumps, breaks and places blocks, and starts
+from the launcher (Games > Vox). Not done: chat on the screen and other players. Results
+are in "Phases 2-6: what was built" and "Phase 7: what was built" below.
 
 Goal: a program on the NUC140 (working name `vox`) that connects to a
 Minecraft Java Edition server running on the Mac, in offline mode, and
@@ -197,9 +198,8 @@ Decisions and findings:
   block: air, dark solid, light solid, liquid (3,840 B). A 256-entry table
   (64 B) classes the 1.8 block ids. Addressing is modulo 32, so the window
   moves (in steps of 8, keeping the player 12-20 blocks from its sides)
-  without copying. The strips it moves onto get the profile of the last
-  column seen at its centre, because the server never resends a column:
-  exact on superflat, a stand-in elsewhere. Phase 7 would replace this.
+  without copying. (Until phase 7 the strips it moved onto got the profile
+  of the last column seen at its centre: exact on superflat only.)
 - **Renderer:** a ray per pixel (128 x 64), grid traversal in Q12 fixed
   point. Looking up and down shears the picture (y-shearing) instead of
   pitching the camera, so a column of pixels shares one horizontal
@@ -268,16 +268,12 @@ First test by the user (2026-12-14), and what changed:
   frames (7 bytes each, 6,846) and about two keyboard frames, so keys did
   not reach the board; the server saw the player stand still.
 
-Normal terrain (2026-12-14): `MC_WORLD=normal tools/mcserver.sh start` runs
-a second server on port 25566 with the default generator. In the simulator
-vox joined it: 3,570 KiB, 56 columns, 296 sections, all decoded, spawn at
-y 73 among hills and trees. What it shows is right only near where it
-joined: the window is 15 blocks high and 32 wide, the server does not send
-a column twice, so hills more than 10 blocks above the join height are cut
-off, and ground the window moves onto is filled with one column's profile,
-which on hills is wrong. Leaves count as dark solid blocks, so forests are
-dark masses. Doing it properly needs phase 7 (columns kept in flash), and a
-window that can move up and down from it. Not yet tried on the board.
+Normal terrain (2026-12-14): in the simulator vox joined a server with the
+default generator: 3,570 KiB, 56 columns, 296 sections, all decoded, spawn
+at y 73 among hills and trees. Without phase 7 it was right only near where
+it joined (see the window above). Leaves count as dark solid blocks, so
+forests are dark masses. Since phase 7 the one server (`tools/mcserver.sh`,
+port 25565) has the default terrain; the superflat world was deleted.
 
 Open:
 
@@ -290,9 +286,59 @@ Open:
   started nothing twice; the second did.
 - The diag service has no RAM while vox runs, so it cannot press keys or
   read the screen then.
-- Phase 6 rest: the chat line and other players. Phase 7: columns beyond
-  the window. Both need RAM that vox does not have beside a telnet shell
-  (about 250 B is left); from the launcher alone there is more.
+- Phase 6 rest: the chat line and other players. They need RAM that vox
+  does not have beside a telnet shell; from the launcher alone there is
+  more.
+
+## Phase 7: what was built
+
+Every column the server sends (ground-up) goes to a file of its own,
+`/home/.vox/CX,CZ`: the section mask (2 bytes), then each section the mask
+has as 1,024 bytes, 2 bits a block, rows laid out like the window's so a
+layer copies in bytes (`bin/vox_store.c`, `vw_layer`). A normal-terrain
+column is 5-6 sections, 5-6 KiB. Files of unloaded columns are removed;
+the files of an earlier run are removed at the start (the server sends
+everything again at a join).
+
+- **The window moves up and down now:** it keeps the feet 3 to 8 blocks
+  above its bottom; going higher or lower reloads it from the files
+  (`vw_moves`, `vw_reset`). A step aside (8 blocks) loads only the columns
+  of the strip it moves onto (`vw_follow` returns them as a mask). Columns
+  not yet in flash are air until they come.
+- **Changes are written back:** blocks broken or placed, and the server's
+  block changes inside the window, mark the column; before the window
+  moves, marked columns are copied to `/home/.vox/new` with the window's
+  part, which is then renamed over the old file (littlefs copies a file
+  written in the middle anyway). Block changes the server sends for ground
+  outside the window are not kept (in a test, lava flowing in a cave at
+  y 15 while the player was at y 73).
+- **No file work inside the reader's callbacks:** they pack the blocks (16
+  bytes a 128-byte read) and note the column; `vs_flush` writes after
+  each `vp_feed`. The window moves only from `play()` itself: a `rename`
+  puts two 64-byte paths and two requests (about 300 B) on the program's
+  stack, and called under the reader and the answers it overflowed the
+  1 KiB stack twice ("stack overflow vox 952").
+- **RAM:** the 2 KiB stack-free budget beside a telnet shell is gone; to fit
+  (5,740 B of data, 116 more than before; 5,828 did not load), the packets
+  are made in `rx` (no `tx`), the window lost the profile, and the unload
+  list is 2 long. A per-pixel division instead of the row table (256 B) was
+  tried: 400 ms a frame instead of 200.
+- **Receiving:** 40 ms per frame held the join to 10-40 KiB/s; now up to
+  150 ms per frame while playing and 400 ms while loading. The board takes
+  about 125 KiB/s while it reads.
+
+Checked: a script (`checkstore.py`, kept out of the repository) decoded the
+simulator's capture of the stream with `tools/mcprobe.py` and compared
+every file block by block, with the server's block changes applied: 49
+files equal. In the simulator a pit dug, a teleport 50 blocks away and back
+showed the pit again. On the board (autopilot 90 s on hills): 3,815 KiB,
+59 columns, 257 frames, 2.7 frames/s; drawing 41.4 s, network 33.7 s,
+files 14.7 s, 77 window moves 12.8 s (166 ms each); 46 files, 370 KiB of
+flash; stack peak 832 of 1,024 B.
+
+Open: a window move is a pause of about 0.17 s; the frame rate on hills is
+half that on superflat (rays go further between blocks); writing the
+column files costs about 15% of the time while columns come.
 
 ### Phase 2: headless client on the board
 
@@ -345,12 +391,10 @@ Open:
 - Other players and entities as simple markers (Spawn Player 0x0C, Entity
   Relative Move 0x15), if code space allows.
 
-### Phase 7: beyond the window
+### Phase 7: beyond the window (done, see "Phase 7: what was built")
 
-- Cache every column the server sends in a compact form (top 32 blocks
-  around the play height, 2 bits each = 2 KiB a column) in
-  `/home/vox.cache` or on the USB drive. Reload the window from it when
-  the player moves.
+- Cache every column the server sends in a compact form in flash. Reload
+  the window from it when the player moves.
 - Optional: the modern server with ViaVersion/ViaBackwards/ViaRewind,
   USB keyboard and mouse, 2-level gray if GRAYSCALE.md finds a stable
   method.
@@ -361,7 +405,7 @@ Open:
 | --- | --- | --- |
 | Code over 17 KiB | The program will not load | Shrink the firmware with a build option, drop features per phase, or a Mac-side proxy that turns the protocol into a compact one (the board then no longer speaks the real protocol, so this is the last resort) |
 | Join floods (normal terrain, 3 MiB) | Slow join, Keep Alive late | Superflat or a small world; the parser must keep up and answer Keep Alive in between |
-| Columns not resent | Black areas after walking | Phase 7 cache |
+| Columns not resent | Black areas after walking | Phase 7 cache (done) |
 | Server movement checks | "Moved too quickly" / "Flying is not enabled" kicks | `allow-flight=true`, spectator first, send positions every 50 ms like the real client |
 | 1.8 documentation gaps | Wrong field layouts | Phase 1 verifies everything against the real server before C code |
 

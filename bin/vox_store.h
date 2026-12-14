@@ -1,0 +1,32 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* vox's columns in flash: every column the server sends is kept in a file
+ * of its own, /home/.vox/CX,CZ, so the window (vox_world.h) can move up,
+ * down and aside onto ground it was not over when the column came: the
+ * server sends a column once while it is in view (3 columns each way).
+ *
+ * A file: the section mask (2 bytes, little-endian), then each section the
+ * mask has, lowest first, as 1024 bytes: 16 layers y of 64 bytes, laid out
+ * as vw_layer's. Blocks changed in the window (by the player, or the
+ * server's block changes) are written back when it moves; changes the
+ * server sends for ground outside the window are not kept.
+ *
+ * The reader's callbacks only note what came (vs_column, vs_blocks,
+ * vs_unload); vs_flush does the file work after vp_feed returns. Errors
+ * (a full flash) only stop the keeping. */
+#ifndef VOX_STORE_H
+#define VOX_STORE_H
+#include <stdint.h>
+#include "vox_world.h"
+
+void vs_init(void);                     /* the files of an earlier run removed */
+void vs_column(int32_t cx, int32_t cz, unsigned mask, int ground);
+void vs_blocks(int32_t cx, int32_t cz, const uint8_t *le, unsigned count);
+void vs_unload(int32_t cx, int32_t cz);
+/* After each vp_feed. BUF (128 bytes) is free for it meanwhile. */
+void vs_flush(struct vw *w, uint8_t *buf);
+
+void vs_dirty(const struct vw *w, int32_t x, int32_t z);   /* a block changed in the window */
+void vs_save(struct vw *w, uint8_t *buf);                   /* before it moves */
+void vs_load(struct vw *w, unsigned columns, uint8_t *buf); /* after: a column mask */
+int vs_known(int32_t cx, int32_t cz);   /* kept, or coming now */
+#endif

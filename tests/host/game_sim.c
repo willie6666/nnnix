@@ -12,8 +12,9 @@
  *         MS:knob=N the knob (ADC7) at N, 0-4095
  *   KEY: up down left right space enter esc minus equal bs tab pgdn f2, a letter or digit (it
  *        types itself), pad1 ... pad9, mouse (the left button), mouse2 (the right)
- * ARGs go to the game after its name; it may open host files (one at a time)
- * and directories to read them, and allocate memory.
+ * ARGs go to the game after its name; it may open host files (4 at a time)
+ * to read, write and create, a directory to read, make and remove and
+ * rename files, and allocate memory. The board's /home is DIR/home.
  * /dev/audio takes samples into DIR/audio.u8, each stamped with the clock:
  * DIR/audio.txt lists "MS BYTES" per write. /dev/tone's words go to
  * DIR/tone.txt as "MS CENTIHERTZ", "MS volume V", "MS wave W" and "MS close".
@@ -49,7 +50,8 @@ const char *errstr(int e) { (void)e; return "error"; }
 #define FD_INPUT 10
 #define FD_LCD 11
 #define FD_AUDIO 12
-#define FD_FILE 13
+#define FD_FILE 20                    /* up to FILES open files: 20, 21, ... */
+#define FILES 4
 #define FD_TONE 14
 #define FD_DIR 15
 #define FD_SOCK 16
@@ -57,7 +59,7 @@ const char *errstr(int e) { (void)e; return "error"; }
 
 static struct step { uint32_t at; uint8_t type, code, down, shot; int8_t dy; char ch; uint16_t knob; int8_t dx; } steps[STEPS];
 static DIR *dirp;
-static FILE *file, *audio, *audio_log, *tone;
+static FILE *files[FILES], *audio, *audio_log, *tone;
 static int nsteps, next_step;
 static uint32_t now, limit;
 static uint8_t frame[1024];
@@ -93,6 +95,19 @@ static FILE *fopen_in_dir(const char *name)
     snprintf(path, sizeof path, "%s/%s", dir, name);
     return fopen(path, "wb");
 }
+
+/* The board's /home is DIR/home (made when needed), so programs can keep
+ * files without touching the Mac's own; other paths are the Mac's. */
+static const char *host_path(const char *p, char *buf, size_t size)
+{
+    if (strncmp(p, "/home/", 6) && strcmp(p, "/home")) return p;
+    snprintf(buf, size, "%s/home", dir);
+    mkdir(buf, 0755);
+    snprintf(buf, size, "%s%s", dir, p);
+    return buf;
+}
+
+static FILE *file_of(intptr_t fd) { return fd >= FD_FILE && fd < FD_FILE + FILES ? files[fd - FD_FILE] : 0; }
 
 /* While a connection is open, `now` keeps up with the real clock. */
 static uint32_t real_base;
@@ -165,16 +180,36 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
             return FD_TONE;
         }
         if (!strncmp((const char *)a, "/dev/", 5)) return SYS_ENOENT;
+        const char *hp = host_path((const char *)a, path, sizeof path);
         struct stat st;
-        if (!stat((const char *)a, &st) && S_ISDIR(st.st_mode)) {
+        int there = !stat(hp, &st);
+        if (there && S_ISDIR(st.st_mode)) {
             if (dirp) return SYS_EMFILE;
-            dirp = opendir((const char *)a);
+            dirp = opendir(hp);
             return dirp ? FD_DIR : SYS_ENOENT;
         }
         if (b & O_DIRECTORY) return SYS_ENOTDIR;
-        if (file) return SYS_EMFILE;
-        file = fopen((const char *)a, "rb");
-        return file ? FD_FILE : SYS_ENOENT;
+        int slot = 0;
+        while (slot < FILES && files[slot]) ++slot;
+        if (slot == FILES) return SYS_EMFILE;
+        if (!there && !(b & O_CREAT)) return SYS_ENOENT;
+        if (there && (b & O_EXCL)) return SYS_EEXIST;
+        const char *mode = (b & O_ACCMODE) == O_RDONLY ? "rb" : b & O_APPEND ? "ab"
+                         : b & O_TRUNC || !there ? ((b & O_ACCMODE) == O_RDWR ? "w+b" : "wb") : "r+b";
+        files[slot] = fopen(hp, mode);
+        return files[slot] ? FD_FILE + slot : SYS_ENOENT;
+    }
+    case SYS_MKDIR: {
+        char path[512];
+        return mkdir(host_path((const char *)a, path, sizeof path), 0755) ? SYS_EEXIST : 0;
+    }
+    case SYS_UNLINK: {
+        char path[512];
+        return remove(host_path((const char *)a, path, sizeof path)) ? SYS_ENOENT : 0;
+    }
+    case SYS_RENAME: {
+        char from[512], to[512];
+        return rename(host_path((const char *)a, from, sizeof from), host_path((const char *)b, to, sizeof to)) ? SYS_ENOENT : 0;
     }
     case SYS_READDIR: {
         struct dirent *de;
@@ -191,7 +226,8 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     }
     case SYS_STAT: {
         struct stat st;
-        if (stat((const char *)a, &st)) return SYS_ENOENT;
+        char path[512];
+        if (stat(host_path((const char *)a, path, sizeof path), &st)) return SYS_ENOENT;
         ((struct nn_stat *)b)->type = S_ISDIR(st.st_mode) ? NN_TYPE_DIR : NN_TYPE_FILE;
         ((struct nn_stat *)b)->size = (uint32_t)st.st_size;
         return 0;
@@ -201,15 +237,15 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     case SYS_ALLOC: return (intptr_t)malloc((size_t)a);
     case SYS_FREE: free((void *)a); return 0;
     case SYS_CLOSE:
-        if (a == FD_FILE && file) { fclose(file); file = 0; }
+        if (file_of(a)) { fclose(files[a - FD_FILE]); files[a - FD_FILE] = 0; }
         if (a == FD_DIR && dirp) { closedir(dirp); dirp = 0; }
         if (a == FD_AUDIO && audio) { fclose(audio); fclose(audio_log); audio = audio_log = 0; }
         if (a == FD_TONE && tone) { fprintf(tone, "%u close\n", (unsigned)now); fclose(tone); tone = 0; }
         if (a == FD_SOCK && sock >= 0) { close(sock); sock = -1; }
         return 0;
     case SYS_LSEEK:
-        if (a != FD_FILE || !file || fseek(file, (long)b, (int)c)) return SYS_EINVAL;
-        return (intptr_t)ftell(file);
+        if (!file_of(a) || fseek(file_of(a), (long)b, (int)c)) return SYS_EINVAL;
+        return (intptr_t)ftell(file_of(a));
     case SYS_WRITE:
         if (a == FD_LCD) { memcpy(frame, (const void *)b, c < 1024 ? (size_t)c : 1024u); return c; }
         if (a == FD_SOCK) return send(sock, (const void *)b, (size_t)c, 0) == c ? c : SYS_EIO;
@@ -231,6 +267,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
             }
             return c;
         }
+        if (file_of(a)) return (intptr_t)fwrite((const void *)b, 1, (size_t)c, file_of(a));
         if (a == FD_AUDIO && audio) {
             fwrite((const void *)b, 1, (size_t)c, audio);
             fprintf(audio_log, "%u %d\n", (unsigned)now, (int)c);
@@ -239,7 +276,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         fwrite((const void *)b, 1, (size_t)c, stdout);
         return c;
     case SYS_READ: {
-        if (a == FD_FILE && file) return (intptr_t)fread((void *)b, 1, (size_t)c, file);
+        if (file_of(a)) return (intptr_t)fread((void *)b, 1, (size_t)c, file_of(a));
         if (a == FD_SOCK) {                  /* what came is kept in DIR/net.bin */
             static FILE *net;
             ssize_t got = recv(sock, (void *)b, (size_t)c, MSG_DONTWAIT);

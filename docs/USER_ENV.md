@@ -818,7 +818,7 @@ PBM pictures.
 `vox` joins a Minecraft Java Edition 1.8.x server (protocol 47) and shows
 the world in 3D on the LCD. The server must be in offline mode with
 compression off; `tools/mcserver.sh` runs such a server on a computer
-(docs/MINECRAFT_PLAN.md: Paper 1.8.8, a superflat world, creative mode).
+(docs/MINECRAFT_PLAN.md: Paper 1.8.8, the default terrain, creative mode).
 
 ```
 echo 192.168.2.224 25565 nnnix > /etc/vox   server IP, port (default 25565), player name (default nnnix)
@@ -845,16 +845,21 @@ lowest row still meets the ground about 8 blocks away, looking down at about
 30 degrees. Walking into a step one block high jumps onto it.
 
 The top line shows the block position (x, y, z) and frames per second. Each
-run adds a line to `/home/vox.log`: why it ended, KiB received, columns,
-frames and the frame rate. On the board it draws 4 to 5 frames a second; a
-join to the superflat world is about 610 KiB.
+run adds two lines to `/home/vox.log`: why it ended, KiB received, columns,
+frames and the frame rate; then the milliseconds spent drawing, on the
+network, on the column files, and moving the window. On the board it draws
+2 to 3 frames a second on hills (4 to 5 on a superflat world); a join is
+about 3.5 MiB, about 30 s.
 
-It keeps only the blocks around the player: 32 by 32 blocks, from 5 below
-the feet to 10 above them. Further away the picture ends (the horizon), and
-ground the server sent while it was outside that window comes back as the
-ground last seen (right on a superflat world, not on hills or buildings).
-The program takes 12 KiB of APROM and about 6.7 KiB of RAM (5.6 KiB of data, a 1 KiB stack), so it starts from
-the launcher or with `launch` beside one telnet session, not from a shell that
+It draws only the blocks around the player: 32 by 32 blocks, 15 high (the
+feet 3 to 8 above the bottom); further away the picture ends (the horizon).
+Every column the server sends is kept in flash, in `/home/.vox` (about
+6 KiB a column, some 50 at a time, removed when the server unloads them
+and at the next start), and the window is loaded from there as the player
+moves: a short pause every 8 blocks walked or few blocks climbed. Blocks
+broken and placed are written back. The program takes 15 KiB of APROM and
+about 6.8 KiB of RAM (5.7 KiB of data, a 1 KiB stack), so it starts from the
+launcher or with `launch` beside one telnet session, not from a shell that
 holds more.
 
 ### slide: a melody game for a slide instrument

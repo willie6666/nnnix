@@ -33,40 +33,76 @@ static void put(struct vw *w, unsigned i, unsigned cls)
     *c = (uint8_t)((*c & ~(3u << s)) | cls << s);
 }
 
-/* x and z in [x0, x1) and [z0, z1), every height: the profile, or air. */
-static void fill(struct vw *w, int32_t x0, int32_t x1, int32_t z0, int32_t z1, int profile)
+/* x and z in [x0, x1) and [z0, z1), every height, become air; the columns
+ * they are in join MASK (x0 and x1 are multiples of 4). */
+static unsigned clear(struct vw *w, int32_t x0, int32_t x1, int32_t z0, int32_t z1, unsigned mask)
 {
     for (int32_t wy = 0; wy < VW_H; ++wy)
         for (int32_t z = z0; z < z1; ++z)
-            for (int32_t x = x0; x < x1; ++x) put(w, index_of(x, wy, z), profile ? w->tmpl[wy] : VW_AIR);
+            for (int32_t x = x0; x < x1; x += 4) w->cell[index_of(x, wy, z) >> 2] = 0;
+    for (int32_t cx = x0 >> 4; cx <= (x1 - 1) >> 4; ++cx)
+        for (int32_t cz = z0 >> 4; cz <= (z1 - 1) >> 4; ++cz)
+            mask |= 1u << ((cx - (w->ox >> 4)) * 3 + (cz - (w->oz >> 4)));
+    return mask;
+}
+
+static int32_t bottom(int32_t y)
+{
+    y -= 5;
+    return y < 0 ? 0 : y > 256 - VW_H ? 256 - VW_H : y;
 }
 
 void vw_reset(struct vw *w, int32_t x, int32_t y, int32_t z)
 {
-    y -= 5;
-    w->yb = y < 0 ? 0 : y > 256 - VW_H ? 256 - VW_H : y;
+    w->yb = bottom(y);
     w->ox = (x - 12) & ~7;
     w->oz = (z - 12) & ~7;
-    fill(w, w->ox, w->ox + VW_W, w->oz, w->oz + VW_W, 1);
+    clear(w, w->ox, w->ox + VW_W, w->oz, w->oz + VW_W, 0);
 }
 
-void vw_follow(struct vw *w, int32_t x, int32_t z)
+int vw_moves(const struct vw *w, int32_t x, int32_t y, int32_t z)
 {
     int32_t nx = (x - 12) & ~7, nz = (z - 12) & ~7, dx = nx - w->ox, dz = nz - w->oz;
-    if (!dx && !dz) return;
+    if ((y - w->yb < 3 || y - w->yb > 8) && bottom(y) != w->yb) return 2;
+    if (dx >= VW_W || dx <= -VW_W || dz >= VW_W || dz <= -VW_W) return 2;
+    return dx || dz;
+}
+
+unsigned vw_follow(struct vw *w, int32_t x, int32_t z)
+{
+    int32_t nx = (x - 12) & ~7, nz = (z - 12) & ~7, dx = nx - w->ox, dz = nz - w->oz;
+    if (!dx && !dz) return 0;
     if (dx >= VW_W || dx <= -VW_W || dz >= VW_W || dz <= -VW_W) {
         w->ox = nx;
         w->oz = nz;
-        fill(w, nx, nx + VW_W, nz, nz + VW_W, 1);
-        return;
+        return clear(w, nx, nx + VW_W, nz, nz + VW_W, 0);
     }
-    /* The strips the window moved onto (their old cells held the far side). */
-    if (dx > 0) fill(w, w->ox + VW_W, nx + VW_W, nz, nz + VW_W, 1);
-    if (dx < 0) fill(w, nx, w->ox, nz, nz + VW_W, 1);
-    if (dz > 0) fill(w, nx, nx + VW_W, w->oz + VW_W, nz + VW_W, 1);
-    if (dz < 0) fill(w, nx, nx + VW_W, nz, w->oz, 1);
+    int32_t ox = w->ox, oz = w->oz;
     w->ox = nx;
     w->oz = nz;
+    /* The strips the window moved onto (their old cells held the far side). */
+    unsigned mask = 0;
+    if (dx > 0) mask = clear(w, ox + VW_W, nx + VW_W, nz, nz + VW_W, mask);
+    if (dx < 0) mask = clear(w, nx, ox, nz, nz + VW_W, mask);
+    if (dz > 0) mask = clear(w, nx, nx + VW_W, oz + VW_W, nz + VW_W, mask);
+    if (dz < 0) mask = clear(w, nx, nx + VW_W, nz, oz, mask);
+    return mask;
+}
+
+void vw_layer(struct vw *w, int32_t cx, int32_t cz, int32_t y, uint8_t layer[64], int out)
+{
+    int32_t wy = y - w->yb, x0 = cx * 16, z0 = cz * 16, x1 = x0 + 16, z1 = z0 + 16;
+    if ((uint32_t)wy >= VW_H) return;
+    if (x0 < w->ox) x0 = w->ox;
+    if (z0 < w->oz) z0 = w->oz;
+    if (x1 > w->ox + VW_W) x1 = w->ox + VW_W;
+    if (z1 > w->oz + VW_W) z1 = w->oz + VW_W;
+    for (int32_t z = z0; z < z1; ++z)
+        for (int32_t x = x0; x < x1; x += 4) {
+            uint8_t *c = &w->cell[index_of(x, wy, z) >> 2], *l = &layer[(z & 15) << 2 | (x & 15) >> 2];
+            if (out) *l = *c;
+            else *c = *l;
+        }
 }
 
 unsigned vw_get(const struct vw *w, int32_t x, int32_t y, int32_t z)
@@ -95,7 +131,7 @@ void vw_column(struct vw *w, int32_t cx, int32_t cz, int ground)
     if (z0 < w->oz) z0 = w->oz;
     if (x1 > w->ox + VW_W) x1 = w->ox + VW_W;
     if (z1 > w->oz + VW_W) z1 = w->oz + VW_W;
-    if (x0 < x1 && z0 < z1) fill(w, x0, x1, z0, z1, 0);
+    if (x0 < x1 && z0 < z1) clear(w, x0, x1, z0, z1, 0);
 }
 
 void vw_blocks(struct vw *w, int32_t cx, int32_t cz, unsigned sy, unsigned index, const uint8_t *le, unsigned count)
@@ -103,13 +139,12 @@ void vw_blocks(struct vw *w, int32_t cx, int32_t cz, unsigned sy, unsigned index
     int32_t base = (int32_t)sy * 16 - w->yb;            /* the section's lowest y in the window */
     if (base <= -16 || base >= VW_H) return;
     int32_t wx0 = cx * 16 - w->ox, wz0 = cz * 16 - w->oz;
-    int inside = wx0 > -16 && wx0 < VW_W && wz0 > -16 && wz0 < VW_W;
+    if (wx0 <= -16 || wx0 >= VW_W || wz0 <= -16 || wz0 >= VW_W) return;
     for (; count; --count, ++index, le += 2) {
         int32_t wy = base + (int32_t)(index >> 8);
         if ((uint32_t)wy >= VW_H) continue;
         unsigned x = index & 15, z = index >> 4 & 15, cls = vw_class((unsigned)le[0] | (unsigned)le[1] << 8);
-        if (x == 8 && z == 8) w->tmpl[wy] = (uint8_t)cls;
-        if (inside && (uint32_t)(wx0 + (int32_t)x) < VW_W && (uint32_t)(wz0 + (int32_t)z) < VW_W)
+        if ((uint32_t)(wx0 + (int32_t)x) < VW_W && (uint32_t)(wz0 + (int32_t)z) < VW_W)
             put(w, index_of(cx * 16 + (int32_t)x, wy, cz * 16 + (int32_t)z), cls);
     }
 }

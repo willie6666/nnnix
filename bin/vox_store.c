@@ -1,0 +1,219 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* vox's columns in flash (vox_store.h). */
+#include "vox_store.h"
+#include "../lib/fmt.h"
+#include "../lib/string.h"
+#include "../lib/sys.h"
+
+#define DIR "/home/.vox"
+#define GONE 2                           /* unloads noted in one feed (more: their files stay) */
+#define LAYER 64
+#define SECTION 1024
+
+static struct {
+    int fd;                              /* the column being written, or -1 */
+    int32_t cx, cz;                      /* the column coming (active) */
+    uint32_t left;                       /* its blocks still to come */
+    int32_t dcx, dcz;                    /* one that did not finish, to remove (drop) */
+    uint8_t active, pending, lost, moved, drop, off, n, acc, nacc, ngone;
+    uint16_t dirty;                      /* the window's columns changed since loaded (its column mask) */
+    int16_t gone[GONE][2];
+    uint8_t out[20];                     /* packed blocks not yet written: a feed brings at most 16 */
+} st = { .fd = -1 };
+
+static void name(char *s, int32_t cx, int32_t cz) { nn_snprintf(s, 32, DIR "/%d,%d", (int)cx, (int)cz); }
+
+__attribute__((noinline)) static void remove(int32_t cx, int32_t cz)
+{
+    char path[32];
+    name(path, cx, cz);
+    sys_unlink(path);
+}
+
+void vs_init(void)
+{
+    struct nn_dirent d;
+    char path[sizeof DIR + NN_NAME_MAX];
+    sys_mkdir(DIR);
+    for (int found = 1; found;) {                       /* removing while reading may skip some */
+        found = 0;
+        int fd = sys_open(DIR, O_RDONLY | O_DIRECTORY);
+        if (fd < 0) return;
+        while (sys_readdir(fd, &d) > 0) {
+            nn_snprintf(path, sizeof path, DIR "/%s", d.name);
+            found += !sys_unlink(path);
+        }
+        sys_close(fd);
+    }
+}
+
+void vs_column(int32_t cx, int32_t cz, unsigned mask, int ground)
+{
+    if (!ground || !mask) return;
+    if (st.active) {                                    /* the one before was cut short */
+        st.drop = 1;
+        st.dcx = st.cx;
+        st.dcz = st.cz;
+    }
+    unsigned sections = 0;
+    for (unsigned m = mask; m; m &= m - 1) ++sections;
+    st.active = st.pending = 1;
+    st.cx = cx;
+    st.cz = cz;
+    st.left = sections * 4096u;
+    st.lost = st.off;
+    st.moved = 0;
+    st.out[0] = (uint8_t)mask;
+    st.out[1] = (uint8_t)(mask >> 8);
+    st.n = 2;
+    st.acc = st.nacc = 0;
+}
+
+void vs_blocks(int32_t cx, int32_t cz, const uint8_t *le, unsigned count)
+{
+    if (!st.active || cx != st.cx || cz != st.cz) return;
+    for (; count && st.left; --count, le += 2, --st.left) {
+        st.acc = (uint8_t)(st.acc | vw_class((unsigned)le[0] | (unsigned)le[1] << 8) << st.nacc * 2);
+        if (++st.nacc < 4) continue;
+        if (st.n < sizeof st.out) st.out[st.n++] = st.acc;
+        else st.lost = 1;
+        st.acc = st.nacc = 0;
+    }
+}
+
+void vs_unload(int32_t cx, int32_t cz)
+{
+    if (st.ngone < GONE) {
+        st.gone[st.ngone][0] = (int16_t)cx;
+        st.gone[st.ngone++][1] = (int16_t)cz;
+    }
+}
+
+/* What the window has of column cx, cz, from its file. */
+__attribute__((noinline)) static int load(struct vw *w, int32_t cx, int32_t cz, uint8_t *buf)
+{
+    char path[32];
+    if (st.active && cx == st.cx && cz == st.cz) return 0;   /* not all there yet: loaded when it is */
+    name(path, cx, cz);
+    int fd = sys_open(path, O_RDONLY);
+    if (fd < 0) return 0;
+    unsigned mask = 0, ok = sys_read(fd, buf, 2) == 2;
+    if (ok) mask = (unsigned)buf[0] | (unsigned)buf[1] << 8;
+    for (unsigned sy = 0, at = 2; ok && sy < 16; ++sy) {
+        if (!(mask >> sy & 1)) continue;
+        int32_t lo = (int32_t)sy * 16, y0 = lo > w->yb ? lo : w->yb, y1 = lo + 16 < w->yb + VW_H ? lo + 16 : w->yb + VW_H;
+        if (y0 < y1 && sys_lseek(fd, (int32_t)(at + (uint32_t)(y0 - lo) * LAYER), SEEK_SET) >= 0)
+            for (int32_t y = y0; ok && y < y1; y += 2) {
+                int two = y + 1 < y1;
+                ok = sys_read(fd, buf, two ? 2 * LAYER : LAYER) == (two ? 2 * LAYER : LAYER);
+                if (!ok) break;
+                vw_layer(w, cx, cz, y, buf, 0);
+                if (two) vw_layer(w, cx, cz, y + 1, buf + LAYER, 0);
+            }
+        at += SECTION;
+    }
+    sys_close(fd);
+    return 1;
+}
+
+void vs_flush(struct vw *w, uint8_t *buf)
+{
+    char path[32];
+    if (st.pending) {
+        if (st.fd >= 0) sys_close(st.fd);
+        st.fd = -1;
+        if (st.drop) remove(st.dcx, st.dcz);
+        st.drop = st.pending = 0;
+        if (!st.lost) {
+            name(path, st.cx, st.cz);
+            st.fd = sys_open(path, O_WRONLY | O_CREAT | O_TRUNC);
+            if (st.fd < 0) st.lost = 1;
+        }
+    }
+    if (st.active) {
+        if (st.fd >= 0 && st.n && sys_write(st.fd, st.out, st.n) != st.n) st.lost = 1;
+        st.n = 0;
+    }
+    if (st.active && !st.left) {
+        st.active = 0;
+        if (st.fd >= 0 && sys_close(st.fd)) st.lost = 1;
+        st.fd = -1;
+        if (st.lost) {                                  /* the flash is full, or failed: stop keeping */
+            remove(st.cx, st.cz);
+            st.off = 1;
+        } else if (st.moved) load(w, st.cx, st.cz, buf);   /* the window moved onto it meanwhile */
+    }
+    for (; st.ngone; --st.ngone) remove(st.gone[st.ngone - 1][0], st.gone[st.ngone - 1][1]);
+}
+
+/* The window's column bit of column cx, cz, if it overlaps. */
+static unsigned bit(const struct vw *w, int32_t cx, int32_t cz)
+{
+    int32_t i = cx - (w->ox >> 4), j = cz - (w->oz >> 4);
+    if (i < 0 || i > 2 || j < 0 || j > 2 || cx * 16 >= w->ox + VW_W || cz * 16 >= w->oz + VW_W) return 0;
+    return 1u << (i * 3 + j);
+}
+
+void vs_dirty(const struct vw *w, int32_t x, int32_t z)
+{
+    if ((uint32_t)(x - w->ox) < VW_W && (uint32_t)(z - w->oz) < VW_W) st.dirty |= (uint16_t)bit(w, x >> 4, z >> 4);
+}
+
+/* Column cx, cz's file again, with what the window has of it: a copy, then
+ * renamed over it (littlefs writes in the middle of a file by copying it
+ * anyway). Sections the window overlaps are added if the file lacks them. */
+__attribute__((noinline)) static void save(struct vw *w, int32_t cx, int32_t cz, uint8_t *buf)
+{
+    static const char to[] = DIR "/new";
+    char from[32];
+    if (st.active && cx == st.cx && cz == st.cz) return;   /* being written: loaded again when done */
+    name(from, cx, cz);
+    int in = sys_open(from, O_RDONLY);
+    if (in < 0) return;                                 /* never came: nothing to keep it in */
+    int out = -1, ok = sys_read(in, buf, 2) == 2;
+    unsigned mask = (unsigned)buf[0] | (unsigned)buf[1] << 8, now = mask;
+    for (int32_t y = w->yb; y < w->yb + VW_H; y += 16 - (y & 15)) now |= 1u << (y >> 4);
+    if (ok) out = sys_open(to, O_WRONLY | O_CREAT | O_TRUNC);
+    buf[0] = (uint8_t)now;
+    buf[1] = (uint8_t)(now >> 8);
+    ok = out >= 0 && sys_write(out, buf, 2) == 2;
+    for (unsigned sy = 0; ok && sy < 16; ++sy) {
+        if (!(now >> sy & 1)) continue;
+        for (int32_t y = (int32_t)sy * 16; ok && y < (int32_t)sy * 16 + 16; y += 2) {
+            if (mask >> sy & 1) ok = sys_read(in, buf, 2 * LAYER) == 2 * LAYER;
+            else memset(buf, 0, 2 * LAYER);
+            vw_layer(w, cx, cz, y, buf, 1);
+            vw_layer(w, cx, cz, y + 1, buf + LAYER, 1);
+            ok = ok && sys_write(out, buf, 2 * LAYER) == 2 * LAYER;
+        }
+    }
+    sys_close(in);
+    if (out >= 0 && sys_close(out)) ok = 0;
+    if (ok) ok = !sys_rename(to, from);
+    if (!ok && out >= 0) sys_unlink(to);
+}
+
+void vs_save(struct vw *w, uint8_t *buf)
+{
+    for (unsigned b = 0; b < 9; ++b)
+        if (st.dirty >> b & 1) save(w, (w->ox >> 4) + (int32_t)(b / 3), (w->oz >> 4) + (int32_t)(b % 3), buf);
+    st.dirty = 0;
+}
+
+void vs_load(struct vw *w, unsigned columns, uint8_t *buf)
+{
+    if (st.active) st.moved = 1;
+    for (unsigned b = 0; b < 9; ++b) {
+        int32_t cx = (w->ox >> 4) + (int32_t)(b / 3), cz = (w->oz >> 4) + (int32_t)(b % 3);
+        if (columns >> b & 1 && bit(w, cx, cz)) load(w, cx, cz, buf);
+    }
+}
+
+int vs_known(int32_t cx, int32_t cz)
+{
+    char path[32];
+    struct nn_stat s;
+    if (st.active && cx == st.cx && cz == st.cz) return 1;
+    name(path, cx, cz);
+    return !sys_stat(path, &s);
+}

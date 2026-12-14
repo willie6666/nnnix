@@ -17,6 +17,7 @@
 #include "game.h"
 #include "vox_proto.h"
 #include "vox_render.h"
+#include "vox_store.h"
 #include "vox_world.h"
 #include "../lib/fmt.h"
 #include "../lib/stdio.h"
@@ -32,12 +33,15 @@ enum { DIG = GAME_LOUDER, PLACE = GAME_PAGE, SIDE_L = GAME_SLOWER, SIDE_R = GAME
  * ground within about 8 blocks; down, about 30 degrees. */
 #define LOOK_UP 1000
 #define LOOK_DOWN 2400
-enum { OWE_STONE = 1, OWE_KEEPALIVE = 2, OWE_MOVE = 4 };
+enum { OWE_STONE = 1, OWE_KEEPALIVE = 2, OWE_MOVE = 4, OWE_FOLLOW = 8 };
 
 static struct vp vp;
 static struct vw world;
 static int sock = -1;
-static uint8_t tx[40], rx[128];      /* rx is also the text buffer before and after playing */
+/* rx: the server's bytes; between them the packets sent (all short), the
+ * column files' buffer (vox_store.h), and text before and after playing. */
+static uint8_t rx[128];
+#define tx rx
 static unsigned txn;
 static struct {
     int32_t pos[3], vy, shear;           /* feet, Q12; the look's slope */
@@ -47,6 +51,7 @@ static struct {
     uint32_t keepalive;
     const char *end;                     /* why it ended */
     uint32_t bytes, columns, frames, auto_ms;
+    uint32_t draw_ms, net_ms, keep_ms, moves, move_ms;    /* where the time went (keep: the column files) */
 } me;
 
 static void put(unsigned b) { tx[txn++] = (uint8_t)b; }
@@ -126,19 +131,44 @@ static void send_move(void)
     send();
 }
 
+/* The window moved with the player: what it had written back, what it
+ * moves onto loaded (vox_store.h). Called from play() itself: the kernel's
+ * file calls take much of the stack (a rename, 300 bytes). 2 when it moved
+ * up, down or far. */
+__attribute__((noinline)) static int follow(void)
+{
+    int32_t x = me.pos[0] >> 12, y = me.pos[1] >> 12, z = me.pos[2] >> 12;
+    int m = vw_moves(&world, x, y, z);
+    if (!m) return 0;
+    uint32_t t = sys_uptime();
+    vs_save(&world, rx);
+    unsigned columns = VW_ALL;
+    if (m == 2) vw_reset(&world, x, y, z);
+    else columns = vw_follow(&world, x, z);
+    vs_load(&world, columns, rx);
+    me.move_ms += sys_uptime() - t;
+    me.moves++;
+    return m;
+}
+
 __attribute__((noinline)) static void teleport(const struct vp_event *e)
 {
     for (int a = 0; a < 3; ++a) me.pos[a] = (e->v[5] >> a & 1 ? me.pos[a] : 0) + e->v[a] * 16;
     me.yaw = (uint16_t)((e->v[5] & 8 ? me.yaw : 0) + e->v[3]);
     me.vy = 0;
-    int32_t fy = me.pos[1] >> 12;
-    if (!me.placed || fy - world.yb < 2 || fy - world.yb > VW_H - 4) {
-        vw_reset(&world, me.pos[0] >> 12, fy, me.pos[2] >> 12);
+    if (!me.placed) {                                   /* nothing kept yet: the columns follow */
+        vw_reset(&world, me.pos[0] >> 12, me.pos[1] >> 12, me.pos[2] >> 12);
         me.ground = 0;
     }
     me.placed = 1;
-    vw_follow(&world, me.pos[0] >> 12, me.pos[2] >> 12);
-    me.owe |= OWE_MOVE;
+    me.owe |= OWE_MOVE | OWE_FOLLOW;
+}
+
+/* A block changed: in the window, and its column to be written back. */
+static void change(int32_t x, int32_t y, int32_t z, unsigned cls)
+{
+    vw_set(&world, x, y, z, cls);
+    vs_dirty(&world, x, z);
 }
 
 /* What the server's packets asked for. Not sent from inside the reader: a
@@ -158,7 +188,7 @@ static void answer(void)
         send();
     }
     if (me.owe & OWE_MOVE) send_move();
-    me.owe = 0;
+    me.owe &= OWE_FOLLOW;                               /* for play() */
 }
 
 static void on_event(void *ctx, const struct vp_event *e)
@@ -175,9 +205,14 @@ static void on_event(void *ctx, const struct vp_event *e)
     case VP_COLUMN:
         me.columns++;
         vw_column(&world, v[0], v[1], v[3]);
+        vs_column(v[0], v[1], (unsigned)v[2], v[3]);
+        if (!v[3])                                      /* some sections only: kept as a change */
+            for (int32_t z = v[1] * 16; z < v[1] * 16 + 16; z += 8)
+                for (int32_t x = v[0] * 16; x < v[0] * 16 + 16; x += 8) vs_dirty(&world, x, z);
         if (me.placed && v[0] == me.pos[0] >> 16 && v[1] == me.pos[2] >> 16) me.ground = 1;
         break;
-    case VP_BLOCK: vw_set(&world, v[0], v[1], v[2], vw_class((unsigned)v[3])); break;
+    case VP_UNLOAD: vs_unload(v[0], v[1]); break;
+    case VP_BLOCK: change(v[0], v[1], v[2], vw_class((unsigned)v[3])); break;
     case VP_KICK: me.end = "kicked by the server"; break;
     case VP_FATAL: me.end = v[0] == 1 ? "the server is in online mode" : v[0] == 2 ? "the server compresses" : "bad stream"; break;
     }
@@ -187,6 +222,7 @@ static void on_blocks(void *ctx, int32_t cx, int32_t cz, unsigned sy, unsigned i
 {
     (void)ctx;
     vw_blocks(&world, cx, cz, sy, index, le, count);
+    vs_blocks(cx, cz, le, count);
 }
 
 static const struct vp_sink sink = { on_event, on_blocks, 0 };
@@ -237,7 +273,6 @@ __attribute__((noinline)) static void tick(unsigned held)
     move(0, vx);
     move(2, vz);
     me.vy = (me.vy - 328) * 4014 >> 12;
-    vw_follow(&world, me.pos[0] >> 12, me.pos[2] >> 12);
 }
 
 /* The block under the crosshair, within reach. */
@@ -260,13 +295,14 @@ __attribute__((noinline)) static void use(unsigned pressed)
         put_position(h.b);
         put(face);
         send();
-        vw_set(&world, h.b[0], h.b[1], h.b[2], VW_AIR);
+        change(h.b[0], h.b[1], h.b[2], VW_AIR);
         return;
     }
     int32_t b[3] = { h.b[0], h.b[1], h.b[2] };
     b[h.axis] -= h.step;
     vw_set(&world, b[0], b[1], b[2], VW_DARK);
     if (blocked(me.pos)) { vw_set(&world, b[0], b[1], b[2], VW_AIR); return; }   /* not inside the player */
+    vs_dirty(&world, b[0], b[2]);
     begin(0x08);
     put_position(h.b);
     put(face);
@@ -295,8 +331,8 @@ __attribute__((noinline)) static void hud(uint32_t fps10)
     game_text(1, 1, s);
 }
 
-/* Bytes from the server, for at most 40 ms. 0 when it closed. */
-static int receive(void)
+/* Bytes from the server, for at most MS. 0 when it closed. */
+static int receive(uint32_t ms)
 {
     uint32_t start = sys_uptime();
     struct nn_sockinfo i;
@@ -307,8 +343,11 @@ static int receive(void)
         if (n <= 0) return 0;
         me.bytes += (uint32_t)n;
         vp_feed(&vp, rx, (uint32_t)n);
+        uint32_t t = sys_uptime();
+        vs_flush(&world, rx);
+        me.keep_ms += sys_uptime() - t;
         answer();
-    } while (!me.end && sys_uptime() - start < 40);
+    } while (!me.end && sys_uptime() - start < ms);
     return 1;
 }
 
@@ -333,21 +372,34 @@ __attribute__((noinline)) static void look(unsigned *pressed, unsigned *held)
     if (me.shear < -LOOK_DOWN) me.shear = -LOOK_DOWN;
 }
 
+__attribute__((noinline)) static void loading(void)
+{
+    char line[32];
+    nn_snprintf(line, sizeof line, "%u columns, %u KiB", (unsigned)me.columns, (unsigned)(me.bytes >> 10));
+    screen(me.placed ? "loading the world" : "joining", line);
+}
+
 static void play(void)
 {
     uint32_t start = sys_uptime(), last = start, shown = last, frames = 0, fps10 = 0, idle = 0, beat = 0;
-    char line[32];
     for (;;) {
         unsigned pressed = game_pressed(), held = game_held();
-        if (pressed & GAME_QUIT) return;
+        if (pressed & GAME_QUIT) break;
         if (me.auto_ms && me.ground) {                  /* autopilot: a square walk, a jump, a block */
             uint32_t t = sys_uptime() - start;
-            if (t > me.auto_ms) { me.end = "autopilot done"; return; }
+            if (t > me.auto_ms) { me.end = "autopilot done"; break; }
             held = GAME_UP | (t % 4000 < 400 ? GAME_RIGHT : 0) | (t % 3000 < 100 ? GAME_A : 0);
             if (t / 2500 != beat) { beat = t / 2500; pressed |= beat & 1 ? DIG : PLACE; }
         }
-        if (!receive()) { if (!me.end) me.end = "the server closed the connection"; }
-        if (me.end) return;
+        uint32_t t1 = sys_uptime();
+        int got = receive(me.ground ? 150 : 400);      /* a frame takes about 200 ms; joining, more for the columns */
+        me.net_ms += sys_uptime() - t1;
+        if (!got) { if (!me.end) me.end = "the server closed the connection"; }
+        if (me.end) break;
+        if (me.owe & OWE_FOLLOW) {                      /* teleported */
+            me.owe = 0;
+            if (follow() == 2 && !vs_known(me.pos[0] >> 16, me.pos[2] >> 16)) me.ground = 0;   /* far: wait for its column */
+        }
         look(&pressed, &held);
         uint32_t now = sys_uptime();
         if (now - last > 1000) last = now - 50;          /* fell behind: skip, do not race */
@@ -355,6 +407,7 @@ static void play(void)
             int32_t was[4] = { me.pos[0], me.pos[1], me.pos[2], me.yaw + me.shear * 7 };
             tick(held);
             if (!me.placed) continue;
+            if (me.ground) follow();
             if (was[0] != me.pos[0] || was[1] != me.pos[1] || was[2] != me.pos[2] || was[3] != me.yaw + me.shear * 7 ||
                 ++idle >= 20) {
                 idle = 0;
@@ -362,14 +415,14 @@ static void play(void)
             }
         }
         if (!me.placed || !me.ground) {
-            nn_snprintf(line, sizeof line, "%u columns, %u KiB", (unsigned)me.columns, (unsigned)(me.bytes >> 10));
-            screen(me.placed ? "loading the world" : "joining", line);
-            game_wait_until(sys_uptime() + 50);
+            loading();
             continue;
         }
         use(pressed);
         int32_t eye[3] = { me.pos[0], me.pos[1] + EYE, me.pos[2] };
+        uint32_t t0 = sys_uptime();
         vr_frame(game_fb(), &world, eye, me.yaw, me.shear);
+        me.draw_ms += sys_uptime() - t0;
         hud(fps10);
         game_show_until(sys_uptime());
         ++me.frames;
@@ -380,6 +433,7 @@ static void play(void)
             frames = 0;
         }
     }
+    vs_save(&world, rx);                                /* the files as the window has them */
 }
 
 static int parse_ip(const char *s, uint8_t ip[4])
@@ -433,7 +487,7 @@ static int connect(const struct nn_sockaddr *a)
 
 int cmd_vox(int argc, char **argv)
 {
-    char *buf = (char *)rx, *word[3] = { 0, "25565", "nnnix" }, host[16];
+    char *buf = (char *)rx, *word[3] = { 0, "25565", "nnnix" }, host[16], name[VP_NAME_MAX + 1];
     if (argc > 2 && !strcmp(argv[1], "-a")) {
         for (const char *s = argv[2]; *s >= '0' && *s <= '9' && me.auto_ms < 3600000u; ++s)
             me.auto_ms = me.auto_ms * 10u + (unsigned)(*s - '0') * 1000u;
@@ -446,12 +500,13 @@ int cmd_vox(int argc, char **argv)
     struct nn_sockaddr addr = { .port = 0 };
     unsigned port = 0;
     for (const char *s = word[1]; *s >= '0' && *s <= '9' && port < 65536u; ++s) port = port * 10u + (unsigned)(*s - '0');
-    if (!n || n > 3 || parse_ip(word[0], addr.ip) || !port || port > 65535u || strlen(word[2]) > 16) {
+    if (!n || n > 3 || parse_ip(word[0], addr.ip) || !port || port > 65535u || strlen(word[2]) > VP_NAME_MAX) {
         printf("usage: vox [-a SECONDS] [IP [PORT [NAME]]]   (no IP: /etc/vox has \"IP [PORT [NAME]]\")\n");
         return 2;
     }
     addr.port = (uint16_t)port;
     nn_snprintf(host, sizeof host, "%u.%u.%u.%u", addr.ip[0], addr.ip[1], addr.ip[2], addr.ip[3]);
+    strcpy(name, word[2]);                              /* out of rx, where the packets are made */
     if (game_open("vox")) return 1;
     uint32_t began = sys_uptime();
     game_pad_map(1, PLACE);
@@ -459,6 +514,7 @@ int cmd_vox(int argc, char **argv)
     game_pad_map(9, SIDE_R);
     me.knob = -1;
     screen("connecting to", host);
+    vs_init();
     vp_init(&vp, &sink);
     if (connect(&addr)) me.end = "could not connect";
     else {
@@ -469,7 +525,7 @@ int cmd_vox(int argc, char **argv)
         put(2);
         send();
         begin(0x00);                                    /* Login Start */
-        put_string(word[2]);
+        put_string(name);
         send();
         play();
     }
@@ -477,15 +533,18 @@ int cmd_vox(int argc, char **argv)
     game_close();
     uint32_t took = sys_uptime() - began;
     char *line = (char *)rx;
-    int len = nn_snprintf(line, sizeof rx, "vox: %s; %u KiB, %u columns, %u frames in %u s, %u.%u/s\n",
-                          me.end ? me.end : "ended", (unsigned)(me.bytes >> 10), (unsigned)me.columns,
-                          (unsigned)me.frames, (unsigned)(took / 1000u), (unsigned)(me.frames * 1000u / (took + 1)),
-                          (unsigned)(me.frames * 10000u / (took + 1) % 10));
-    printf("%s", line);
     int fd = sys_open("/home/vox.log", O_WRONLY | O_CREAT | O_APPEND);
-    if (fd >= 0) {
-        sys_write(fd, line, (size_t)len);
-        sys_close(fd);
+    for (int i = 0; i < 2; ++i) {                       /* the run, then where its time went */
+        int len = i ? nn_snprintf(line, sizeof rx, "vox: ms drawing %u, network %u, files %u, %u window moves %u\n",
+                                  (unsigned)me.draw_ms, (unsigned)me.net_ms, (unsigned)me.keep_ms, (unsigned)me.moves,
+                                  (unsigned)me.move_ms)
+                    : nn_snprintf(line, sizeof rx, "vox: %s; %u KiB, %u columns, %u frames in %u s, %u.%u/s\n",
+                                  me.end ? me.end : "ended", (unsigned)(me.bytes >> 10), (unsigned)me.columns,
+                                  (unsigned)me.frames, (unsigned)(took / 1000u), (unsigned)(me.frames * 1000u / (took + 1)),
+                                  (unsigned)(me.frames * 10000u / (took + 1) % 10));
+        printf("%s", line);
+        if (fd >= 0) sys_write(fd, line, (size_t)len);
     }
+    if (fd >= 0) sys_close(fd);
     return me.end && strcmp(me.end, "autopilot done") ? 1 : 0;
 }

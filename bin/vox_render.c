@@ -60,10 +60,10 @@ static unsigned shade(const int32_t eye[3], const struct vw_ray *r, const struct
 
 void vr_frame(uint8_t *fb, const struct vw *w, const int32_t eye[3], unsigned yaw, int32_t shear)
 {
-    static int32_t inv_row[64];
+    static int32_t inv_row[64];                         /* not on the stack: the reader's path is deep */
     int32_t fx, fz;
     vr_forward(yaw, &fx, &fz);
-    for (int y = 0; y < 64; ++y) inv_row[y] = vw_inv(shear + (63 - 2 * y) * 32);
+    for (int y = 0; y < 64; ++y) inv_row[y] = vw_inv(shear + (63 - 2 * y) * 32);   /* a division per pixel is slow */
     struct vw_ray r;
     struct vw_hit h;
     r.tmax = TMAX;

@@ -3,11 +3,8 @@
 # The Minecraft 1.8.8 test server for the board's client (docs/MINECRAFT_PLAN.md).
 #
 #   tools/mcserver.sh start | stop | status | log | cmd 'COMMAND'
-#   MC_WORLD=normal tools/mcserver.sh ...    the same for a second server
 #
-# The first server (build/mcserver/server, port 25565) has a superflat world;
-# MC_WORLD=normal runs another beside it (build/mcserver/server-normal, port
-# 25566) with the default terrain generator: hills, caves, water, trees.
+# Port 25565, the default terrain generator (hills, caves, water, trees).
 #
 # Expects build/mcserver/jre (a Java 8 runtime) and build/mcserver/paper-1.8.8-445.jar;
 # the plan says where they come from. The world, settings and logs are in
@@ -18,11 +15,8 @@
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DIR=$ROOT/build/mcserver
-case "${MC_WORLD:-flat}" in
-flat) RUN=$DIR/server PORT=25565 TYPE=FLAT ;;
-normal) RUN=$DIR/server-normal PORT=25566 TYPE=DEFAULT ;;
-*) echo "mcserver: MC_WORLD is flat or normal" >&2; exit 2 ;;
-esac
+RUN=$DIR/server
+PORT=25565
 JAVA=$DIR/jre/Contents/Home/bin/java
 JAR=$DIR/paper-1.8.8-445.jar
 PID=$RUN/server.pid
@@ -46,7 +40,7 @@ setup() {
 online-mode=false
 network-compression-threshold=-1
 server-port=$PORT
-level-type=$TYPE
+level-type=DEFAULT
 generate-structures=false
 view-distance=3
 allow-flight=true
@@ -103,5 +97,5 @@ status)
     if running; then echo "mcserver: running, pid $(cat "$PID"), port $PORT"; else echo "mcserver: stopped"; fi ;;
 log) tail -n "${2:-40}" "$RUN/console.log" ;;
 cmd) running || { echo "mcserver: not running" >&2; exit 1; }; console "$2" "${3:-1}" ;;
-*) sed -n '3,18p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+*) sed -n '3,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

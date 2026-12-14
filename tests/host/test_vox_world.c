@@ -14,11 +14,13 @@
 
 static struct vw w;
 
+/* Superflat from y 0 under the window: dark, dark, dark, light. */
 static void flat(void)
 {
-    static const uint8_t profile[VW_H] = { VW_DARK, VW_DARK, VW_DARK, VW_LIGHT };   /* superflat from y 0 */
-    memcpy(w.tmpl, profile, sizeof profile);
     vw_reset(&w, 100, 4, -50);
+    for (int32_t z = w.oz; z < w.oz + VW_W; ++z)
+        for (int32_t x = w.ox; x < w.ox + VW_W; ++x)
+            for (int32_t y = 0; y < 4; ++y) vw_set(&w, x, y, z, y == 3 ? VW_LIGHT : VW_DARK);
 }
 
 static void window(void)
@@ -39,22 +41,57 @@ static void window(void)
     CHECK_EQ_INT(vw_get(&w, 119, 15, -33), VW_AIR);                /* above */
     vw_set(&w, 120, 5, -50, VW_DARK);                   /* outside: nothing, and not wrapped onto x 88 */
     CHECK_EQ_INT(vw_get(&w, 88, 5, -50), VW_AIR);
-    /* Moving 8 east: x 88-95 leave, 120-127 come with the profile; the rest stays. */
-    vw_follow(&w, 108, -50);
+    /* When it must move: feet 3 to 8 above its bottom (unless at y 0), 12 to
+     * 20 from its sides. */
+    CHECK_EQ_INT(vw_moves(&w, 100, 4, -50), 0);
+    CHECK_EQ_INT(vw_moves(&w, 100, 1, -50), 0);         /* the bottom cannot go lower */
+    CHECK_EQ_INT(vw_moves(&w, 100, 8, -50), 0);
+    CHECK_EQ_INT(vw_moves(&w, 100, 9, -50), 2);
+    CHECK_EQ_INT(vw_moves(&w, 107, 4, -50), 0);
+    CHECK_EQ_INT(vw_moves(&w, 108, 4, -50), 1);
+    CHECK_EQ_INT(vw_moves(&w, 100, 4, -45), 0);
+    CHECK_EQ_INT(vw_moves(&w, 100, 4, -42), 1);
+    CHECK_EQ_INT(vw_moves(&w, 140, 4, -50), 2);         /* a window or more away */
+    /* Moving 8 east: x 88-95 leave, 120-127 come as air; the rest stays. The
+     * columns to load: x 112-127 (the second), z -64 to -33 (the first two). */
+    CHECK_EQ_INT(vw_follow(&w, 108, -50), 1u << 3 | 1u << 4);
     CHECK_EQ_INT(w.ox, 96);
     CHECK_EQ_INT(vw_get(&w, 100, 5, -50), VW_DARK);
-    CHECK_EQ_INT(vw_get(&w, 120, 5, -50), VW_AIR);
-    CHECK_EQ_INT(vw_get(&w, 120, 3, -50), VW_LIGHT);
-    CHECK_EQ_INT(vw_get(&w, 127, 3, -33), VW_LIGHT);
+    CHECK_EQ_INT(vw_get(&w, 100, 3, -50), VW_LIGHT);
+    CHECK_EQ_INT(vw_get(&w, 120, 3, -50), VW_AIR);
+    CHECK_EQ_INT(vw_get(&w, 119, 3, -50), VW_LIGHT);
     CHECK_EQ_INT(vw_get(&w, 92, 3, -50), VW_AIR);       /* gone */
-    vw_follow(&w, 108, -62);                            /* 16 north */
+    CHECK_EQ_INT(vw_follow(&w, 108, -62), 1u << 0 | 1u << 3);   /* 16 north: z -80 to -65, x 96-127 */
     CHECK_EQ_INT(w.oz, -80);
     CHECK_EQ_INT(vw_get(&w, 100, 5, -50), VW_DARK);
-    CHECK_EQ_INT(vw_get(&w, 100, 3, -80), VW_LIGHT);
+    CHECK_EQ_INT(vw_get(&w, 100, 3, -80), VW_AIR);
     CHECK_EQ_INT(vw_get(&w, 119, 14, -33), VW_AIR);     /* z -33 left the window */
-    vw_follow(&w, 1000, 1000);                          /* far: all profile */
-    CHECK_EQ_INT(vw_get(&w, 1000, 3, 1000), VW_LIGHT);
-    CHECK_EQ_INT(vw_get(&w, 1000, 4, 1000), VW_AIR);
+    CHECK_EQ_INT(vw_follow(&w, 108, -62), 0);
+    CHECK_EQ_INT(vw_follow(&w, 1000, 1000), VW_ALL);    /* far: all new */
+    CHECK_EQ_INT(vw_get(&w, 1000, 3, 1000), VW_AIR);
+    /* Layers out of the window and into it: x 88-95 of column 5 (80-95). */
+    flat();
+    vw_set(&w, 89, 4, -50, VW_LIQUID);
+    vw_set(&w, 95, 4, -64, VW_LIGHT);
+    uint8_t layer[64];
+    memset(layer, 0xff, sizeof layer);
+    vw_layer(&w, 5, -4, 4, layer, 1);                   /* z -64 to -49 */
+    CHECK_EQ_INT(layer[(-50 & 15) * 4 + 2], VW_LIQUID << 2);    /* x 89: 88-91's second */
+    CHECK_EQ_INT(layer[0 * 4 + 3], VW_LIGHT << 6);      /* x 95 at z -64 */
+    CHECK_EQ_INT(layer[0], 0xff);                       /* x 80-87: outside, untouched */
+    CHECK_EQ_INT(layer[(-50 & 15) * 4 + 1], 0xff);
+    vw_layer(&w, 5, -4, 3, layer, 1);
+    CHECK_EQ_INT(layer[2], 0xaa);                       /* y 3: light */
+    vw_set(&w, 89, 4, -50, VW_AIR);
+    vw_set(&w, 95, 4, -64, VW_AIR);
+    vw_layer(&w, 5, -4, 4, layer, 1);
+    CHECK_EQ_INT(layer[(-50 & 15) * 4 + 2], 0);
+    layer[(-50 & 15) * 4 + 2] = VW_DARK << 2;
+    vw_layer(&w, 5, -4, 4, layer, 0);
+    CHECK_EQ_INT(vw_get(&w, 89, 4, -50), VW_DARK);
+    CHECK_EQ_INT(vw_get(&w, 88, 4, -50), VW_AIR);
+    vw_layer(&w, 5, -4, 20, layer, 0);                  /* above the window: nothing */
+    CHECK_EQ_INT(vw_get(&w, 89, 14, -50), VW_AIR);
     /* Classes. */
     CHECK_EQ_INT(vw_class(0), VW_AIR);
     CHECK_EQ_INT(vw_class(1 << 4), VW_DARK);            /* stone */
@@ -146,7 +183,6 @@ static void capture(const char *path)
                 wrong += vw_get(&w, x, y, z) != want;
             }
     CHECK_EQ_INT(wrong, 0);
-    CHECK_EQ_INT(w.tmpl[3 - w.yb], VW_LIGHT);
     printf("test_vox_world: %s: window at %d %d %d\n", path, (int)w.ox, (int)w.yb, (int)w.oz);
 }
 

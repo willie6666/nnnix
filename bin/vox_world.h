@@ -1,11 +1,14 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* vox's world: the blocks around the player, 32x32 wide and 15 high, 2 bits
  * each (air, dark solid, light solid, liquid), filled from the chunk stream
- * (vox_proto.h). The window keeps the player 12 to 20 blocks from its sides
- * and moves in steps of 8; the strips it moves onto are filled with the
- * column profile last seen (the server does not send a column twice), which
- * is exact on a superflat world. Coordinates are world blocks; positions in
- * 1/4096 block (Q12). Addressing is modulo 32, so moving costs no copying. */
+ * (vox_proto.h) and from the columns kept in flash (vox_store.h). The window
+ * keeps the player 12 to 20 blocks from its sides, moving in steps of 8, and
+ * its feet 3 to 8 blocks above its bottom. Coordinates are world blocks;
+ * positions in 1/4096 block (Q12). Addressing is modulo 32 across, so a
+ * step aside costs no copying: only the strip it moves onto is new.
+ *
+ * The columns the window overlaps (2 or 3 each way) are numbered 0-8 from
+ * its corner: bit (cx - ox / 16) * 3 + (cz - oz / 16) of a column mask. */
 #ifndef NNNIX_VOX_WORLD_H
 #define NNNIX_VOX_WORLD_H
 #include <stdint.h>
@@ -16,7 +19,6 @@ enum { VW_AIR, VW_DARK, VW_LIGHT, VW_LIQUID };
 
 struct vw {
     int32_t ox, oz, yb;                  /* the window's lowest x, z (multiples of 8) and y */
-    uint8_t tmpl[VW_H];                  /* the profile strips are filled with */
     uint8_t cell[VW_W * VW_W * VW_H / 4];
 };
 
@@ -28,8 +30,18 @@ struct vw_ray { int32_t d[3], inv[3], tmax; };
 struct vw_hit { int32_t b[3], t; uint8_t axis, cls; int8_t step; };
 
 unsigned vw_class(unsigned word);       /* a chunk block word (id << 4 | meta) */
-void vw_reset(struct vw *w, int32_t x, int32_t y, int32_t z);   /* around the feet's block */
-void vw_follow(struct vw *w, int32_t x, int32_t z);
+#define VW_ALL 0x1ffu                    /* every column of the window */
+void vw_reset(struct vw *w, int32_t x, int32_t y, int32_t z);   /* around the feet's block, all air */
+/* Must the window move for feet at x, y, z? 0 no, 1 a step aside (vw_follow),
+ * 2 up or down, or far (vw_reset). */
+int vw_moves(const struct vw *w, int32_t x, int32_t y, int32_t z);
+/* The step aside: the strips it moves onto become air; the columns they
+ * are in (a column mask, of the window as it is now) are to be loaded. */
+unsigned vw_follow(struct vw *w, int32_t x, int32_t z);
+/* Layer y of column cx, cz as 64 bytes (16 rows z of 16 blocks x, 2 bits
+ * each, block x at bits 2 * (x % 4) of byte x / 4): the part inside the window
+ * copied from it (out) or into it. */
+void vw_layer(struct vw *w, int32_t cx, int32_t cz, int32_t y, uint8_t layer[64], int out);
 unsigned vw_get(const struct vw *w, int32_t x, int32_t y, int32_t z);   /* below: dark, outside: air */
 void vw_set(struct vw *w, int32_t x, int32_t y, int32_t z, unsigned cls);
 /* The chunk stream (vox_proto.h's events and blocks). */

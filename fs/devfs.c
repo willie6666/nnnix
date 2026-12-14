@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* "/dev": null, zero, tty (the caller's terminal), led (write 0 or 1), lcd,
- * audio, input, adpcm, tone, seg (four ASCII digits or one LED interval byte).
+ * audio, input, adpcm, tone, seg (four ASCII digits, or one byte: the LEDs
+ * fill in that many 64 ms, 0 clears them).
  *
  * lcd: the onboard display as a 1024-byte frame (layout in drivers/lcd.h).
  * Opening it for writing takes the display from the console text until the

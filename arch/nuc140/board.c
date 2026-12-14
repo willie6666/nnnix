@@ -73,7 +73,8 @@ void board_spi_pins(int on)
 /* NU-LB_002, left to right PC7..4. PE0..7 = c,dp,f,a,b,d,e,g,
  * active low. A single writer owns the scan until its last fd closes. */
 static volatile uint8_t seg[4], scanning;
-static volatile uint8_t bar_step, bar_wait, bar_pin;
+static volatile uint16_t bar_step, bar_wait;
+static volatile uint8_t bar_pin;
 
 int board_seg_open(void)
 {
@@ -99,15 +100,16 @@ void board_seg_write(const char digits[4])
     }
 }
 
-/* One LED per stage. Scan independently of the frame rate, holding the
- * last stage until the owner finishes or cancels the action. */
-void board_seg_bar(uint8_t step_ms)
+/* A progress bar: the first LED at once, one more each quarter of TIME * 64
+ * ms, independently of the frame rate. The last stays until the owner
+ * finishes or cancels the action. */
+void board_seg_bar(uint8_t time)
 {
     uint32_t irq = irq_save();
     GPIO_DOUT(PORTC) |= 0xf000u;
     bar_pin = 12;
-    bar_step = step_ms;
-    bar_wait = step_ms != 0;
+    bar_step = (uint16_t)(time * 16u);
+    bar_wait = time != 0;
     irq_restore(irq);
 }
 

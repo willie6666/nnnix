@@ -11,7 +11,7 @@ from struct import pack, unpack_from
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
-from mcprobe import Buf, packet, string  # noqa: E402
+from mcprobe import Buf, packet, position_word, string, varint  # noqa: E402
 
 
 def join():
@@ -55,8 +55,15 @@ def run(folder, data, steps):
                 else:
                     conn.sendall(data)
                 wire = bytearray()
+                answered = 0
                 while part := conn.recv(4096):
                     wire.extend(part)
+                    # Answer a dig abort (0x07 status 1) as the server does:
+                    # with the block there, dirt here (0.75 s by hand).
+                    aborts = wire.count(b'\x0b\x07\x01')
+                    for _ in range(answered, aborts):
+                        conn.sendall(packet(0x23, position_word(8, 5, 10) + varint(3 << 4)))
+                    answered = aborts
             output = proc.communicate(timeout=3)[0]
             assert proc.returncode == 0, output
         finally:
@@ -85,8 +92,9 @@ def main():
         assert b'\1' + string('q a') in frames
         assert any(f.startswith(b'\x08' + b'\xff'*9 + pack('>HBHB', 260, 5, 0, 0)) for f in frames)
         assert not any(f.startswith(b'\x10') for f in frames)
-        assert [f[1] for f in frames if f[0] == 7][:2] == [0, 2]
-        assert (folder / 'led.bin').read_bytes()[:2] == bytes([213, 0])
+        # Abort (asks what the block is), start, done once dirt is mined.
+        assert [f[1] for f in frames if f[0] == 7][:3] == [1, 0, 2]
+        assert (folder / 'led.bin').read_bytes()[:2] == bytes([750 // 64 + 1, 0])
         assert len({p.read_bytes() for p in folder.glob('*.pbm')}) == 3
         death = packet(6, pack('>fBf', 0, 4, 0))
         reject = packet(0x32, pack('>BhB', 0, 42, 0))

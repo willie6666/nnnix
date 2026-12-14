@@ -13,6 +13,7 @@
  * 7 pack, 9 next slot. Keyboard: E pack, T chat, 1..9 select or swap.
  * See docs/USER_ENV.md for the rest of the controls. */
 #include "game.h"
+#include "vox_dig.h"
 #include "vox_proto.h"
 #include "vox_render.h"
 #include "vox_store.h"
@@ -26,13 +27,11 @@ enum { DIG = GAME_LOUDER, PLACE = GAME_PAGE, SIDE_L = GAME_SLOWER, SIDE_R = GAME
 #define HALF 1229                        /* the player's box: 0.6 wide, 1.8 high; eyes at 1.62 (Q12) */
 #define HEIGHT 7373
 #define EYE 6636
-#define DIG_MS 850u
-_Static_assert((DIG_MS + 3) / 4 <= 255, "LED interval fits one byte");
 /* The steepest looks (slopes, Q12): up, the lowest row still meets the
  * ground within about 8 blocks; down, about 30 degrees. */
 #define LOOK_UP 1000
 #define LOOK_DOWN 2400
-enum { OWE_BAR_CLEAR = 64, OWE_SEG = 1, OWE_ACK = 16, OWE_CHAT = 32, OWE_KEEPALIVE = 2, OWE_MOVE = 4, OWE_FOLLOW = 8 };
+enum { OWE_BAR = 64, OWE_SEG = 1, OWE_ACK = 16, OWE_CHAT = 32, OWE_KEEPALIVE = 2, OWE_MOVE = 4, OWE_FOLLOW = 8 };
 
 static struct vp vp;
 static struct vw world;
@@ -105,14 +104,36 @@ enum { PLAY, PACK, TYPE };
 static struct {
     struct item slot[55];      /* 46..54: 3x3 workbench */
     char line[3][32], edit[64];
-    uint32_t notice, dug;
+    uint32_t notice, dug, need;          /* mining since, and how long it takes (~0: not known yet) */
     int32_t block[3];
     uint16_t action, reject;
-    uint8_t mode, page, selected, cursor, hp, food, seg, pending, face, len, blocked, window;
+    uint8_t mode, page, selected, cursor, hp, food, seg, pending, face, len, blocked, window, bar;
 } ui;
 
 static struct item *hand(void) { return &ui.slot[36 + ui.selected]; }
 static unsigned item_id(const struct item *s) { return s->hi * 256u + s->lo; }
+
+/* How long mining the block WORD (id << 4 | meta) takes with the held item
+ * standing, in ms, as the server counts it (tools/voxdig.py); ~0: never. */
+__attribute__((noinline)) static uint32_t dig_time(unsigned word)
+{
+    static const uint16_t tools[] = { 269, 273, 256, 277, 284 };   /* wood, stone, iron, diamond, gold: shovel, pickaxe, axe */
+    unsigned id = word >> 4, b = id < DIG_IDS ? dig_block[id] : 0, h = dig_hard[b & 31];
+    unsigned item = hand()->n ? item_id(hand()) : 0, kind = 0, speed = 1, tier = 0, need = 0;
+    if (h == 0xffff) return ~0u;
+    for (unsigned i = 0; i < 5; ++i)
+        if (item - tools[i] < 3) {
+            kind = item - tools[i] ? item - tools[i] : 3;
+            speed = i == 4 ? 12 : 2 + 2 * i;
+            tier = i == 4 ? 0 : i;
+        }
+    for (unsigned i = 0; i < sizeof dig_tier / sizeof dig_tier[0]; ++i)
+        if (dig_tier[i] >> 2 == id) need = dig_tier[i] & 3;
+    if (kind != (b >> 5 & 3)) kind = 0, speed = 1;
+    /* Damage a tick: speed / hardness / 30, or / 100 without the tool it needs. */
+    uint32_t ticks = (h * (!(b & 128) || (kind && tier >= need) ? 3u : 10u) + 2 * speed - 1) / (2 * speed);
+    return ticks * (me.on_ground ? 50u : 250u);
+}
 
 static void put_item(const struct item *s)
 {
@@ -268,7 +289,7 @@ static void progress(uint8_t interval)
  * reader's would not fit. */
 static void answer(void)
 {
-    if (me.owe & OWE_BAR_CLEAR) progress(0);
+    if (me.owe & OWE_BAR) progress(ui.bar);
     if (me.owe & OWE_ACK) {
         begin(0x0f); put(ui.window); put_be(ui.reject, 2); put(1); send();
     }
@@ -296,7 +317,8 @@ static void on_event(void *ctx, const struct vp_event *e)
     case VP_RESPAWN:
         ui.mode = v[1] & 7;
         ui.hp = 20;
-        me.owe |= OWE_BAR_CLEAR;
+        ui.bar = 0;
+        me.owe |= OWE_BAR;
         ui.dug = ui.window = ui.pending = 0;
         ui.cursor = 9;
         break;
@@ -332,9 +354,14 @@ static void on_event(void *ctx, const struct vp_event *e)
         break;
     case VP_UNLOAD: vs_unload(v[0], v[1]); break;
     case VP_BLOCK:
-        if (ui.dug && !v[3] && !memcmp(ui.block, v, sizeof ui.block)) {
-            ui.dug = 0;
-            me.owe |= OWE_BAR_CLEAR;
+        /* The block mined: gone, or what it is (the answer to dig()'s abort). */
+        if (ui.dug && !memcmp(ui.block, v, sizeof ui.block)) {
+            if (!v[3]) ui.dug = 0;
+            else if (ui.need == ~0u) ui.need = dig_time((unsigned)v[3]);
+            else break;
+            /* The LEDs fill in that time; one byte is 64 ms. */
+            ui.bar = !ui.dug || ui.need == ~0u ? 0 : ui.need > 255 * 64 ? 255 : ui.need / 64 + 1;
+            me.owe |= OWE_BAR;
         }
         change(v[0], v[1], v[2], vw_class((unsigned)v[3]));
         break;
@@ -409,16 +436,26 @@ static int aim(struct vw_hit *h)
     return vw_cast(&world, eye, &r, h);
 }
 
-static void dig(unsigned action)
+static void dig_packet(unsigned action)
 {
     begin(7);
     put(action);
     put_position(ui.block);
     put(ui.face);
     send();
-    if (action) ui.dug = 0;
-    else if (ui.mode == 1) return;
-    progress(action ? 0 : (DIG_MS + 3) / 4);
+}
+
+/* 0 start, 1 cancel, 2 done. A start is preceded by a cancel: the server
+ * answers it with the block, which says how long it takes to mine. */
+static void dig(unsigned action)
+{
+    ui.need = ~0u;
+    if (!action && ui.mode != 1) dig_packet(1);
+    dig_packet(action);
+    if (action) {
+        ui.dug = 0;
+        progress(0);
+    }
 }
 
 __attribute__((noinline)) static void use(unsigned pressed, unsigned held, uint32_t now)
@@ -442,7 +479,7 @@ __attribute__((noinline)) static void use(unsigned pressed, unsigned held, uint3
             ui.face = (h.axis == 1 ? 0u : h.axis == 2 ? 2u : 4u) + (h.step < 0);
             dig(0);
             if (ui.mode != 1) ui.dug = now;
-        } else if (now - ui.dug >= DIG_MS) dig(2);
+        } else if (now - ui.dug >= ui.need) dig(2);
     } else if (pressed & PLACE) {
         begin(8);
         put_position(h.b);

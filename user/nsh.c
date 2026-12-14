@@ -188,16 +188,20 @@ static const struct command commands[] = {
     COMMAND("df", cmd_df, "file system space"),
     COMMAND("mkfs", cmd_mkfs, "format / if it did not mount"),
     COMMAND("fwupdate", cmd_fwupdate, "install firmware: [-n] FILE, -c"),
+#ifndef NNNIX_COMPACT                  /* compact: programs in /bin (Makefile's MOVED) */
     COMMAND("mkfile", cmd_mkfile, "NAME SIZE test file"),
     COMMAND("sum", cmd_sum, "CRC-32 of files"),
+#endif
     COMMAND("date", cmd_date, "show or set the clock"),
     COMMAND("ifconfig", cmd_ifconfig, "network address"),
     COMMAND("dhcp", cmd_dhcp, "get an address by DHCP"),
     COMMAND("service", cmd_service, "start/stop telnetd, httpd"),
+#ifndef NNNIX_COMPACT
     COMMAND("sysctl", cmd_sysctl, "settings: console, idle logout..."),
     COMMAND("netstat", cmd_netstat, "network sockets"),
     COMMAND("nc", cmd_nc, "TCP/UDP client or server"),
     COMMAND("ntpdate", cmd_ntpdate, "set the clock from NTP"),
+#endif
     COMMAND("test", cmd_test, "test strings, integers or files"),
     COMMAND("[", cmd_test, "test EXPR (closing ] required)"),
     COMMAND("true", cmd_true, "return success"),

@@ -8,8 +8,9 @@ its own 1-bit renderer. The Java server on the Mac runs the world. See
 The original planning notes and measurements follow below.
 
 Use `make compact` to build and check space. The compact firmware is
-109,792 B. Its 20,992 B XIP region holds the 20,992 B Vox slot with
-no page to spare (text 20,936 B). Data and BSS total 5,168 B, plus a 1,024 B task stack.
+105,136 B: six rarely used shell commands are programs in /bin there. Its
+25,600 B XIP region holds the 22,016 B Vox slot (text 21,640 B) with 3,584 B
+to spare. Data and BSS total 5,176 B, plus a 1,024 B task stack.
 `make flash-compact` installs the firmware. Install the new NXE separately
 using `python3 tools/nncp.py --host BOARD_IP put build/bin/vox.nxe /bin/vox`.
 
@@ -42,7 +43,7 @@ a rejected transaction, keyboard editing and a respawn request. The
 
 | Resource | Available to one program | Consequence |
 | --- | --- | --- |
-| Code | **16.5 KiB** of APROM with the standard firmware or **20.5 KiB** with `make compact` | The hardest limit. The protocol, renderer, physics and UI must fit, or the firmware must shrink |
+| Code | **16.5 KiB** of APROM with the standard firmware or **25 KiB** with `make compact` | The hardest limit. The protocol, renderer, physics and UI must fit, or the firmware must shrink |
 | RAM | 12.9 KiB heap, about 7.7 KiB free with the launcher. `launch` frees the shell's share. `slide` runs in about 4.1 KiB | No chunk storage. Only a small voxel window, the frame and the parse state fit |
 | CPU | Cortex-M0, 50 MHz, no FPU, no divide instruction | Fixed-point only. Divisions are software calls and must stay out of inner loops |
 | Network | W5500 hardware TCP. A socket gets 2 or 4 KiB of the chip's buffer. About 600 KiB/s measured (PLAN.md) | The chip buffers TCP, so a slow reader only slows the server. Every byte the server sends must still be read and parsed |

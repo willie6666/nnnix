@@ -858,12 +858,21 @@ For example, `1807` means 18 HP and 7 food. The driver scans one digit per ms
 on PC7 through PC4 and PE0 through PE7. A single writer can open `/dev/seg`
 and write four ASCII digits. Closing its last descriptor blanks the display.
 
+While mining, the LEDs PC12 to PC15 fill as the block breaks: the first at
+once, one more each quarter of the time it takes. vox asks the server what
+the block is (a cancel before each start, which the server answers with
+the block) and works out the time as 1.8 does, from the block's hardness and
+the tool held (tools/voxdig.py): dirt by hand 0.75 s, stone 7.5 s, stone
+with a wooden pickaxe 1.15 s; five times longer in the air. It does not know
+Efficiency or Haste: with those it still takes the time without them.
+A one-byte write to `/dev/seg` starts such a bar: the time in 64 ms, 0 clears it.
+
 The top line shows the mode (S or C), active slot, item, count, HP, food
 and frame rate. The bottom line shows nine abbreviated items, with the
 selected slot inverted. E opens the 27 backpack slots above the nine
 hotbar slots. The footer shows the cursor item's name, numeric ID and
 count. Esc returns to play. The server controls health, hunger, block
-changes and item ownership. Hold mine until the server updates the block.
+changes and item ownership. Hold mine until the block breaks.
 
 T opens the last three lines of chat. Enter sends up to 63 printable ASCII
 characters. Backspace edits. The last two lines appear for six seconds
@@ -884,7 +893,7 @@ Every column the server sends is kept in flash, in `/home/.vox` (about
 6 KiB a column, some 50 at a time, removed when the server unloads them
 and at the next start), and the window is loaded from there as the player
 moves: a short pause every 8 blocks walked or few blocks climbed. Blocks
-broken and placed are written back. Vox uses a 20.5 KiB APROM slot, 5,168 B
+broken and placed are written back. Vox uses a 21.5 KiB APROM slot, 5,176 B
 of static RAM and a 1,024 B stack, plus OS overhead. Use Games > Vox or
 `launch vox` to release the shell's memory. This is the player inventory
 only. Crafting, containers, armor management and rendering other entities

@@ -7,6 +7,7 @@
 
 #define CHUNK 128
 
+#ifndef NNNIX_PROGRAM                  /* a program has them from sdk/crt0.c */
 const char *errstr(int e)
 {
     switch (e) {
@@ -38,6 +39,7 @@ const char *errstr(int e)
 }
 
 int nn_interrupted(void) { return sys_ttyintr() > 0; }
+#endif
 
 static int fail(const char *cmd, const char *what, int e)
 {

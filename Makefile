@@ -93,7 +93,11 @@ status: build/nnnix.bin
 # Programs for /bin, built like the SDK's (sdk/Makefile: -fropi -frwpi, run
 # from APROM by kernel/xip.c) from the commands in bin/: bin/main.c calls
 # cmd_NAME. tools/nnupdate.py --bin build/bin installs them.
-PROGRAMS = play ed wc head tail grep hexdump wget host snake tetris flappy slide remote ping vox
+# Commands the compact firmware leaves out of nsh, to give the XIP region
+# more room; the same sources as programs in /bin. The full firmware has them
+# built in, and nsh finds a built-in before /bin.
+MOVED = mkfile sum sysctl netstat nc ntpdate
+PROGRAMS = play ed wc head tail grep hexdump wget host snake tetris flappy slide remote ping vox $(MOVED)
 PROG_SRCS_play = bin/play.c
 PROG_SRCS_remote = bin/remote.c
 PROG_SRCS_ed = bin/ed.c bin/edcore.c
@@ -105,6 +109,12 @@ PROG_SRCS_hexdump = bin/textutil.c
 PROG_SRCS_wget = bin/wget.c lib/dns.c bin/url.c
 PROG_SRCS_host = bin/host.c lib/dns.c
 PROG_SRCS_ping = bin/ping.c lib/dns.c
+PROG_SRCS_mkfile = user/fileutil.c
+PROG_SRCS_sum = user/fileutil.c
+PROG_SRCS_sysctl = user/sysctl.c
+PROG_SRCS_netstat = user/netutil.c lib/time.c lib/dns.c
+PROG_SRCS_nc = user/netutil.c lib/time.c lib/dns.c
+PROG_SRCS_ntpdate = user/netutil.c lib/time.c lib/dns.c
 PROG_SRCS_snake = bin/snake.c bin/game.c
 PROG_SRCS_tetris = bin/tetris.c bin/game.c
 PROG_SRCS_flappy = bin/flappy.c bin/game.c
@@ -133,6 +143,9 @@ build/prog/crt0.o: sdk/crt0.c sdk/include/nnnix.h
 build/prog/main_%.o: bin/main.c
 	@mkdir -p $(dir $@)
 	$(CLANG) $(PROG_CFLAGS) -DMAIN=cmd_$* -MMD -MP -c $< -o $@
+build/prog/user/%.o: user/%.c
+	@mkdir -p $(@D)
+	$(CLANG) $(PROG_CFLAGS) -DNNNIX_PROGRAM -MMD -MP -c $< -o $@
 build/prog/lib/%.o: lib/%.c
 	@mkdir -p $(dir $@)
 	$(CLANG) $(PROG_CFLAGS) -MMD -MP -c $< -o $@

@@ -1,0 +1,67 @@
+# vox in four shades, then textures: a plan
+
+2026-12-14. grayshow looked very good on the board with the picked gray
+method (docs/GRAYSYNC.md: 95 Hz scan, 10549 µs phases, SPI divider 1,
+3-phase Bayer-offset cycle). This is how to bring it to vox.
+
+## What stands in the way
+
+| Limit | Now | What gray needs |
+| --- | --- | --- |
+| RAM | bss 5,152 B (world 3,852, ui 480, vp 372, rx 128); minimum free heap 848 B in the survival test, about 1.4 KB on superflat | the two bitplanes, 2,048 B |
+| Code | this build's vox text is 23,904 B against the 25,600 B compact XIP region | nngray4's show (~0.4 KB), texture data and lookup (~0.6 KB) |
+| Time | a frame is about 200-285 ms of ray casting; `receive()` waits up to 150 ms | a phase written every 10.5 ms, whatever vox is doing |
+| APROM | compact firmware + XIP leave about 300 B | so no kernel change if it can be avoided |
+
+## Step 1: vox in four shades, no textures yet
+
+- **Display loop in vox.** No kernel change: vox calls `nngray4_show()`
+  (sdk/include/nngray4.h, or a trimmed copy) every phase. The work between
+  phases is cut into slices of a few ms: the renderer does a page in four
+  32-column pieces, `receive()` reads in short turns. Anything that blocks
+  longer (flash writes while loading, a big chunk) only makes a phase late;
+  the schedule restarts and the shades are off for a moment.
+- **Rendering into the planes.** `vr_page()` writes 2 bits a pixel into
+  the planes in place of the 1-bit page; the screen updates page by page,
+  as now. HUD and hotbar pages go in as levels 0 and 3.
+- **Shading.** A face's 0-16 darkness becomes one of 4 levels, with a 2x2
+  checkerboard between neighbouring levels for 7 tones (as on grayshow's
+  ramp) instead of the 4x4 dither. Edges stay black; fog goes lighter by
+  level.
+- **RAM.** The 2 KB has to come from somewhere, measured with
+  `tools/voxbench.py`: the world window's height (15 layers; each is
+  256 B), the 480 B of `ui`, or planes for the view pages only (1,536 B)
+  with the two text pages kept at 1 bit (256 B). If none of that is enough:
+  the view at half width (64x48 in gray, 768 B), which also renders about
+  twice as fast.
+- **Cost.** The phases take about 10-15% of the CPU, so frames/s drops a
+  little (3.5 to about 3).
+
+## Step 2: textures
+
+- `shade()` already finds where on a face a ray lands (the two fractions it
+  uses for the dark edges). That point picks a texel in a 16x16, 2-bit
+  texture: 64 bytes a texture, in flash.
+- Which texture, from the 2-bit class and the block above:
+  - light block with air above: grass (grass top, dirt sides with a green,
+    here light, fringe at the top);
+  - other light blocks: planks/sand;
+  - dark: stone/cobble;
+  - liquid: water, its pattern moved a little each second.
+- Textures only within about 11 blocks, where the edges are already drawn;
+  further faces stay flat with fog, so far-off texels do not turn to noise.
+- About 6 textures, 400 B of data and 200 B of code.
+
+## Step 3, later: more kinds of block
+
+The window keeps 2 bits a block (air, dark, light, liquid). More kinds
+(logs, leaves, ore, sand apart from planks) need either a different split
+of those 4 classes, chosen for looks rather than brightness, or a third
+bit a block (+1,920 B, not likely to fit). Decide after steps 1 and 2.
+
+## Order of work
+
+1. Measure free RAM and XIP space with the current vox and `make compact`.
+2. Step 1 on a new branch, with host tests (the renderer's reference
+   hashes become 2-bit), then try on the board.
+3. Step 2 once step 1 looks right.

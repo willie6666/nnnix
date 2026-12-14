@@ -6,10 +6,11 @@
 # Install a program with tools/nncp.py put build/foo.nxe /bin/foo, then run `foo`.
 
 SDK     := $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST))))
+include $(SDK)/../tools/toolchain.mk
 CLANG   ?= clang
 # llvm-ar unless AR is given (make's built-in default `ar` does not count).
 ifeq ($(origin AR),default)
-AR      := llvm-ar
+AR      := $(LLVM_BIN)llvm-ar
 endif
 PYTHON  ?= python3
 STACK   ?= 0

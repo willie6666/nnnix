@@ -12,8 +12,7 @@
  *   KEY: up down left right space enter esc minus equal bs tab pgdn f2, a letter or digit (it
  *        types itself), pad1 ... pad9, mouse (the left button)
  * ARGs go to the game after its name; it may open host files (one at a time)
- * and directories to read them, and allocate memory (built -no-pie, so the
- * pointers fit the 32 bits sys_alloc passes them through).
+ * and directories to read them, and allocate memory.
  * /dev/audio takes samples into DIR/audio.u8, each stamped with the clock:
  * DIR/audio.txt lists "MS BYTES" per write. /dev/tone's words go to
  * DIR/tone.txt as "MS CENTIHERTZ", "MS volume V", "MS wave W" and "MS close".
@@ -136,11 +135,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     }
     case SYS_GETCWD:
         return getcwd((char *)a, (size_t)b) ? (intptr_t)strlen((char *)a) : SYS_EINVAL;
-    case SYS_ALLOC: {
-        void *p = malloc((size_t)a);
-        if ((uintptr_t)p > 0xffffffffu) { printf("sim: an allocation above 4 GiB\n"); exit(2); }
-        return (intptr_t)p;
-    }
+    case SYS_ALLOC: return (intptr_t)malloc((size_t)a);
     case SYS_FREE: free((void *)a); return 0;
     case SYS_CLOSE:
         if (a == FD_FILE && file) { fclose(file); file = 0; }

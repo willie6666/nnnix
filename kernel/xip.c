@@ -25,7 +25,7 @@ extern uint32_t host_flash_end;
 #define FMC_PAGE 512u
 int fmc_erase(uint32_t page);
 int fmc_write(uint32_t addr, uint32_t word);
-#define kprintf(...) ((void)0)
+static void kprintf(const char *fmt, ...) { (void)fmt; }
 uint32_t lfs_crc(uint32_t crc, const void *buffer, size_t size);
 #define task_yield() ((void)0)
 #define irq_save() 0u

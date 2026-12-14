@@ -188,13 +188,17 @@ redirection write-back failures and truncated remote input events.
 
 ## Hardware
 
-NU-LB_002 Rev 2.1 (NUC140VE3CN). The external modules run from an MB-102 5 V supply that shares ground with the board:
+NU-LB_002 Rev 2.1 (NUC140VE3CN). The same SPI1 wiring was verified on Rev 2.2
+with the W5500 (DHCP, Telnet and HTTP) and CH376S (USB drive mount).
+Use **GPC8–GPC11** beside the red potentiometer on Rev 2.2. The similarly
+numbered GPA8–GPA11 pins have different functions.
+The original setup uses an MB-102 5 V supply that shares ground with the board.
 
 | Module | NUC140 pins |
 | --- | --- |
 | CP2102 (log) | PB1 UART0 TX -> RXD |
 | CH9350 (USB keyboard/mouse, state 2, 115200) | TX -> PB4 UART1 RX; the firmware holds PB5/PB6/PB7 high to keep the onboard LIN transceiver idle |
-| CH376S (SPI; P_S jumper removed, RD/WR tied to GND) | SCK PC9, MISO PC10, MOSI PC11, CS PC8, INT PB14 |
+| CH376S (SPI; P_S jumper removed, RD/WR tied to GND) | SCK (D5) PC9, SDO/MISO (D7) PC10, SDI/MOSI (D6) PC11, SCS (D3) PC8, INT PB14 |
 | W5500 | SCK PC9, MISO PC10, MOSI PC11, CS PB10, INT PB2, RST PB8 |
 | Onboard LCD | SPI3: CS PD8, CLK PD9, MOSI PD11 |
 | Onboard buzzer | PB11 (low: on), driven as PWM4 for `/dev/audio` and `/dev/adpcm` |
@@ -202,10 +206,74 @@ NU-LB_002 Rev 2.1 (NUC140VE3CN). The external modules run from an MB-102 5 V sup
 | Onboard SPI flash (W25Q16, 2 MiB) | SPI2: CS PD0, CLK PD1, MISO PD2, MOSI PD3 |
 
 Board details and constraints (LIN sharing, byte-only CH376S transfers and more) are in [docs/PLAN.md](docs/PLAN.md), section 2.
+For modules marked D0–D7, see the [CH376S pin definitions](https://robu-prod-media.s3.ap-south-1.amazonaws.com/uploads/2020/09/CH376S-USB-Module-U-Disk-Read-Write-Module-1.pdf#page=3).
+D7 is the SPI data output to the MCU. SD_DO is a separate signal for an SD card.
+The [Nu-LB-NUC140 manual, p. 28](https://www.nuvoton.com/resource-files/UM_Nu-LB-NUC140_EN_Rev2.0.pdf#page=28)
+numbers the expansion header pins from 1. PC8–PC11 correspond to **JP6 pins 9–12**.
+PB2, PB8, PB10 and PB14 correspond to **JP5 pins 3, 9, 11 and 15**.
+The onboard SD slot shares PC8–PC11. Leave it empty for the SPI tests.
+
 
 ## Building and running
 
 Requires `clang`, `ld.lld`, `llvm-objcopy`, Python 3 and an OpenOCD (0.12) with Nu-Link support.
+### macOS with Nu-Link
+
+With Xcode Command Line Tools and Homebrew installed, run these once in the repository root.
+The Makefiles find Homebrew LLVM locally. The virtual environment supplies NumPy for host tests.
+
+```sh
+brew install llvm lld open-ocd python telnet
+python3 -m venv .venv
+.venv/bin/python -m pip install numpy
+```
+
+Connect the board's **Nu-Link** USB port. No serial adapter or sudo is needed on macOS.
+
+```sh
+make -j6 all sdk boot    # kernel, /bin, SDK examples and optional bootloader
+make host-test
+make flash              # APROM only, verify, reset and run
+make status             # reset again, wait six seconds, read log and link/IP through Nu-Link
+python3 tools/board_status.py --command 'echo hello | wc'
+```
+
+Both status commands **reboot the board** and require the matching local build.
+The optional command uses the default LCD console, types one line (up to 63 bytes)
+through its RAM input queue, then shows the visible text one second later.
+Use `--wait 22` to see the end of an unsuccessful boot-time DHCP attempt.
+The Linux network namespace tests (`make test`) and `nnshare.py` need a Linux host.
+
+On a trusted LAN only, put `dhcp` in the board's `/etc/rc` to request a lease at boot.
+If the file is absent, create it once with
+`python3 tools/board_status.py --command 'echo dhcp > /etc/rc'`.
+This overwrites an existing script. Check with `--command 'cat /etc/rc'` first.
+Run `make status` to see the address, then substitute it for BOARD_IP below.
+Telnet, HTTP and diagnostics are unauthenticated. Flashing APROM preserves the
+onboard filesystem, including the boot script and previously installed commands.
+
+```sh
+telnet BOARD_IP
+python3 tools/nnupdate.py --host BOARD_IP --bin build/bin
+python3 tools/nncp.py --host BOARD_IP put sdk/build/hello.nxe /bin/hello
+```
+
+For a short original practice chart in **Games → Slide**, install the example once.
+
+```sh
+python3 tools/mkslide.py -o build/steps.nns examples/steps.tmb
+python3 tools/nncp.py --host BOARD_IP put build/steps.nns /home/steps.nns
+```
+
+If `make status` reports `W5500 not detected`, the board has not read the chip's
+version over SPI. Check the shared signals and both chip-select pins against the
+[hardware table](#hardware). To isolate a shared-bus problem, disconnect power
+before changing wires and retest with only the W5500 connected. A detected
+W5500 with `link down` points to the Ethernet connection. With `link up` and
+the original `198.18.0.2` address, check the boot script and DHCP log.
+
+### General commands and Linux test setup
+
 
 ```sh
 make              # build/nnnix.elf, build/nnnix.bin, and the programs for /bin: build/bin/*.nxe

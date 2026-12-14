@@ -247,7 +247,8 @@ struct nn_netcfg {
 intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c);
 #define NN_SYSCALL0(n) ({ (int32_t)host_syscall(n, 0, 0, 0); })
 #define NN_SYSCALL1(n, a) ({ (int32_t)host_syscall(n, (intptr_t)(a), 0, 0); })
-#define NN_SYSCALL2(n, a, b) ({ (int32_t)host_syscall(n, (intptr_t)(a), (intptr_t)(b), 0); })
+/* SYS_ALLOC returns a native pointer in host simulations. */
+#define NN_SYSCALL2(n, a, b) host_syscall(n, (intptr_t)(a), (intptr_t)(b), 0)
 #define NN_SYSCALL3(n, a, b, c) ({ (int32_t)host_syscall(n, (intptr_t)(a), (intptr_t)(b), (intptr_t)(c)); })
 #else
 #define NN_SVC_CLOBBERS "r1", "r2", "r3", "r12", "lr", "cc", "memory"
@@ -316,8 +317,8 @@ static inline int sys_getcwd(char *buf, size_t len) { return NN_SYSCALL2(SYS_GET
 static inline int sys_statfs(const char *path, struct nn_statfs *s) { return NN_SYSCALL2(SYS_STATFS, (uintptr_t)path, (uintptr_t)s); }
 static inline int sys_dup2(int fd, int target) { return NN_SYSCALL2(SYS_DUP2, fd, target); }
 #define NN_ALLOC_LONG 1              /* from the top of the heap, away from short-lived blocks */
-static inline void *sys_alloc(size_t n) { return (void *)(uintptr_t)(uint32_t)NN_SYSCALL2(SYS_ALLOC, n, 0); }
-static inline void *sys_alloc_long(size_t n) { return (void *)(uintptr_t)(uint32_t)NN_SYSCALL2(SYS_ALLOC, n, NN_ALLOC_LONG); }
+static inline void *sys_alloc(size_t n) { return (void *)(uintptr_t)NN_SYSCALL2(SYS_ALLOC, n, 0); }
+static inline void *sys_alloc_long(size_t n) { return (void *)(uintptr_t)NN_SYSCALL2(SYS_ALLOC, n, NN_ALLOC_LONG); }
 static inline void sys_free(void *p) { (void)NN_SYSCALL1(SYS_FREE, (uintptr_t)p); }
 static inline int sys_grow(void *p, size_t n) { return NN_SYSCALL2(SYS_GROW, (uintptr_t)p, n); }
 static inline int sys_uname(char *buf, size_t len) { return NN_SYSCALL2(SYS_UNAME, (uintptr_t)buf, len); }

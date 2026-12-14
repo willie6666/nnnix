@@ -47,7 +47,7 @@ int main(void)
     /* Pipelines and background jobs. */
     static struct sh_pipeline pl;
     struct sh_stage *p = pl.cmd;
-    int n, bg;
+    int n = -1, bg = -1;
 #define PL(line) (sh_parse_line((line), &pl, value, 0) ? 1 : (n = pl.count, bg = pl.background, 0))
     CHECK(!PL("ls / | grep usb | wc > out"));
     CHECK_EQ_INT(n, 3); CHECK_EQ_INT(bg, 0);

@@ -100,7 +100,7 @@ def run_openocd(steps, log=None, timeout=180):
     except OSError:
         pass
     command = openocd_command()
-    if os.geteuid() != 0:
+    if sys.platform.startswith('linux') and os.geteuid() != 0:
         command = ['sudo', '-n'] + command
     command += ['-f', 'interface/nulink.cfg', '-f', 'target/numicro.cfg']
     for step in ['gdb_port disabled; tcl_port disabled; telnet_port disabled', 'init', 'halt', 'wait_halt 1000',

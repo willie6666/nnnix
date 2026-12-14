@@ -13,7 +13,7 @@ int cmd_grep(int argc, char **argv);
 int cmd_hexdump(int argc, char **argv);
 
 static FILE *fds[8];
-static union { long double align; unsigned char bytes[2048]; } heap;   /* -no-pie: a 32-bit address */
+static union { long double align; unsigned char bytes[2048]; } heap;
 static int heap_used;
 
 const char *errstr(int e)

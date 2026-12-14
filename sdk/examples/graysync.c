@@ -33,7 +33,8 @@
  * Whether any of them really restarts the scan is what is being tested.
  *
  * -m off|den|mux|frm  -p US|-r HZ (phase)  -c 3|5  -n 0..8 CYCLES  -t SECS
- * -f: controller at 95 Hz, phase 10549 us (less flicker); -b: level 1 at 1/2
+ * Defaults: FRM, 95 Hz, 10549 us, -v 1, the best on the user's board.
+ * -f: controller at 95 Hz, phase 10549 us; -l: 76 Hz, 13158 us; -b: level 1 at 1/2
  * -v 7|3|1: SPI clock divider, 3.1, 6.3 or 12.5 MHz; a faster write makes
  * the band where the scan meets the write thinner and quicker to pass
  */
@@ -270,7 +271,9 @@ static void report(const struct stats *s)
 
 int main(int argc, char **argv)
 {
-    struct config c = {13158, 0, 3, 0, 0, 0, KERNEL_DIV};
+    /* The user's pick on the board, 2026-12-14: V1 (12.5 MHz) with FRM, at
+     * 95 Hz and 10549 us. FRM only sends anything on S or with -n. */
+    struct config c = {FAST_US, 3, 3, 0, 1, 0, 1};
     unsigned seconds = 0;
     int period_given = 0;
     for (int i = 1; i < argc; ++i) {
@@ -282,6 +285,7 @@ int main(int argc, char **argv)
             continue;
         }
         if (!strcmp(argv[i], "-f")) { c.fast = 1; if (!period_given) c.period = FAST_US; continue; }
+        if (!strcmp(argv[i], "-l")) { c.fast = 0; if (!period_given) c.period = 13158; continue; }
         if (!strcmp(argv[i], "-b")) { c.boost = 1; continue; }
         if (!strcmp(argv[i], "-p")) { v = &c.period; max = MAX_US; period_given = 1; }
         else if (!strcmp(argv[i], "-r")) { v = &rate; max = 125; }
@@ -394,6 +398,6 @@ done:
     if (e < 0) { printf("graysync: %s\n", errstr(e)); return e == SYS_EINTR ? 130 : 1; }
     return 0;
 usage:
-    puts("usage: graysync [-m off|den|mux|frm] [-f] [-b] [-p US|-r HZ] [-c 3|5] [-n 0..8] [-v 7|3|1] [-t SECS]");
+    puts("usage: graysync [-m off|den|mux|frm] [-f|-l] [-b] [-p US|-r HZ] [-c 3|5] [-n 0..8] [-v 7|3|1] [-t SECS]");
     return 2;
 }

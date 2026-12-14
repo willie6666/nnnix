@@ -61,6 +61,9 @@ build/lcdphase.nxe: build/lcdphase.elf $(SDK)/../tools/mknxe.py
 build/graysync.nxe: build/graysync.elf $(SDK)/../tools/mknxe.py
 	$(PYTHON) $(SDK)/../tools/mknxe.py --stack 2048 $< $@
 
+build/grayshow.nxe: build/grayshow.elf $(SDK)/../tools/mknxe.py
+	$(PYTHON) $(SDK)/../tools/mknxe.py --stack 2048 $< $@
+
 build/%.nxe: build/%.elf $(SDK)/../tools/mknxe.py
 	$(PYTHON) $(SDK)/../tools/mknxe.py --stack $(STACK) $< $@
 

@@ -190,7 +190,7 @@ HOST_TESTS += build/host/test_net build/host/test_vfs_path build/host/test_stdio
 HOST_TESTS += build/host/test_nnfont
 HOST_TESTS += build/host/test_nngray
 HOST_TESTS += build/host/test_lcd build/host/test_lcdmode
-HOST_TESTS += build/host/test_lcdphase build/host/test_graysync
+HOST_TESTS += build/host/test_lcdphase build/host/test_graysync build/host/test_grayshow
 HOST_TESTS += build/host/test_grayfreq build/host/test_menu
 HOST_TESTS += build/host/test_vox_proto build/host/test_vox_world
 
@@ -223,6 +223,10 @@ build/host/test_lcdphase: tests/host/test_lcdphase.c sdk/examples/lcdphase.c
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -iquote sdk/include -iquote lib -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined -fno-sanitize-recover=undefined $< -o $@
 
 build/host/test_graysync: tests/host/test_graysync.c sdk/examples/graysync.c drivers/font3x5.c
+	@mkdir -p build/host
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -iquote sdk/include -iquote lib -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined,address -fno-sanitize-recover=undefined $< drivers/font3x5.c -o $@
+
+build/host/test_grayshow: tests/host/test_grayshow.c sdk/examples/grayshow.c sdk/include/nngray4.h sdk/include/nngray.h drivers/font3x5.c
 	@mkdir -p build/host
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -iquote sdk/include -iquote lib -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined,address -fno-sanitize-recover=undefined $< drivers/font3x5.c -o $@
 

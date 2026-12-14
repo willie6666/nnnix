@@ -85,7 +85,8 @@ python3 tools/nncp.py --host 192.168.2.214 put sdk/build/graysync.nxe /bin/grays
 ## Trying it on the board
 
 ```sh
-graysync                       # OFF, 76 Hz phases: find the panel's real scan rate
+graysync                       # the picked settings: FRM, 95 Hz, 10549 µs, -v 1
+graysync -l -m off -v 7        # the first version: OFF, 76 Hz, the kernel's SPI speed
 graysync -m mux                # M picks a method, S sends it once
 graysync -m frm -n 8           # and every 8 cycles (24 scans) as well
 graysync -c 5                  # five-phase cycle, 40%/60% middle shades
@@ -198,6 +199,43 @@ sweep is a shorter write: V / `-v` raise the SPI clock. If the panel takes
 6.3 or 12.5 MHz cleanly, each sweep should pass in about a half or a
 quarter of the time. If the picture breaks up, the controller can't take
 that speed.
+
+## The pick, 2026-12-14
+
+After trying V the user found **V1 with FRM** the best: SPI divider 1
+(12.5 MHz), FRM picked, the 95 Hz scan, 10549 µs a phase, the 3-phase
+cycle, MIX rows. These are now graysync's defaults (`-l` and `-v 7` give
+the old ones). FRM only sends anything on S or with `-n`, and S showed no
+effect, so the part that matters is the fast scan, the period and the fast
+SPI. The sweeping lines still come about every 20 s.
+
+## Using it elsewhere: nngray4.h and grayshow
+
+`sdk/include/nngray4.h` packs the picked method for any NXE program:
+`nngray4_start()` (95 Hz scan, SPI divider 1), `nngray4_show()` (waits for
+the next phase and writes it, one page at a time from a 128-byte buffer)
+and `nngray4_stop()` (76 Hz and the kernel's SPI speed again). Pixels go in
+the two bitplanes of `nngray.h` (2048 bytes) with `nngray_put()`. The
+header's comment has the loop to copy.
+
+`grayshow` (sdk/examples/grayshow.c) is a first set of screens with it:
+
+| Screen | What it shows |
+| --- | --- |
+| 1 SHADES | the four levels, a ball lit from one side, a 7-step ramp (odd steps a checkerboard of two levels) |
+| 2 BLOCKS | Minecraft-style blocks: the top, left and right faces in three shades |
+| 3 HILLS | a night scene in four layers that scroll at different speeds, redrawn every cycle |
+| 4 MENU | an inventory window with item icons and hearts |
+
+```sh
+make sdk
+python3 tools/nncp.py --host 192.168.2.214 put sdk/build/grayshow.nxe /bin/grayshow
+grayshow            # Left/Right, Space or 1-4: screen; Enter/Esc: end
+grayshow -s 3       # start on the hills
+```
+
+`make host-test` writes `build/host/grayshow-1.pgm` to `-4.pgm`: each
+screen as the eye should average it, for a look before flashing.
 
 ## Not done yet
 

@@ -242,18 +242,36 @@ static void pictures(void)
     for (int x = 98; x < 103; ++x) vw_set(&w, x, 5, -44, VW_LIGHT);
     vw_set(&w, 96, 4, -47, VW_LIQUID);
     int32_t ex = 100 * 4096 + 2048, ey = 4 * 4096 + 6636, ez = -50 * 4096 + 2048;
-    unsigned level = picture("level", ex, ey, ez, 0, 0, 0x6d43a312u);
-    unsigned down = picture("down", ex, ey, ez, 0, -6600, 0xa36cebdeu);         /* 36 degrees */
-    unsigned up = picture("up", ex, ey, ez, 0, 8000, 0xa4f28df5u);              /* 44 degrees */
-    picture("turned", ex, ey, ez, 0xe000, -3000, 0xdacb4916u);
-    picture("diagonal", ex, ey, ez, 0x2000, -1500, 0xd20416b2u);
-    unsigned floor = picture("floor", ex, ey, ez, 0x1000, -16128, 0xfe6f8623u);           /* straight down */
+    unsigned level = picture("level", ex, ey, ez, 0, 0, 0x46f33401u);
+    unsigned down = picture("down", ex, ey, ez, 0, -6600, 0x1f8c6f89u);         /* 36 degrees */
+    unsigned up = picture("up", ex, ey, ez, 0, 8000, 0x907a7e15u);              /* 44 degrees */
+    picture("turned", ex, ey, ez, 0xe000, -3000, 0x31d5ab45u);
+    picture("diagonal", ex, ey, ez, 0x2000, -1500, 0x078e5643u);
+    unsigned floor = picture("floor", ex, ey, ez, 0x1000, -16128, 0x2bef45e4u);           /* straight down */
     unsigned sky = picture("sky", ex, ey, ez, 0x1000, 16128, 0x1f116dc5u);                /* straight up */
     CHECK(level > 500 && level < 6000);
     CHECK(down > level);
     CHECK(up < level);
     CHECK(floor > 200);                                 /* the ground under the feet */
     CHECK(sky < 50);
+    /* Textures: the water's moves with vr_frame; near stone has texels of
+     * more than one level, far stone does not. */
+    static uint8_t a[2][64], b[2][64];
+    int32_t above[3] = { 96 * 4096 + 2048, 6 * 4096, -47 * 4096 + 2048 };
+    vr_page(a[0], a[1], 4, &w, above, 0, -16128);
+    vr_frame = 1;
+    vr_page(b[0], b[1], 4, &w, above, 0, -16128);
+    vr_frame = 0;
+    CHECK(memcmp(a, b, sizeof a) != 0);
+    int32_t near[3] = { 104 * 4096 + 2048, 5 * 4096, -48 * 4096 }, far[3] = { 104 * 4096 + 2048, 5 * 4096, -56 * 4096 };
+    unsigned levels[2] = { 0, 0 };
+    for (int i = 0; i < 2; ++i) {
+        vr_page(a[0], a[1], 3, &w, i ? far : near, 0, 0);
+        for (int x = 28; x < 36; ++x)
+            for (int y = 0; y < 8; ++y) levels[i] |= 1u << ((a[0][x] >> y & 1) | (a[1][x] >> y & 1) << 1);
+    }
+    CHECK(levels[0] & 2u);                              /* the stone's light specks */
+    CHECK(!(levels[1] & 2u) && levels[1] & 4u);
 }
 
 int main(int argc, char **argv)

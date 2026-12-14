@@ -98,3 +98,22 @@ bit a block (+1,920 B, not likely to fit). Decide after steps 1 and 2.
   `test_vox_world -o DIR` writes PGM pictures; game_sim takes an LCD
   lseek, lcdmode and a SysTick that moves on as it is read, so sim_vox and
   test_vox_client.py run the gray loop.
+
+## Step 2 as built (same branch, 2026-12-14)
+
+- **Five textures, 8x8 at 2 bits a texel** (80 B, `texture` in
+  vox_render.c): stone for dark blocks, grass on a light block's top with
+  air above, grass side (a light fringe over dirt) on its sides, planks for
+  other light blocks, water for liquids, moving two texels a second
+  (`vr_frame`). 8x8 rather than 16x16: a ray is two pixels wide, so a block
+  near by is only 10-20 rays across.
+- **Levels:** a texel holds the level itself (0-3) as seen on a top or an x
+  side; z sides are half a level darker (the checkerboard with the next
+  level). Undersides stay flat.
+- **Only within 7 blocks** (`TEX_FAR`); further faces are flat, and the
+  flat shades were set to about the textures' average so there is no band
+  where they meet. Edges are drawn over textures as before.
+- **Code:** text 24,812 B to 25,080 B (+268) with clang 18 here; +1,176 B
+  for steps 1 and 2 together.
+- **Tests:** new reference hashes; the water differs between two values of
+  `vr_frame`; stone near by has light specks and far off has none.

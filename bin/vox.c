@@ -968,6 +968,7 @@ static void play(void)
         use(pressed, held, now);
         int32_t eye[3] = { me.pos[0], me.pos[1] + EYE, me.pos[2] };
         uint32_t t0 = sys_uptime();
+        vr_frame = (uint8_t)(now >> 9);                 /* the water moves two texels a second */
         /* The parser and the file cache have released rx. The LCD advances
          * its offset on every write and wraps at exactly eight pages. */
         for (int i = 0; i < 8; i++) {

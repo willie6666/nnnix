@@ -3,6 +3,7 @@
 #include "vox_render.h"
 
 #define TMAX (24 << 12)
+#define TEX_FAR 7                       /* textures nearer than this many blocks; flat beyond */
 
 static const uint16_t quarter[65] = {
     0, 101, 201, 301, 401, 501, 601, 700, 799, 897, 995, 1092, 1189, 1285, 1380, 1474, 1567, 1660, 1751,
@@ -29,18 +30,36 @@ void vr_forward(unsigned yaw, int32_t *fx, int32_t *fz)
 }
 
 /* How dark a face is, out of 16: by class (dark, light, liquid) and by
- * axis (x sides, tops, z sides); undersides are darker. */
-static const uint8_t level[3][3] = { { 11, 7, 13 }, { 5, 2, 7 }, { 4, 3, 5 } };
+ * axis (x sides, tops, z sides); undersides are darker. Beyond the
+ * textures, about as dark as the textures nearer. */
+static const uint8_t level[3][3] = { { 11, 11, 13 }, { 5, 5, 7 }, { 5, 5, 7 } };
 
 void (*vr_tick)(void);
 
 static const uint8_t others[3][2] = { { 1, 2 }, { 2, 0 }, { 0, 1 } };
 
-static unsigned shade(const int32_t eye[3], const struct vw_ray *r, const struct vw_hit *h)
+/* Textures, 8x8, 2 bits a texel (texel c of a row at bits 2c): the
+ * level, 0 white to 3 black, as seen on a top or an x side; z sides are
+ * half a level darker (a checkerboard with the next). Rows from the top of a side, or from -z
+ * on a top. */
+enum { T_STONE, T_GRASS, T_SIDE, T_PLANK, T_WATER };
+static const uint16_t texture[5][8] = {
+    { 0x9aba, 0xadaa, 0xaae9, 0xba6a, 0xaaae, 0xe9aa, 0xaaab, 0xab9a },   /* stone */
+    { 0x5959, 0x5655, 0x6546, 0x5595, 0x4559, 0x9655, 0x5565, 0x5956 },   /* grass */
+    { 0x5555, 0x9659, 0xaeaa, 0xaaae, 0xaeaa, 0xaaba, 0xbaaa, 0xabae },   /* side */
+    { 0x5555, 0x1555, 0x5555, 0xaaaa, 0x5655, 0x5654, 0x5655, 0xaaaa },   /* plank */
+    { 0x5555, 0x1569, 0x9596, 0x6a55, 0x5555, 0x6951, 0x9656, 0x55a9 },   /* water */
+};
+
+uint8_t vr_frame;
+
+/* The tone of a face where the ray hits it, 0 (white) to 6 (black). */
+static unsigned shade(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, const struct vw_hit *h)
 {
     unsigned a = h->axis;
-    int32_t t = h->t, lv = level[h->cls - 1][a];
-    if (a == 1 && h->step > 0) lv += 4;                 /* seen from below */
+    int32_t t = h->t, lv = level[h->cls - 1][a], fr[2];
+    int below = a == 1 && h->step > 0;
+    if (below) lv += 4;                                 /* seen from below */
     if (t < (11 << 12)) {
         /* Near an edge of the face is dark. A line about a pixel wide: half a
          * pixel each side, more along the direction the face is seen aslant. */
@@ -52,13 +71,25 @@ static unsigned shade(const int32_t eye[3], const struct vw_ray *r, const struct
             int32_t f = (eye[o] + (t * r->d[o] >> 12)) & 4095, d = r->d[o] < 0 ? -r->d[o] : r->d[o];
             int32_t ew = half + ((((half * d) >> 12) * (r->inv[a] >> 10)) >> 2);
             if (ew > 600) ew = 600;
-            if (f < ew || f > 4095 - ew) return 16;
+            if (f < ew || f > 4095 - ew) return 6;
+            fr[k] = f;
+        }
+        if (t < (TEX_FAR << 12) && !below) {
+            /* The texel: on a side, the row from y (others: y z, or x y);
+             * on a top, from z. */
+            unsigned row = (unsigned)(a == 2 ? fr[1] : fr[0]) >> 9, col = (unsigned)(a == 2 ? fr[0] : fr[1]) >> 9, k;
+            if (a != 1) row = 7 - row;
+            if (h->cls == VW_DARK) k = T_STONE;
+            else if (h->cls == VW_LIQUID) { k = T_WATER; col = (col + vr_frame) & 7; }
+            else if (vw_get(w, h->b[0], h->b[1] + 1, h->b[2]) != VW_AIR) k = T_PLANK;
+            else k = a == 1 ? T_GRASS : T_SIDE;
+            return 2 * (texture[k][row] >> (2 * col) & 3) + (a == 2);
         }
     } else {
         lv -= (t - (14 << 12)) >> 13;                   /* fog: a level lighter every 2 blocks */
         if (lv < 0) lv = 0;
     }
-    return (unsigned)lv;
+    return (unsigned)(lv * 6 + 8) >> 4;
 }
 
 /* 2^20 / k for k = 32..256 (tools: round(2**20 / k)). */
@@ -141,7 +172,7 @@ void vr_page(uint8_t lo[64], uint8_t hi[64], int page, const struct vw *w, const
             if (!vw_cast(w, eye, &r, &h)) continue;
             /* Seven tones: the four levels and, between two of them, a
              * checkerboard of both. */
-            unsigned tone = (shade(eye, &r, &h) * 6 + 8) >> 4, v = (tone + ((x ^ y) & 1)) >> 1;
+            unsigned v = (shade(w, eye, &r, &h) + ((x ^ y) & 1)) >> 1;
             l |= (v & 1u) << y;
             m |= (v >> 1) << y;
         }

@@ -6,7 +6,9 @@
  * to match the LCD. Faces are shaded by their direction and the block's
  * class in four levels of gray (docs/VOX_GRAY_PLAN.md), with a
  * checkerboard of two levels for the tones between, and block edges are
- * drawn black. A ray covers two screen columns. */
+ * drawn black. Faces within 7 blocks carry an 8x8 texture by class and by
+ * the block above: stone (dark), grass and its side (light under air),
+ * planks (other light), water (liquid). A ray covers two screen columns. */
 #ifndef NNNIX_VOX_RENDER_H
 #define NNNIX_VOX_RENDER_H
 #include <stdint.h>
@@ -28,5 +30,7 @@ void vr_page(uint8_t lo[64], uint8_t hi[64], int page, const struct vw *w, const
              int32_t pitch);
 /* Called after each column when set, so the gray phases keep their time. */
 extern void (*vr_tick)(void);
+/* Moves the water's texture across (a texel each step). */
+extern uint8_t vr_frame;
 
 #endif

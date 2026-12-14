@@ -10,7 +10,8 @@
  * line in /home/vox.log (and on the console).
  *
  * Keypad: 2/8 walk, 4/6 turn, 5 jump/confirm, 3 mine (hold), 1 use,
- * 7 pack, 9 next slot. Keyboard: E pack, T chat, 1..9 select or swap.
+ * 7 pack, 9 next slot. Keyboard: WASD walk and step aside, arrows turn,
+ * E pack, T chat, 1..9 select or swap.
  * See docs/USER_ENV.md for the rest of the controls. */
 #include "game.h"
 #include "vox_dig.h"
@@ -396,7 +397,11 @@ static void move(int a, int32_t d)
     p[a] += d;
     if (!d) return;
     if (!blocked(p) || blocked(me.pos)) { me.pos[a] = p[a]; return; }   /* free, or stuck inside: let go */
-    if (a != 1) me.bumped = 1;
+    if (a != 1) {                       /* a step one block high, room above it: jump onto it */
+        p[1] += 4096;
+        me.bumped |= !blocked(p);
+        p[1] -= 4096;
+    }
     int32_t size = a == 1 ? HEIGHT : HALF, low = a == 1 ? 0 : HALF;
     if (d > 0) me.pos[a] = (int32_t)((uint32_t)((p[a] + size - 1) >> 12) << 12) - size;   /* against its face */
     else me.pos[a] = (int32_t)((uint32_t)(((p[a] - low) >> 12) + 1) << 12) + low;
@@ -592,7 +597,7 @@ __attribute__((noinline)) static int controls(unsigned *pressed, unsigned *held)
         return 0;
     }
     if (p & GAME_BAG) ui.page = ui.page == PACK ? PLAY : PACK;
-    if (ui.page == PACK) pack_key(p);
+    if (ui.page == PACK) pack_key(p | (p & SIDE_L ? GAME_LEFT : 0) | (p & SIDE_R ? GAME_RIGHT : 0));   /* A, D too */
     if (ui.page != TYPE && (p & (GAME_NEXT | GAME_PREV)))
         select_slot((ui.selected + (p & GAME_NEXT ? 1 : 8)) % 9);
     for (int i = 0; i < n; ++i) {

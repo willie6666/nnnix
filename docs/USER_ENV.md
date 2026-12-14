@@ -833,8 +833,8 @@ vox -a 30 192.168.2.224                       autopilot for 30 s: walks, turns, 
 | | keypad | keyboard |
 | --- | --- | --- |
 | forward, back | 2, 8 | up, down (W, S) |
-| turn left, right | 4, 6 | left, right (A, D) |
-| step left, right | | [ and ] |
+| turn left, right | 4, 6 | left, right |
+| step left, right | | A, D (or [ and ]) |
 | jump or respawn | 5 | Space |
 | mine the block at the cross | hold 3 | hold = or left mouse |
 | place or use the held item | 1 | Page Down or right mouse |
@@ -854,7 +854,8 @@ and down. The mouse looks as far (88.6 degrees each way). Looking up, the
 picture is sky above the 10 blocks the window holds over the feet; looking
 down, it reaches 5 blocks below them. A pitched view draws at about 120 ms a
 frame on the board, a level one about 100. Walking into a step one block
-high jumps onto it.
+high, with room above it, jumps onto it; a wall two blocks high or a block
+at head height does not.
 
 The four seven-segment digits show HP on the left and food on the right.
 For example, `1807` means 18 HP and 7 food. The driver scans one digit per ms

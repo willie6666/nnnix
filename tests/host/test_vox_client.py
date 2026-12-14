@@ -14,13 +14,16 @@ sys.path.insert(0, str(ROOT / 'tools'))
 from mcprobe import Buf, packet, position_word, string, varint  # noqa: E402
 
 
-def join():
+def join(step=False):
     stream = packet(2, string('0' * 36) + string('vox'))
     stream += packet(1, pack('>iBbBB', 1, 0, 0, 1, 4) + string('flat') + b'\0')
     stream += packet(8, pack('>dddffb', 8.5, 4, 8.5, 0, 0, 0))
     blocks = bytearray(8192)
     blocks[:2048] = b'\x30\0' * 1024
-    blocks[2 * (5 * 256 + 10 * 16 + 8)] = 16  # target at eye height
+    if step:
+        blocks[2 * (4 * 256 + 10 * 16 + 8)] = 16  # a step at the feet, two free above
+    else:
+        blocks[2 * (5 * 256 + 10 * 16 + 8)] = 16  # target at eye height
     stream += packet(0x21, pack('>ii?H', 0, 0, True, 1) + string(bytes(blocks) + bytes(4352)))
     stream += packet(6, pack('>fBf', 8.25, 7, 1))
     slots = [b'\xff\xff'] * 45
@@ -107,6 +110,17 @@ def main():
         frames = run(folder, (data[:200], data[200:]), '1000:esc')
         heights = [unpack_from('>d', f, 9)[0] for f in frames if f[0] == 6]
         assert heights and all(y == 4 for y in heights), heights
+        # Walking into a block at head height does not jump; into a step
+        # one block high it does, onto the step. A and D step aside.
+        frames = run(folder, join(), '600:+w 1600:-w 1700:esc')
+        heights = [unpack_from('>d', f, 9)[0] for f in frames if f[0] == 6]
+        assert heights and max(heights) == 4, heights
+        frames = run(folder, join(True), '600:+w 1800:-w 1900:esc')
+        heights = [unpack_from('>d', f, 9)[0] for f in frames if f[0] == 6]
+        assert 5.0 in heights, heights           # stood on it (and walked off its far side)
+        frames = run(folder, join(), '600:+d 900:-d 1000:esc')
+        xs = [unpack_from('>d', f, 1)[0] for f in frames if f[0] == 6]
+        assert xs[0] == 8.5 and min(xs) < 8, xs   # facing +z, right is -x
     print('test_vox_client: survival, display, swap, use, mining, chat and respawn passed')
 
 

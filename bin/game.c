@@ -70,8 +70,15 @@ static unsigned key_action(unsigned code)
     switch (code) {
     case NN_KEY_UP: case NN_KEY_A + 'w' - 'a': return GAME_UP;
     case NN_KEY_DOWN: case NN_KEY_A + 's' - 'a': return GAME_DOWN;
+#ifdef VOX_INPUT
+    case NN_KEY_LEFT: return GAME_LEFT;
+    case NN_KEY_RIGHT: return GAME_RIGHT;
+    case NN_KEY_A: return GAME_SLOWER;              /* vox: A and D step aside, as [ and ] */
+    case NN_KEY_A + 'd' - 'a': return GAME_FASTER;
+#else
     case NN_KEY_LEFT: case NN_KEY_A: return GAME_LEFT;
     case NN_KEY_RIGHT: case NN_KEY_A + 'd' - 'a': return GAME_RIGHT;
+#endif
     case NN_KEY_SPACE: case NN_KEY_ENTER: return GAME_A;
     case NN_KEY_ESC: case NN_KEY_A + 'q' - 'a': return GAME_QUIT;
     case 0x2e: case 0x57: return GAME_LOUDER;       /* = (+) and the keypad's + */

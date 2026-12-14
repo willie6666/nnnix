@@ -126,7 +126,9 @@ static uint32_t real_ms(void) { return real_base + (uint32_t)((real_us() - real_
 
 /* The registers a program reads directly: SysTick, which counts 1 ms down
  * at 50 MHz and moves 2 us on at each look (so a wait for it ends), and the
- * SPI's, which are never busy. */
+ * SPI's, which are never busy. While a connection is open SysTick follows
+ * the real clock instead, so a busy wait (vox's gray) does not run the
+ * simulated time ahead of the server's. */
 static uint32_t sub_us;
 volatile uint32_t *host_reg(uint32_t addr);
 volatile uint32_t *host_reg(uint32_t addr)
@@ -135,8 +137,14 @@ volatile uint32_t *host_reg(uint32_t addr)
     reg = 0;
     if (addr == 0xe000e014u) reg = 49999;
     if (addr == 0xe000e018u) {
-        sub_us += 2;
-        if (sub_us >= 1000) { sub_us -= 1000; advance(1); }
+        if (sock >= 0) {
+            uint64_t us = (uint64_t)real_base * 1000u + (real_us() - real_start);
+            if (us / 1000u > now) advance((uint32_t)(us / 1000u) - now);
+            sub_us = us / 1000u < now ? 999u : (uint32_t)(us % 1000u);
+        } else {
+            sub_us += 2;
+            if (sub_us >= 1000) { sub_us -= 1000; advance(1); }
+        }
         reg = 49999 - sub_us * 50;
     }
     return &reg;

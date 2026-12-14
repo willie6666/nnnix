@@ -683,6 +683,23 @@ __attribute__((noinline)) static int controls(unsigned *pressed, unsigned *held)
     return 0;
 }
 
+/* Gray on the text pages (docs/VOX_GRAY_PLAN.md, "Gray menus"): pump()
+ * draws each of them again for every phase, so a shade is that phase's dots.
+ * tone: the rows dark at level 1 and 2 this phase, by x & 7 (nngray4_masks). */
+static uint8_t tone[2][8];
+
+static unsigned dots(unsigned x, unsigned level) { return level > 2 ? 255u : level ? tone[level - 1][x & 7] : 0u; }
+
+/* Rows ROWS of rx's columns x0..x1-1 at gray LEVEL: under what is drawn
+ * (how 0), around it with the drawn turned white (1), or over it (2). */
+static void shade(unsigned x0, unsigned x1, unsigned rows, unsigned level, unsigned how)
+{
+    for (unsigned x = x0; x < x1; ++x) {
+        unsigned d = rows & dots(x, level), p = rx[x];
+        rx[x] = (uint8_t)(how == 2 ? (p & ~rows) | d : how ? (p & ~rows) | (d & ~p) : p | d);
+    }
+}
+
 /* Small, position-independent labels. Unlisted items keep their numeric ID. */
 static const char *label(const struct item *s, char fallback[6])
 {
@@ -728,16 +745,11 @@ static void cell(unsigned x, unsigned k, unsigned focus)
         char t[4];
         nn_snprintf(t, sizeof t, "%u", (unsigned)s->n);
         game_page_text(rx, x + (s->n < 10 ? 9 : 5), t, 0);
-    } else if (k >= 5 && k <= 8) {
-        memcpy(rx+x+4, shape[12+k-5], 5);
-        rx[x] = rx[x+12] = 0x22;
-    } else {
-        rx[x] = rx[x+12] = 0x36;
-        rx[x+1] = rx[x+11] = 0x41;
-        for (int j = 3; j < 11; j+=2) rx[x+j] = 0x41;
+    } else if (k >= 5 && k <= 8) {                      /* an empty armour slot: its outline in gray */
+        for (unsigned j = 0; j < 5; ++j) rx[x + 4 + j] = (uint8_t)(shape[12 + k - 5][j] & dots(x + 4 + j, 2));
     }
-    if (k == focus)
-        for (unsigned j = x; j < x+13; j++) rx[j] ^= 255;
+    /* A light gray tile; the one chosen black, what is on it white. */
+    shade(x, x + 13, 0x7f, k == focus ? 3 : 1, k == focus);
 }
 
 static void row(unsigned first, unsigned highlight)
@@ -781,7 +793,7 @@ static void pack_page(int i, char *t)
             memset(rx, 0, 128);
             game_page_text(rx, -1, "Empty hand and grid first", 0);
         } else game_page_text(rx, 88, i == 2 ? "3 split" : "5 move", 0);
-        for (int x = 0; x < 128; ++x) rx[x] ^= 255;
+        shade(0, 128, 255, 2, 1);
     } else row(i == 7 ? 36 : 9*(i-2), ui.cursor);
 }
 
@@ -792,14 +804,18 @@ __attribute__((noinline)) static void panel(int i)
     if (!ui.hp) {
         if (i == 2) game_page_text(rx, -1, "You died", 1);
         if (i == 5) game_page_text(rx, -1, "5 / Space to respawn", 0);
+        shade(0, 128, 255, 1, 0);
     } else if (ui.page == TYPE) {
-        if (!i) game_page_text(rx, -1, "CHAT   Enter send   Esc back", 0);
+        if (!i) {
+            game_page_text(rx, -1, "CHAT   Enter send   Esc back", 0);
+            shade(0, 128, 255, 2, 1);
+        }
         if (i >= 2 && i <= 4) game_page_text(rx, 1, ui.line[i-2], 0);
         if (i == 7) {
             ui.edit[ui.len] = 0;
             nn_snprintf(t, sizeof t, ">%s_", ui.edit + (ui.len > 29 ? ui.len - 29 : 0));
             game_page_text(rx, 0, t, 0);
-            for (int j = 0; j < 128; j++) rx[j] ^= 255;
+            shade(0, 128, 255, 1, 0);
         }
     } else pack_page(i, t);
 }
@@ -808,71 +824,130 @@ __attribute__((noinline)) static void panel(int i)
  * screen pages 1-6 as 64 columns of two pixels, 2 bits a pixel (vr_page),
  * shown as three 1-bit pictures in turn, one each scan of the panel. pump()
  * writes the next picture when its time comes; play() calls it between the
- * renderer's columns, and receive() between reads from the server. Not from
+ * renderer's columns, and receive() and pump_for() while waiting. Not from
  * inside the renderer: the LCD write's system call runs on vox's 1 KB stack,
- * and on top of the renderer's frame it overflowed (the board rebooted). Text pages are written
- * once, when drawn: the panel keeps them. The picture goes out in rx, which
- * is free wherever pump() runs. */
+ * and on top of the renderer's frame it overflowed (the board rebooted).
+ * The text pages (HUD, belt, menus, the title screen) have gray too: pump()
+ * draws them again for each phase (ui_page), so they need no memory of
+ * their own. The picture goes out in rx, which is free wherever pump() runs. */
 static uint8_t view[6][2][64];
-static struct { uint32_t next; uint8_t phase, pages; } gray;   /* pages: bit i, page i shows the view */
+static struct {
+    uint32_t next;
+    uint8_t phase, pages, ui, title;     /* pages: bit i, page i shows the view; ui: a text page; title: the title screen (1 connecting, 2 loading) */
+    uint16_t fps10;
+    const char *host;
+} gray;
+
+/* The title screen: a sky with the name, what it is doing, then the ground. */
+static void title(int i)
+{
+    char t[32];
+    memset(rx, 0, 128);
+    if (i == 1) game_page_text(rx, -1, "vox", 1);
+    if (i == 4) game_page_text(rx, -1, gray.title == 1 ? "connecting to" : me.placed ? "loading the world" : "joining", 0);
+    if (i == 5) {
+        if (gray.title == 1) game_page_text(rx, -1, gray.host, 0);
+        else {
+            nn_snprintf(t, sizeof t, "%u columns, %u KiB", (unsigned)me.columns, (unsigned)(me.bytes >> 10));
+            game_page_text(rx, -1, t, 0);
+        }
+    }
+    if (i < 3) shade(0, 128, 255, 1, 0);
+    for (unsigned x = 0; x < 128 && i >= 6; ++x) {      /* grass with an uneven edge, dirt with stones */
+        unsigned grass = i == 7 ? 3u : x * 5 % 7 < 3 ? 0xf0u : 0xe0u;
+        unsigned dirt = i == 7 ? (dots(x, 1) | (x * 3 % 11 ? 0u : 8u << x % 5)) & ~grass : 0u;
+        rx[x] = (uint8_t)((grass & dots(x, 2)) | dirt);
+    }
+}
+
+/* The top line: what is in hand, health and food as bars, frames a second. */
+__attribute__((noinline)) static void hud(void)
+{
+    static const uint8_t icon[2][5] = { {12, 30, 60, 30, 12}, {32, 28, 30, 14, 12} };   /* a heart, a drumstick */
+    char s[16], id[6];
+    memset(rx, 0, 128);
+    nn_snprintf(s, sizeof s, hand()->n ? "%s %u" : "%s", label(hand(), id), (unsigned)hand()->n);
+    game_page_text(rx, 1, s, 0);
+    nn_snprintf(s, sizeof s, "%u.%u", gray.fps10 / 10u, gray.fps10 % 10u);
+    game_page_text(rx, 104, s, 0);
+    if (ui.mode == 1) game_page_text(rx, 124, "C", 0);
+    for (unsigned k = 0; k < 2; ++k) {
+        unsigned x = 47 + 28 * k;
+        memcpy(rx + x, icon[k], 5);
+        memset(rx + x + 6, 0x3c, k ? ui.food : ui.hp > 20 ? 20 : ui.hp);
+    }
+    shade(0, 128, 0x7f, 2, 1);                          /* white on dark gray */
+    for (unsigned k = 0; k < 2; ++k) {                  /* what is missing, light gray */
+        unsigned x = 53 + 28 * k, v = k ? ui.food : ui.hp > 20 ? 20 : ui.hp;
+        shade(x + v, x + 20, 0x3c, 1, 2);
+    }
+    shade(0, 128, 0x80, 3, 2);                          /* a line under it */
+}
+
+/* Text page i for this phase, in rx. */
+__attribute__((noinline)) static void ui_page(int i)
+{
+    if (gray.title) title(i);
+    else if (ui.page || !ui.hp) panel(i);
+    else if (!i) hud();
+    else if (i == 7) row(36, 36 + ui.selected);
+    else {                                              /* 5, 6: the newest chat, over the view */
+        memset(rx, 0, 128);
+        game_page_text(rx, 1, ui.line[i - 4], 0);
+        shade(0, 128, 255, 1, 0);
+    }
+}
 
 __attribute__((noinline)) static void pump(void)
 {
-    if (!gray.pages) return;
+    if (!(gray.pages | gray.ui)) return;
     uint32_t now = nngray4_micros();
     int32_t early = (int32_t)(gray.next - now);
     if (early > 1000) return;                          /* the last millisecond is waited for */
-    if (early < -(int32_t)NNGRAY4_LATE_US) { gray.next = now; ++me.gray_late; }
-    else nngray4_until(gray.next);
-    uint8_t d1[8], d2[8];
-    nngray4_masks(gray.phase, d1, d2);
-    for (unsigned i = 1; i < 7; ++i) {
-        if (!(gray.pages >> i & 1)) continue;
-        const uint8_t *l = view[i - 1][0], *h = view[i - 1][1];
-        for (unsigned x = 0; x < 128; ++x) {
-            unsigned a = l[x >> 1], b = h[x >> 1];
-            rx[x] = (uint8_t)((a & b) | (a & ~b & d1[x & 7]) | (b & ~a & d2[x & 7]));
-        }
-        /* The crosshair, centred on (64,32): black over levels 0-1, white
-         * over 2-3, the same in every phase, so it stays sharp on gray. */
+    if (early < -(int32_t)NNGRAY4_LATE_US) { gray.next = now; if (gray.pages) ++me.gray_late; }
+    nngray4_masks(gray.phase, tone[0], tone[1]);
+    for (unsigned i = 0; i < 8; ++i) {
+        if (gray.ui >> i & 1) ui_page((int)i);
+        else if (gray.pages >> i & 1) {
+            const uint8_t *l = view[i - 1][0], *h = view[i - 1][1];
+            for (unsigned x = 0; x < 128; ++x) {
+                unsigned a = l[x >> 1], b = h[x >> 1];
+                rx[x] = (uint8_t)((a & b) | (a & ~b & tone[0][x & 7]) | (b & ~a & tone[1][x & 7]));
+            }
+            /* The crosshair, centred on (64,32): black over levels 0-1, white
+             * over 2-3, the same in every phase, so it stays sharp on gray. */
 #define CROSS(x, m) (rx[x] = (uint8_t)((rx[x] & ~(m)) | ((m) & ~h[(x) >> 1])))
-        if (i == 3) CROSS(64, 0xc0);
-        if (i == 4) { CROSS(62, 1); CROSS(63, 1); CROSS(64, 7); CROSS(65, 1); CROSS(66, 1); }
+            if (i == 3) CROSS(64, 0xc0);
+            if (i == 4) { CROSS(62, 1); CROSS(63, 1); CROSS(64, 7); CROSS(65, 1); CROSS(66, 1); }
 #undef CROSS
+        } else continue;
+        /* Page 0 a little before the phase, the others at it (nngray4_show). */
+        nngray4_until(i ? gray.next : gray.next - NNGRAY4_LEAD_US);
         game_write_page((int)i, rx);
     }
     gray.next += NNGRAY4_US;
     gray.phase = gray.phase == NNGRAY4_PHASES - 1 ? 0 : gray.phase + 1;
 }
 
-/* Page i as text, in rx: the view leaves it first. */
-static void text_page(int i)
+/* Wait MS, reading the keys, the gray going on. */
+static void pump_for(uint32_t ms)
 {
-    gray.pages &= (uint8_t)~(1u << i);
-    game_write_page(i, rx);
+    uint32_t end = sys_uptime() + ms;
+    do {
+        pump();
+        game_poll();
+        if (!(gray.pages | gray.ui)) sys_sleep(ms);
+        else nngray4_until(gray.next - 1000);
+    } while ((gray.pages | gray.ui) && (int32_t)(end - sys_uptime()) > 0);
 }
 
-static void screen(const char *line1, const char *line2)
+/* The title screen, with WHAT (1 connecting, 2 loading) on it. */
+static void screen(unsigned what)
 {
-    for (int i = 0; i < 8; i++) {
-        memset(rx, 0, sizeof rx);
-        if (i == 2) game_page_text(rx, -1, "vox", 1);
-        if (i == 4) game_page_text(rx, -1, line1, 0);
-        if (i == 5 && line2) game_page_text(rx, -1, line2, 0);
-        text_page(i);
-    }
-    game_poll();
-}
-
-__attribute__((noinline)) static void hud(uint32_t fps10)
-{
-    char s[40], id[6];
-    nn_snprintf(s, sizeof s, "%c%u %s x%u HP%u F%u %u.%u", ui.mode == 1 ? 'C' : 'S',
-                ui.selected+1u, label(hand(), id), (unsigned)hand()->n,
-                (unsigned)ui.hp, (unsigned)ui.food, fps10/10, fps10%10);
-    memset(rx, 0, 128);
-    game_page_text(rx, 1, s, 0);
-    for (int j = 0; j < 128; j++) rx[j] ^= 255;
+    gray.title = (uint8_t)what;
+    gray.ui = 0xff;
+    gray.pages = 0;
+    pump();
 }
 
 /* Bytes from the server, for at most MS. 0 when it closed. */
@@ -919,18 +994,9 @@ __attribute__((noinline)) static void look(unsigned *pressed, unsigned *held)
     if (me.pitch < -LOOK_MAX) me.pitch = -LOOK_MAX;
 }
 
-__attribute__((noinline)) static void loading(void)
-{
-    char line[32];
-    nn_snprintf(line, sizeof line, "%u columns, %u KiB", (unsigned)me.columns, (unsigned)(me.bytes >> 10));
-    screen(me.placed ? "loading the world" : "joining", line);
-}
-
 static void play(void)
 {
-    uint32_t start = sys_uptime(), last = start, shown = last, frames = 0, fps10 = 0, idle = 0, beat = 0;
-    sys_lcdmode(NN_LCD_FAST);                           /* the panel scans at 95 Hz; SPI at 12.5 MHz */
-    nngray4_divider(NNGRAY4_DIV);
+    uint32_t start = sys_uptime(), last = start, shown = last, frames = 0, idle = 0, beat = 0;
     for (;;) {
         unsigned pressed = game_pressed(), held = game_held();
         if (controls(&pressed, &held)) break;
@@ -967,49 +1033,41 @@ static void play(void)
         }
         if (ui.dug && !me.ground) dig(1);
         if (ui.hp && !ui.page && (!me.placed || !me.ground)) {
-            loading();
+            screen(2);
             continue;
         }
         use(pressed, held, now);
         int32_t eye[3] = { me.pos[0], me.pos[1] + EYE, me.pos[2] };
         uint32_t t0 = sys_uptime();
         vr_frame = (uint8_t)(now >> 9);                 /* the water moves two texels a second */
-        /* The parser and the file cache have released rx. The LCD advances
-         * its offset on every write and wraps at exactly eight pages. */
-        for (int i = 0; i < 8; i++) {
-            if (ui.page || !ui.hp) panel(i);
-            else if (!i) hud(fps10);
-            else if (i == 7) row(36, 36 + ui.selected);
-            else if ((i == 5 || i == 6) && (int32_t)(ui.notice - now) > 0) {
-                memset(rx, 0, 128);
-                game_page_text(rx, 1, ui.line[i-4], 0);
-            } else {
-                /* A column at a time, the phases going out between: from
-                 * here, not from inside the renderer, so the LCD's system
-                 * call does not sit on the renderer's stack frame. */
-                vr_start(view[i - 1][0], view[i - 1][1], i, &world, eye, me.yaw, me.pitch);
-                for (int x = 0; x < 64; ++x) { vr_column(x); pump(); }
-                if (!gray.pages) gray.next = nngray4_micros();
-                gray.pages |= (uint8_t)(1u << i);
-                continue;
-            }
-            text_page(i);
-            pump();
+        /* The text pages: pump() draws them, each phase. A menu or the
+         * death screen takes them all; playing, the top line and the belt,
+         * and pages 5-6 while a chat line is new. */
+        unsigned text = ui.page || !ui.hp ? 0xffu : (int32_t)(ui.notice - now) > 0 ? 0xe1u : 0x81u;
+        gray.title = 0;
+        gray.ui = (uint8_t)text;
+        gray.pages &= (uint8_t)~text;
+        for (int i = 1; i < 7; i++) {
+            if (text >> i & 1) continue;
+            /* A column at a time, the phases going out between: from here,
+             * not from inside the renderer, so the LCD's system call does
+             * not sit on the renderer's stack frame. */
+            vr_start(view[i - 1][0], view[i - 1][1], i, &world, eye, me.yaw, me.pitch);
+            for (int x = 0; x < 64; ++x) { vr_column(x); pump(); }
+            gray.pages |= (uint8_t)(1u << i);
         }
         me.draw_ms += sys_uptime() - t0;
-        if (ui.page || !ui.hp) sys_sleep(30);
+        if (text == 0xff) pump_for(30);
+        else pump();
         game_poll();
         ++me.frames;
         if (++frames == 8) {
             now = sys_uptime();
-            fps10 = 80000u / (now - shown + 1);
+            gray.fps10 = (uint16_t)(80000u / (now - shown + 1));
             shown = now;
             frames = 0;
         }
     }
-    gray.pages = 0;
-    nngray4_divider(NNGRAY4_KERNEL_DIV);
-    sys_lcdmode(NN_LCD_NORMAL);
     vs_save(&world, rx);                                /* the files as the window has them */
 }
 
@@ -1056,7 +1114,7 @@ static int connect(const struct nn_sockaddr *a)
         if (sys_sockinfo(sock, &i)) return -1;
         if (i.state == NN_SS_ESTABLISHED) return 0;
         if (i.state == NN_SS_CLOSED) return -1;
-        game_wait_until(sys_uptime() + 20);
+        pump_for(20);
         char key;
         if (game_typed(&key, 1) && (key == 27 || key == 'q')) return -1;
     }
@@ -1098,7 +1156,10 @@ int cmd_vox(int argc, char **argv)
     me.owe |= OWE_SEG;
     me.knob = -1;
     me.step[1] = -1;                                    /* no block asked about yet */
-    screen("connecting to", host);
+    sys_lcdmode(NN_LCD_FAST);                           /* the panel scans at 95 Hz; SPI at 12.5 MHz */
+    nngray4_divider(NNGRAY4_DIV);
+    gray.host = host;
+    screen(1);
     vs_init();
     vp_init(&vp, &sink);
     if (connect(&addr)) me.end = "could not connect";
@@ -1116,6 +1177,9 @@ int cmd_vox(int argc, char **argv)
     }
     if (sock >= 0) sys_close(sock);
     if (ui.seg) sys_close(0);
+    gray.pages = gray.ui = 0;
+    nngray4_divider(NNGRAY4_KERNEL_DIV);
+    sys_lcdmode(NN_LCD_NORMAL);
     game_close();
     uint32_t took = sys_uptime() - began;
     char *line = (char *)rx;

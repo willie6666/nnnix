@@ -145,3 +145,35 @@ scheduler panics with "stack overflow vox". The renderer is now
 vr_start() + vr_column(x), its per-page values in a static (120 B of bss),
 and play() calls pump() between columns, at cmd_vox's depth. The renderer's
 own peak no longer includes a system call.
+
+## Gray menus (2026-12-15)
+
+The text pages use the gray too. Nothing keeps them as a picture: pump()
+draws each text page again for every phase (ui_page in bin/vox.c), with
+that phase's level 1 and 2 dots in `tone`, and shade() puts a level under
+the drawn pixels, around them (the drawn turned white), or over them. That
+costs about 30 B of bss; vox's text grew by about 0.7 KB.
+
+- Title screen (connecting, joining, loading): a light gray sky with the
+  name, the status on white, grass and dirt along the bottom. It shows from
+  the start: vox sets the 95 Hz scan and the faster SPI right after it
+  opens the LCD, and sets them back before it closes it.
+- Top line: what is in hand and how many on dark gray, white bars for
+  health and food (light gray for what is missing), frames a second, C in
+  creative, and a black line under it.
+- Belt and pack: light gray tiles, the chosen one black with its item in
+  white; empty armour slots show their outline in gray. The pack's two
+  info lines are white on dark gray.
+- Chat: a dark gray header, the input line on light gray. New chat lines
+  over the view sit on a light gray band.
+- Death screen: all light gray.
+
+Menus wait with pump_for(), which sleeps until about 1 ms before each
+phase. The page 0 write goes out NNGRAY4_LEAD_US before its phase, as in
+nngray4_show(). Deepest stack: cmd_vox 232 + pump 40 + ui_page 72 + panel
+96 + cell 48 + nn_snprintf's chain about 200, about 690 B; the LCD write
+from pump, about 630 B.
+
+The host simulator's SysTick follows the real clock while a connection is
+open, so pump()'s short busy waits no longer move simulated time ahead of
+the test server.

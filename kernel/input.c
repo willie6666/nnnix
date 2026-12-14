@@ -6,7 +6,7 @@
  * PA0-PA5, quasi-bidirectional: PA2, PA1, PA0 low in turn select the columns
  * of keys 1 4 7, 2 5 8 and 3 6 9, and a pressed key pulls PA3, PA4 or PA5 low
  * (its row), as in the board's BSP (Scankey.c). They are scanned every 20 ms,
- * and only while a program holds /dev/input or /dev/lcd: a state counts once
+ * for the launcher as well as /dev/input and /dev/lcd. A state counts once
  * two scans agree. The knob VR1 (ADC7, PA7) is read on the same scans while a
  * program holds /dev/input, each scan reading the conversion the previous one
  * started (drivers/adc.h), smoothed into NN_INPUT_KNOB events (inputev.h). */
@@ -47,9 +47,11 @@ static uint16_t injected;            /* board keys pressed by diag (tests) */
 static uint32_t scan_at;
 static uint16_t stopping;            /* pid SW_INT is ending, for stop_scans more scans */
 static struct knob_filter knob;
+static uint8_t hid_seen;
 static uint8_t knob_on;              /* the ADC is on for the claim */
 static uint8_t stop_scans;
 
+int input_hid_seen(void) { return hid_seen; }
 uint32_t input_mouse_reports(void) { return mouse_reports; }
 uint32_t input_bad_bytes(void) { return parser.bad_bytes; }
 
@@ -83,6 +85,7 @@ static void deliver(const struct nn_input_event *e, int n)
 
 static void event(const struct ch9350_event *ev)
 {
+    hid_seen = 1;
     switch (ev->type) {
     case CH9350_KEYBOARD: {
         uint8_t bytes[24];
@@ -139,7 +142,6 @@ static uint16_t scan(void)
     return m | injected;
 }
 
-static int scanning(void) { return claim || console_lcd_owner() || stopping; }
 
 /* SW_INT: end the program holding the keys, or the display. A protected
  * shell receives a terminal interrupt and releases its LCD session itself.
@@ -189,7 +191,11 @@ static void board_keys(void)
     struct nn_input_event e[9];
     if (claim) deliver(e, input_pad_events(was & 0x1ffu, m & 0x1ffu, now_ms(), e, 9));   /* keys: still the state before */
     keys = m;
-    if ((m & SW_INT) && !(was & SW_INT)) stop_holder();
+    uint16_t pressed = m & ~was;
+    if (!claim && !console_lcd_owner() && !stopping) {
+        for (int i = 0; i < 10; i++)
+            if (pressed == (1u << i)) console_button(i+1);
+    } else if (pressed & SW_INT) stop_holder();
     knob_scan();
 }
 
@@ -205,9 +211,9 @@ void input_poll(void)
     while ((c = uart1_getc()) >= 0)
         if (ch9350_feed(&parser, (uint8_t)c, &ev)) event(&ev);
     int n = kbd_repeat(&kbd, jiffies, bytes, sizeof bytes);
-    if (!claim) console_input(bytes, n);
-    if (scanning()) board_keys();
-    else keys = seen = 0;
+    /* Never auto-repeat a menu confirmation or a service toggle. */
+    if (!claim && !console_menu_active()) console_input(bytes, n);
+    board_keys();
 }
 
 uint32_t input_next_ms(void)
@@ -217,12 +223,9 @@ uint32_t input_next_ms(void)
         int32_t left = (int32_t)(kbd.repeat_at - jiffies);
         next = left > 0 ? (uint32_t)left : 0;
     }
-    if (scanning()) {
-        int32_t left = (int32_t)(scan_at - jiffies);
-        uint32_t scan_left = left > 0 ? (uint32_t)left : 0;
-        if (scan_left < next) next = scan_left;
-    }
-    return next;
+    int32_t left = (int32_t)(scan_at - jiffies);
+    uint32_t scan_left = left > 0 ? (uint32_t)left : 0;
+    return scan_left < next ? scan_left : next;
 }
 
 /* ---- /dev/input ---- */

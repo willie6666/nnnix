@@ -80,7 +80,7 @@ static void kd_main(void *arg)
                 httpd_poll();
                 if (logins_open()) telnetd_poll();
             }
-            if (logins_open()) console_poll();
+            console_poll(logins_open());
             launch_poll();
         }
         if (due(second_at)) {

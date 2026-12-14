@@ -266,7 +266,7 @@ def console_tests(ns, report):
 
     text = screen()
     if 'nnnix$' not in text:                          # console=ask: no shell until Enter
-        report.add('console ask', 'Press Enter to\nlog in.' in text, text.strip().replace('\n', ' | '))
+        report.add('console ask', 'Games\nApps\nConsole' in text, text.strip().replace('\n', ' | '))
         text = type_keys(b'\r', 1.0)
     report.add('console banner', 'nnnix$' in text and 'Type' in text, text.strip().replace('\n', ' | '))
     text = type_keys(b'echo lcd works\r')
@@ -277,9 +277,10 @@ def console_tests(ns, report):
     text = type_keys(b'clear\r')
     report.add('console clear', text.startswith('nnnix$') and text.count('nnnix$') == 1, repr(text[:30]))
     text = type_keys(b'help\r', 2.0)          # 50 lines through the LCD
-    # The end of the list: the programs in /bin, by name (wc is the last of them).
-    report.add('console scroll', text.splitlines()[-1].startswith('nnnix$') and ' wc' in text
-               and 'list commands' not in text,
+    # The /bin listing wraps at 21 columns, even in the middle of "wc".
+    flat = text.replace('\n', '')
+    report.add('console scroll', text.splitlines()[-1].startswith('nnnix$') and ' wc' in flat
+               and 'list commands' not in flat,
                'help output scrolled the 8-line screen')
     console_view_tests(ns, report, type_keys, screen)
     # A program printing to the LCD: the screen is drawn after the terminal's
@@ -289,8 +290,8 @@ def console_tests(ns, report):
                and text.rstrip().endswith('nnnix$'), text.strip().split('\n')[-1])
     text = type_keys(b'exit\r', 1.0)
     tasks = ns.call(request, b'K')[0].decode(errors='replace')
-    report.add('console logout', 'Press Enter to\nlog in.' in text and ' nsh ' not in tasks,
-               'notice shown, shell task gone')
+    report.add('console logout', 'Games\nApps\nConsole' in text and ' nsh ' not in tasks,
+               'launcher shown, shell task gone')
     text = type_keys(b'\r', 1.0)
     report.add('console respawn', 'Type' in text and text.rstrip().endswith('nnnix$'),
                'Enter started a new shell')
@@ -878,7 +879,7 @@ def settings_tests(ns, report):
     ask = screen()
     ns.call(request, b'I', 4, 1, b'\r')
     time.sleep(0.8)
-    report.add('console ask again', 'Press Enter to\nlog in.' in ask and 'nnnix$' in screen(), 'Enter starts a shell')
+    report.add('console ask again', 'Games\nApps\nConsole' in ask and 'nnnix$' in screen(), 'Enter starts a shell')
 
     # Idle logout: a quiet session is logged out; a busy shell is not.
     t2 = Telnet(ns)
@@ -891,7 +892,7 @@ def settings_tests(ns, report):
     report.add('idle logout', closed and 'idle timeout' in t2.text, f'quiet session closed, {time.monotonic() - started:.1f} s')
     t2.close()
     time.sleep(0.5)
-    console_gone = 'Press Enter to\nlog in.' in screen()
+    console_gone = 'Games\nApps\nConsole' in screen()
 
     # At most one telnet session: a second connection is not accepted.
     t.cmd('sysctl telnet_max=1')

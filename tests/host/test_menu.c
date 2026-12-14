@@ -1,0 +1,126 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* The renderer and button state machine, with simulated device reports. */
+#include "../../kernel/menu.c"
+#include "check.h"
+#include <string.h>
+
+volatile uint32_t jiffies;
+struct modules_state modules = { .powered = 1, .w5500 = 1, .ch376 = 1, .link = 15 };
+static struct nn_netcfg config = {
+    .ip = {192,168,2,214}, .mask = {255,255,255,0}, .gw = {192,168,2,1},
+    .link = 15, .dhcp = NN_DHCP_BOUND, .services = 3
+};
+static int last_op, history = 512;
+int board_module_int(int usb) { return !usb; }
+int input_hid_seen(void) { return 0; }
+uint32_t input_bad_bytes(void) { return 0; }
+uint32_t spiflash_size(void) { return 2097152; }
+void uart1_stats(struct uart1_stats *u) { *u = (struct uart1_stats){0}; }
+void kmem_stats(struct kmem_stats *k) { *k = (struct kmem_stats){ .free = 7000 }; }
+int console_text_size(int n) { (void)n; return 0; }
+int console_history(int n) { if (n >= 0) history = n; return history; }
+void kprintf(const char *s, ...) { (void)s; }
+void dhcp_start(void) { last_op = NN_NET_DHCP; }
+void dhcp_stop(void) { last_op = NN_NET_SET; }
+void dhcp_status(struct nn_netcfg *c) { c->dhcp = NN_DHCP_BOUND; }
+void w5500_set_addr(const struct w5500_netcfg *n) { (void)n; }
+
+static struct menu m;
+static uint8_t bytes[LCD_FRAME+2];
+
+static void screen(const char *want)
+{
+    char out[256];
+    size_t len = menu_render(&m, 0, out, sizeof out - 1);
+    out[len] = 0;
+    CHECK(strstr(out, want));
+    CHECK_EQ_INT(menu_render(&m, 0, out, 2), 2);
+    menu_render(&m, bytes+1, 0, 0);
+    CHECK_EQ_INT(bytes[0], 123);
+    CHECK_EQ_INT(bytes[LCD_FRAME+1], 123);
+}
+
+static int press(const char *keys)
+{
+    int action = 0;
+    while (*keys) action = menu_key(&m, *keys++ - '0');
+    return action;
+}
+
+int main(void)
+{
+    net_config(&config, NN_NET_SET);
+    last_op = 0;
+    bytes[0] = bytes[LCD_FRAME+1] = 123;
+    uint8_t initial[LCD_FRAME];
+    menu_boot(initial, 0);
+    for (unsigned t = 100; t < 2000; t += 100) {
+        menu_boot(bytes+1, t);
+        CHECK(memcmp(initial, bytes+1, LCD_FRAME));
+    }
+    screen("192.168.2.214");
+    memcpy(initial, bytes+1, LCD_FRAME);
+    press("6");
+    screen("Console");
+    CHECK(memcmp(initial, bytes+1, LCD_FRAME));
+    CHECK_EQ_INT(press("65"), MENU_SHELL);
+    CHECK_EQ_INT(press("4455"), MENU_LOAD);
+    screen("Slide");
+    CHECK_EQ_INT(press("85"), MENU_LOAD);
+    CHECK_EQ_INT(m.row, 1);
+    press("1855");
+    screen("255.255.255.0");
+    press("6");
+    screen("Lease");
+    press("18856662");
+    screen("192.168.002.215");
+    press("5");
+    screen("Apply?");
+    press("11");
+    CHECK_EQ_INT(last_op, 0);
+    CHECK_EQ_INT(net_cfg.ip[3], 214);
+    press("5666255");
+    CHECK_EQ_INT(last_op, NN_NET_SET);
+    CHECK_EQ_INT(net_cfg.ip[3], 215);
+    press("5666625");                 /* 255 wraps to zero in mask byte 0 */
+    screen("Invalid IP");
+    press("118");
+    screen("Network");
+    press("55");
+    CHECK_EQ_INT(net_services, NN_SVC_HTTPD);
+    press("18855");
+    CHECK_EQ_INT(last_op, NN_NET_DHCP);
+    press("165");
+    screen("SPI OK");
+    screen("Unknown");
+    modules.w5500 = 0;
+    press("5");
+    screen("No reply");
+    screen("INT H");
+    press("6");
+    screen("INT L");
+    press("6");
+    screen("PB4");
+    press("11655");
+    screen("Heap free");
+    press("1885");
+    CHECK_EQ_INT(history, 1024);
+    press("1845");
+    CHECK_EQ_INT(press("5"), MENU_SCAN);
+    screen("No .nnv");
+    strcpy(m.video[0], "film.NNV");
+    m.count = 1;
+    screen("film.NNV");
+    CHECK_EQ_INT(press("5"), MENU_LOAD);
+    press("18855");
+    jiffies = 12345;
+    screen("00:12.3");
+    press("9");
+    screen("00:00.0");
+    press("1851");
+    screen("Key tester");
+    CHECK_EQ_INT(m.last_key, 1);
+    menu_key(&m, 10);
+    screen("USB video");
+    return check_summary("test_menu");
+}

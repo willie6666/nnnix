@@ -12,6 +12,7 @@ void     input_init(void);            /* the board's key pins */
 void     input_poll(void);
 uint32_t input_next_ms(void);         /* ms until a key repeat or a board key scan is due; UINT32_MAX if none */
 uint32_t input_mouse_reports(void);
+int input_hid_seen(void);              /* valid CH9350 frame since boot */
 uint32_t input_bad_bytes(void);
 
 /* /dev/input: one holder at a time (SYS_EBUSY), which is the calling task. */

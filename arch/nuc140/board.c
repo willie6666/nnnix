@@ -44,6 +44,11 @@ int board_modules_powered(void)
     return ((pins >> 14) & 1u) || ((pins >> 2) & 1u);
 }
 
+int board_module_int(int usb)
+{
+    return !!(GPIO_PIN(PORTB) & BIT(usb ? 14 : 2));
+}
+
 void board_spi_pins(int on)
 {
     if (on) {

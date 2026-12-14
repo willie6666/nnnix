@@ -66,7 +66,8 @@ pid name prio state stack_used stack_size cpu_ms
 - Synchronisation: wait queues, mutexes, semaphores (can be given from interrupts); SPI bus lock and CH376S device lock
 - System calls: entered with `svc`; the kernel function runs in the caller's own task context, so it may block; user-side interface in `lib/sys.h`
 - Terminals: canonical line editing (backspace, Ctrl-U, Ctrl-C, Ctrl-D, arrow keys ignored) over a byte backend
-- Console tty0: onboard 128x64 LCD as a text terminal plus the USB keyboard (Shift, Caps Lock, Ctrl, arrows, auto-repeat); by default the shell starts when Enter is pressed and its RAM is freed at logout. Two text sizes, 21x8 (5x7 font) and 32x10 (3x5 font): Ctrl+- and Ctrl+=; a scrollback: PageUp/PageDown, Shift+Up/Down ([docs/USER_ENV.md](docs/USER_ENV.md#the-lcd-console))
+- [LCD launcher](docs/USER_ENV.md#lcd-launcher) with an animated boot logo, six icon tiles, games, USB video, network settings and module diagnostics. Use the board keypad to move (2/8/4/6), select (5) or go back (1).
+- Console tty0: onboard 128x64 LCD as a text terminal plus the USB keyboard (Shift, Caps Lock, Ctrl, arrows, auto-repeat); select Console or press Enter to start a shell. Logout releases its RAM and restores the launcher. Two text sizes, 21x8 (5x7 font) and 32x10 (3x5 font): Ctrl+- and Ctrl+=; a scrollback: PageUp/PageDown, Shift+Up/Down ([docs/USER_ENV.md](docs/USER_ENV.md#the-lcd-console))
 - Run-time settings (`sysctl`): console off/ask/on, idle logout, telnet session limit, telnetd/httpd on or off,
   watchdog timeout (a hardware watchdog resets the board if the kernel daemon stops running)
 - Kernel daemon `kd`: one event loop for the network, keyboard, telnet and diag listeners, the console shell and module supervision
@@ -205,7 +206,6 @@ The original setup uses an MB-102 5 V supply that shares ground with the board.
 | Onboard keys | SW_INT PB15 (ends the program holding the keys or the display); 1-9 keypad PA0-PA5 (`/dev/input`) |
 | Onboard SPI flash (W25Q16, 2 MiB) | SPI2: CS PD0, CLK PD1, MISO PD2, MOSI PD3 |
 
-Board details and constraints (LIN sharing, byte-only CH376S transfers and more) are in [docs/PLAN.md](docs/PLAN.md), section 2.
 For modules marked D0–D7, see the [CH376S pin definitions](https://robu-prod-media.s3.ap-south-1.amazonaws.com/uploads/2020/09/CH376S-USB-Module-U-Disk-Read-Write-Module-1.pdf#page=3).
 D7 is the SPI data output to the MCU. SD_DO is a separate signal for an SD card.
 The [Nu-LB-NUC140 manual, p. 28](https://www.nuvoton.com/resource-files/UM_Nu-LB-NUC140_EN_Rev2.0.pdf#page=28)
@@ -213,10 +213,10 @@ numbers the expansion header pins from 1. PC8–PC11 correspond to **JP6 pins 9�
 PB2, PB8, PB10 and PB14 correspond to **JP5 pins 3, 9, 11 and 15**.
 The onboard SD slot shares PC8–PC11. Leave it empty for the SPI tests.
 
+Board details and constraints (LIN sharing, byte-only CH376S transfers and more) are in [docs/PLAN.md](docs/PLAN.md), section 2.
 
 ## Building and running
 
-Requires `clang`, `ld.lld`, `llvm-objcopy`, Python 3 and an OpenOCD (0.12) with Nu-Link support.
 ### macOS with Nu-Link
 
 With Xcode Command Line Tools and Homebrew installed, run these once in the repository root.
@@ -274,6 +274,7 @@ the original `198.18.0.2` address, check the boot script and DHCP log.
 
 ### General commands and Linux test setup
 
+Requires `clang`, `ld.lld`, `llvm-objcopy`, Python 3 and an OpenOCD (0.12) with Nu-Link support.
 
 ```sh
 make              # build/nnnix.elf, build/nnnix.bin, and the programs for /bin: build/bin/*.nxe

@@ -145,7 +145,12 @@ HOST_TESTS += build/host/test_nnfont
 HOST_TESTS += build/host/test_nngray
 HOST_TESTS += build/host/test_lcd build/host/test_lcdmode
 HOST_TESTS += build/host/test_lcdphase
-HOST_TESTS += build/host/test_grayfreq
+HOST_TESTS += build/host/test_grayfreq build/host/test_menu
+
+build/host/test_menu: tests/host/test_menu.c kernel/menu.c kernel/menu.h net/netcfg.c lib/fmt.c drivers/font5x7.c drivers/font3x5.c
+	@mkdir -p build/host
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined -fno-sanitize-recover=undefined $< net/netcfg.c lib/fmt.c drivers/font5x7.c drivers/font3x5.c -o $@
+
 build/host/test_grayfreq: tests/host/test_grayfreq.c sdk/examples/grayfreq.c sdk/include/nngray.h drivers/font3x5.c
 	@mkdir -p build/host
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -iquote sdk/include -iquote lib -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined -fno-sanitize-recover=undefined $< drivers/font3x5.c -o $@
@@ -296,16 +301,16 @@ build/host/test_nnv: tests/host/test_nnv.c lib/nnv.h $(NNV_DEMOS:%=build/host/nn
 build/host/test_audio: tests/host/test_audio.c drivers/audioring.h lib/nnv.h build/host/nnv_tone.nnv
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $< -o $@
-host-test: $(HOST_TESTS) build/bin/wget.elf $(GAMES:%=build/host/sim_%) build/host/sim_nsh build/host/sim_textutil
-	@for t in $(HOST_TESTS); do echo "== $$t"; (cd tests/host && ../../$$t) || exit 1; done
-	@echo "== tests/host/test_mknnf.py"; $(PYTHON) tests/host/test_mknnf.py
-	@echo "== tests/host/test_mknxe.py"; $(PYTHON) tests/host/test_mknxe.py build/bin/wget.elf
-	@echo "== tests/host/test_mkslide.py"; $(PYTHON) tests/host/test_mkslide.py
 # The shell and slide simulator pass temporary file names through NN_PATH_MAX
 # (64 bytes). macOS's per-user TMPDIR alone can consume most of that limit.
 ifeq ($(shell uname -s),Darwin)
 host-test: export TMPDIR := /tmp
 endif
+host-test: $(HOST_TESTS) build/bin/wget.elf $(GAMES:%=build/host/sim_%) build/host/sim_nsh build/host/sim_textutil
+	@for t in $(HOST_TESTS); do echo "== $$t"; (cd tests/host && ../../$$t) || exit 1; done
+	@echo "== tests/host/test_mknnf.py"; $(PYTHON) tests/host/test_mknnf.py
+	@echo "== tests/host/test_mknxe.py"; $(PYTHON) tests/host/test_mknxe.py build/bin/wget.elf
+	@echo "== tests/host/test_mkslide.py"; $(PYTHON) tests/host/test_mkslide.py
 	@echo "== tests/host/test_games.py"; $(PYTHON) tests/host/test_games.py
 	@echo "== tests/host/test_nsh.py"; $(PYTHON) tests/host/test_nsh.py
 	@echo "== tests/host/test_textutil.py"; $(PYTHON) tests/host/test_textutil.py

@@ -7,6 +7,7 @@
 #include "vt.h"
 #include "kmem.h"
 #include "launch.h"
+#include "menu.h"
 #include "scrollback.h"
 #include "../arch/nuc140/arch.h"
 #include "../drivers/font3x5.h"
@@ -19,6 +20,9 @@
 #define INPUT_QUEUE 64u
 
 static struct task *shell_task;
+static struct menu *menu;
+static uint8_t button;
+static uint8_t booting = 1;
 
 static struct vt vt;
 static struct tty tty0;
@@ -151,7 +155,7 @@ static void mark(int p, int lo, int hi)
 static void flush(void)
 {
     for (int p = 0; p < 8; ++p) {
-        if (dirty_lo[p] <= dirty_hi[p] && !graphics && !view) paint(p, dirty_lo[p], dirty_hi[p]);
+        if (dirty_lo[p] <= dirty_hi[p] && !graphics && !view && !menu) paint(p, dirty_lo[p], dirty_hi[p]);
         dirty_lo[p] = 0xff;
         dirty_hi[p] = 0;
     }
@@ -236,6 +240,7 @@ void console_lcd_release(void)
     graphics_owner = 0;
     view = 0;
     lcd_clear();
+    if (menu) menu->refresh = jiffies;
     vt_redraw(&vt);
     flush();
     mutex_unlock(&lcd_lock);
@@ -282,7 +287,7 @@ static int history(int on)
 }
 
 static volatile uint8_t mode = CONSOLE_ASK;
-static uint8_t notice_shown;         /* the ask/off notice is on the screen */
+static uint8_t notice_shown;         /* the off notice is on the screen */
 
 static int console_getc(void *ctx, uint32_t timeout_ms)
 {
@@ -332,6 +337,11 @@ size_t console_snapshot(char *buf, size_t size)
     char row[VT_COLS_MAX];
     size_t n = 0;
     mutex_lock(&lcd_lock);
+    if (menu && !graphics) {
+        n = menu_render(menu, 0, buf, size);
+        mutex_unlock(&lcd_lock);
+        return n;
+    }
     for (int r = 0; r < shapes[small].rows; ++r) {
         const char *t = shown_row(r, row);
         int end = t ? shapes[small].cols : 0;
@@ -346,9 +356,12 @@ size_t console_snapshot(char *buf, size_t size)
 void console_frame(uint8_t out[1024])
 {
     mutex_lock(&lcd_lock);
-    frame = out;
-    paint_all();
-    frame = 0;
+    if (menu && !graphics) menu_render(menu, out, 0, 0);
+    else {
+        frame = out;
+        paint_all();
+        frame = 0;
+    }
     mutex_unlock(&lcd_lock);
 }
 
@@ -387,48 +400,127 @@ static void shell(void *arg)
     nsh_main();
 }
 
+static const char clear[] = "\x1b[2J\x1b[H";
+
 static void start_shell(void)
 {
-    static const char clear[] = "\x1b[2J\x1b[H";
+    tty_init(&tty0, &console_ops, 0);
     text(clear, sizeof clear - 1);
     shell_task = task_spawn("nsh", shell, 0, NSH_STACK, 5, TASK_LONG_LIVED);
     if (shell_task && history(1)) kprintf("console: no memory for the %u-byte scrollback\n", hist_size);
     notice_shown = 0;
 }
 
-/* Without a shell, "ask" waits for Enter and "off" ignores the keyboard; either
- * way the shell's 1.5 KiB (stack and state) stay free. */
-void console_poll(void)
+int console_menu_active(void) { return menu != 0; }
+
+/* Only kd sends button edges. A held key cannot repeat across a handoff. */
+void console_button(int key)
 {
+    if (shell_task) {
+        if (key == 10 && tty0.reading && mode == CONSOLE_ASK) {
+            const uint8_t eof = 4;
+            console_input(&eof, 1);
+        }
+    } else if (menu && !menu->busy && !launch_active()) button = key;
+}
+
+static void hide_menu(void)
+{
+    mutex_lock(&lcd_lock);
+    kfree(menu);
+    menu = 0;
+    mutex_unlock(&lcd_lock);
+}
+
+/* A temporary frame costs no RAM while a game or shell is running. */
+static void show_menu(void)
+{
+    uint8_t *p = kmalloc(LCD_FRAME);
+    if (!p) return;
+    mutex_lock(&lcd_lock);
+    if (!graphics) {
+        if (booting) menu_boot(p, jiffies);
+        else {
+            menu_render(menu, p, 0, 0);
+            menu->refresh = jiffies + (menu->running ? 100 : 1000);
+        }
+        lcd_bytes(0, p, LCD_FRAME);
+    }
+    mutex_unlock(&lcd_lock);
+    kfree(p);
+}
+
+void console_poll(int ready)
+{
+    if (booting) {
+        if (jiffies < 1100u || !ready) { show_menu(); return; }
+        booting = 0;
+    }
     if (shell_task && shell_task->state == TASK_ZOMBIE) {
         task_join(shell_task, 0);
         shell_task = 0;
         history(0);
+        mutex_lock(&lcd_lock);
+        vt_write(&vt, clear, sizeof clear - 1);       /* discard the previous session's text */
+        mutex_unlock(&lcd_lock);
     }
     if (shell_task) return;
-    if (launch_active()) {
-        uint32_t s = irq_save();
-        tail = head;                        /* no queued Enter after the game */
-        irq_restore(s);
+    int k = button, enter = 0;
+    button = 0;
+    uint32_t s = irq_save();
+    while (tail != head) {
+        uint8_t ch = queue[tail++ % INPUT_QUEUE];
+        if (ch == '\r' || ch == '\n') enter = 1;
+        if (ch >= '1' && ch <= '9') k = ch - '0';
+        if (ch == 27) k = 10;
+    }
+    irq_restore(s);
+    if (menu && menu->worker) {
+        if (menu->worker->state != TASK_ZOMBIE) return;
+        int result = task_join(menu->worker, 0);
+        mutex_lock(&lcd_lock);
+        menu->worker = 0;
+        menu->error = result;
+        menu->busy = 0;
+        menu->refresh = jiffies;
+        mutex_unlock(&lcd_lock);
+        k = enter = 0;
+    }
+    if (launch_active() || graphics) {
+        if (menu) menu->refresh = jiffies;
         notice_shown = 0;
         return;
     }
-    if (mode == CONSOLE_ON) { start_shell(); return; }
-    if (!notice_shown) {
-        static const char ask[] = "\x1b[2J\x1b[Hnnnix console\r\n\r\nPress Enter to\r\nlog in.";
-        static const char off[] = "\x1b[2J\x1b[Hnnnix console\r\n\r\nThe console is off.";
-        if (mode == CONSOLE_ASK) text(ask, sizeof ask - 1);
-        else text(off, sizeof off - 1);
-        notice_shown = 1;
+    if (mode != CONSOLE_ASK || enter) {
+        if (menu) hide_menu();
+        if (mode != CONSOLE_OFF) start_shell();
+        else if (!notice_shown) {
+            static const char off[] = "\x1b[2J\x1b[Hnnnix console\r\n\r\nThe console is off.";
+            text(off, sizeof off - 1);
+            notice_shown = 1;
+        }
+        return;
     }
-    int enter = 0;
-    uint32_t s = irq_save();
-    while (tail != head) {
-        uint8_t c = queue[tail++ % INPUT_QUEUE];
-        if (c == '\r' || c == '\n') enter = 1;
+    if (!menu) {
+        struct menu *m = kmalloc_high(sizeof *m);
+        if (!m) return;
+        *m = (struct menu){ .refresh = jiffies };
+        menu = m;
     }
-    irq_restore(s);
-    if (enter && mode == CONSOLE_ASK) start_shell();
+    if (k) {
+        mutex_lock(&lcd_lock);
+        int action = menu_key(menu, k);
+        if (action == MENU_LOAD || action == MENU_SCAN) menu->busy = action;
+        mutex_unlock(&lcd_lock);
+        if (action == MENU_SHELL) { hide_menu(); start_shell(); return; }
+        if (action == MENU_FONT) console_text_size(!small);
+        if (menu->busy) {
+            menu->worker = task_spawn("open", menu_worker, menu, NSH_STACK, 5, 0);
+            if (!menu->worker) { menu->busy = 0; menu->error = SYS_ENOMEM; }
+        }
+        menu->refresh = jiffies;
+    }
+    if ((int32_t)(jiffies - menu->refresh) >= 0) show_menu();
 }
 
 int console_mode(int m)
@@ -451,5 +543,5 @@ void console_init(void)
     vt.scrolled = scrolled;
     vt.unscroll = unscroll;
     flush();
-    tty_init(&tty0, &console_ops, 0);
+    show_menu();
 }

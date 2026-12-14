@@ -108,8 +108,8 @@ normal commands work, but a second `launch` returns `busy`. The calling
 shell's other background jobs are cancelled when it exits, as with logout.
 After the standalone program and its cancelled children have been reaped,
 logins resume according to the original
-`sysctl` settings. With `console=ask`, Enter creates a new shell; with `on`, a
-new one starts automatically. SW_INT still stops a game holding `/dev/input`
+`sysctl` settings. With `console=ask`, the launcher returns. With `on`, a
+new shell starts automatically. SW_INT still stops a game holding `/dev/input`
 or `/dev/lcd`, including a game spinning without system calls.
 
 `launch` can be the last command in `/etc/rc` to start an application at boot.
@@ -597,6 +597,34 @@ interrupted input, without moving on to another file. The display returns to
 the terminal as soon as its last writing descriptor closes, so a standalone
 `printf '\xff' > /dev/lcd` only flashes. See `examples/scripts/RAW_LCD.md`.
 
+## LCD launcher
+
+The logo animates during startup. Once logins open, the default `console=ask`
+mode displays a 3×2 grid. The board keypad works without USB input. Use **2/8**
+for up/down, **4/6** for left/right, **5** to open or select, and **1** to go back.
+A held keypad button counts once. The IP at the top follows the current interface.
+
+| Tile | Actions |
+| --- | --- |
+| Games | Launch Slide with the charts in `/home`, Snake, Tetris or Flappy. Use 1 to leave a game or go back through Slide's screens. SW_INT stops the running game. |
+| Apps | USB video lists the first four `.nnv` files at the root of `/usb`. Press 5 to play, SW_INT to stop. Slide USB opens the chart picker in `/usb`. Stopwatch uses 5 to start/pause and 9 to reset. Key tester highlights the last key pressed, including 1, so use SW_INT to go back. |
+| Console | Open `nsh`. Enter on a keyboard is a shortcut to Console. Type `exit` or press SW_INT at an empty prompt to return. |
+| Network | Select IP and use 4/6 for addresses, MAC and lease details. DHCP requests a lease. Set static IP edits the IP, mask, gateway and DNS. Services toggles Telnet and HTTP. Only enable them on a trusted LAN. |
+| Devices | View module responses. Press 5 for the expected pins and 4/6 to change devices. |
+| System | Check uptime, clock, free heap and SPI flash. Change console font or scrollback (0/512/1024 bytes), or toggle VR1 pitch control for the next Slide launch. |
+
+In the static IP editor, **4/6** move between octets. **2/8** add or subtract one,
+and **3/9** add or subtract ten. Press **5** to review, then **5** again to apply.
+**1** cancels. DHCP also asks for confirmation. Changing addresses can interrupt
+network sessions. All menu settings last until reboot. The menu leaves `/etc/rc`
+untouched, so the boot script still controls startup networking.
+
+**SPI OK** means the chip answered a probe. **INT H/L** is a sample of the
+interrupt line's logic level. Neither proves continuity of every wire. The CH9350
+uses receive-only UART. **RX seen** records a parsed frame since startup and
+**Unknown** means no frame has arrived. An idle keyboard or mouse may be silent.
+Check the [wiring table](../README.md#hardware) if a module does not respond.
+
 ## The LCD console
 
 The text on the LCD comes in two sizes, and lines that scrolled off the top
@@ -627,7 +655,7 @@ runs. `sysctl` turns such features off, or makes them start only when needed:
 ```
 sysctl                     list the settings
 sysctl -h                  explain them
-sysctl console=ask         LCD shell only after Enter (the default)
+sysctl console=ask         LCD launcher with optional shell (the default)
 sysctl idle_logout=600     log out terminals idle for 10 minutes; 0 never
 sysctl telnet_max=1 httpd=off
 free                       heap, and how much of it is task stacks
@@ -636,7 +664,7 @@ free -l                    also the lowest free since boot or `free -r` (which s
 
 | Setting | Values | RAM effect |
 | --- | --- | --- |
-| `console` | `off`, `ask`, `on` | `ask` (default): the LCD shows "Press Enter to log in." and the shell exists only while someone uses it. `on`: a shell always, restarted after logout. `off`: no shell; a running one logs out at once |
+| `console` | `off`, `ask`, `on` | `ask` (default) shows the launcher and starts a shell on demand. `on`: a shell always, restarted after logout. `off`: no shell; a running one logs out at once |
 | `idle_logout` | seconds, `0` = never | a terminal without input for that long reads as end of file, so its shell logs out and frees its RAM. Busy commands are not interrupted. With `console=on` a new console shell starts right away |
 | `telnet_max` | `0`-`3` | how many telnet sessions are accepted at once; sessions already open stay |
 | `telnetd`, `httpd` | `on`, `off` | the same as `service ... start/stop`; idle servers cost no RAM, only their sessions do |

@@ -1,0 +1,510 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* On-board launcher. The daemon handles button edges and painting. All file
+ * operations run in a throwaway task, so a slow drive cannot stall kd. */
+#include "menu.h"
+#include "console.h"
+#include "input.h"
+#include "kmem.h"
+#include "launch.h"
+#include "modules.h"
+#include "task.h"
+#include "../arch/nuc140/arch.h"
+#include "../drivers/font3x5.h"
+#include "../drivers/font5x7.h"
+#include "../drivers/lcd.h"
+#include "../drivers/spiflash.h"
+#include "../drivers/uart.h"
+#include "../fs/vfs.h"
+#include "../lib/fmt.h"
+#include "../lib/string.h"
+#include "../net/net.h"
+
+enum { HOME, GAMES, APPS, SHELL, NETWORK, DEVICES, SYSTEM,
+       VIDEO, TIMER, KEYS, DETAILS, STATIC_IP, CONFIRM, PINS, ABOUT, SERVICES };
+static uint8_t slide_knob;
+static const char *const tiles[] = { "Games", "Apps", "Console", "Network", "Devices", "System" };
+static const char *const games[] = { "/bin/slide", "/bin/snake", "/bin/tetris", "/bin/flappy" };
+static const char *const devices[] = { "W5500", "CH376S", "CH9350", "Onboard" };
+static const char *const dhcp[] = { "Static", "Seeking", "Request", "Bound", "Renew", "Failed" };
+
+static int scan_videos(struct menu *m)
+{
+    m->count = 0;
+    int fd = vfs_open("/usb", O_RDONLY | O_DIRECTORY);
+    if (fd < 0) return fd;
+    struct nn_dirent d;
+    int r;
+    while ((r = vfs_readdir(fd, &d)) == 1) {
+        size_t n = strlen(d.name);
+        if (d.type != NN_TYPE_FILE || n < 5 || d.name[n-4] != '.' ||
+            (d.name[n-3] | 32) != 'n' || (d.name[n-2] | 32) != 'n' || (d.name[n-1] | 32) != 'v') continue;
+        strcpy(m->video[m->count++], d.name);
+        if (m->count == 4) break;
+    }
+    vfs_close(fd);
+    return r < 0 ? r : 0;
+}
+
+void menu_worker(void *arg)
+{
+    struct menu *m = arg;
+    if (m->busy == MENU_SCAN) task_exit(scan_videos(m));
+    char path[NN_PATH_MAX];
+    const char *file = m->page == VIDEO ? "/bin/play" :
+                       m->page == GAMES ? games[m->row] : games[0];
+    if (m->page == VIDEO) nn_snprintf(path, sizeof path, "/usb/%s", m->video[m->field]);
+    else strcpy(path, m->page == GAMES ? "/home" : "/usb");
+    int slide = m->page == APPS || (m->page == GAMES && !m->row);
+    char *argv[] = { (char *)file + 5, path, "-k", 0 };
+    int argc = slide ? 2 + slide_knob : m->page == VIDEO ? 2 : 1;
+    struct nn_exec req = { file, argv, argc, -1, -1 };
+    int pid = launch_program(&req);
+    task_exit(pid < 0 ? pid : 0);
+}
+
+static uint8_t *octet(struct menu *m)
+{
+    unsigned i = m->field;
+    return i < 4 ? m->edit.ip+i : i < 8 ? m->edit.mask+(i-4) :
+           i < 12 ? m->edit.gw+(i-8) : m->edit.dns+(i-12);
+}
+
+static unsigned wrap(unsigned i, int dir, unsigned n)
+{
+    return dir < 0 ? (i ? i-1 : n-1) : (i+1 == n ? 0 : i+1);
+}
+
+static int valid_ip(const struct nn_netcfg *c)
+{
+    unsigned prefix = net_prefix(c->mask);
+    if (!prefix || prefix > 32 || !c->ip[0] || c->ip[0] >= 224 || c->ip[0] == 127) return 0;
+    unsigned host = 0, inv = 0;
+    for (int i = 0; i < 4; ++i) {
+        host |= c->ip[i] & ~c->mask[i];
+        inv |= (uint8_t)~(c->ip[i] | c->mask[i]);
+    }
+    return prefix >= 31 || (host && inv);
+}
+
+int menu_key(struct menu *m, int k)
+{
+    int dir = k == 2 || k == 4 ? -1 : k == 6 || k == 8 ? 1 : 0;
+    unsigned r = m->row;
+    if (m->error) { m->error = 0; return MENU_IDLE; }
+    if (m->page == KEYS && k != 10) { m->last_key = k; return MENU_IDLE; }
+    if (k == 1 || k == 10) {
+        m->running = 0;
+        if (m->page == CONFIRM && r == 2) m->page = STATIC_IP;
+        else if (m->page > SYSTEM) m->page = m->tile + 1;
+        else m->page = HOME;
+        return MENU_IDLE;
+    }
+    switch (m->page) {
+    case HOME:
+        if (k == 2 || k == 8) m->tile = (m->tile + 3) % 6;
+        if (k == 4 || k == 6) m->tile = wrap(m->tile, dir, 6);
+        if (k == 5) {
+            if (m->tile+1 == SHELL) return MENU_SHELL;
+            m->page = m->tile+1;
+            m->row = 0;
+        }
+        break;
+    case VIDEO:
+        if (m->count && dir) m->field = wrap(m->field, dir, m->count);
+        if (m->count && k == 5) return MENU_LOAD;
+        break;
+    case TIMER:
+        if (k == 5) {
+            if (m->running) m->timer.elapsed += jiffies - m->timer.start;
+            else m->timer.start = jiffies;
+            m->running ^= 1;
+        } else if (k == 9) { m->timer.elapsed = 0; m->running = 0; }
+        break;
+    case PINS:
+        if (dir) m->row = wrap(r, dir, 4);
+        break;
+    case STATIC_IP:
+        if (k == 4 || k == 6) m->field = wrap(m->field, dir, 16);
+        if (k == 2 || k == 8 || k == 3 || k == 9)
+            *octet(m) += k == 2 ? 1 : k == 8 ? -1 : k == 3 ? 10 : -10;
+        if (k == 5) {
+            if (valid_ip(&m->edit)) m->page = CONFIRM;
+            else m->error = SYS_EINVAL;
+        }
+        break;
+    case CONFIRM:
+        if (k == 5) {
+            m->error = net_config(&m->edit, r == 1 ? NN_NET_DHCP : NN_NET_SET);
+            m->page = NETWORK;
+        }
+        break;
+    case SERVICES:
+        if (dir) m->field ^= 1;
+        if (k == 5) {
+            struct nn_netcfg c;
+            net_config(&c, NN_NET_GET);
+            c.services ^= m->field ? NN_SVC_HTTPD : NN_SVC_TELNETD;
+            m->error = net_config(&c, NN_NET_SERVICES);
+        }
+        break;
+    case DETAILS:
+        if (dir) m->field ^= 1;
+        break;
+    case ABOUT: break;
+    default:
+        if (dir) m->row = wrap(r, dir, 4);
+        if (k != 5) break;
+        m->field = 0;
+        if (m->page == GAMES) return MENU_LOAD;
+        if (m->page == APPS) {
+            if (r == 1) return MENU_LOAD;
+            if (r == 0) { m->page = VIDEO; m->count = 0; return MENU_SCAN; }
+            m->page = r == 2 ? TIMER : KEYS;
+            m->running = m->last_key = 0;
+            m->timer.elapsed = 0;
+        } else if (m->page == NETWORK) {
+            static const uint8_t next[] = { DETAILS, CONFIRM, STATIC_IP, SERVICES };
+            if (r == 2) net_config(&m->edit, NN_NET_GET);
+            m->page = next[r];
+        } else if (m->page == DEVICES) m->page = PINS;
+        else if (r == 0) m->page = ABOUT;
+        else if (r == 1) return MENU_FONT;
+        else if (r == 2) {
+            int n = console_history(-1);
+            console_history(n == 0 ? 512 : n == 512 ? 1024 : 0);
+        } else slide_knob ^= 1;
+    }
+    return MENU_IDLE;
+}
+
+/* Draw the same layout into the LCD's native pages and the diagnostic
+ * transcript. Inverting a rounded rectangle after drawing its contents
+ * gives the selected item white type and a white icon. */
+struct canvas { uint8_t *p; char *text; size_t left; };
+
+static void dot(struct canvas *c, unsigned x, unsigned y)
+{
+    if (c->p && x < 128 && y < 64) c->p[128*(y/8)+x] ^= 1u << (y%8);
+}
+
+static void box(struct canvas *c, int x, int y, int w, int h, int radius)
+{
+    for (int i = 0; i < h; i++) {
+        int d = i < h/2 ? i : h-1-i;
+        int skip = d < radius ? radius-d : 0;
+        for (int j = skip; j < w-skip; j++) dot(c, x+j, y+i);
+    }
+}
+
+/* Narrow the home captions by omitting blank side bearings and a
+ * repeated column on rounded letters. Each cell is just 42 pixels. */
+static int skip_column(char ch, int i)
+{
+    if (ch == 'i' || ch == 'l') return !i || i == 4;
+    if (ch == 't') return !i;
+    return i == 2 && strchr("CDecos", ch);
+}
+
+static void label(struct canvas *c, int x, int y, int font, const char *s)
+{
+    int tiny = font == 1;
+    if (font == 2) {
+        int w = 0;
+        for (const char *t = s; *t; ++t) {
+            w++;
+            for (int i = 0; i < 5; i++) w += !skip_column(*t, i);
+        }
+        x -= (w-1)/2;
+    }
+    for (; *s; ++s, x++) {
+        if (c->left) { *c->text++ = *s; --c->left; }
+        unsigned ch = (uint8_t)*s - 32u;
+        if (ch >= 96) ch = '?' - 32;
+        for (int i = 0; i < (tiny ? 3 : 5); i++) {
+            if (font == 2 && skip_column(*s, i)) continue;
+            unsigned b = tiny ? (font3x5[ch] >> (5*i)) & 31u : font5x7[ch][i];
+            for (int j = 0; b; j++, b >>= 1) if (b & 1) dot(c, x, y+j);
+            x++;
+        }
+    }
+    if (c->left) { *c->text++ = '\n'; --c->left; }
+}
+
+static void large(struct canvas *c, int x, int y, const char *s, int scale)
+{
+    for (; *s; ++s, x += 6*scale)
+        for (int i = 0; i < 5; i++)
+            for (int j = 0; j < 7; j++)
+                if (font5x7[*s-32][i] & (1<<j)) box(c, x+i*scale, y+j*scale, scale, scale, 0);
+}
+
+void menu_boot(uint8_t *p, unsigned ms)
+{
+    struct canvas c = { p, 0, 0 };
+    memset(p, 0, LCD_FRAME);
+    const char *name = "nnnix";
+    for (int i = 0; i < 5; i++) {
+        int t = (int)ms/35 - 3*i;
+        if (t < 0) continue;
+        char s[2] = { name[i], 0 };
+        large(&c, 20+i*18, 15 + (t < 5 ? (5-t)*(5-t) : t < 7 ? -2 : 0), s, 3);
+    }
+    for (unsigned i = 0; i < 15; i++)
+        box(&c, 20+i*6, 43, 4, ms >= i*65 ? 3 : 1, 0);
+    if (ms > 1000) box(&c, 20+((ms/100)%15)*6, 43, 4, 3, 0);
+    label(&c, 38, 54, 1, "NUC140  /  M0");
+}
+
+/* 15 x 9 pixel glyphs, one bit per column in each row. */
+static const uint16_t icons[][9] = {
+    {0x1ffc,0x2002,0x280a,0x5c21,0x4801,0x4001,0x23e2,0x2412,0x180c},
+    {0x1e78,0x1248,0x1248,0x1e78,0,0x1e78,0x1248,0x1248,0x1e78},
+    {0x3ffe,0x2002,0x2202,0x2102,0x2082,0x2102,0x2272,0x2002,0x3ffe},
+    {0x03e0,0x0220,0x03e0,0x0080,0x0ff8,0x0808,0x3e3e,0x2222,0x3e3e},
+    {0x0540,0x1ff0,0x1010,0x37d8,0x1450,0x37d8,0x1010,0x1ff0,0x0540},
+    {0x0e00,0x3ffe,0x0e00,0x0038,0x3ffe,0x0038,0x0380,0x3ffe,0x0380}
+};
+
+static void home(struct canvas *c, const struct menu *m)
+{
+    for (int i = 0; i < 6; i++) {
+        int x = 21+43*(i%3), y = 12+22*(i/3);
+        for (int j = 0; j < 9; j++) for (int a = 0; a < 15; a++)
+            if (icons[i][j] & (1u << a)) dot(c, x+7-a, y+1+j);
+        label(c, x, y+12, 2, tiles[i]);
+        if (i == m->tile) box(c, x-21, y, 42, 21, 3);
+    }
+}
+
+static void header(struct canvas *c, const char *title, const char *right)
+{
+    label(c, 3, 2, 0, title);
+    label(c, 126-4*(int)strlen(right), 3, 1, right);
+    box(c, 0, 0, 128, 11, 1);
+}
+
+static void row(struct canvas *c, int i, int selected, const char *name, const char *value)
+{
+    int y = 12+i*11;
+    label(c, 9, y+2, 0, name);
+    if (value) label(c, 124-6*(int)strlen(value), y+2, 0, value);
+    if (selected) {
+        box(c, 3, y+3, 2, 5, 0);
+        box(c, 0, y, 128, 11, 2);
+    }
+}
+
+static void footer(struct canvas *c, const char *s)
+{
+    box(c, 0, 56, 128, 1, 0);
+    label(c, 64-2*(int)strlen(s), 58, 1, s);
+}
+
+static void addr(char *s, const uint8_t *a, int padded)
+{
+    nn_snprintf(s, 16, padded ? "%03u.%03u.%03u.%03u" : "%u.%u.%u.%u", a[0], a[1], a[2], a[3]);
+}
+
+static const char *device(unsigned i)
+{
+    if (i == 2) return input_hid_seen() ? "RX seen" : "Unknown";
+    if (i == 3) return spiflash_size() ? "Flash OK" : "Check";
+    if (!modules.powered) return "No rail?";
+    return (i ? modules.ch376 : modules.w5500) ? "SPI OK" : "No reply";
+}
+
+static void pinout(struct canvas *c, unsigned r)
+{
+    char status[24];
+    if (r < 2) {
+        nn_snprintf(status, sizeof status, "%s  INT %c", device(r), board_module_int(r) ? 'H' : 'L');
+        header(c, devices[r], status);
+    } else header(c, devices[r], device(r));
+    if (r < 2) {
+        row(c, 0, 0, r ? "SCK / D5" : "SCK", "PC9");
+        row(c, 1, 0, "MISO / MOSI", "PC10/11");
+        row(c, 2, 0, r ? "D3 / INT" : "CS / INT", r ? "PC8/PB14" : "PB10/PB2");
+        row(c, 3, 0, r ? "D7 / D6" : "RESET", r ? "MISO/MOSI" : "PB8");
+    } else if (r == 2) {
+        struct uart1_stats u;
+        uart1_stats(&u);
+        char s[16];
+        row(c, 0, 0, "TX to RX", "PB4");
+        row(c, 1, 0, "UART1", "115200");
+        nn_snprintf(s, sizeof s, "%u", (unsigned)u.bytes);
+        row(c, 2, 0, "RX bytes", s);
+        nn_snprintf(s, sizeof s, "%u", (unsigned)(u.errors + u.drops + input_bad_bytes()));
+        row(c, 3, 0, "Bad/drop", s);
+    } else {
+        row(c, 0, 0, "Keypad", "PA0-5");
+        row(c, 1, 0, "SW / VR1", "PB15/PA7");
+        row(c, 2, 0, "LCD", "PD8/9/11");
+        row(c, 3, 0, "Flash", "PD0-3");
+    }
+    footer(c, "EXPECTED PINS  4/6 NEXT  1 BACK");
+}
+
+static void network(struct canvas *c, const struct menu *m, const struct nn_netcfg *n)
+{
+    char s[24];
+    int r = m->row;
+    if (m->page == CONFIRM) {
+        header(c, "Apply?", "UNTIL REBOOT");
+        row(c, 0, 0, r == 1 ? "Request DHCP" : "Use static IP", 0);
+        if (r != 1) {
+            addr(s, m->edit.ip, 0);
+            row(c, 1, 0, s, 0);
+        }
+        row(c, 2, 0, "Connections may", 0);
+        row(c, 3, 0, "drop on change.", 0);
+        footer(c, "1 CANCEL        5 APPLY");
+    } else if (m->page == SERVICES) {
+        header(c, "Services", "UNTIL REBOOT");
+        row(c, 0, !m->field, "Telnet 23", n->services & NN_SVC_TELNETD ? "On" : "Off");
+        row(c, 1, m->field, "HTTP 8080", n->services & NN_SVC_HTTPD ? "On" : "Off");
+        row(c, 2, 0, "No passwords", 0);
+        row(c, 3, 0, "Trusted LAN only", 0);
+        footer(c, "2/8 MOVE   5 TOGGLE   1 BACK");
+    } else if (m->page == NETWORK) {
+        header(c, "Network", n->link & 1 ? (n->link & 2 ? "100M LINK" : "10M LINK") : "LINK DOWN");
+        addr(s, n->ip, 0);
+        row(c, 0, r == 0, "IP", s);
+        row(c, 1, r == 1, "DHCP", dhcp[n->dhcp]);
+        row(c, 2, r == 2, "Set static IP", ">");
+        row(c, 3, r == 3, "Services", ">");
+        footer(c, "2/8 MOVE    5 OPEN    1 BACK");
+    } else if (m->page == DETAILS && m->field) {
+        header(c, "Ethernet", "2/2");
+        const uint8_t *a = n->mac;
+        nn_snprintf(s, sizeof s, "%02X:%02X:%02X:%02X:%02X:%02X", a[0], a[1], a[2], a[3], a[4], a[5]);
+        row(c, 0, 0, s, 0);
+        row(c, 1, 0, "DHCP", dhcp[n->dhcp]);
+        if (n->dhcp == NN_DHCP_BOUND || n->dhcp == NN_DHCP_RENEWING) {
+            addr(s, n->server, 0);
+            row(c, 2, 0, "Srv", s);
+            nn_snprintf(s, sizeof s, "%u s", (unsigned)n->lease);
+            row(c, 3, 0, "Lease", s);
+        }
+        footer(c, "4/6 PAGE     1 BACK");
+    } else {
+        int edit = m->page == STATIC_IP;
+        if (edit) n = &m->edit;
+        static const char *const names[] = { "IP", "MSK", "GW", "DNS" };
+        const uint8_t *a[] = { n->ip, n->mask, n->gw, n->dns };
+        header(c, edit ? "Static IP" : "IPv4", edit ? "3/9 +/-10" : "1/2");
+        for (int i = 0; i < 4; i++) {
+            addr(s, a[i], edit);
+            row(c, i, 0, names[i], s);
+        }
+        if (edit) box(c, 33+(m->field%4)*24, 12+(m->field/4)*11, 19, 11, 1);
+        footer(c, edit ? "4/6 MOVE 2/8 +/- 5 OK 1 CANCEL" : "4/6 PAGE     1 BACK");
+    }
+}
+
+size_t menu_render(const struct menu *m, uint8_t *pixels, char *text, size_t size)
+{
+    struct canvas canvas = { pixels, text, size }, *c = &canvas;
+    if (pixels) memset(pixels, 0, LCD_FRAME);
+    struct nn_netcfg n;
+    net_config(&n, NN_NET_GET);
+    char s[24];
+    int r = m->row;
+    const char *hint = "2/8 MOVE    5 OPEN    1 BACK";
+    if (m->busy || m->error) {
+        header(c, "nnnix", m->busy ? "PLEASE WAIT" : "NOTICE");
+        const char *msg = m->busy == MENU_SCAN ? "Reading USB..." : m->busy ? "Opening..." :
+            m->error == SYS_ENOENT ? "File not found" : m->error == SYS_ENODEV ? "No device" :
+            m->error == SYS_ENOMEM ? "Low memory" : m->error == SYS_EINVAL ? "Invalid IP / mask" : "Open failed";
+        row(c, 1, 0, msg, 0);
+        if (m->error) {
+            nn_snprintf(s, sizeof s, "Error %d", m->error);
+            row(c, 2, 0, s, 0);
+        }
+        hint = m->busy ? "LOADING" : "ANY KEY TO RETURN";
+    } else switch (m->page) {
+    case HOME:
+        addr(s, n.ip, 0);
+        if (!(n.link & 1)) strcpy(s, "OFFLINE");
+        else if (n.dhcp == NN_DHCP_SELECTING || n.dhcp == NN_DHCP_REQUESTING) strcpy(s, "DHCP...");
+        else if (n.dhcp == NN_DHCP_FAILED) strcpy(s, "DHCP FAILED");
+        header(c, "nnnix", s);
+        if (n.link & 1) {
+            for (int i = 0; i < 3; ++i) box(c, 114-4*(int)strlen(s)+3*i, 7-2*i, 2, 2+2*i, 0);
+        }
+        home(c, m);
+        hint = "2/8/4/6 MOVE     5 OPEN";
+        break;
+    case GAMES: case APPS: {
+        static const char *const list[][4] = {
+            { "Slide", "Snake", "Tetris", "Flappy" },
+            { "USB video", "Slide USB", "Stopwatch", "Key tester" }
+        };
+        static const char *const info[][4] = {
+            { "/home", "Arcade", "Blocks", "Arcade" },
+            { ".nnv", ".nns", "Timer", "1-9" }
+        };
+        int i = m->page == APPS;
+        header(c, tiles[m->tile], "QUICK START");
+        for (int j = 0; j < 4; j++) row(c, j, j == r, list[i][j], info[i][j]);
+        break;
+    }
+    case VIDEO:
+        header(c, "USB video", "/USB  TOP 4");
+        for (int i = 0; i < m->count; ++i) row(c, i, m->field == i, m->video[i], 0);
+        if (!m->count) row(c, 1, 0, "No .nnv in /usb", 0);
+        hint = "5 PLAY   SW_INT STOP   1 BACK";
+        break;
+    case TIMER: {
+        uint32_t t = (m->timer.elapsed + (m->running ? jiffies - m->timer.start : 0))/100;
+        header(c, "Stopwatch", m->running ? "RUNNING" : "PAUSED");
+        nn_snprintf(s, sizeof s, "%02u:%02u.%u", (unsigned)(t/600%100), (unsigned)(t/10%60), (unsigned)(t%10));
+        large(c, 3, 21, s, 3);
+        if (!pixels) label(c, 0, 0, 0, s);
+        hint = "5 START/STOP  9 RESET  1 BACK";
+        break;
+    }
+    case KEYS:
+        header(c, "Key tester", "PA0-5");
+        for (int i = 0; i < 9; i++) {
+            int x = 35+i%3*27, y = 15+i/3*14;
+            s[0] = '1'+i; s[1] = 0;
+            label(c, x, y, 0, s);
+            if (i+1 == m->last_key) box(c, x-7, y-2, 19, 11, 2);
+        }
+        hint = "1-9 TEST       SW_INT BACK";
+        break;
+    case DEVICES:
+        header(c, "Devices", "LIVE");
+        for (int i = 0; i < 4; ++i) row(c, i, r == i, devices[i], device(i));
+        hint = "2/8 MOVE    5 PINS    1 BACK";
+        break;
+    case PINS: pinout(c, r); goto done;
+    case SYSTEM:
+        header(c, "System", "UNTIL REBOOT");
+        row(c, 0, !r, "Board info", ">");
+        row(c, 1, r == 1, "Font", console_text_size(-1) ? "32x10" : "21x8");
+        nn_snprintf(s, sizeof s, "%d B", console_history(-1));
+        row(c, 2, r == 2, "Scrollback", s);
+        row(c, 3, r == 3, "Slide VR1", slide_knob ? "On" : "Off");
+        hint = "2/8 MOVE   5 SELECT   1 BACK";
+        break;
+    case ABOUT: {
+        struct kmem_stats mem;
+        kmem_stats(&mem);
+        header(c, "NUC140", "CORTEX-M0");
+        row(c, 0, 0, "Clock", "50 MHz");
+        nn_snprintf(s, sizeof s, "%u s", (unsigned)(jiffies/1000));
+        row(c, 1, 0, "Uptime", s);
+        nn_snprintf(s, sizeof s, "%u B", (unsigned)mem.free);
+        row(c, 2, 0, "Heap free", s);
+        nn_snprintf(s, sizeof s, "%u KiB", (unsigned)(spiflash_size()/1024));
+        row(c, 3, 0, "SPI flash", s);
+        hint = "1 BACK";
+        break;
+    }
+    default: network(c, m, &n); goto done;
+    }
+    footer(c, hint);
+done:
+    return size-c->left;
+}

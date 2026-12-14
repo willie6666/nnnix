@@ -13,7 +13,7 @@
  *   OFF  no command (control: the same schedule, free running)
  *   DEN  AE AF  display off and straight on again (sleep and wake)
  *   MUX  22 23  multiplex rate 49 and back to 65
- *   FRM  A1 A0  frame rate 95 Hz and back to 76 Hz
+ *   FRM  A1 A0  frame rate 95 Hz and back to 76 Hz (A0 A1 with -f)
  *
  * Each phase is one picture held for one scan (-p microseconds). A gray
  * cycle is 3 (or 5) phases; level 0..3 is dark in 0/1/2/3 (0/2/3/5) of them.
@@ -33,6 +33,7 @@
  * Whether any of them really restarts the scan is what is being tested.
  *
  * -m off|den|mux|frm  -p US|-r HZ (phase)  -c 3|5  -n 0..8 CYCLES  -t SECS
+ * -f: controller at 95 Hz, phase 10526 us (less flicker); -b: level 1 at 1/2
  */
 #include "nnnix.h"
 #include "../../arch/nuc140/regs.h"
@@ -64,7 +65,8 @@ static const struct method methods[] = {
 };
 #define METHODS (sizeof methods / sizeof methods[0])
 
-struct config { unsigned period, method, cycle, every; };
+/* fast: controller at 95 Hz (A1) instead of 76; boost: level 1 at 1/2. */
+struct config { unsigned period, method, cycle, every, fast, boost; };
 struct stats { uint32_t start, phases, late, worst, restarts, syncs, errors, txmax; };
 
 /* 8x8 Bayer matrix, 0..63: neighbouring pixels get well separated phases. */
@@ -83,19 +85,33 @@ static unsigned dark_phases(unsigned cycle, unsigned level)
     return cycle == 5 ? five[level & 3] : three[level & 3];
 }
 
+/* Dark phases of one pixel. On the board level 1 (1/3) looked almost as
+ * light as 0; boost makes every other pixel (a checkerboard) of level 1
+ * one phase darker, 1/2 on average. */
+static unsigned pixel_phases(unsigned cycle, unsigned level, int boost, unsigned x, unsigned y)
+{
+    unsigned n = dark_phases(cycle, level);
+    return n + (boost && (level & 3) == 1 && ((x ^ y) & 1u));
+}
+
 /* Is a pixel of this level dark in this phase? mix=0: every pixel of the
  * level together; mix=1: phase offset by the Bayer cell. */
-static int dark(unsigned cycle, unsigned level, unsigned phase, int mix, unsigned x, unsigned y)
+static int dark(unsigned cycle, unsigned level, unsigned phase, int mix, int boost, unsigned x, unsigned y)
 {
-    unsigned slot = phase + (mix ? bayer[y & 7][x & 7] * cycle / 64u : 0);
+    /* The checkerboard classes are Bayer values 0-31 and 32-63; a boosted
+     * level 1 spreads each class over the phases on its own, so every phase
+     * still carries about half the area dark (one Bayer spread: 33/21/42). */
+    unsigned v = bayer[y & 7][x & 7];
+    unsigned offset = !mix ? 0 : boost && (level & 3) == 1 ? (v & 31u) * cycle / 32u : v * cycle / 64u;
+    unsigned slot = phase + offset;
     if (slot >= cycle) slot -= cycle;   /* phase and offset are both < cycle */
-    return slot < dark_phases(cycle, level);
+    return slot < pixel_phases(cycle, level, boost, x, y);
 }
 
 /* One picture: pages 0-1 text (dark in every phase), 2-4 SAME, 5-7 MIX;
  * level = x / 32 in both. The pattern repeats every 8 columns, so a table of
  * 8 bytes a level does a page. */
-static void build(uint8_t *out, const uint8_t *ink, unsigned cycle, unsigned phase)
+static void build(uint8_t *out, const uint8_t *ink, unsigned cycle, unsigned phase, int boost)
 {
     uint8_t pattern[2][4][8];
     for (unsigned mix = 0; mix < 2; ++mix)
@@ -103,7 +119,7 @@ static void build(uint8_t *out, const uint8_t *ink, unsigned cycle, unsigned pha
             for (unsigned x = 0; x < 8; ++x) {
                 uint8_t b = 0;
                 for (unsigned y = 0; y < 8; ++y)
-                    if (dark(cycle, level, phase, (int)mix, x, y)) b |= (uint8_t)(1u << y);
+                    if (dark(cycle, level, phase, (int)mix, boost, x, y)) b |= (uint8_t)(1u << y);
                 pattern[mix][level][x] = b;
             }
     memcpy(out, ink, 256);
@@ -132,17 +148,17 @@ static void caption(uint8_t *ink, const struct config *c)
     char line[33];
     unsigned mhz = 1000000000u / c->period;
     memset(ink, 0, 256);
-    snprintf(line, sizeof line, "%s %uUS %u.%02uHZ C%u N%u", methods[c->method].name, c->period,
-             mhz / 1000, mhz % 1000 / 10, c->cycle, c->every);
+    snprintf(line, sizeof line, "%s %uUS %u.%02uHZ C%uN%u%s%s", methods[c->method].name, c->period,
+             mhz / 1000, mhz % 1000 / 10, c->cycle, c->every, c->fast ? "F" : "", c->boost ? "B" : "");
     text(ink, 0, 0, line);
     text(ink, 0, 6, "M:PICK S:SEND N:AUTO C:3/5");
-    text(ink, 0, 11, "Q/E:1 A/D:50 <>:200US");
+    text(ink, 0, 11, "F:95HZ B:LV1 Q/E A/D <>");
 }
 
 static int valid(const struct config *c)
 {
     return c->period >= MIN_US && c->period <= MAX_US && c->method < METHODS &&
-           (c->cycle == 3 || c->cycle == 5) && c->every <= 8;
+           (c->cycle == 3 || c->cycle == 5) && c->every <= 8 && c->fast <= 1 && c->boost <= 1;
 }
 
 /* The method's commands, chip select held, interrupts off so nothing can
@@ -172,6 +188,13 @@ static int write_run(int lcd, const uint8_t *frame, unsigned offset, unsigned le
     if (e < 0) return e;
     int n = sys_write(lcd, frame + offset, length);
     return n == (int)length ? 0 : n < 0 ? n : SYS_EIO;
+}
+
+/* FRM switches to the other frame rate and back to the one in use. */
+static const struct method *method_for(const struct config *c)
+{
+    static const struct method frm_fast = {"FRM", 2, {0xa0, 0xa1}};
+    return c->method == 3 && c->fast ? &frm_fast : &methods[c->method];
 }
 
 /* Does this phase carry the command? The first phase of every n-th gray
@@ -232,8 +255,9 @@ static void report(const struct stats *s)
 
 int main(int argc, char **argv)
 {
-    struct config c = {13158, 0, 3, 0};
+    struct config c = {13158, 0, 3, 0, 0, 0};
     unsigned seconds = 0;
+    int period_given = 0;
     for (int i = 1; i < argc; ++i) {
         unsigned *v, max, rate = 0;
         if (!strcmp(argv[i], "-m") && i + 1 < argc) {
@@ -242,14 +266,16 @@ int main(int argc, char **argv)
             c.method = (unsigned)m;
             continue;
         }
-        if (!strcmp(argv[i], "-p")) { v = &c.period; max = MAX_US; }
+        if (!strcmp(argv[i], "-f")) { c.fast = 1; if (!period_given) c.period = 10526; continue; }
+        if (!strcmp(argv[i], "-b")) { c.boost = 1; continue; }
+        if (!strcmp(argv[i], "-p")) { v = &c.period; max = MAX_US; period_given = 1; }
         else if (!strcmp(argv[i], "-r")) { v = &rate; max = 125; }
         else if (!strcmp(argv[i], "-c")) { v = &c.cycle; max = 5; }
         else if (!strcmp(argv[i], "-n")) { v = &c.every; max = 8; }
         else if (!strcmp(argv[i], "-t")) { v = &seconds; max = 3600; }
         else goto usage;
         if (++i == argc || !number(argv[i], max, v)) goto usage;
-        if (v == &rate) { if (rate < 25) goto usage; c.period = 1000000u / rate; }
+        if (v == &rate) { if (rate < 25) goto usage; c.period = 1000000u / rate; period_given = 1; }
     }
     if (!valid(&c)) goto usage;
 
@@ -260,8 +286,6 @@ int main(int argc, char **argv)
     if (input < 0) { e = input; goto done; }
     lcd = sys_open("/dev/lcd", O_WRONLY);
     if (lcd < 0) { e = lcd; goto done; }
-    e = sys_lcdmode(NN_LCD_NORMAL);   /* FRM assumes the 76 Hz setting (A0) */
-    if (e < 0) goto done;
 
     struct stats s = {0};
     uint32_t start = sys_uptime(), next = 0;
@@ -286,6 +310,11 @@ int main(int argc, char **argv)
             if (key == NN_KEY_A + 13)                                                        /* N */
                 proposal.every = proposal.every >= 8 ? 0 : proposal.every >= 4 ? 8 : proposal.every >= 2 ? 4 : proposal.every + 1;
             if (key == NN_KEY_A + 18) once = 1;                                              /* S */
+            if (key == NN_KEY_A + 5) {                                                       /* F */
+                proposal.fast ^= 1;
+                proposal.period = proposal.fast ? 10526 : 13158;   /* one picture per scan */
+            }
+            if (key == NN_KEY_A + 1) proposal.boost ^= 1;                                    /* B */
             if (key == NN_KEY_LEFT) proposal.period += 200;
             if (key == NN_KEY_RIGHT) proposal.period -= 200;
             if (key == NN_KEY_A) proposal.period += 50;
@@ -301,17 +330,20 @@ int main(int argc, char **argv)
         if (seconds && sys_uptime() - start >= seconds * 1000u) break;
         if (changed) {
             if (s.phases) report(&s);
+            e = sys_lcdmode(c.fast ? NN_LCD_FAST : NN_LCD_NORMAL);
+            if (e < 0) break;
             caption(ink, &c);
             unsigned mhz = 1000000000u / c.period;
-            printf("graysync: %s, repeat every %u cycles (0: only on S), phase %u us (%u.%03u Hz), %u-phase cycle\n",
-                   methods[c.method].name, c.every, c.period, mhz / 1000, mhz % 1000, c.cycle);
+            printf("graysync: %s, repeat every %u cycles (0: only on S), phase %u us (%u.%03u Hz), %u-phase cycle, %s Hz scan, level 1 %s\n",
+                   methods[c.method].name, c.every, c.period, mhz / 1000, mhz % 1000, c.cycle,
+                   c.fast ? "95" : "76", c.boost ? "1/2" : "1/3");
             memset(&s, 0, sizeof s);
             s.start = sys_uptime();
             phase = 0;
             changed = 0;
             next = micros() + 2 * c.period;
         }
-        build(out, ink, c.cycle, phase);
+        build(out, ink, c.cycle, phase, (int)c.boost);
         until(next - LEAD_US);
         e = write_run(lcd, out, 0, 128);          /* page 0: the scan is past it */
         if (e < 0) break;
@@ -321,7 +353,7 @@ int main(int argc, char **argv)
         if (late > 0 && (uint32_t)late > s.worst) s.worst = (uint32_t)late;
         if (late > 500) { next = at; ++s.restarts; }
         if (sync_due(&c, s.phases, once)) {
-            if (send_commands(&methods[c.method]) < 0) ++s.errors;
+            if (send_commands(method_for(&c)) < 0) ++s.errors;
             else ++s.syncs;
         }
         if (once) printf("graysync: %s sent once\n", c.method ? methods[c.method].name : "OFF: nothing");
@@ -343,6 +375,6 @@ done:
     if (e < 0) { printf("graysync: %s\n", errstr(e)); return e == SYS_EINTR ? 130 : 1; }
     return 0;
 usage:
-    puts("usage: graysync [-m off|den|mux|frm] [-p US|-r HZ] [-c 3|5] [-n 0..8] [-t SECS]");
+    puts("usage: graysync [-m off|den|mux|frm] [-f] [-b] [-p US|-r HZ] [-c 3|5] [-n 0..8] [-t SECS]");
     return 2;
 }

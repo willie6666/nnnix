@@ -49,7 +49,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
 
 static int pixel(const uint8_t *f, unsigned x, unsigned y) { return f[x + (y / 8) * 128] >> (y % 8) & 1; }
 
-static void shades(unsigned cycle)
+static void shades(unsigned cycle, int boost)
 {
     uint8_t ink[256], frames[5][1024];
     memset(ink, 0, sizeof ink);
@@ -57,17 +57,18 @@ static void shades(unsigned cycle)
     for (unsigned p = 0; p < cycle; ++p) {
         uint8_t guard[1026];
         guard[0] = guard[1025] = 0x5a;
-        build(guard + 1, ink, cycle, p);
+        build(guard + 1, ink, cycle, p, boost);
         CHECK_EQ_INT(guard[0], 0x5a); CHECK_EQ_INT(guard[1025], 0x5a);
         memcpy(frames[p], guard + 1, 1024);
         CHECK_EQ_INT(memcmp(frames[p], ink, 256), 0);    /* text pages: ink, every phase */
     }
     for (unsigned level = 0; level < 4; ++level) {
-        unsigned want = dark_phases(cycle, level);
-        unsigned mix_per_phase[5] = {0};
+        unsigned mix_per_phase[5] = {0}, mix_total = 0;
         for (unsigned y = 16; y < 64; ++y)
             for (unsigned x = level * 32; x < level * 32 + 32; ++x) {
-                unsigned total = 0;
+                unsigned total = 0, want = pixel_phases(cycle, level, boost, x, y);
+                CHECK_EQ_INT(want, dark_phases(cycle, level) + (boost && level == 1 && ((x ^ y) & 1u)));
+                if (y >= 40) mix_total += want;
                 for (unsigned p = 0; p < cycle; ++p) {
                     int d = pixel(frames[p], x, y);
                     total += (unsigned)d;
@@ -78,11 +79,11 @@ static void shades(unsigned cycle)
             }
         /* MIX: each phase carries close to want/cycle of the area dark. */
         for (unsigned p = 0; p < cycle; ++p) {
-            unsigned area = 32 * 24, ideal = area * want / cycle;
+            unsigned area = 32 * 24, ideal = mix_total / cycle;
             CHECK(abs((int)mix_per_phase[p] - (int)ideal) <= (int)area / 16);
         }
         /* No two horizontal neighbours in MIX share a phase at level 1/3. */
-        if (cycle == 3 && level == 1) {
+        if (cycle == 3 && level == 1 && !boost) {
             unsigned same = 0;
             for (unsigned y = 40; y < 64; ++y)
                 for (unsigned x = 32; x < 63; ++x)
@@ -111,6 +112,12 @@ static void commands(void)
     CHECK_EQ_INT(methods[1].cmd[1], 0xaf);
     CHECK_EQ_INT(methods[2].cmd[1], 0x23);
     CHECK_EQ_INT(methods[3].cmd[1], 0xa0);
+    {   /* FRM at 95 Hz goes to 76 Hz and back to 95. */
+        struct config f = {10526, 3, 3, 0, 1, 0};
+        CHECK_EQ_INT(method_for(&f)->cmd[0], 0xa0); CHECK_EQ_INT(method_for(&f)->cmd[1], 0xa1);
+        f.fast = 0; CHECK(method_for(&f) == &methods[3]);
+        f.method = 1; f.fast = 1; CHECK(method_for(&f) == &methods[1]);
+    }
     hang = 1; nsent = 0; spi_cntrl = 0;
     CHECK_EQ_INT(send_commands(&methods[1]), SYS_EIO);
     CHECK(gpiod & BIT(8));
@@ -119,12 +126,23 @@ static void commands(void)
 
 int main(void)
 {
-    shades(3);
-    shades(5);
+    shades(3, 0);
+    shades(5, 0);
+    shades(3, 1);
+    shades(5, 1);
+    /* Boost: level 1 averages 1/2 with c=3 (1 and 2 of 3) and stays below level 2. */
+    {
+        unsigned sum = 0;
+        for (unsigned y = 0; y < 8; ++y)
+            for (unsigned x = 0; x < 8; ++x) sum += pixel_phases(3, 1, 1, x, y);
+        CHECK_EQ_INT(sum, 96);                             /* 64 pixels * 1.5 */
+        CHECK_EQ_INT(pixel_phases(3, 2, 1, 1, 0), dark_phases(3, 2));
+        CHECK_EQ_INT(pixel_phases(3, 1, 0, 1, 0), 1);
+    }
     commands();
 
     uint8_t ink[256];
-    struct config c = {13158, 1, 3, 2};
+    struct config c = {13158, 1, 3, 2, 1, 1};
     caption(ink, &c);
     unsigned set = 0;
     for (unsigned i = 0; i < 256; ++i) set += ink[i] != 0;
@@ -151,7 +169,9 @@ int main(void)
     CHECK(sync_due(&c, 7, 1));
     c.method = 0; CHECK(!sync_due(&c, 0, 0)); CHECK(!sync_due(&c, 0, 1));
 
-    c = (struct config){13158, 3, 5, 2}; CHECK(valid(&c));
+    c = (struct config){13158, 3, 5, 2, 0, 0}; CHECK(valid(&c));
+    c.fast = 2; CHECK(!valid(&c)); c.fast = 1; CHECK(valid(&c));
+    c.boost = 2; CHECK(!valid(&c)); c.boost = 1; CHECK(valid(&c));
     c.period = 7999; CHECK(!valid(&c)); c.period = 40001; CHECK(!valid(&c)); c.period = 13158;
     c.cycle = 4; CHECK(!valid(&c)); c.cycle = 3;
     c.every = 0; CHECK(valid(&c)); c.every = 9; CHECK(!valid(&c)); c.every = 8; CHECK(valid(&c));

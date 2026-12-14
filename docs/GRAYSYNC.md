@@ -89,6 +89,8 @@ graysync                       # OFF, 76 Hz phases: find the panel's real scan r
 graysync -m mux                # M picks a method, S sends it once
 graysync -m frm -n 8           # and every 8 cycles (24 scans) as well
 graysync -c 5                  # five-phase cycle, 40%/60% middle shades
+graysync -f                    # controller at 95 Hz, 10526 µs phases: 31.7 Hz cycle
+graysync -f -b                 # and level 1 at 1/2 instead of 1/3
 ```
 
 | Key | Effect |
@@ -99,6 +101,8 @@ graysync -c 5                  # five-phase cycle, 40%/60% middle shades
 | A / D | phase 50 µs longer / shorter |
 | Q / E | phase 1 µs longer / shorter |
 | C | 3- or 5-phase cycle |
+| F | controller at 76 or 95 Hz; resets the phase to 13158 or 10526 µs |
+| B | level 1 at 1/3, or boosted to 1/2 (a checkerboard of 1/3 and 2/3) |
 | N | repeat every 0 (only on S), 1, 2, 4, 8 cycles |
 | Enter / Escape / SW_INT / Ctrl-C | end |
 
@@ -150,6 +154,27 @@ Next on the board: tune OFF until the shift is rare and note the period;
 then pick MUX or FRM and press S at moments when a shifted band is visible,
 and see whether the band jumps away or disappears. DEN only once, if at
 all.
+
+### Second look, same day
+
+With the 3-phase cycle the MIX rows (bottom half) flickered much less than
+the SAME rows, so vox should use the MIX pattern. The 5-phase cycle
+flickered a lot: at 76 Hz it repeats only 15 times a second. Stills from
+the user's video showed level 1 (1/3) almost as light as level 0, level 2
+clearly mid and level 3 dark, so the steps are uneven.
+
+Two options were added for that:
+
+- **F (or `-f`)** sends the controller's 95 Hz frame rate (`A1`) through
+  `sys_lcdmode(NN_LCD_FAST)` and sets the phase to 10526 µs, one picture per
+  scan. A 3-phase cycle then repeats 31.7 times a second instead of 25.3.
+  The period still needs tuning with A/D and Q/E, since the panel's clock
+  is not exact. With F on, FRM sends `A0 A1`, so it ends at 95 Hz.
+- **B (or `-b`)** darkens level 1 on every other pixel, in a checkerboard,
+  for an average of 1/2 with c=3. In the MIX rows each checkerboard class
+  is spread over the phases by itself, so every phase still holds about
+  half the area dark (33/31/32 of 64 pixels). Spreading by the plain Bayer
+  value would give 33/21/42 and flicker.
 
 ## Not done yet
 

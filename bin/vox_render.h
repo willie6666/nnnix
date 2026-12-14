@@ -2,7 +2,7 @@
 /* vox's picture: one ray per pixel through the world window (vox_world.h).
  * Looking up and down shears the picture instead of turning the camera, so
  * a column of pixels shares its horizontal direction and a row its vertical
- * one, and a frame needs only 128 + 2 x 128 divisions. Faces are shaded by
+ * one. Render eight rows at a time to match the LCD. Faces are shaded by
  * their direction and the block's class with a 4x4 ordered dither, and
  * block edges are drawn dark. */
 #ifndef NNNIX_VOX_RENDER_H
@@ -14,8 +14,8 @@
 int32_t vr_sin(unsigned a);
 /* The horizontal look direction for yaw (Minecraft's: 0 faces +z, 16384 -x), Q12. */
 void vr_forward(unsigned yaw, int32_t *fx, int32_t *fz);
-/* fb: 128x64 in /dev/lcd's layout. eye: Q12 world. shear: the look's
+/* Page 0..7, 128 bytes with bit 0 at the top. eye: Q12 world. shear: the look's
  * vertical slope, Q12 (positive up). */
-void vr_frame(uint8_t *fb, const struct vw *w, const int32_t eye[3], unsigned yaw, int32_t shear);
+void vr_page(uint8_t out[128], int page, const struct vw *w, const int32_t eye[3], unsigned yaw, int32_t shear);
 
 #endif

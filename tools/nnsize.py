@@ -22,6 +22,7 @@ def main():
     print(f'Firmware: {size} B ({size / 1024:.2f} KiB)')
     print(f'XIP: {room} B ({room / 1024:g} KiB), base 0x{base:05x}')
     slots = {}
+    metrics = {}
     for path in sorted(args.programs.glob('*.nxe')):
         if path.stem == 'lcd':          # retired; an old build artifact may remain
             continue
@@ -31,12 +32,17 @@ def main():
         magic, version, _, text = struct.unpack_from('<IHHI', data)
         if magic != NXE_MAGIC or version != NXE_VERSION or not text or 40 + text > len(data):
             parser.error(f'{path}: invalid NXE')
+        data_size, bss = struct.unpack_from('<II', data, 12)
+        stack = struct.unpack_from('<I', data, 28)[0] or 1024
+        metrics[path.stem] = text, data_size + bss, stack
         slots[path.stem] = (32 + text + 511) // 512 * 512
     if not slots:
         parser.error(f'no NXE programs in {args.programs}; build programs first')
     print('NXE slots (header and page alignment included):')
     for name, span in sorted(slots.items(), key=lambda item: (-item[1], item[0])):
-        print(f'  {name:<10} {span:6} B {"fits" if span <= room else "exceeds XIP"}')
+        text, ram, stack = metrics[name]
+        print(f'  {name:<10} {span:6} B {"fits" if span <= room else "exceeds XIP"}'
+              f'  text {text:5}  data+bss {ram:4}  stack {stack:4}  XIP left {room-span:6} B')
     print(f'All {len(slots)} programs: {sum(slots.values())} B')
     for group in args.group:
         names = set(group.split(','))

@@ -18,8 +18,8 @@ static struct {
     uint8_t active, pending, lost, moved, drop, off, n, acc, nacc, ngone;
     uint16_t dirty;                      /* the window's columns changed since loaded (its column mask) */
     int16_t gone[GONE][2];
-    uint8_t out[20];                     /* packed blocks not yet written: a feed brings at most 16 */
-} st = { .fd = -1 };
+    uint8_t out[LAYER + 16];             /* batch a layer, plus at most 16 bytes per feed */
+} st;
 
 static void name(char *s, int32_t cx, int32_t cz) { nn_snprintf(s, 32, DIR "/%d,%d", (int)cx, (int)cz); }
 
@@ -34,6 +34,7 @@ void vs_init(void)
 {
     struct nn_dirent d;
     char path[sizeof DIR + NN_NAME_MAX];
+    st.fd = -1;
     sys_mkdir(DIR);
     for (int found = 1; found;) {                       /* removing while reading may skip some */
         found = 0;
@@ -130,7 +131,7 @@ void vs_flush(struct vw *w, uint8_t *buf)
             if (st.fd < 0) st.lost = 1;
         }
     }
-    if (st.active) {
+    if (st.active && (st.n >= LAYER || !st.left)) {
         if (st.fd >= 0 && st.n && sys_write(st.fd, st.out, st.n) != st.n) st.lost = 1;
         st.n = 0;
     }
@@ -213,7 +214,7 @@ int vs_known(int32_t cx, int32_t cz)
 {
     char path[32];
     struct nn_stat s;
-    if (st.active && cx == st.cx && cz == st.cz) return 1;
+    if (st.active && cx == st.cx && cz == st.cz) return 0;
     name(path, cx, cz);
     return !sys_stat(path, &s);
 }

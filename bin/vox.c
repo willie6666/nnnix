@@ -9,11 +9,9 @@
  * places by itself for SECONDS, looking a little down. Each run ends with a
  * line in /home/vox.log (and on the console).
  *
- * Keypad: 2/8 forward and back, 4/6 turn, 7/9 step sideways, 5 jump,
- * 3 break, 1 place stone; VR1 looks up and down; SW_INT ends. A keyboard:
- * arrows or WASD, [ and ] step sideways, Space jumps, = breaks, Page Down
- * places, Esc or q ends. A mouse looks around; its left button breaks, the
- * right one places. Walking into a step one block high jumps onto it. */
+ * Keypad: 2/8 walk, 4/6 turn, 5 jump/confirm, 3 mine (hold), 1 use,
+ * 7 pack, 9 next slot. Keyboard: E pack, T chat, 1..9 select or swap.
+ * See docs/USER_ENV.md for the rest of the controls. */
 #include "game.h"
 #include "vox_proto.h"
 #include "vox_render.h"
@@ -28,19 +26,21 @@ enum { DIG = GAME_LOUDER, PLACE = GAME_PAGE, SIDE_L = GAME_SLOWER, SIDE_R = GAME
 #define HALF 1229                        /* the player's box: 0.6 wide, 1.8 high; eyes at 1.62 (Q12) */
 #define HEIGHT 7373
 #define EYE 6636
-#define STONE 1
+#define DIG_MS 850u
+_Static_assert((DIG_MS + 3) / 4 <= 255, "LED interval fits one byte");
 /* The steepest looks (slopes, Q12): up, the lowest row still meets the
  * ground within about 8 blocks; down, about 30 degrees. */
 #define LOOK_UP 1000
 #define LOOK_DOWN 2400
-enum { OWE_STONE = 1, OWE_KEEPALIVE = 2, OWE_MOVE = 4, OWE_FOLLOW = 8 };
+enum { OWE_BAR_CLEAR = 64, OWE_SEG = 1, OWE_ACK = 16, OWE_CHAT = 32, OWE_KEEPALIVE = 2, OWE_MOVE = 4, OWE_FOLLOW = 8 };
 
 static struct vp vp;
 static struct vw world;
 static int sock = -1;
 /* rx: the server's bytes; between them the packets sent (all short), the
- * column files' buffer (vox_store.h), and text before and after playing. */
+ * column files' buffer (vox_store.h), a single LCD page, and log text. */
 static uint8_t rx[128];
+_Static_assert(sizeof rx == GAME_W, "one page fits rx");
 #define tx rx
 static unsigned txn;
 static struct {
@@ -98,12 +98,99 @@ static void put_position(const int32_t b[3])
     put_be((uint32_t)b[1] << 26 | ((uint32_t)b[2] & 0x3ffffffu), 4);
 }
 
-static void put_stone(void)
+/* Window 0: output, inputs, armour, pack, belt, then the cursor at 45.
+ * Keep wire byte order so the hand can be sent back without an encoder. */
+struct item { uint8_t hi, lo, n, damage_hi, damage_lo; };
+enum { PLAY, PACK, TYPE };
+static struct {
+    struct item slot[55];      /* 46..54: 3x3 workbench */
+    char line[3][32], edit[64];
+    uint32_t notice, dug;
+    int32_t block[3];
+    uint16_t action, reject;
+    uint8_t mode, page, selected, cursor, hp, food, seg, pending, face, len, blocked, window;
+} ui;
+
+static struct item *hand(void) { return &ui.slot[36 + ui.selected]; }
+static unsigned item_id(const struct item *s) { return s->hi * 256u + s->lo; }
+
+static void put_item(const struct item *s)
 {
-    put_be(STONE, 2);
-    put(64);
-    put_be(0, 2);
-    put(0);                              /* no NBT */
+    if (!s->n) { put_be(0xffff, 2); return; }
+    put_be(item_id(s), 2);
+    put(s->n);
+    put(s->damage_hi);
+    put(s->damage_lo);
+    put(0);
+}
+
+/* Collect plain components, including "with" and "extra" text. The LCD
+ * font is ASCII. Ignore translation keys, style fields and escape codes. */
+__attribute__((noinline)) static void chat(const char *s, int n)
+{
+    char msg[94];
+    unsigned pos = 0;
+    int text = n && s[0] == '"';
+    for (int i = 0; i < n && pos < sizeof msg - 1; ++i) {
+        if (s[i] != '"') continue;
+        int prev = i - 1;
+        while (prev >= 0 && s[prev] == ' ') --prev;
+        int start = ++i, out = text || prev < 0 || s[prev] == '[' || s[prev] == ',';
+        /* A comma also precedes object keys. Discard those after scanning. */
+        unsigned before = pos;
+        if (out && pos && msg[pos - 1] != ' ') msg[pos++] = ' ';
+        for (; i < n && s[i] != '"'; ++i) {
+            unsigned c = (uint8_t)s[i];
+            if (c == '\\' && ++i < n) {
+                c = (uint8_t)s[i];
+                if (c == 'u') { i += 4; c = '?'; }
+                if (c == 'n') c = ' ';
+            }
+            if (out && pos < sizeof msg - 1 && (c & 192) != 128)
+                msg[pos++] = c >= 32 && c < 127 ? (char)c : '?';
+        }
+        int j = i + 1;
+        while (j < n && s[j] == ' ') ++j;
+        int key = j < n && s[j] == ':';
+        if (key || i == start) pos = before;
+        text = key && i - start == 4 && !memcmp(s + start, "text", 4);
+    }
+    if (!pos) return;
+    for (unsigned i = 0; i < pos; i += 31) {
+        unsigned k = pos - i > 31 ? 31 : pos - i;
+        memmove(ui.line, ui.line[1], 64);
+        memcpy(ui.line[2], msg + i, k);
+        ui.line[2][k] = 0;
+    }
+    me.owe |= OWE_CHAT;
+}
+
+/* The callbacks must not call into the kernel while vp_feed owns rx. */
+static void update(int id, const uint8_t *b, unsigned n)
+{
+    if (id == 6 && n >= 9) {
+        unsigned exp = b[0] * 2u + (b[1] >> 7);
+        unsigned m = 128u + (b[1] & 127u);
+        ui.hp = exp >= 134 ? 0 : exp < 127 ? !!(b[0] | b[1] | b[2] | b[3]) :
+                1 + ((m - !(b[2] | b[3])) >> (134 - exp));
+        if (ui.hp > 99) ui.hp = 99;
+        ui.food = b[4] > 20 ? 20 : b[4];
+        me.owe |= OWE_SEG;
+    } else if (id == 9 && n && b[0] < 9) ui.selected = b[0];
+    else if (id == 0x2b && n >= 5 && b[0] == 3) ui.mode = b[1] == 0x3f && b[2] == 0x80;
+    else if (id == 0x2d && n >= 26 && b[1] == 24 && !memcmp(b+2, "minecraft:crafting_table", 24)) {
+        ui.window = b[0];
+        ui.page = PACK;
+        ui.cursor = 9;
+        ui.pending = 0;
+    } else if (id == 0x2e && n && b[0] == ui.window) {
+        ui.window = ui.page = ui.pending = ui.slot[0].n = 0;
+        ui.cursor = 9;
+    } else if (id == 0x32 && n >= 4 && b[0] == ui.window) {
+        unsigned action = b[1] * 256u + b[2];
+        if (ui.action == action) ui.pending = 0;
+        if (!b[3]) { ui.reject = action; me.owe |= OWE_ACK; }
+    }
 }
 
 static void begin(unsigned id)
@@ -171,16 +258,25 @@ static void change(int32_t x, int32_t y, int32_t z, unsigned cls)
     vs_dirty(&world, x, z);
 }
 
+static void progress(uint8_t interval)
+{
+    if (ui.seg) sys_write(0, &interval, 1);
+}
+
 /* What the server's packets asked for. Not sent from inside the reader: a
  * program's system calls run on its own stack, and the socket's on top of the
  * reader's would not fit. */
 static void answer(void)
 {
-    if (me.owe & OWE_STONE) {                           /* stone in the first hotbar slot (creative) */
-        begin(0x10);
-        put_be(36, 2);
-        put_stone();
-        send();
+    if (me.owe & OWE_BAR_CLEAR) progress(0);
+    if (me.owe & OWE_ACK) {
+        begin(0x0f); put(ui.window); put_be(ui.reject, 2); put(1); send();
+    }
+    if (me.owe & OWE_CHAT) ui.notice = sys_uptime() + 6000;
+    if ((me.owe & OWE_SEG) && ui.seg) {
+        char digits[5];
+        nn_snprintf(digits, sizeof digits, "%02u%02u", (unsigned)ui.hp, (unsigned)ui.food);
+        sys_write(0, digits, 4);
     }
     if (me.owe & OWE_KEEPALIVE) {
         begin(0x00);
@@ -196,7 +292,25 @@ static void on_event(void *ctx, const struct vp_event *e)
     (void)ctx;
     const int32_t *v = e->v;
     switch (e->type) {
-    case VP_JOIN: me.owe |= OWE_STONE; break;
+    case VP_JOIN: ui.mode = v[1] & 7; break;
+    case VP_RESPAWN:
+        ui.mode = v[1] & 7;
+        ui.hp = 20;
+        me.owe |= OWE_BAR_CLEAR;
+        ui.dug = ui.window = ui.pending = 0;
+        ui.cursor = 9;
+        break;
+    case VP_CHAT: chat(e->text, v[1]); break;
+    case VP_ITEM: {
+        unsigned k = v[0] & 255, win = (unsigned)v[0] >> 8;
+        if (win) {
+            if (win != ui.window || k > 45) break;
+            if (k) k = k < 10 ? k + 45 : k - 1;
+        } else if (k > 45) break;
+        ui.slot[k] = (struct item){ v[1] >> 8, v[1], v[2], v[3] >> 8, v[3] };
+        break;
+    }
+    case VP_UI: update(v[0], (const uint8_t *)e->text, v[1]); break;
     case VP_KEEPALIVE:
         me.owe |= OWE_KEEPALIVE;
         me.keepalive = (uint32_t)v[0];
@@ -209,10 +323,21 @@ static void on_event(void *ctx, const struct vp_event *e)
         if (!v[3])                                      /* some sections only: kept as a change */
             for (int32_t z = v[1] * 16; z < v[1] * 16 + 16; z += 8)
                 for (int32_t x = v[0] * 16; x < v[0] * 16 + 16; x += 8) vs_dirty(&world, x, z);
+        /* A column spans several network budgets. Do not fall through it
+         * while the higher sections are still in flight. */
+        if (v[3] && v[0] == me.pos[0] >> 16 && v[1] == me.pos[2] >> 16) me.ground = 0;
+        break;
+    case VP_READY:
         if (me.placed && v[0] == me.pos[0] >> 16 && v[1] == me.pos[2] >> 16) me.ground = 1;
         break;
     case VP_UNLOAD: vs_unload(v[0], v[1]); break;
-    case VP_BLOCK: change(v[0], v[1], v[2], vw_class((unsigned)v[3])); break;
+    case VP_BLOCK:
+        if (ui.dug && !v[3] && !memcmp(ui.block, v, sizeof ui.block)) {
+            ui.dug = 0;
+            me.owe |= OWE_BAR_CLEAR;
+        }
+        change(v[0], v[1], v[2], vw_class((unsigned)v[3]));
+        break;
     case VP_KICK: me.end = "kicked by the server"; break;
     case VP_FATAL: me.end = v[0] == 1 ? "the server is in online mode" : v[0] == 2 ? "the server compresses" : "bad stream"; break;
     }
@@ -284,51 +409,342 @@ static int aim(struct vw_hit *h)
     return vw_cast(&world, eye, &r, h);
 }
 
-__attribute__((noinline)) static void use(unsigned pressed)
+static void dig(unsigned action)
+{
+    begin(7);
+    put(action);
+    put_position(ui.block);
+    put(ui.face);
+    send();
+    if (action) ui.dug = 0;
+    else if (ui.mode == 1) return;
+    progress(action ? 0 : (DIG_MS + 3) / 4);
+}
+
+__attribute__((noinline)) static void use(unsigned pressed, unsigned held, uint32_t now)
 {
     struct vw_hit h;
-    if (!(pressed & (DIG | PLACE)) || !aim(&h)) return;
-    unsigned face = (h.axis == 1 ? 0u : h.axis == 2 ? 2u : 4u) + (h.step < 0);
-    if (pressed & DIG) {                                /* creative: broken at once */
-        begin(0x07);
-        put(0);
-        put_position(h.b);
-        put(face);
+    if (ui.dug && (!(held & DIG) || ui.page || !ui.hp || ui.mode == 1)) dig(1);
+    if (!(((pressed | held) & DIG) || (pressed & PLACE))) return;
+    if ((pressed & PLACE) && item_id(hand()) >= 256 && hand()->n) {
+        begin(8);                        /* use in air, e.g. eat */
+        for (int i = 0; i < 9; ++i) put(255);
+        put_item(hand());
+        put_be(0, 3);
         send();
-        change(h.b[0], h.b[1], h.b[2], VW_AIR);
         return;
     }
-    int32_t b[3] = { h.b[0], h.b[1], h.b[2] };
-    b[h.axis] -= h.step;
-    vw_set(&world, b[0], b[1], b[2], VW_DARK);
-    if (blocked(me.pos)) { vw_set(&world, b[0], b[1], b[2], VW_AIR); return; }   /* not inside the player */
-    vs_dirty(&world, b[0], b[2]);
-    begin(0x08);
-    put_position(h.b);
-    put(face);
-    put_stone();
-    put(8);
-    put(8);
-    put(8);
+    if (!aim(&h)) { if (ui.dug) dig(1); return; }
+    if ((pressed | held) & DIG) {
+        if (ui.dug && memcmp(h.b, ui.block, sizeof ui.block)) dig(1);
+        if (!ui.dug) {
+            memcpy(ui.block, h.b, sizeof ui.block);
+            ui.face = (h.axis == 1 ? 0u : h.axis == 2 ? 2u : 4u) + (h.step < 0);
+            dig(0);
+            if (ui.mode != 1) ui.dug = now;
+        } else if (now - ui.dug >= DIG_MS) dig(2);
+    } else if (pressed & PLACE) {
+        begin(8);
+        put_position(h.b);
+        put((h.axis == 1 ? 0u : h.axis == 2 ? 2u : 4u) + (h.step < 0));
+        put_item(hand());
+        put_be(0x080808, 3);
+        send();
+    }
+}
+
+static void select_slot(unsigned k)
+{
+    if (ui.dug && ui.selected != k) dig(1);
+    ui.selected = k;
+    begin(9);
+    put_be(k, 2);
     send();
+}
+
+/* Window 0. Mode 0 moves stacks through the cursor. Mode 2 exchanges
+ * a backpack slot with a hotbar slot. A rejection triggers a full sync. */
+static void click(unsigned button, unsigned mode)
+{
+    unsigned k = ui.cursor;
+    struct item *a = ui.slot + k, *b = ui.slot + (mode ? 36 + button : 45);
+    if (ui.pending || (mode && (k < 9 || k > 44 || a == b || ui.slot[45].n))) return;
+    if (!k && (!a->n || b->n)) return;
+    if (!a->n && !b->n) return;
+    if (k >= 5 && k <= 8 && b->n && (item_id(b) < 298 || item_id(b) > 317 ||
+            (item_id(b)-298) % 4 != k-5)) return;
+    begin(0x0e);
+    put(ui.window);
+    put_be(!ui.window || !k ? k : k >= 46 ? k - 45 : k + 1, 2);
+    put(button);
+    put_be(++ui.action, 2);
+    put(mode);
+    if (mode) put_be(0xffff, 2);
+    else put_item(a);
+    send();
+    ui.pending = 1;
+    ui.blocked = 0;
+    if (!k) {
+        /* Take one recipe. The server supplies the next output via Set Slot. */
+        for (int i = ui.window ? 46 : 1; i <= (ui.window ? 54 : 4); ++i) if (ui.slot[i].n) --ui.slot[i].n;
+    } else if (!mode) {
+        if (!b->n && button) {
+            memcpy(b, a, sizeof *a);
+            a->n /= 2;
+            b->n -= a->n;
+            return;
+        }
+        if (b->n && (!a->n || (item_id(a) == item_id(b) && a->damage_hi == b->damage_hi &&
+                               a->damage_lo == b->damage_lo))) {
+            unsigned old = a->n, n = button ? 1 : b->n;
+            if (old >= 64) return;
+            if (n + old > 64) n = 64 - old;
+            memcpy(a, b, sizeof *a);
+            a->n = old + n;
+            b->n -= n;
+            return;
+        }
+    }
+    struct item tmp;
+    memcpy(&tmp, a, sizeof tmp);
+    memcpy(a, b, sizeof tmp);
+    memcpy(b, &tmp, sizeof tmp);
+}
+
+static void pack_key(unsigned p)
+{
+    /* Spatial neighbours for result, 2x2 inputs and armour. */
+    static const uint8_t nav[9][4] = {
+        {4,7,2,17}, {6,2,3,3}, {1,0,4,4}, {8,4,1,13}, {3,0,2,14},
+        {2,6,7,7}, {5,1,8,8}, {0,8,5,9}, {7,3,6,10}
+    };
+    static const uint8_t top[9] = {7,8,8,3,3,4,4,0,0};
+    unsigned k = ui.cursor;
+    for (int d = 0; d < 4; ++d) if (p & (1u << d)) {
+        if (ui.window && (k == 0 || k >= 46 || (d == 2 && k < 18))) {
+            if (!k) k = d == 3 ? 17 : 51;
+            else if (k < 18) k = 52;
+            else if (d == 0) k = k == 46 ? 0 : k-1;
+            else if (d == 1) k = (k-46)%3 == 2 ? 0 : k+1;
+            else if (d == 2) k = k < 49 ? k+6 : k-3;
+            else k = k >= 52 ? 9 : k+3;
+        } else if (k < 9) k = nav[k][d];
+        else if (d == 2 && k < 18) k = top[k-9];
+        else k = 9 + (k - 9 + (d == 0 ? 35 : d == 1 ? 1 : d == 2 ? 27 : 9)) % 36;
+    }
+    ui.cursor = k;
+    if (p) ui.blocked = 0;
+    if ((p & GAME_A) && (game_mouse_buttons() & NN_MOUSE_RIGHT)) p |= DIG;
+    if (p & PLACE) click(ui.selected, 2);
+    else if (p & (GAME_A | DIG)) click(!!(p & DIG), 0);
+}
+
+__attribute__((noinline)) static int controls(unsigned *pressed, unsigned *held)
+{
+    unsigned p = *pressed, modal = ui.page;
+    char keys[32];
+    int n = game_typed(keys, sizeof keys);
+    if (!ui.hp) {
+        if (p & GAME_A) { begin(0x16); put(0); send(); }
+        ui.page = PLAY;
+        for (int i = 0; i < n; ++i) if (keys[i] == 27 || keys[i] == 'q') return 1;
+        return 0;
+    }
+    if (!vp.play) {
+        for (int i = 0; i < n; i++) if (keys[i] == 27) return 1;
+        return 0;
+    }
+    if (p & GAME_BAG) ui.page = ui.page == PACK ? PLAY : PACK;
+    if (ui.page == PACK) pack_key(p);
+    if (ui.page != TYPE && (p & (GAME_NEXT | GAME_PREV)))
+        select_slot((ui.selected + (p & GAME_NEXT ? 1 : 8)) % 9);
+    for (int i = 0; i < n; ++i) {
+        char c = keys[i];
+        if (c == 27) {
+            if (!ui.page) return 1;
+            ui.page = PLAY;
+            ui.len = 0;
+        } else if (ui.page == TYPE) {
+            if (c == '\n' || c == '\r') {
+                if (ui.len) {
+                    ui.edit[ui.len] = 0;
+                    begin(1);
+                    put_string(ui.edit);
+                    send();
+                }
+                ui.len = ui.page = 0;
+            } else if (c == '\b') { if (ui.len) --ui.len; }
+            else if (c >= ' ' && ui.len < sizeof ui.edit - 1) ui.edit[ui.len++] = c;
+        } else if (c == 'e' || c == 'E') ui.page = ui.page == PACK ? PLAY : PACK;
+        else if (ui.page == PACK && (c == 'c' || c == 'C')) ui.cursor = ui.window ? 46 : 1;
+        else if (ui.page == PACK && (c == 'r' || c == 'R')) ui.cursor = 0;
+        else if (ui.page != PACK && (c == 't' || c == 'T')) { ui.page = TYPE; ui.len = 0; }
+        else if (c == 'q' || c == 'Q') return 1;
+        else if (c >= '1' && c <= '9') {
+            if (ui.page == PACK) click(c - '1', 2);
+            else select_slot(c - '1');
+        }
+        modal |= ui.page;
+    }
+    /* Closing a 1.8 crafting window drops its contents. Keep it open
+     * until the carried stack and the ingredient slots are safely empty. */
+    if (modal == PACK && ui.page != PACK) {
+        unsigned busy = ui.pending || ui.slot[45].n;
+        for (int i = ui.window ? 46 : 1; i <= (ui.window ? 54 : 4); ++i) busy |= ui.slot[i].n;
+        if (busy) {
+            ui.page = PACK;
+            ui.blocked = 1;
+        } else {
+            begin(0x0d); put(ui.window); send();
+            if (ui.window) { ui.window = ui.slot[0].n = 0; ui.cursor = 9; }
+        }
+    }
+    if (modal || ui.page) *pressed = *held = 0;
+    return 0;
+}
+
+/* Small, position-independent labels. Unlisted items keep their numeric ID. */
+static const char *label(const struct item *s, char fallback[6])
+{
+    static const struct { uint16_t id; char name[8]; } names[] = {   /* 7 letters at most */
+        {1,"Stone"}, {2,"Grass"}, {3,"Dirt"}, {4,"Cobble"}, {5,"Planks"},
+        {6,"Sapling"}, {12,"Sand"}, {13,"Gravel"}, {14,"GoldOre"}, {15,"IronOre"},
+        {16,"CoalOre"}, {17,"Log"}, {18,"Leaves"}, {20,"Glass"}, {35,"Wool"},
+        {50,"Torch"}, {54,"Chest"}, {58,"Table"}, {61,"Furnace"}, {85,"Fence"},
+        {162,"Log"}, {260,"Apple"}, {263,"Coal"}, {264,"Diamond"}, {265,"Iron"},
+        {266,"Gold"}, {280,"Stick"}, {295,"Seeds"}, {296,"Wheat"}, {297,"Bread"},
+        {319,"Pork"}, {320,"Cooked"}, {364,"Steak"}, {391,"Carrot"}, {392,"Potato"}
+    };
+    if (!s->n) return "Empty";
+    unsigned id = item_id(s);
+    for (unsigned i = 0; i < sizeof names / sizeof names[0]; ++i)
+        if (names[i].id == id) return names[i].name;
+    nn_snprintf(fallback, 6, "%u", id);
+    return fallback;
+}
+
+/* Original miniature 5x7 silhouettes. The other eight pixels hold a
+ * two-digit count. Unlisted stacks still show their name/ID on focus. */
+static void cell(unsigned x, unsigned k, unsigned focus)
+{
+    static const uint8_t shape[][5] = {
+        {62,99,97,99,62}, {126,66,74,66,126}, {10,42,42,42,10},
+        {127,65,93,65,127}, {119,85,93,85,119}, {28,62,59,62,28},
+        {64,32,16,8,4}, {60,74,73,74,60}, {4,14,125,14,4},
+        {6,2,127,2,6}, {127,73,127,73,127}, {62,107,121,107,62},
+        {31,7,7,7,31}, {14,62,60,62,14}, {126,14,14,14,126}, {96,124,0,124,96}
+    };
+    static const struct { uint16_t id; uint8_t icon; } icons[] = {
+        {1,1},{3,2},{4,4},{5,4},{17,3},{162,3},{18,5},{50,8},{58,10},
+        {260,7},{263,5},{270,9},{274,9},{280,6},{297,11}
+    };
+    struct item *s = &ui.slot[k];
+    if (s->n) {
+        unsigned id = item_id(s), icon = 0;
+        for (unsigned i = 0; i < sizeof icons / sizeof icons[0]; i++)
+            if (icons[i].id == id) icon = icons[i].icon;
+        if (id >= 298 && id <= 317) icon = 12 + (id-298)%4;
+        memcpy(rx+x, shape[icon], 5);
+        char t[4];
+        nn_snprintf(t, sizeof t, "%u", (unsigned)s->n);
+        game_page_text(rx, x + (s->n < 10 ? 9 : 5), t, 0);
+    } else if (k >= 5 && k <= 8) {
+        memcpy(rx+x+4, shape[12+k-5], 5);
+        rx[x] = rx[x+12] = 0x22;
+    } else {
+        rx[x] = rx[x+12] = 0x36;
+        rx[x+1] = rx[x+11] = 0x41;
+        for (int j = 3; j < 11; j+=2) rx[x+j] = 0x41;
+    }
+    if (k == focus)
+        for (unsigned j = x; j < x+13; j++) rx[j] ^= 255;
+}
+
+static void row(unsigned first, unsigned highlight)
+{
+    memset(rx, 0, 128);
+    for (unsigned i = 0; i < 9; ++i) cell(1 + 14*i, first+i, highlight);
+}
+
+static void pack_page(int i, char *t)
+{
+    static const uint8_t figure[2][12] = {
+        {0,128,192,190,162,190,190,162,190,192,128,0},
+        {0,15,1,127,127,15,15,127,127,1,15,0}
+    };
+    if (ui.window && i < 3) {
+        for (int j = 0; j < 3; j++) cell(14*j, 46 + 3*i + j, ui.cursor);
+        if (i == 1) { game_page_text(rx, 46, "->", 0); cell(59, 0, ui.cursor); }
+        if (i == 0) game_page_text(rx, 50, "3x3 CRAFT", 0);
+        if (i == 2) {
+            char id[6];
+            nn_snprintf(t, 36, "%s x%u", label(ui.slot+45, id), (unsigned)ui.slot[45].n);
+            game_page_text(rx, 55, ui.blocked ? "Empty grid + hand" : t, 0);
+        }
+    } else if (i < 2) {
+        cell(1, 5+2*i, ui.cursor);
+        cell(15, 6+2*i, ui.cursor);
+        memcpy(rx+34, figure[i], 12);
+        cell(58, 1+2*i, ui.cursor);
+        cell(72, 2+2*i, ui.cursor);
+        if (!i) game_page_text(rx, 91, "CRAFT", 0);
+        else {
+            game_page_text(rx, 92, "->", 0);
+            cell(108, 0, ui.cursor);
+        }
+    } else if (i == 2 || i == 6) {
+        struct item *s = ui.slot + (i == 2 ? 45 : ui.cursor);
+        char id[6];
+        nn_snprintf(t, 36, "%s %s x%u", i == 2 ? "Hand" : "Slot", label(s, id), (unsigned)s->n);
+        game_page_text(rx, 2, t, 0);
+        if (ui.blocked && i == 2) {
+            memset(rx, 0, 128);
+            game_page_text(rx, -1, "Empty hand and grid first", 0);
+        } else game_page_text(rx, 88, i == 2 ? "3 split" : "5 move", 0);
+        for (int x = 0; x < 128; ++x) rx[x] ^= 255;
+    } else row(i == 7 ? 36 : 9*(i-2), ui.cursor);
+}
+
+__attribute__((noinline)) static void panel(int i)
+{
+    char t[36];
+    memset(rx, 0, 128);
+    if (!ui.hp) {
+        if (i == 2) game_page_text(rx, -1, "You died", 1);
+        if (i == 5) game_page_text(rx, -1, "5 / Space to respawn", 0);
+    } else if (ui.page == TYPE) {
+        if (!i) game_page_text(rx, -1, "CHAT   Enter send   Esc back", 0);
+        if (i >= 2 && i <= 4) game_page_text(rx, 1, ui.line[i-2], 0);
+        if (i == 7) {
+            ui.edit[ui.len] = 0;
+            nn_snprintf(t, sizeof t, ">%s_", ui.edit + (ui.len > 29 ? ui.len - 29 : 0));
+            game_page_text(rx, 0, t, 0);
+            for (int j = 0; j < 128; j++) rx[j] ^= 255;
+        }
+    } else pack_page(i, t);
 }
 
 static void screen(const char *line1, const char *line2)
 {
-    game_clear();
-    game_big(-1, 20, "vox");
-    game_text(-1, 34, line1);
-    if (line2) game_text(-1, 42, line2);
-    game_show_until(sys_uptime());
+    for (int i = 0; i < 8; i++) {
+        memset(rx, 0, sizeof rx);
+        if (i == 2) game_page_text(rx, -1, "vox", 1);
+        if (i == 4) game_page_text(rx, -1, line1, 0);
+        if (i == 5 && line2) game_page_text(rx, -1, line2, 0);
+        game_write_page(rx);
+    }
+    game_poll();
 }
 
 __attribute__((noinline)) static void hud(uint32_t fps10)
 {
-    char s[40];
-    nn_snprintf(s, sizeof s, "%d %d %d %u.%u", (int)(me.pos[0] >> 12), (int)(me.pos[1] >> 12),
-                (int)(me.pos[2] >> 12), (unsigned)(fps10 / 10), (unsigned)(fps10 % 10));
-    game_fill(0, 0, (int)strlen(s) * 4 + 1, 7, 0);
-    game_text(1, 1, s);
+    char s[40], id[6];
+    nn_snprintf(s, sizeof s, "%c%u %s x%u HP%u F%u %u.%u", ui.mode == 1 ? 'C' : 'S',
+                ui.selected+1u, label(hand(), id), (unsigned)hand()->n,
+                (unsigned)ui.hp, (unsigned)ui.food, fps10/10, fps10%10);
+    memset(rx, 0, 128);
+    game_page_text(rx, 1, s, 0);
+    for (int j = 0; j < 128; j++) rx[j] ^= 255;
 }
 
 /* Bytes from the server, for at most MS. 0 when it closed. */
@@ -367,6 +783,7 @@ __attribute__((noinline)) static void look(unsigned *pressed, unsigned *held)
         if (me.knob >= 0) me.shear = (k - 2048) * (k > 2048 ? LOOK_UP : LOOK_DOWN) / 2048;
         me.knob = (int16_t)k;
     }
+    if (b & NN_MOUSE_LEFT) *held |= DIG;
     if (me.auto_ms) me.shear = -LOOK_DOWN;
     if (me.shear > LOOK_UP) me.shear = LOOK_UP;
     if (me.shear < -LOOK_DOWN) me.shear = -LOOK_DOWN;
@@ -384,7 +801,7 @@ static void play(void)
     uint32_t start = sys_uptime(), last = start, shown = last, frames = 0, fps10 = 0, idle = 0, beat = 0;
     for (;;) {
         unsigned pressed = game_pressed(), held = game_held();
-        if (pressed & GAME_QUIT) break;
+        if (controls(&pressed, &held)) break;
         if (me.auto_ms && me.ground) {                  /* autopilot: a square walk, a jump, a block */
             uint32_t t = sys_uptime() - start;
             if (t > me.auto_ms) { me.end = "autopilot done"; break; }
@@ -398,13 +815,15 @@ static void play(void)
         if (me.end) break;
         if (me.owe & OWE_FOLLOW) {                      /* teleported */
             me.owe = 0;
-            if (follow() == 2 && !vs_known(me.pos[0] >> 16, me.pos[2] >> 16)) me.ground = 0;   /* far: wait for its column */
+            if (follow() == 2) me.ground = vs_known(me.pos[0] >> 16, me.pos[2] >> 16);   /* far: wait for its column */
         }
-        look(&pressed, &held);
+        if (!ui.page && ui.hp) look(&pressed, &held);
+        else { pressed = held = 0; game_mouse_dx(); game_mouse_dy(); }
         uint32_t now = sys_uptime();
         if (now - last > 1000) last = now - 50;          /* fell behind: skip, do not race */
         for (; now - last >= 50; last += 50) {
             int32_t was[4] = { me.pos[0], me.pos[1], me.pos[2], me.yaw + me.shear * 7 };
+            if (!ui.hp) continue;
             tick(held);
             if (!me.placed) continue;
             if (me.ground) follow();
@@ -414,17 +833,29 @@ static void play(void)
                 send_move();
             }
         }
-        if (!me.placed || !me.ground) {
+        if (ui.dug && !me.ground) dig(1);
+        if (ui.hp && !ui.page && (!me.placed || !me.ground)) {
             loading();
             continue;
         }
-        use(pressed);
+        use(pressed, held, now);
         int32_t eye[3] = { me.pos[0], me.pos[1] + EYE, me.pos[2] };
         uint32_t t0 = sys_uptime();
-        vr_frame(game_fb(), &world, eye, me.yaw, me.shear);
+        /* The parser and the file cache have released rx. The LCD advances
+         * its offset on every write and wraps at exactly eight pages. */
+        for (int i = 0; i < 8; i++) {
+            if (ui.page || !ui.hp) panel(i);
+            else if (!i) hud(fps10);
+            else if (i == 7) row(36, 36 + ui.selected);
+            else if ((i == 5 || i == 6) && (int32_t)(ui.notice - now) > 0) {
+                memset(rx, 0, 128);
+                game_page_text(rx, 1, ui.line[i-4], 0);
+            } else vr_page(rx, i, &world, eye, me.yaw, me.shear);
+            game_write_page(rx);
+        }
         me.draw_ms += sys_uptime() - t0;
-        hud(fps10);
-        game_show_until(sys_uptime());
+        if (ui.page || !ui.hp) sys_sleep(30);
+        game_poll();
         ++me.frames;
         if (++frames == 8) {
             now = sys_uptime();
@@ -480,7 +911,8 @@ static int connect(const struct nn_sockaddr *a)
         if (i.state == NN_SS_ESTABLISHED) return 0;
         if (i.state == NN_SS_CLOSED) return -1;
         game_wait_until(sys_uptime() + 20);
-        if (game_pressed() & GAME_QUIT) return -1;
+        char key;
+        if (game_typed(&key, 1) && (key == 27 || key == 'q')) return -1;
     }
     return -1;
 }
@@ -510,8 +942,14 @@ int cmd_vox(int argc, char **argv)
     if (game_open("vox")) return 1;
     uint32_t began = sys_uptime();
     game_pad_map(1, PLACE);
-    game_pad_map(7, SIDE_L);
-    game_pad_map(9, SIDE_R);
+    game_pad_map(7, GAME_BAG);
+    game_pad_map(9, GAME_NEXT);
+    ui.cursor = 9;
+    ui.hp = ui.food = 20;
+    /* stdin is unused. Keep both spare file descriptors free for columns. */
+    int seg = sys_open("/dev/seg", O_WRONLY);
+    if (seg >= 0) { ui.seg = sys_dup2(seg, 0) == 0; sys_close(seg); }
+    me.owe |= OWE_SEG;
     me.knob = -1;
     screen("connecting to", host);
     vs_init();
@@ -530,6 +968,7 @@ int cmd_vox(int argc, char **argv)
         play();
     }
     if (sock >= 0) sys_close(sock);
+    if (ui.seg) sys_close(0);
     game_close();
     uint32_t took = sys_uptime() - began;
     char *line = (char *)rx;

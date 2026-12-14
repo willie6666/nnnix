@@ -58,12 +58,13 @@ static unsigned shade(const int32_t eye[3], const struct vw_ray *r, const struct
     return (unsigned)lv;
 }
 
-void vr_frame(uint8_t *fb, const struct vw *w, const int32_t eye[3], unsigned yaw, int32_t shear)
+void vr_page(uint8_t out[128], int page, const struct vw *w, const int32_t eye[3], unsigned yaw, int32_t shear)
 {
-    static int32_t inv_row[64];                         /* not on the stack: the reader's path is deep */
+    int32_t inv_row[8];
+    shear += (63 - page * 16) * 32;             /* vertical slope of the page's first row */
     int32_t fx, fz;
     vr_forward(yaw, &fx, &fz);
-    for (int y = 0; y < 64; ++y) inv_row[y] = vw_inv(shear + (63 - 2 * y) * 32);   /* a division per pixel is slow */
+    for (int y = 0; y < 8; ++y) inv_row[y] = vw_inv(shear - y * 64);   /* a division per pixel is slow */
     struct vw_ray r;
     struct vw_hit h;
     r.tmax = TMAX;
@@ -74,18 +75,17 @@ void vr_frame(uint8_t *fb, const struct vw *w, const int32_t eye[3], unsigned ya
         r.inv[0] = vw_inv(r.d[0]);
         r.inv[2] = vw_inv(r.d[2]);
         unsigned bits = 0;
-        for (int y = 0; y < 64; ++y) {
-            r.d[1] = shear + (63 - 2 * y) * 32;
+        for (int y = 0; y < 8; ++y) {
+            r.d[1] = shear - y * 64;
             r.inv[1] = inv_row[y];
-            if (vw_cast(w, eye, &r, &h) && bayer[(y & 3) << 2 | (x & 3)] < shade(eye, &r, &h)) bits |= 1u << (y & 7);
-            if ((y & 7) == 7) {
-                fb[x + 128 * (y >> 3)] = (uint8_t)bits;
-                bits = 0;
-            }
+            if (vw_cast(w, eye, &r, &h) && bayer[(y & 3) << 2 | (x & 3)] < shade(eye, &r, &h)) bits |= 1u << y;
         }
+        out[x] = (uint8_t)bits;
     }
-    for (int i = -2; i <= 2; ++i) {                     /* the crosshair */
-        fb[64 + i + 128 * 4] ^= 1;                      /* row 32 */
-        if (i) fb[64 + 128 * ((32 + i) >> 3)] ^= (uint8_t)(1u << ((32 + i) & 7));
+    /* Crosshair centred on (64,32) straddles two pages. */
+    if (page == 3) out[64] ^= 0xc0;
+    if (page == 4) {
+        for (int i = 62; i <= 66; i++) out[i] ^= 1;
+        out[64] ^= 6;
     }
 }

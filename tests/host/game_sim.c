@@ -63,6 +63,7 @@ static FILE *files[FILES], *audio, *audio_log, *tone;
 static int nsteps, next_step;
 static uint32_t now, limit;
 static uint8_t frame[1024];
+static size_t lcd_pos;
 static const char *dir = ".";
 static int sock = -1;                 /* a real TCP connection; while open, time is real too */
 
@@ -154,15 +155,18 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         if (a != FD_SOCK) return SYS_EBADF;
         memset(i, 0, sizeof *i);
         ioctl(sock, FIONREAD, &avail);
-        i->state = avail || recv(sock, &c, 1, MSG_PEEK | MSG_DONTWAIT) < 0 ? NN_SS_ESTABLISHED : NN_SS_CLOSE_WAIT;
+        /* A byte can arrive between FIONREAD and MSG_PEEK. Only zero is EOF. */
+        i->state = avail || recv(sock, &c, 1, MSG_PEEK | MSG_DONTWAIT) != 0 ? NN_SS_ESTABLISHED : NN_SS_CLOSE_WAIT;
         i->rx = (uint16_t)(avail > 2048 ? 2048 : avail);
         i->tx_free = 2048;
         return 0;
     }
+    case SYS_DUP2: return b;
     case SYS_OPEN: {
+        if (!strcmp((const char *)a, "/dev/seg")) return 17;
         char path[512];
         if (!strcmp((const char *)a, "/dev/input")) return FD_INPUT;
-        if (!strcmp((const char *)a, "/dev/lcd")) return FD_LCD;
+        if (!strcmp((const char *)a, "/dev/lcd")) { lcd_pos = 0; return FD_LCD; }
         if (!strcmp((const char *)a, "/dev/audio")) {
             if (audio) return SYS_EBUSY;
             snprintf(path, sizeof path, "%s/audio.u8", dir);
@@ -247,7 +251,30 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         if (!file_of(a) || fseek(file_of(a), (long)b, (int)c)) return SYS_EINVAL;
         return (intptr_t)ftell(file_of(a));
     case SYS_WRITE:
-        if (a == FD_LCD) { memcpy(frame, (const void *)b, c < 1024 ? (size_t)c : 1024u); return c; }
+        if (a == 0 && c == 1) {
+            char path[512];
+            snprintf(path, sizeof path, "%s/led.bin", dir);
+            FILE *f = fopen(path, "ab");
+            if (f) { fwrite((const void *)b, 1, 1, f); fclose(f); }
+            return c;
+        }
+        if (a == 0 && c == 4) {
+            FILE *f = fopen_in_dir("seg.txt");
+            if (f) { fwrite((const void *)b, 1, 4, f); fclose(f); }
+            return c;
+        }
+        if (a == FD_LCD) {
+            const uint8_t *src = (const uint8_t *)b;
+            for (size_t left = (size_t)c; left;) {
+                size_t n = sizeof frame - lcd_pos;
+                if (n > left) n = left;
+                memcpy(frame + lcd_pos, src, n);
+                lcd_pos = (lcd_pos + n) % sizeof frame;
+                left -= n;
+                src += n;
+            }
+            return c;
+        }
         if (a == FD_SOCK) return send(sock, (const void *)b, (size_t)c, 0) == c ? c : SYS_EIO;
         if (a == FD_TONE && tone) {
             if (c % 4) return SYS_EINVAL;
@@ -318,6 +345,10 @@ static int add_dy(uint32_t at, int type, int code, int down, int is_shot, int dy
     char ch = 0;                     /* the character a letter or digit key types */
     if (type == NN_INPUT_KEY && code >= NN_KEY_A && code < NN_KEY_1) ch = (char)('a' + code - NN_KEY_A);
     if (type == NN_INPUT_KEY && code >= NN_KEY_1 && code < NN_KEY_ENTER) ch = code == NN_KEY_1 + 9 ? '0' : (char)('1' + code - NN_KEY_1);
+    if (type == NN_INPUT_KEY && code == NN_KEY_SPACE) ch = ' ';
+    if (type == NN_INPUT_KEY && code == NN_KEY_ENTER) ch = '\n';
+    if (type == NN_INPUT_KEY && code == NN_KEY_ESC) ch = 27;
+    if (type == NN_INPUT_KEY && code == NN_KEY_BACKSPACE) ch = '\b';
     steps[i] = (struct step){ at, (uint8_t)type, (uint8_t)code, (uint8_t)down, (uint8_t)is_shot, (int8_t)dy, ch, 0, 0 };
     return 0;
 }

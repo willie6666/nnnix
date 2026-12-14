@@ -818,7 +818,10 @@ PBM pictures.
 `vox` joins a Minecraft Java Edition 1.8.x server (protocol 47) and shows
 the world in 3D on the LCD. The server must be in offline mode with
 compression off; `tools/mcserver.sh` runs such a server on a computer
-(docs/MINECRAFT_PLAN.md: Paper 1.8.8, the default terrain, creative mode).
+(docs/MINECRAFT_PLAN.md: Paper 1.8.8, the default terrain, survival mode on Easy).
+Use `make compact` and `make flash-compact` for this client. Existing worlds
+retain their settings. Use `gamemode survival nnnix` on the server console
+while the player is online if an existing player is still in creative mode.
 
 ```
 echo 192.168.2.224 25565 nnnix > /etc/vox   server IP, port (default 25565), player name (default nnnix)
@@ -831,12 +834,18 @@ vox -a 30 192.168.2.224                       autopilot for 30 s: walks, turns, 
 | --- | --- | --- |
 | forward, back | 2, 8 | up, down (W, S) |
 | turn left, right | 4, 6 | left, right (A, D) |
-| step left, right | 7, 9 | [ and ] |
-| jump | 5 | Space |
-| break the block at the cross | 3 | = |
-| place stone against it | 1 | Page Down |
+| step left, right | | [ and ] |
+| jump or respawn | 5 | Space |
+| mine the block at the cross | hold 3 | hold = or left mouse |
+| place or use the held item | 1 | Page Down or right mouse |
+| next slot | 9 | mouse wheel in either direction |
+| select a slot | | 1 to 9 |
+| toggle backpack | 7 | E |
+| move cursor in backpack | 2/4/6/8 | arrows or WASD |
+| swap under cursor with selected slot | 5 | Space or Enter |
+| swap under cursor with a specific slot | | 1 to 9 |
+| chat | | T, type, Enter to send or Esc to cancel |
 | look around | VR1 (up and down) | the mouse |
-| break, place (mouse) | | left, right button |
 | end | SW_INT | Esc, q |
 
 VR1's middle is level; it takes effect only once it is turned, so a knob
@@ -844,12 +853,30 @@ left anywhere does not tilt the view at the start. Looking up stops where the
 lowest row still meets the ground about 8 blocks away, looking down at about
 30 degrees. Walking into a step one block high jumps onto it.
 
-The top line shows the block position (x, y, z) and frames per second. Each
+The four seven-segment digits show HP on the left and food on the right.
+For example, `1807` means 18 HP and 7 food. The driver scans one digit per ms
+on PC7 through PC4 and PE0 through PE7. A single writer can open `/dev/seg`
+and write four ASCII digits. Closing its last descriptor blanks the display.
+
+The top line shows the mode (S or C), active slot, item, count, HP, food
+and frame rate. The bottom line shows nine abbreviated items, with the
+selected slot inverted. E opens the 27 backpack slots above the nine
+hotbar slots. The footer shows the cursor item's name, numeric ID and
+count. Esc returns to play. The server controls health, hunger, block
+changes and item ownership. Hold mine until the server updates the block.
+
+T opens the last three lines of chat. Enter sends up to 63 printable ASCII
+characters. Backspace edits. The last two lines appear for six seconds
+during play. The first 320 bytes of each JSON component are read. The
+client extracts text and plain arguments, omits styling and translation
+keys, and substitutes ? for characters outside the LCD font.
+
+Each
 run adds two lines to `/home/vox.log`: why it ended, KiB received, columns,
 frames and the frame rate; then the milliseconds spent drawing, on the
-network, on the column files, and moving the window. On the board it draws
-2 to 3 frames a second on hills (4 to 5 on a superflat world); a join is
-about 3.5 MiB, about 30 s.
+network, on the column files, and moving the window. A run includes loading time.
+See [measurements](MINECRAFT_PLAN.md#memory-budget-after-phase-7) for the
+recorded join benchmark.
 
 It draws only the blocks around the player: 32 by 32 blocks, 15 high (the
 feet 3 to 8 above the bottom); further away the picture ends (the horizon).
@@ -857,10 +884,12 @@ Every column the server sends is kept in flash, in `/home/.vox` (about
 6 KiB a column, some 50 at a time, removed when the server unloads them
 and at the next start), and the window is loaded from there as the player
 moves: a short pause every 8 blocks walked or few blocks climbed. Blocks
-broken and placed are written back. The program takes 15 KiB of APROM and
-about 6.8 KiB of RAM (5.7 KiB of data, a 1 KiB stack), so it starts from the
-launcher or with `launch` beside one telnet session, not from a shell that
-holds more.
+broken and placed are written back. Vox uses a 20.5 KiB APROM slot, 5,168 B
+of static RAM and a 1,024 B stack, plus OS overhead. Use Games > Vox or
+`launch vox` to release the shell's memory. This is the player inventory
+only. Crafting, containers, armor management and rendering other entities
+are still outside this client. Item metadata is read, and nested NBT tags
+are skipped. The server keeps the full stack.
 
 ### slide: a melody game for a slide instrument
 

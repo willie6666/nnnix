@@ -18,7 +18,7 @@
 #define GAME_H 64
 enum { GAME_LEFT = 1, GAME_RIGHT = 2, GAME_UP = 4, GAME_DOWN = 8, GAME_A = 16, GAME_QUIT = 32,
        GAME_LOUDER = 64, GAME_QUIETER = 128, GAME_PAGE = 256, GAME_FASTER = 512, GAME_SLOWER = 1024,
-       GAME_KNOB = 2048 };
+       GAME_KNOB = 2048, GAME_BAG = 4096, GAME_NEXT = 8192, GAME_PREV = 16384 };
 
 int  game_open(const char *name);    /* /dev/input and /dev/lcd: 0, or 1 (said why) */
 void game_close(void);
@@ -47,6 +47,11 @@ int  game_typed(char *out, int max);
  * or only wait. */
 void game_show_until(uint32_t at);
 void game_wait_until(uint32_t at);
+
+/* Streaming alternative: write pages 0..7 in order without linking the
+ * full framebuffer. The synchronous write releases the page on return. */
+void game_write_page(const uint8_t page[GAME_W]);
+void game_page_text(uint8_t page[GAME_W], int x, const char *s, int big);
 
 /* The picture itself: GAME_W x GAME_H in /dev/lcd's layout (byte x + 128 * (y / 8),
  * bit y % 8, set is dark), for drawing it all at once. */

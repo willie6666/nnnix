@@ -18,6 +18,11 @@ int  board_modules_powered(void);    /* MB-102 rail sensed through CH376S/W5500 
 int  board_module_int(int usb);     /* sample PB14 (USB) or PB2 (Ethernet) */
 void board_spi_pins(int on);
 void board_w5500_reset(int asserted);   /* PB8 */
+int board_seg_open(void);
+void board_seg_write(const char digits[4]);
+void board_seg_close(void);
+void board_seg_tick(void);
+void board_seg_bar(uint8_t step_ms);   /* PC12..15, 0 clears */
 void board_led_toggle(void);
 void board_led_set(int on);         /* PC12, active low */
 void board_w5500_irq(int enable);   /* PB2 falling edge -> w5500_isr() */

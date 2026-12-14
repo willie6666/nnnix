@@ -23,7 +23,11 @@ static int mouse_dx, mouse_dy;        /* motion since game_mouse_dx()/dy() were 
 static int any;                       /* some key or keypad key was pressed (game_over) */
 static int typing;
 static int knob = -1;
+#ifdef VOX_INPUT
+static char typed[32];
+#else
 static char typed[8];
+#endif
 static unsigned typed_n;
 static uint32_t seed;
 
@@ -59,6 +63,9 @@ void game_pad_map(unsigned key, unsigned action) { if (key >= 1 && key <= 9) pad
 
 static unsigned key_action(unsigned code)
 {
+#ifdef VOX_INPUT
+    if (code == NN_KEY_ESC || code == NN_KEY_A + 'q' - 'a') return 0;
+#endif
     if (typing && code >= NN_KEY_A && code < NN_KEY_ENTER) return 0;      /* letters and digits are text */
     switch (code) {
     case NN_KEY_UP: case NN_KEY_A + 'w' - 'a': return GAME_UP;
@@ -99,11 +106,15 @@ void game_poll(void)
             unsigned a;
             if (e->type == NN_INPUT_KEY) {
                 a = key_action(e->code);
+#ifdef VOX_INPUT
+                if (e->value && e->ch && typed_n < sizeof typed) typed[typed_n++] = e->ch;
+#else
                 if (typing && e->value && typed_n < sizeof typed) {
                     char c = e->code == NN_KEY_BACKSPACE ? '\b' : e->code == NN_KEY_TAB ? '\t'
                            : e->code >= NN_KEY_A && e->code < NN_KEY_ENTER ? e->ch : 0;
                     if (c) typed[typed_n++] = c;
                 }
+#endif
                 if (e->value) keys_down[e->code >> 3] |= (uint8_t)(1u << (e->code & 7));
                 else keys_down[e->code >> 3] &= (uint8_t)~(1u << (e->code & 7));
             } else if (e->type == NN_INPUT_PAD && e->code <= 9) {
@@ -119,7 +130,11 @@ void game_poll(void)
                 mouse_dx += e->dx;
                 mouse_dy += e->dy;
                 mouse_buttons = e->code;
+#ifdef VOX_INPUT
+                if ((int8_t)e->value) pressed |= (int8_t)e->value > 0 ? GAME_PREV : GAME_NEXT;
+#else
                 if ((int8_t)e->value) pressed |= (int8_t)e->value > 0 ? GAME_LOUDER : GAME_QUIETER;   /* the wheel */
+#endif
                 held = held_actions();
                 if (down) { any = 1; pressed |= GAME_A; }
                 continue;
@@ -171,6 +186,27 @@ int game_mouse_dy(void)
     int dy = mouse_dy;
     mouse_dy = 0;
     return dy;
+}
+
+void game_write_page(const uint8_t page[GAME_W])
+{
+    sys_write(lcd, page, GAME_W);
+}
+
+/* Both fonts fit one LCD page. Leave the bottom row of a small HUD alone. */
+void game_page_text(uint8_t page[GAME_W], int x, const char *s, int big)
+{
+    int step = big ? 6 : 4;
+    if (x < 0) x = (GAME_W + 1 - (int)strlen(s) * step) / 2;
+    for (; *s; ++s) {
+        unsigned ch = (unsigned char)*s - 32u;
+        if (ch >= 96) ch = '?' - 32;
+        for (int i = 0; i < step; i++, x++) {
+            if ((unsigned)x >= GAME_W) continue;
+            if (big) page[x] = i < 5 ? __nn_lib->font5x7[ch][i] : 0;
+            else page[x] = (uint8_t)((page[x] & 0x80) | (i < 3 ? (__nn_lib->font3x5[ch] >> (5*i) & 31) << 1 : 0));
+        }
+    }
 }
 
 void game_show_until(uint32_t at)

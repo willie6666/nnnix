@@ -21,7 +21,11 @@
 #ifndef NNNIX_VERSION
 #define NNNIX_VERSION "unknown"
 #endif
+#ifdef NNNIX_COMPACT
+const char nnnix_version[] = NNNIX_VERSION "-compact";
+#else
 const char nnnix_version[] = NNNIX_VERSION;
+#endif
 
 #define STACK_FILL 0x5354434bu        /* "STCK" */
 extern uint32_t __data_start, __bss_end, __noinit_base, __noinit_end, __stack_limit, __stack_top;

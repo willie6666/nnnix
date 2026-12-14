@@ -152,47 +152,61 @@ void vw_blocks(struct vw *w, int32_t cx, int32_t cz, unsigned sy, unsigned index
 /* t per block along a direction component: 2^24 / |d|, at most 2^22. */
 int32_t vw_inv(int32_t d)
 {
-    uint32_t a = d < 0 ? (uint32_t)-d : (uint32_t)d;
-    return a < 5 ? 1 << 22 : (int32_t)((1u << 24) / a);
+    uint32_t a = d < 0 ? 0u - (uint32_t)d : (uint32_t)d;
+    if (a < 5) return 1 << 22;
+    /* Long division with a fixed numerator. Start at the highest possible
+     * quotient bit for the usual Q12 directions. M0 has no divide unit. */
+    uint32_t bit = a >= 2048 ? 8192 : a >= 128 ? 131072 : 1u << 22;
+    if (a > 8192) return (int32_t)((1u << 24) / a);
+    uint32_t n = 1u << 24, q = 0;
+    for (a *= bit; bit; bit >>= 1, a >>= 1) {
+        if (n >= a) { n -= a; q |= bit; }
+    }
+    return (int32_t)q;
 }
 
-/* Grid traversal (Amanatides and Woo): from block to block along the ray
- * until a block that is not air, the window's side, the sky or tmax. */
+static inline int32_t first(const int32_t eye[3], const struct vw_ray *r, int a)
+{
+    int32_t f = (eye[a] & 4095) >> 4;
+    return !r->d[a] ? INT32_MAX : (int32_t)((uint32_t)(r->d[a] > 0 ? 256 - f : f) * (uint32_t)r->inv[a] >> 8);
+}
+
+/* Keep each axis's next crossing in a register in the hot loop. Ties
+ * still prefer Z, then Y, then X, including at block corners. */
 int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h)
 {
-    int32_t b[3], tm[3], s[3];
-    for (int a = 0; a < 3; ++a) {
-        int32_t f = (eye[a] & 4095) >> 4;
-        b[a] = eye[a] >> 12;
-        s[a] = r->d[a] > 0 ? 1 : -1;
-        tm[a] = !r->d[a] ? INT32_MAX : (int32_t)((uint32_t)(r->d[a] > 0 ? 256 - f : f) * (uint32_t)r->inv[a] >> 8);
-    }
+    uint32_t tx = first(eye, r, 0), ty = first(eye, r, 1), tz = first(eye, r, 2);
+    int32_t x = eye[0] >> 12, y = (eye[1] >> 12) - w->yb, z = eye[2] >> 12;
+    int sx = r->d[0] > 0 ? 1 : -1, sy = r->d[1] > 0 ? 1 : -1, sz = r->d[2] > 0 ? 1 : -1;
     for (;;) {
-        int a = tm[0] < tm[1] ? (tm[0] < tm[2] ? 0 : 2) : (tm[1] < tm[2] ? 1 : 2);
-        int32_t t = tm[a];
-        if (t > r->tmax) return 0;
-        b[a] += s[a];
-        tm[a] += r->inv[a];
-        int32_t wy = b[1] - w->yb;
-        if (wy >= VW_H) {
-            if (s[1] > 0 || !r->d[1]) return 0;          /* the sky */
+        uint32_t t;
+        int a, step;
+        if (tx < ty && tx < tz) {
+            t = tx; a = 0; step = sx; x += sx; tx += r->inv[0];
+        } else if (ty < tz) {
+            t = ty; a = 1; step = sy; y += sy; ty += r->inv[1];
+        } else {
+            t = tz; a = 2; step = sz; z += sz; tz += r->inv[2];
+        }
+        if (t > (uint32_t)r->tmax) return 0;
+        if (y >= VW_H) {
+            if (r->d[1] >= 0) return 0;
             continue;
         }
-        if ((uint32_t)(b[0] - w->ox) >= VW_W || (uint32_t)(b[2] - w->oz) >= VW_W) return 0;
+        if ((uint32_t)(x - w->ox) >= VW_W || (uint32_t)(z - w->oz) >= VW_W) return 0;
         unsigned cls = VW_DARK;
-        if (wy >= 0) {
-            unsigned i = index_of(b[0], wy, b[2]);
+        if (y >= 0) {
+            unsigned i = index_of(x, y, z);
             cls = w->cell[i >> 2] >> ((i & 3) * 2) & 3u;
         }
-        if (cls) {
-            h->b[0] = b[0];
-            h->b[1] = b[1];
-            h->b[2] = b[2];
-            h->t = t;
-            h->axis = (uint8_t)a;
-            h->step = (int8_t)s[a];
-            h->cls = (uint8_t)cls;
-            return 1;
-        }
+        if (!cls) continue;
+        h->b[0] = x;
+        h->b[1] = y + w->yb;
+        h->b[2] = z;
+        h->t = t;
+        h->axis = (uint8_t)a;
+        h->step = (int8_t)step;
+        h->cls = (uint8_t)cls;
+        return 1;
     }
 }

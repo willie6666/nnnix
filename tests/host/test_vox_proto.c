@@ -46,6 +46,7 @@ static void on_event(void *ctx, const struct vp_event *e)
     char line[160];
     const int32_t *v = e->v;
     switch (e->type) {
+    case VP_READY: case VP_ITEM: case VP_UI: return;   /* exercised by the client simulator */
     case VP_LOGIN: snprintf(line, sizeof line, "login %s", e->text); break;
     case VP_JOIN: snprintf(line, sizeof line, "join %d %d %d", v[0], v[1], v[2]); break;
     case VP_RESPAWN: snprintf(line, sizeof line, "respawn %d %d", v[0], v[1]); break;

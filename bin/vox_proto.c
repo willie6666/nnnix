@@ -110,7 +110,93 @@ static void column(struct vp *p)
     p->sy = 0xff;
 }
 
+/* Window 0 has 45 slots. Stream one item at a time, skipping its uncompressed
+ * NBT before starting the next one. field[0..7] is scratch, the rest holds a
+ * bounded nesting stack of (tag type, list count) pairs. No recursion. */
+static void inventory(struct vp *p)
+{
+    const uint8_t *f = p->field;
+    unsigned tag, size;
+    switch (p->step) {
+    case 0: p->step = 1; want(p, RD_FIELD, 3); return;
+    case 1:
+        p->cx = 0;  /* high byte of the event slot identifies its window */
+        if (p->pid == 0x2f && f[0] == 255 && f[1] == 255 && f[2] == 255) {
+            p->bulk_i = 45; p->bulk_n = 46;   /* carried stack */
+            goto next;
+        }
+        if (f[1] || f[2] > 46) return;
+        p->cx = f[0] << 8;
+        p->bulk_i = p->pid == 0x30 ? 0 : f[2];
+        p->bulk_n = p->pid == 0x30 ? f[2] : f[2] + 1;
+        goto next;
+    case 2:
+        p->mask = f[0] * 256u + f[1];
+        if (p->mask == 65535) {
+            event(p, VP_ITEM, p->cx + p->bulk_i++, 0, 0, 0);
+            goto next;
+        }
+        p->step = 3; want(p, RD_FIELD, 4); return;
+    case 3:
+        event(p, VP_ITEM, p->cx + p->bulk_i++, p->mask, f[0], f[1] * 256 + f[2]);
+        if (!f[3]) goto next;
+        p->sy = 0;
+        p->ground = f[3];
+        goto name;
+    case 4: p->step = 5; want(p, RD_SKIP, f[0]*256u + f[1]); return;
+    case 5: tag = p->ground; goto value;
+    case 6: /* Next tag in a compound */
+        if (!f[0]) { --p->sy; goto pop; }
+        p->ground = f[0];
+        goto name;
+    case 7: /* List */
+        if (be32(f+1) > 65535 || (!f[0] && be32(f+1))) return;
+        if (!be32(f+1)) goto pop;
+        p->field[8 + p->sy*3] = f[0];
+        p->field[9 + p->sy*3] = f[3];
+        p->field[10 + p->sy*3] = f[4];
+        ++p->sy;
+        goto pop;
+    case 8: size = f[0] * 256u + f[1]; goto skip;
+    case 9:
+        size = be32(f);
+        if (size > p->left / (p->ground == 11 ? 4u : 1u)) return;
+        if (p->ground == 11) size *= 4;
+        goto skip;
+    case 10: goto pop;
+    }
+next:
+    if (p->bulk_i >= p->bulk_n) return;
+    p->step = 2; want(p, RD_FIELD, 2); return;
+name:
+    p->step = 4; want(p, RD_FIELD, 2); return;
+pop:
+    while (p->sy) {
+        uint8_t *top = p->field + 8 + (p->sy-1)*3;
+        tag = top[0];
+        if (!tag) { p->step = 6; want(p, RD_FIELD, 1); return; }
+        if (top[1] || top[2]) {
+            if (!top[2]--) --top[1];
+            goto value;
+        }
+        --p->sy;
+    }
+    goto next;
+value:
+    if (p->sy >= 16) return;
+    if (tag == 10) { p->field[8 + p->sy++*3] = 0; goto pop; }
+    if (tag == 9) { p->step = 7; want(p, RD_FIELD, 5); return; }
+    if (tag == 8) { p->step = 8; want(p, RD_FIELD, 2); return; }
+    if (tag == 7 || tag == 11) { p->ground = tag; p->step = 9; want(p, RD_FIELD, 4); return; }
+    if (tag < 1 || tag > 6) return;
+    size = 1u << (tag < 5 ? tag - 1 : tag - 3);
+skip:
+    p->step = 10; want(p, RD_SKIP, size);
+}
+
 /* The packet's next step, after its last read completed. */
+_Static_assert(sizeof(((struct vp *)0)->field) >= 33 && VP_NAME_MAX < 33 &&
+               VP_BULK_MAX * 10 <= sizeof(((struct vp *)0)->field), "field must fit position, name and byte counter");
 static void step(struct vp *p)
 {
     const uint8_t *f = p->field;
@@ -123,11 +209,10 @@ static void step(struct vp *p)
         case 2: want(p, RD_VARINT, 0); return;
         case 3: want(p, RD_FIELD, p->v > VP_NAME_MAX ? VP_NAME_MAX : p->v); return;
         }
-        for (unsigned i = 0; i < p->got; ++i) p->name[i] = (char)f[i];
-        p->name[p->got] = 0;
+        p->field[p->got] = 0;
         p->play = 1;
         {
-            struct vp_event e = { VP_LOGIN, { 0 }, p->name };
+            struct vp_event e = { VP_LOGIN, { 0 }, (const char *)f };
             p->sink->event(p->sink->ctx, &e);
         }
         break;
@@ -135,10 +220,31 @@ static void step(struct vp *p)
     case LOGIN + 0x03: fatal(p, 2); return;             /* Set Compression */
     case LOGIN + 0x00:                                  /* Disconnect */
     case 0x40:
+        if (!p->step++) { want(p, RD_VARINT, 0); return; }
+        event(p, VP_KICK, v, 0, 0, 0);
+        break;
     case 0x02:                                          /* Chat */
         if (!p->step++) { want(p, RD_VARINT, 0); return; }
-        event(p, p->pid == 0x02 ? VP_CHAT : VP_KICK, v, 0, 0, 0);
+        if (p->step == 2) {
+            if (p->v > p->left) { event(p, VP_BAD, 2, 0, 0, 0); break; }
+            p->count = p->v;
+            want(p, RD_FIELD, p->v < sizeof p->field ? p->v : sizeof p->field);
+            return;
+        }
+        goto ui;
+    case 0x06: case 0x09: case 0x2b:                    /* Health, held item, game state */
+    case 0x2d: case 0x2e: case 0x32:                    /* Open/close window, transaction */
+        if (!p->step++) {
+            want(p, RD_FIELD, p->left < sizeof p->field ? p->left : sizeof p->field);
+            return;
+        }
+    ui: {
+        int chat = p->pid == 2;
+        struct vp_event e = { chat ? VP_CHAT : VP_UI, { chat ? (int32_t)p->count : p->pid, p->got }, (const char *)f };
+        p->sink->event(p->sink->ctx, &e);
         break;
+    }
+    case 0x2f: case 0x30: inventory(p); return;
     case 0x00:                                          /* Keep Alive */
         if (!p->step++) { want(p, RD_VARINT, 0); return; }
         event(p, VP_KEEPALIVE, v, 0, 0, 0);
@@ -213,27 +319,22 @@ static void step(struct vp *p)
             if (p->v > VP_BULK_MAX) { event(p, VP_BULK_SKIPPED, v, 0, 0, 0); goto done; }
             p->bulk_n = (uint8_t)p->v;
             p->bulk_i = 0;
-            goto next_head;
-        case 4:                                         /* a bulk column header */
-            p->bulk[p->bulk_i].x = (int32_t)be32(f);
-            p->bulk[p->bulk_i].z = (int32_t)be32(f + 4);
-            p->bulk[p->bulk_i].mask = (uint16_t)(f[8] << 8 | f[9]);
-            ++p->bulk_i;
-            goto next_head;
+            p->step = 4;
+            want(p, RD_FIELD, 10u * p->bulk_n);
+            return;
+        case 4: goto next_column;
         case 10: goto next_section;                     /* a section's blocks went by */
         case 11:                                        /* the column's light and biomes skipped */
             if (p->pid == 0x21) goto done;
             goto next_column;
         }
         goto done;
-    next_head:
-        if (p->bulk_i < p->bulk_n) { p->step = 4; want(p, RD_FIELD, 10); return; }
-        p->bulk_i = 0;
     next_column:
         if (p->bulk_i == p->bulk_n) goto done;
-        p->cx = p->bulk[p->bulk_i].x;
-        p->cz = p->bulk[p->bulk_i].z;
-        p->mask = p->bulk[p->bulk_i].mask;
+        f += 10u * p->bulk_i;
+        p->cx = (int32_t)be32(f);
+        p->cz = (int32_t)be32(f + 4);
+        p->mask = (uint16_t)(f[8] << 8 | f[9]);
         p->ground = 1;
         ++p->bulk_i;
         column(p);
@@ -241,6 +342,7 @@ static void step(struct vp *p)
             unsigned sy = p->sy == 0xff ? 0 : p->sy + 1u;
             while (sy < 16 && !(p->mask >> sy & 1u)) ++sy;
             if (sy < 16) { p->sy = (uint8_t)sy; p->step = 10; want(p, RD_BLOCKS, SECTION_BYTES); return; }
+            if (p->ground) event(p, VP_READY, p->cx, p->cz, 0, 0);
             p->step = 11;
             want(p, RD_SKIP, tail_bytes(p));
             return;
@@ -318,7 +420,7 @@ void vp_feed(struct vp *p, const uint8_t *b, uint32_t n)
         case RD_FIELD:
             take = p->need - p->got < avail ? p->need - p->got : avail;
             for (uint32_t i = 0; i < take; ++i) p->field[p->got + i] = b[i];
-            p->got = (uint8_t)(p->got + take);
+            p->got = (uint16_t)(p->got + take);
             complete = p->got == p->need;
             break;
         case RD_SKIP:

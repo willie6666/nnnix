@@ -52,7 +52,7 @@ int board_module_int(int usb)
 void board_spi_pins(int on)
 {
     if (on) {
-        GPIO_DOUT(PORTC) |= BIT(8);
+        GPIO_BIT(PORTC,8) = 1;
         GPIO_DOUT(PORTB) |= BIT(10) | BIT(8);
         gpio_mode(PORTC, 8, GPIO_OUTPUT);
         gpio_mode(PORTB, 10, GPIO_OUTPUT);
@@ -70,8 +70,71 @@ void board_spi_pins(int on)
     }
 }
 
-void board_led_toggle(void) { GPIO_DOUT(PORTC) ^= BIT(12); }
-void board_led_set(int on) { if (on) GPIO_DOUT(PORTC) &= ~BIT(12); else GPIO_DOUT(PORTC) |= BIT(12); }
+/* NU-LB_002, left to right PC7..4. PE0..7 = c,dp,f,a,b,d,e,g,
+ * active low. A single writer owns the scan until its last fd closes. */
+static volatile uint8_t seg[4], scanning;
+static volatile uint8_t bar_step, bar_wait, bar_pin;
+
+int board_seg_open(void)
+{
+    uint32_t irq = irq_save();
+    if (scanning) { irq_restore(irq); return 0; }
+    /* PC12..15 are active low, PC12 first on the left. */
+    GPIO_DOUT(PORTC) = (GPIO_DOUT(PORTC) & ~0xf0u) | 0xf000u;
+    GPIO_PMD(PORTC) = (GPIO_PMD(PORTC) & ~0xff00ff00u) | 0x55005500u;
+    GPIO_DOUT(PORTE) |= 255;
+    GPIO_PMD(PORTE) |= 0xffff;
+    for (int i = 0; i < 4; i++) seg[i] = 255;
+    scanning = 1;
+    irq_restore(irq);
+    return 1;
+}
+
+void board_seg_write(const char digits[4])
+{
+    static const uint8_t glyph[] = { 0x82,0xee,0x07,0x46,0x6a,0x52,0x12,0xe6,0x02,0x42 };
+    for (int i = 0; i < 4; ++i) {
+        unsigned d = (unsigned)digits[i] - '0';
+        seg[i] = d < 10 ? glyph[d] : 255;
+    }
+}
+
+/* One LED per stage. Scan independently of the frame rate, holding the
+ * last stage until the owner finishes or cancels the action. */
+void board_seg_bar(uint8_t step_ms)
+{
+    uint32_t irq = irq_save();
+    GPIO_DOUT(PORTC) |= 0xf000u;
+    bar_pin = 12;
+    bar_step = step_ms;
+    bar_wait = step_ms != 0;
+    irq_restore(irq);
+}
+
+void board_seg_tick(void)
+{
+    if (!scanning) return;
+    if (bar_wait && !--bar_wait) {
+        GPIO_DOUT(PORTC) &= ~BIT(bar_pin);
+        if (++bar_pin < 16) bar_wait = bar_step;
+    }
+    unsigned i = jiffies & 3;
+    GPIO_DOUT(PORTC) &= ~0xf0u;
+    GPIO_DOUT(PORTE) = (GPIO_DOUT(PORTE) & ~255u) | seg[i];
+    GPIO_DOUT(PORTC) |= BIT(7 - i);
+}
+
+void board_seg_close(void)
+{
+    uint32_t irq = irq_save();
+    scanning = bar_wait = 0;
+    GPIO_DOUT(PORTC) = (GPIO_DOUT(PORTC) & ~0xf0u) | 0xf000u;
+    GPIO_DOUT(PORTE) |= 255;
+    irq_restore(irq);
+}
+
+void board_led_toggle(void) { if (!scanning) GPIO_BIT(PORTC,12) = !(GPIO_DOUT(PORTC) & BIT(12)); }
+void board_led_set(int on) { if (!scanning) GPIO_BIT(PORTC,12) = !on; }
 
 void board_w5500_reset(int asserted)
 {

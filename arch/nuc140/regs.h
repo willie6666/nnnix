@@ -41,6 +41,8 @@
 enum { PORTA, PORTB, PORTC, PORTD, PORTE };
 #define GPIO_PMD(p)    REG(0x50004000u + 0x40u * (p))   /* 2 bits/pin: 0 in 1 out 2 OD 3 quasi */
 #define GPIO_DOUT(p)   REG(0x50004008u + 0x40u * (p))
+/* Single-pin alias avoids a DOUT read/modify/write race with the display scan. */
+#define GPIO_BIT(p,n)  REG(0x50004200u + 0x40u * (p) + 4u * (n))
 #define GPIO_PIN(p)    REG(0x50004010u + 0x40u * (p))
 #define GPIO_IMD(p)    REG(0x50004018u + 0x40u * (p))   /* 0 edge, 1 level */
 #define GPIO_IEN(p)    REG(0x5000401cu + 0x40u * (p))   /* [15:0] falling/low, [31:16] rising/high */

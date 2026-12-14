@@ -46,7 +46,9 @@ static struct script_args *current_script(struct shell *s) { return s->args[s->d
 struct command {
     const char *name;
     int (*run)(int argc, char **argv);
+#ifndef NNNIX_COMPACT
     const char *help;
+#endif
 };
 
 static int cmd_help(int argc, char **argv);
@@ -158,64 +160,74 @@ static int cmd_reboot(int argc, char **argv)
     return 1;
 }
 
+#ifdef NNNIX_COMPACT
+#define COMMAND(name, fn, help) { name, fn }
+#else
+#define COMMAND(name, fn, help) { name, fn, help }
+#endif
 static const struct command commands[] = {
-    { "help", cmd_help, "list commands" },
-    { "echo", cmd_echo, "print arguments" },
-    { "printf", cmd_printf, "FORMAT [ARG...]; escapes, %b, %B numeric byte" },
-    { "ps", cmd_ps, "list tasks" },
-    { "free", cmd_free, "kernel heap usage; -l the lowest free, -r also start it again" },
-    { "uptime", cmd_uptime, "time since boot" },
-    { "dmesg", cmd_dmesg, "kernel log" },
-    { "uname", cmd_uname, "system name and version" },
-    { "sleep", cmd_sleep, "sleep SECONDS" },
-    { "ls", cmd_ls, "list directory" },
-    { "cat", cmd_cat, "print files" },
-    { "cp", cmd_cp, "copy a file" },
-    { "mv", cmd_mv, "move or rename" },
-    { "rm", cmd_rm, "remove files" },
-    { "mkdir", cmd_mkdir, "make directories" },
-    { "rmdir", cmd_rmdir, "remove empty dirs" },
-    { "touch", cmd_touch, "create empty files" },
-    { "pwd", cmd_pwd, "working directory" },
-    { "cd", cmd_cd, "change directory" },
-    { "df", cmd_df, "file system space" },
-    { "mkfs", cmd_mkfs, "format / if it did not mount" },
-    { "fwupdate", cmd_fwupdate, "install firmware: [-n] FILE, -c" },
-    { "mkfile", cmd_mkfile, "NAME SIZE test file" },
-    { "sum", cmd_sum, "CRC-32 of files" },
-    { "date", cmd_date, "show or set the clock" },
-    { "ifconfig", cmd_ifconfig, "network address" },
-    { "dhcp", cmd_dhcp, "get an address by DHCP" },
-    { "service", cmd_service, "start/stop telnetd, httpd" },
-    { "sysctl", cmd_sysctl, "settings: console, idle logout..." },
-    { "netstat", cmd_netstat, "network sockets" },
-    { "nc", cmd_nc, "TCP/UDP client or server" },
-    { "ntpdate", cmd_ntpdate, "set the clock from NTP" },
-    { "test", cmd_test, "test strings, integers or files" },
-    { "[", cmd_test, "test EXPR (closing ] required)" },
-    { "true", cmd_true, "return success" },
-    { "false", cmd_false, "return failure" },
-    { "inc", 0, "inc NAME [AMOUNT]: add an integer (default 1)" },
-    { "sh", 0, "run a script in this shell" },
-    { "source", 0, "run a script in this shell" },
-    { "shift", 0, "shift [N]: remove leading script arguments" },
-    { "set", 0, "set NAME VALUE" },
-    { "unset", 0, "remove a variable" },
-    { "env", 0, "list shell variables" },
-    { "jobs", 0, "list background jobs" },
-    { "kill", 0, "kill %JOB or PID" },
-    { "wait", 0, "wait for background jobs" },
-    { "launch", 0, "PROGRAM [ARG...]: no shell" },
-    { "clear", cmd_clear, "clear the screen" },
-    { "reboot", cmd_reboot, "restart (-p: as at power-on)" },
-    { "exit", 0, "leave the shell" },
+    COMMAND("help", cmd_help, "list commands"),
+    COMMAND("echo", cmd_echo, "print arguments"),
+    COMMAND("printf", cmd_printf, "FORMAT [ARG...]; escapes, %b, %B numeric byte"),
+    COMMAND("ps", cmd_ps, "list tasks"),
+    COMMAND("free", cmd_free, "kernel heap usage; -l the lowest free, -r also start it again"),
+    COMMAND("uptime", cmd_uptime, "time since boot"),
+    COMMAND("dmesg", cmd_dmesg, "kernel log"),
+    COMMAND("uname", cmd_uname, "system name and version"),
+    COMMAND("sleep", cmd_sleep, "sleep SECONDS"),
+    COMMAND("ls", cmd_ls, "list directory"),
+    COMMAND("cat", cmd_cat, "print files"),
+    COMMAND("cp", cmd_cp, "copy a file"),
+    COMMAND("mv", cmd_mv, "move or rename"),
+    COMMAND("rm", cmd_rm, "remove files"),
+    COMMAND("mkdir", cmd_mkdir, "make directories"),
+    COMMAND("rmdir", cmd_rmdir, "remove empty dirs"),
+    COMMAND("touch", cmd_touch, "create empty files"),
+    COMMAND("pwd", cmd_pwd, "working directory"),
+    COMMAND("cd", cmd_cd, "change directory"),
+    COMMAND("df", cmd_df, "file system space"),
+    COMMAND("mkfs", cmd_mkfs, "format / if it did not mount"),
+    COMMAND("fwupdate", cmd_fwupdate, "install firmware: [-n] FILE, -c"),
+    COMMAND("mkfile", cmd_mkfile, "NAME SIZE test file"),
+    COMMAND("sum", cmd_sum, "CRC-32 of files"),
+    COMMAND("date", cmd_date, "show or set the clock"),
+    COMMAND("ifconfig", cmd_ifconfig, "network address"),
+    COMMAND("dhcp", cmd_dhcp, "get an address by DHCP"),
+    COMMAND("service", cmd_service, "start/stop telnetd, httpd"),
+    COMMAND("sysctl", cmd_sysctl, "settings: console, idle logout..."),
+    COMMAND("netstat", cmd_netstat, "network sockets"),
+    COMMAND("nc", cmd_nc, "TCP/UDP client or server"),
+    COMMAND("ntpdate", cmd_ntpdate, "set the clock from NTP"),
+    COMMAND("test", cmd_test, "test strings, integers or files"),
+    COMMAND("[", cmd_test, "test EXPR (closing ] required)"),
+    COMMAND("true", cmd_true, "return success"),
+    COMMAND("false", cmd_false, "return failure"),
+    COMMAND("inc", 0, "inc NAME [AMOUNT]: add an integer (default 1)"),
+    COMMAND("sh", 0, "run a script in this shell"),
+    COMMAND("source", 0, "run a script in this shell"),
+    COMMAND("shift", 0, "shift [N]: remove leading script arguments"),
+    COMMAND("set", 0, "set NAME VALUE"),
+    COMMAND("unset", 0, "remove a variable"),
+    COMMAND("env", 0, "list shell variables"),
+    COMMAND("jobs", 0, "list background jobs"),
+    COMMAND("kill", 0, "kill %JOB or PID"),
+    COMMAND("wait", 0, "wait for background jobs"),
+    COMMAND("launch", 0, "PROGRAM [ARG...]: no shell"),
+    COMMAND("clear", cmd_clear, "clear the screen"),
+    COMMAND("reboot", cmd_reboot, "restart (-p: as at power-on)"),
+    COMMAND("exit", 0, "leave the shell"),
 };
 
 static int cmd_help(int argc, char **argv)
 {
     (void)argc; (void)argv;
     for (unsigned i = 0; i < sizeof commands / sizeof commands[0]; ++i)
+#ifdef NNNIX_COMPACT
+        printf("%-10s%s", commands[i].name, i % 3 == 2 ? "\n" : "");
+    printf("\n");
+#else
         printf("  %-8s %s\n", commands[i].name, commands[i].help);
+#endif
     printf("scripts: if/then/elif/else/fi, while/do/done, break/continue\n");
     int fd = sys_open("/bin", O_RDONLY);             /* and the programs: each NAME is /bin/NAME */
     if (fd < 0) return 0;

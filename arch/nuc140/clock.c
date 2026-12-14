@@ -10,6 +10,7 @@ void sched_tick(void);
 void SysTick_Handler(void)
 {
     jiffies++;
+    board_seg_tick();
     sched_tick();
 }
 

@@ -89,10 +89,14 @@ def snapshot(wait, command):
 
 
 def main():
+    global BUILD
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--compact', action='store_true', help='use the image and map from make compact')
     parser.add_argument('--wait', type=int, default=6, help='seconds after reset (default 6)')
     parser.add_argument('--command', help='type one command on the LCD console after boot and show its screen')
     args = parser.parse_args()
+    if args.compact:
+        BUILD = BUILD / 'compact'
     if not 1 <= args.wait <= 120:
         parser.error('--wait must be between 1 and 120 seconds')
     if args.command and not args.command.isprintable():

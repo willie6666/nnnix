@@ -28,5 +28,5 @@ void vs_flush(struct vw *w, uint8_t *buf);
 void vs_dirty(const struct vw *w, int32_t x, int32_t z);   /* a block changed in the window */
 void vs_save(struct vw *w, uint8_t *buf);                   /* before it moves */
 void vs_load(struct vw *w, unsigned columns, uint8_t *buf); /* after: a column mask */
-int vs_known(int32_t cx, int32_t cz);   /* kept, or coming now */
+int vs_known(int32_t cx, int32_t cz);   /* fully received and cached */
 #endif

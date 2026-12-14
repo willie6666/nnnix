@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Exercise the complete Vox UI and protocol over an isolated loopback socket."""
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from struct import pack, unpack_from
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools'))
+from mcprobe import Buf, packet, string  # noqa: E402
+
+
+def join():
+    stream = packet(2, string('0' * 36) + string('vox'))
+    stream += packet(1, pack('>iBbBB', 1, 0, 0, 1, 4) + string('flat') + b'\0')
+    stream += packet(8, pack('>dddffb', 8.5, 4, 8.5, 0, 0, 0))
+    blocks = bytearray(8192)
+    blocks[:2048] = b'\x30\0' * 1024
+    blocks[2 * (5 * 256 + 10 * 16 + 8)] = 16  # target at eye height
+    stream += packet(0x21, pack('>ii?H', 0, 0, True, 1) + string(bytes(blocks) + bytes(4352)))
+    stream += packet(6, pack('>fBf', 8.25, 7, 1))
+    slots = [b'\xff\xff'] * 45
+    # Skip an NBT compound with a long name and a list of compounds before the apple.
+    tag = b'\x0a\0\0\x08\0\x04Name' + pack('>H', 400) + b'a' * 400
+    tag += b'\x09\0\x04ench\x0a\0\0\0\x01\x02\0\x02id\0\1\0\0'
+    slots[5] = pack('>HBH', 298, 1, 0) + tag
+    slots[9] = pack('>HBHB', 260, 5, 0, 0)
+    slots[37] = pack('>HBHB', 5, 12, 0, 0)
+    stream += packet(0x30, pack('>BH', 0, 45) + b''.join(slots))
+    stream += packet(2, string('{"extra":[{"text":"Hello world"}],"text":""}') + b'\0')
+    return stream
+
+
+def run(folder, data, steps):
+    with socket.socket() as server:
+        server.bind(('127.0.0.1', 0))
+        server.settimeout(5)
+        server.listen(1)
+        args = [str(ROOT / 'build/host/sim_vox'), '-o', str(folder), *steps.split(),
+                '--', '127.0.0.1', str(server.getsockname()[1]), 'vox']
+        proc = subprocess.Popen(args, stdout=subprocess.PIPE)
+        try:
+            conn, _ = server.accept()
+            with conn:
+                conn.settimeout(6)
+                assert conn.recv(1, socket.MSG_PEEK)  # wait for the handshake
+                if isinstance(data, tuple):
+                    conn.sendall(data[0])
+                    time.sleep(0.55)
+                    conn.sendall(data[1])
+                else:
+                    conn.sendall(data)
+                wire = bytearray()
+                while part := conn.recv(4096):
+                    wire.extend(part)
+            output = proc.communicate(timeout=3)[0]
+            assert proc.returncode == 0, output
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+    buf = Buf(wire)
+    frames = []
+    while buf.i < len(wire):
+        frames.append(bytes(buf.take(buf.varint())))
+    return frames[2:]   # handshake and login
+
+
+def main():
+    with tempfile.TemporaryDirectory() as path:
+        folder = Path(path)
+        # Acknowledge the hotbar swap before the player closes the pack.
+        ack = packet(0x32, pack('>BhB', 0, 1, 1))
+        frames = run(folder, (join(), ack),
+                     '180:2 270:pad7 370:shot 430:pad1 610:pad7 670:pad1 '
+                     '710:t 780:q 820:space 870:w 920:bs 980:a 1060:shot '
+                     '1140:enter 1240:shot 1320:+equal 2350:-equal 2500:esc')
+        assert (folder / 'seg.txt').read_bytes() == b'0907'
+        assert b'\x09\x00\x01' in frames
+        assert b'\x0e' + pack('>BhBhBh', 0, 9, 1, 1, 2, -1) in frames
+        assert b'\1' + string('q a') in frames
+        assert any(f.startswith(b'\x08' + b'\xff'*9 + pack('>HBHB', 260, 5, 0, 0)) for f in frames)
+        assert not any(f.startswith(b'\x10') for f in frames)
+        assert [f[1] for f in frames if f[0] == 7][:2] == [0, 2]
+        assert (folder / 'led.bin').read_bytes()[:2] == bytes([213, 0])
+        assert len({p.read_bytes() for p in folder.glob('*.pbm')}) == 3
+        death = packet(6, pack('>fBf', 0, 4, 0))
+        reject = packet(0x32, pack('>BhB', 0, 42, 0))
+        frames = run(folder, join() + reject + death, '200:space 410:esc')
+        assert (folder / 'seg.txt').read_bytes() == b'0004'
+        assert b'\x16\0' in frames and b'\x0f\0\0\x2a\1' in frames
+        # The column header precedes the blocks by several simulation ticks.
+        # During this gap gravity must not carry the player through missing ground.
+        data = join()
+        frames = run(folder, (data[:200], data[200:]), '1000:esc')
+        heights = [unpack_from('>d', f, 9)[0] for f in frames if f[0] == 6]
+        assert heights and all(y == 4 for y in heights), heights
+    print('test_vox_client: survival, display, swap, use, mining, chat and respawn passed')
+
+
+if __name__ == '__main__':
+    main()

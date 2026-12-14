@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* "/dev": null, zero, tty (the caller's terminal), led (write 0 or 1), lcd,
- * audio, input, adpcm, tone.
+ * audio, input, adpcm, tone, seg (four ASCII digits or one LED interval byte).
  *
  * lcd: the onboard display as a 1024-byte frame (layout in drivers/lcd.h).
  * Opening it for writing takes the display from the console text until the
@@ -31,8 +31,8 @@
 #include "../drivers/lcd.h"
 #include "../lib/string.h"
 
-enum { DEV_DIR, DEV_NULL, DEV_ZERO, DEV_TTY, DEV_LED, DEV_LCD, DEV_AUDIO, DEV_INPUT, DEV_ADPCM, DEV_TONE };
-static const char *const names[] = { 0, "null", "zero", "tty", "led", "lcd", "audio", "input", "adpcm", "tone" };
+enum { DEV_DIR, DEV_NULL, DEV_ZERO, DEV_TTY, DEV_LED, DEV_LCD, DEV_AUDIO, DEV_INPUT, DEV_ADPCM, DEV_TONE, DEV_SEG };
+static const char *const names[] = { 0, "null", "zero", "tty", "led", "lcd", "audio", "input", "adpcm", "tone", "seg" };
 #define DEVICES (sizeof names / sizeof names[0])
 
 static int find(const char *path)
@@ -53,6 +53,10 @@ static int d_open(struct mount *m, const char *path, int flags, struct file *f)
     if ((dev == DEV_LCD || dev == DEV_AUDIO || dev == DEV_ADPCM || dev == DEV_TONE) && (flags & O_ACCMODE) != O_RDONLY) {
         int e = dev == DEV_LCD ? console_lcd_claim() : dev == DEV_TONE ? tone_open() : audio_open(dev == DEV_ADPCM);
         if (e) return e;
+    }
+    if (dev == DEV_SEG) {
+        if ((flags & O_ACCMODE) == O_RDONLY) return SYS_EINVAL;
+        if (!board_seg_open()) return SYS_EBUSY;
     }
     if (dev == DEV_INPUT) {
         if ((flags & O_ACCMODE) != O_RDONLY) return SYS_EINVAL;
@@ -78,6 +82,11 @@ static int d_write(struct file *f, const void *buf, uint32_t n)
 {
     switch ((uintptr_t)f->priv) {
     case DEV_TTY: tty_write(task_self()->tty, buf, n); return (int)n;
+    case DEV_SEG:
+        if (n == 1) { board_seg_bar(*(const uint8_t *)buf); return 1; }
+        if (n != 4) return SYS_EINVAL;
+        board_seg_write(buf);
+        return 4;
     case DEV_LED: if (n) board_led_set(((const char *)buf)[0] == '1'); return (int)n;
     case DEV_LCD: {
         if ((f->flags & O_ACCMODE) == O_RDONLY) return SYS_EBADF;
@@ -114,6 +123,7 @@ static int d_write(struct file *f, const void *buf, uint32_t n)
 static int d_close(struct file *f)
 {
     if ((uintptr_t)f->priv == DEV_INPUT) input_release();
+    if ((uintptr_t)f->priv == DEV_SEG) board_seg_close();
     if ((f->flags & O_ACCMODE) == O_RDONLY) return 0;
     if ((uintptr_t)f->priv == DEV_LCD) console_lcd_release();
     if ((uintptr_t)f->priv == DEV_AUDIO || (uintptr_t)f->priv == DEV_ADPCM) audio_close();

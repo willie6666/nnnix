@@ -35,7 +35,7 @@ void spi_init(void)
 
 static void deselect(void)
 {
-    GPIO_DOUT(PORTC) |= BIT(8);
+    GPIO_BIT(PORTC,8) = 1;
     GPIO_DOUT(PORTB) |= BIT(10);
 }
 
@@ -52,7 +52,7 @@ void spi_select(int device)
     }
     selected = (int8_t)device;
     deselect();
-    if (device == SPI_CH376) GPIO_DOUT(PORTC) &= ~BIT(8);
+    if (device == SPI_CH376) GPIO_BIT(PORTC,8) = 0;
     if (device == SPI_W5500) GPIO_DOUT(PORTB) &= ~BIT(10);
     if (device == SPI_NONE) mutex_unlock(&bus);
 }

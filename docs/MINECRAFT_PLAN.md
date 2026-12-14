@@ -1,24 +1,48 @@
 # A 3D Minecraft client for the board: version choice and plan
 
-Created 2026-12-14. Status (2026-12-14): **phases 0-5 and 7 done, phase 6 in part.** `vox`
-runs on the board: it joins the server on the Mac (now the default terrain: hills, caves,
-water, trees), keeps every column it is sent in flash, draws the world in 3D at 2-3
-frames/s on hills (4-6 on superflat), walks, jumps, breaks and places blocks, and starts
-from the launcher (Games > Vox). Not done: chat on the screen and other players. Results
-are in "Phases 2-6: what was built" and "Phase 7: what was built" below.
+## Survival client on the NU-LB_002
 
-Goal: a program on the NUC140 (working name `vox`) that connects to a
-Minecraft Java Edition server running on the Mac, in offline mode, and
-shows the world in 3D on the 128x64 LCD. It moves with the keypad and
-VR1, and later breaks and places blocks. The server runs the game. The
-board is only a client. It speaks the real protocol, uses no Mojang assets
-and draws its own shaded blocks.
+Updated 2026-12-14. The board runs the existing protocol 47 client with
+its own 1-bit renderer. The Java server on the Mac runs the world. See
+[controls and limits](USER_ENV.md#vox-a-minecraft-18-client).
+The original planning notes and measurements follow below.
+
+Use `make compact` to build and check space. The compact firmware is
+109,792 B. Its 20,992 B XIP region holds the 20,992 B Vox slot with
+no page to spare (text 20,936 B). Data and BSS total 5,168 B, plus a 1,024 B task stack.
+`make flash-compact` installs the firmware. Install the new NXE separately
+using `python3 tools/nncp.py --host BOARD_IP put build/bin/vox.nxe /bin/vox`.
+
+Window 0 uses a 36-entry array of five-byte stacks. A streaming NBT
+skipper shares scratch storage with the chat and bulk readers and caps
+nesting at 16. The server confirms hotbar swaps. Slot updates replace
+predictions, and rejected transactions are acknowledged. No creative
+inventory injection is used. The client sends start, cancel and finish
+digging actions with a fixed delay. Server responses determine the result.
+
+In the live join test on the NUC140, the final build received 3,147 KiB
+and 49 columns in a 61-second run, rendering 217 frames including startup
+(3.5 frames/s). The minimum free heap was 848 B. Gravity now waits for
+the full spawn column. The idle test logged zero window moves after this
+change. A Nu-Link snapshot showed scanning enabled with digit masks
+07 82 07 82 (20 HP and 20 food). The server ended the test session.
+
+The client polls input during chat and inventory display, suppresses
+movement keys while editing and keeps receiving world and status packets.
+The unused standard input descriptor holds the seven-segment device so
+the client can still have two column files open. Display writes and socket
+replies occur after the protocol callbacks return.
+
+`make host-test` includes a loopback server exercising the actual simulator,
+including a tagged item crossing packet feeds, a fractional health value,
+a rejected transaction, keyboard editing and a respawn request. The
+[earlier replay procedure](#memory-budget-after-phase-7) also works on this build.
 
 ## 1. What the board can give the client
 
 | Resource | Available to one program | Consequence |
 | --- | --- | --- |
-| Code | **17 KiB** of APROM above the 111 KiB firmware (`make size`: "XIP: 17408 B"). `slide` already uses 13 KiB | The hardest limit. The protocol, renderer, physics and UI must fit, or the firmware must shrink |
+| Code | **16.5 KiB** of APROM with the standard firmware or **20.5 KiB** with `make compact` | The hardest limit. The protocol, renderer, physics and UI must fit, or the firmware must shrink |
 | RAM | 12.9 KiB heap, about 7.7 KiB free with the launcher. `launch` frees the shell's share. `slide` runs in about 4.1 KiB | No chunk storage. Only a small voxel window, the frame and the parse state fit |
 | CPU | Cortex-M0, 50 MHz, no FPU, no divide instruction | Fixed-point only. Divisions are software calls and must stay out of inner loops |
 | Network | W5500 hardware TCP. A socket gets 2 or 4 KiB of the chip's buffer. About 600 KiB/s measured (PLAN.md) | The chip buffers TCP, so a slow reader only slows the server. Every byte the server sends must still be read and parsed |
@@ -339,6 +363,54 @@ flash; stack peak 832 of 1,024 B.
 Open: a window move is a pause of about 0.17 s; the frame rate on hills is
 half that on superflat (rays go further between blocks); writing the
 column files costs about 15% of the time while columns come.
+
+## Memory budget after phase 7
+
+Historical measurements before adding survival and the seven-segment driver. XIP slots include the 32-byte slot header
+and round up to 512-byte pages. The figures assume Vox runs alone.
+
+| Bytes | Phase 7 | Optimized, standard | Optimized, compact |
+| --- | ---: | ---: | ---: |
+| Firmware | 113536 | 113536 | 110568 |
+| Total XIP | 17408 | 17408 | 20480 |
+| Vox text | 15020 | 13764 | 13764 |
+| Vox slot | 15360 | 13824 | 13824 |
+| XIP remaining | 2048 | 3584 | 6656 |
+| Vox data + bss | 5740 | 4452 | 4452 |
+| Vox stack reservation | 1024 | 1024 | 1024 |
+
+- The 128-byte receive buffer doubles as one LCD page after packet handling
+  and file I/O. Each page uses eight row reciprocals. This removes the full
+  framebuffer and 64-row table. Motion can show a partial refresh between
+  pages. Resolution and the 32 × 32 × 15 window are unchanged.
+- The reader shares its field buffer with login text and packed bulk headers.
+  Column writes batch at least 64 bytes except for the final write. Ray
+  traversal retains the original corner ordering. Five fixed views have
+  byte-level reference hashes in `make host-test`.
+- `make size` and `make compact` report the current figures. Only the compact
+  firmware drops the diagnostic benchmarks, scheduler demo, raw flash dump and
+  fault tests. See [build instructions](../README.md) for flashing either profile.
+
+With a trusted local, uncompressed join capture from `tools/mcprobe.py`, an idle
+board, and the chosen `/bin/vox` installed, run this from the Mac.
+
+```sh
+python3 tools/voxbench.py 192.168.2.214 build/mc/capture.bin
+```
+
+The tool clears the heap low-water mark and starts Vox via Telnet `launch`.
+It accepts the board's connection on a temporary local port, sends the saved
+server stream and discards player actions. Vox clears its usual temporary
+column cache and appends to `/home/vox.log`. Keep other sessions closed.
+
+A 615,887-byte superflat capture with 49 columns and 24 seconds of autopilot
+left 128 B minimum free heap on the original build and 1,432 B on each of
+three compact runs. Rates including launch and loading were 2.1 frames/s
+originally and 2.2, 1.9 and 2.0 frames/s on compact. Autopilot depends on
+timing. These results measure memory headroom and give no evidence of a
+sustained speedup. The heap minimum includes transient allocations and
+will vary with other services. Leave a margin for loading and test again
+with survival packets before budgeting all of it for inventory or chat.
 
 ### Phase 2: headless client on the board
 

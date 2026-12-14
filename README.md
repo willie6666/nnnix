@@ -75,7 +75,7 @@ pid name prio state stack_used stack_size cpu_ms
 - SDK file fonts: `libnnfont.a` reads Unicode glyph pixels from compact NNF
   files; `fontdemo` displays WenQuanYi Bitmap Song 12×12 text on the LCD
   ([API, font conversion and demo](docs/FONTS.md)).
-- `vox`: a Minecraft 1.8 client in 12 KiB. It joins a server on the computer (offline mode, no compression), draws the blocks around the player in 3D on the LCD at 4-5 frames/s, and walks, jumps, breaks and places blocks with the keypad ([usage](docs/USER_ENV.md#vox-a-minecraft-18-client), [plan and measurements](docs/MINECRAFT_PLAN.md))
+- `vox`: a Minecraft 1.8 survival client for the **compact firmware**. It joins a server on the computer (offline mode, no compression), draws the blocks around the player in 3D on the LCD, and supports mining, a 36-slot inventory including nine hotbar slots, and keyboard chat ([usage](docs/USER_ENV.md#vox-a-minecraft-18-client), [plan and measurements](docs/MINECRAFT_PLAN.md))
 - LCD grayscale experiments: `graydemo` compares three-phase patterns,
   `graycal` adjusts intermediate shades, and `lcdpwm` tests global pixel
   switching ([measurements, controls and visual limitations](docs/GRAYSCALE.md)).
@@ -239,7 +239,17 @@ make status             # reset again, wait six seconds, read log and link/IP th
 python3 tools/board_status.py --command 'echo hello | wc'
 ```
 
-Both status commands **reboot the board** and require the matching local build.
+**Vox requires the compact firmware.** Its 20.5 KiB slot exceeds the standard kernel’s 16.5 KiB XIP region.
+`make compact` builds a separate image in
+`build/compact/` and shows each program's memory requirements. Use
+`make flash-compact` to install it and `make status-compact` to inspect it.
+The compact build omits the diagnostic transfer benchmarks, raw SPI flash dump,
+scheduler demo and fault injection commands. The launcher, drivers and program
+ABI stay the same. Run `make flash` to restore the full diagnostics.
+Firmware flashing leaves the programs on the SPI filesystem intact.
+Update Vox separately with `python3 tools/nncp.py --host BOARD_IP put build/bin/vox.nxe /bin/vox`.
+
+All status commands **reboot the board** and require the matching local build.
 The optional command uses the default LCD console, types one line (up to 63 bytes)
 through its RAM input queue, then shows the visible text one second later.
 Use `--wait 22` to see the end of an unsuccessful boot-time DHCP attempt.
@@ -295,7 +305,8 @@ sudo python3 tools/nncp.py --iface eth1 put local.bin /home/local.bin
 sudo python3 tools/nncp.py --iface eth1 get /home/local.bin copy.bin
 ```
 
-`make` uses `-Oz` for the kernel; NXE programs and the LDROM bootloader keep `-Os`.
+`make` uses `-Oz` for the kernel and `-Os` for the bootloader and most NXE code.
+Vox uses `-Oz` for the main loop, protocol, storage and its copy of the game helpers.
 Use `make OPT=-Os` to compare; switching `OPT` rebuilds all kernel objects automatically.
 `python3 tools/nnsize.py --group remote,wget,ed` reports a chosen set of program slots.
 

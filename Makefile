@@ -3,6 +3,7 @@
 #   make            build build/nnnix.elf and build/nnnix.bin, and the programs
 #                   for /bin (build/bin/*.nxe, sources in bin/)
 #   make flash      program APROM through Nu-Link (tools/flash.py)
+#   make compact    build a second firmware with extra XIP space for apps
 #   make status     reset and show boot log and network status through Nu-Link
 #   make test       flash + on-target tests (tools/nntest.py, needs sudo for the test netns)
 #   make host-test  unit tests that run on the build machine
@@ -15,7 +16,7 @@ HOSTCC  ?= cc
 OBJCOPY ?= llvm-objcopy
 SIZE    ?= llvm-size
 PYTHON  ?= $(or $(wildcard .venv/bin/python3),python3)
-# Kernel size; use OPT=-Os for comparison. NXE programs and LDROM keep -Os.
+# Kernel size; use OPT=-Os for comparison. NXE programs set their own flags. LDROM keeps -Os.
 OPT     ?= -Oz
 
 VERSION := $(shell git describe --always --dirty --tags 2>/dev/null || echo unknown)
@@ -24,7 +25,7 @@ CFLAGS  = --target=arm-none-eabi -mcpu=cortex-m0 -mthumb $(OPT) -g \
           -ffreestanding -fno-builtin -ffunction-sections -fdata-sections \
           -Wall -Wextra -Werror -std=c11 -DNNNIX_VERSION='"$(VERSION)"' \
           -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs
-LDFLAGS = -nostdlib -fuse-ld=lld -Wl,-T,arch/nuc140/link.ld,--gc-sections,-Map,build/nnnix.map
+LDFLAGS = -nostdlib -fuse-ld=lld -Wl,-T,arch/nuc140/link.ld,--gc-sections,-Map,$(@:.elf=.map)
 
 SRCS = $(wildcard arch/nuc140/*.c kernel/*.c drivers/*.c lib/*.c net/*.c fs/*.c user/*.c) third_party/littlefs/lfs.c
 OBJS = $(SRCS:%.c=build/%.o)
@@ -42,12 +43,34 @@ build/third_party/littlefs/lfs.o: third_party/littlefs/lfs.c
 	@mkdir -p $(dir $@)
 	$(CLANG) $(CFLAGS) -Wno-error -w -MMD -MP -c $< -o $@
 
-build/nnnix.elf: $(OBJS) arch/nuc140/link.ld
-	$(CLANG) $(CFLAGS) $(LDFLAGS) $(OBJS) -o $@
+# Leave the regular image and its symbol map available for development.
+# Compact keeps the shell commands but lists only their names in help.
+COMPACT_SPECIAL = build/kernel/diag.o build/kernel/main.o build/user/nsh.o
+COMPACT_OBJS = $(foreach o,$(OBJS),$(if $(filter $(COMPACT_SPECIAL),$(o)),build/compact/$(notdir $(o)),$(o)))
+build/compact/diag.o: kernel/diag.c
+build/compact/main.o: kernel/main.c build/.version
+build/compact/nsh.o: user/nsh.c
+build/compact/diag.o build/compact/main.o build/compact/nsh.o: build/.kernel-opt
+	@mkdir -p $(@D)
+	$(CLANG) $(CFLAGS) -DNNNIX_COMPACT -MMD -MP -c $(filter %.c,$^) -o $@
+
+build/compact/nnnix.elf: $(COMPACT_OBJS)
+build/nnnix.elf: $(OBJS)
+build/nnnix.elf build/compact/nnnix.elf: arch/nuc140/link.ld
+	$(CLANG) $(CFLAGS) $(LDFLAGS) $(filter %.o,$^) -o $@
 	@$(SIZE) $@
 
-build/nnnix.bin: build/nnnix.elf
+build/nnnix.bin build/compact/nnnix.bin: %.bin: %.elf
 	$(OBJCOPY) -O binary $< $@
+
+.PHONY: compact flash-compact status-compact
+compact: build/compact/nnnix.bin programs
+	$(PYTHON) tools/nnsize.py $<
+flash-compact: build/compact/nnnix.bin
+	$(PYTHON) tools/flash.py $<
+status-compact: build/compact/nnnix.bin
+	$(PYTHON) tools/board_status.py --compact
+-include build/compact/diag.d build/compact/main.d build/compact/nsh.d
 
 # Rebuild main.o when the git version changes.
 build/kernel/main.o: build/.version
@@ -86,12 +109,21 @@ PROG_SRCS_snake = bin/snake.c bin/game.c
 PROG_SRCS_tetris = bin/tetris.c bin/game.c
 PROG_SRCS_flappy = bin/flappy.c bin/game.c
 PROG_SRCS_slide = bin/slide.c bin/game.c
-PROG_SRCS_vox = bin/vox.c bin/vox_proto.c bin/vox_world.c bin/vox_store.c bin/vox_render.c bin/game.c
+PROG_SRCS_vox = bin/vox.c bin/vox_proto.c bin/vox_world.c bin/vox_store.c bin/vox_render.c
 PROG_CFLAGS = --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin \
               -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib
 PROG_LDFLAGS = -nostdlib -fuse-ld=lld -Wl,-T,sdk/nxe.ld,--emit-relocs,--gc-sections
 
 programs: $(PROGRAMS:%=build/bin/%.nxe)
+# Save XIP pages on the client. Keep the ray traversal and world updates
+# at -Os, and never change flags on game.o shared with the other games.
+VOX_SMALL = build/prog/vox.o build/prog/vox_proto.o build/prog/vox_store.o
+$(VOX_SMALL): PROG_CFLAGS += -Oz
+$(VOX_SMALL): Makefile
+build/bin/vox.elf: build/prog/vox_game.o
+build/prog/vox_game.o: bin/game.c Makefile
+	@mkdir -p $(@D)
+	$(CLANG) $(PROG_CFLAGS) -DVOX_INPUT -Oz -MMD -MP -c $< -o $@
 build/prog/%.o: bin/%.c
 	@mkdir -p $(dir $@)
 	$(CLANG) $(PROG_CFLAGS) -MMD -MP -c $< -o $@
@@ -256,7 +288,7 @@ build/host/sim_%: tests/host/game_sim.c bin/%.c bin/game.c lib/fmt.c drivers/fon
 # vox in the simulator, with a real connection: build/host/sim_vox -o DIR STEPS -- IP PORT NAME
 build/host/sim_vox: tests/host/game_sim.c bin/vox.c bin/vox_proto.c bin/vox_world.c bin/vox_store.c bin/vox_render.c bin/game.c lib/fmt.c drivers/font3x5.c drivers/font5x7.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -D_DEFAULT_SOURCE -DNNNIX_HOST -DGAME=cmd_vox -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -D_DEFAULT_SOURCE -DNNNIX_HOST -DVOX_INPUT -DGAME=cmd_vox -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
 build/host/test_inputev: tests/host/test_inputev.c kernel/inputev.c drivers/hidkey.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
@@ -335,6 +367,7 @@ host-test: $(HOST_TESTS) build/bin/wget.elf $(GAMES:%=build/host/sim_%) build/ho
 	@echo "== tests/host/test_mknnf.py"; $(PYTHON) tests/host/test_mknnf.py
 	@echo "== tests/host/test_mknxe.py"; $(PYTHON) tests/host/test_mknxe.py build/bin/wget.elf
 	@echo "== tests/host/test_mkslide.py"; $(PYTHON) tests/host/test_mkslide.py
+	@echo "== tests/host/test_vox_client.py"; $(PYTHON) tests/host/test_vox_client.py
 	@echo "== tests/host/test_games.py"; $(PYTHON) tests/host/test_games.py
 	@echo "== tests/host/test_nsh.py"; $(PYTHON) tests/host/test_nsh.py
 	@echo "== tests/host/test_textutil.py"; $(PYTHON) tests/host/test_textutil.py

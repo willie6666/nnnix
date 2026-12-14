@@ -29,13 +29,15 @@
 
 /* Allocated by the worker for the length of one session; buf only for the
  * commands that move bulk data (NEEDS_BUF), not for short text replies. */
+#ifdef NNNIX_COMPACT
+#define NEEDS_BUF "LIGJ"
+#else
 #define NEEDS_BUF "LTRIMGJ"
+#endif
 static uint8_t *buf;                 /* network transfers */
 static char *reply;
 static unsigned reply_len;
 static struct task *reply_owner;     /* only the worker appends to the TCP reply */
-
-static uint8_t pattern(uint32_t i) { return (uint8_t)(((i * 0x9e3779b1u) >> 24) ^ i); }
 
 /* Append to the TCP reply (diag task only) and echo to the kernel log. */
 static void report(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -54,6 +56,9 @@ static void report(const char *fmt, ...)
     }
     va_end(ap);
 }
+
+#ifndef NNNIX_COMPACT
+static uint8_t pattern(uint32_t i) { return (uint8_t)(((i * 0x9e3779b1u) >> 24) ^ i); }
 
 static int tx_pattern(uint32_t length)
 {
@@ -160,7 +165,7 @@ static int bench_job(void *ctx)
     return 0;
 }
 
-void diag_ch376_bench(uint32_t size)
+static void diag_ch376_bench(uint32_t size)
 {
     struct bench b = { size, kmalloc(CHUNK) };
     report("ch376 bench %u B spi div %u:", size, spi_divider(SPI_CH376));
@@ -177,13 +182,15 @@ static int dump_read(void *ctx)
     return spiflash_read(d->addr, d->buf, CHUNK);
 }
 
-static const char *const state_names[] = { "-", "run", "sleep", "wait", "zombie" };
-
 static void demo_hang(void *arg)
 {
     uint32_t ms = (uint32_t)(uintptr_t)arg, start = jiffies;
     while (!ms || jiffies - start < ms) { }         /* 0: forever */
 }
+
+#endif
+
+static const char *const state_names[] = { "-", "run", "sleep", "wait", "zombie" };
 
 static void ps_text(void)
 {
@@ -213,6 +220,7 @@ static void status_text(void)
     if (fault_last_report()[0]) report("last crash: %s\n", fault_last_report());
 }
 
+#ifndef NNNIX_COMPACT
 static void demo(uint32_t ms)
 {
     if (ms < 100 || ms > 10000) ms = 1000;
@@ -237,12 +245,15 @@ static void demo(uint32_t ms)
            late, cpu_t, sched_switches() - switches0);
 }
 
+#endif
 static void session(void)
 {
     uint8_t h[6];
     if (w5500_recv(SOCK, h, 6) != 6) return;
     uint32_t length = ((uint32_t)h[2] << 24) | ((uint32_t)h[3] << 16) | ((uint32_t)h[4] << 8) | h[5];
+#ifndef NNNIX_COMPACT
     unsigned div = h[1] <= 63u ? h[1] : SPI_DEFAULT_DIVIDER;
+#endif
     reply_len = 0;
     reply_owner = task_self();
     if (h[0] && strchr(NEEDS_BUF, h[0]) && !(buf = kmalloc(CHUNK))) {
@@ -264,6 +275,7 @@ static void session(void)
         w5500_send(SOCK, buf, n, 2000);
         break;
     }
+#ifndef NNNIX_COMPACT
     case 'T': {
         spi_set_divider(SPI_W5500, div);
         uint32_t t0 = jiffies;
@@ -288,6 +300,7 @@ static void session(void)
     case 'D':
         demo(length);
         break;
+#endif
     case 'I': {
         /* Keyboard injection for tests: the payload goes to tty0 as if typed. */
         uint32_t got = 0;
@@ -320,6 +333,7 @@ static void session(void)
         report("fed %u bytes\n", fed);
         break;
     }
+#ifndef NNNIX_COMPACT
     case 'M': {
         /* Read-only SPI flash dump: 64 KiB block number `length`. Every flash
          * access runs in fsd, which owns the flash: a transaction of littlefs
@@ -334,6 +348,7 @@ static void session(void)
         }
         break;
     }
+#endif
     case 'V':
         reply_len = (unsigned)console_snapshot(reply, REPLY);
         break;
@@ -341,6 +356,7 @@ static void session(void)
         console_frame(buf);
         w5500_send(SOCK, buf, LCD_FRAME, 2000);
         break;
+#ifndef NNNIX_COMPACT
     case 'O':
         report(task_spawn("ovf", demo_overflow, 0, 512, 4, 1) ? "overflow task started\n" : "spawn failed\n");
         break;
@@ -349,6 +365,7 @@ static void session(void)
         task_spawn("hang", demo_hang, (void *)(uintptr_t)length, 256, 0, 1);
         break;
     case 'F':
+#endif
     case 'X':
         report(h[0] == 'F' ? "fault injection\n" : "rebooting\n");
         w5500_send(SOCK, reply, (uint16_t)reply_len, 1000);
@@ -365,8 +382,10 @@ static void session(void)
     reply_owner = 0;
     if (reply_len) w5500_send(SOCK, reply, (uint16_t)reply_len, 2000);
     w5500_flush(SOCK, 2000);
+#ifndef NNNIX_COMPACT
     spi_set_divider(SPI_W5500, SPI_W5500_DIVIDER);
     spi_set_divider(SPI_CH376, SPI_DEFAULT_DIVIDER);
+#endif
     w5500_disconnect(SOCK, 1000);
     /* Listen again at once rather than at kd's next poll: a client that
      * reconnects meanwhile gets the W5500's reset to a SYN on a closed port,

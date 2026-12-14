@@ -130,6 +130,9 @@ static void cast(void)
     CHECK(!vw_cast(&w, eye, &up, &h));                  /* the sky */
     struct vw_ray west = { { -4096, 0, 0 }, { vw_inv(-4096), 1 << 22, 1 << 22 }, 40 << 12 };
     CHECK(!vw_cast(&w, eye, &west, &h));                /* off the window's side */
+    for (int d = -8193; d <= 8193; ++d)
+        CHECK_EQ_INT(vw_inv(d), abs(d) < 5 ? 1 << 22 : (1 << 24) / abs(d));
+    CHECK_EQ_INT(vw_inv(INT32_MIN), 0);
     CHECK_EQ_INT(vr_sin(0), 0);
     CHECK_EQ_INT(vr_sin(16384), 4096);
     CHECK_EQ_INT(vr_sin(32768), 0);
@@ -188,13 +191,19 @@ static void capture(const char *path)
 
 static const char *out_dir;
 
-static unsigned picture(const char *name, int32_t ex, int32_t ey, int32_t ez, unsigned yaw, int32_t shear)
+static unsigned picture(const char *name, int32_t ex, int32_t ey, int32_t ez, unsigned yaw, int32_t shear, uint32_t expected)
 {
     static uint8_t fb[1024];
     int32_t eye[3] = { ex, ey, ez };
-    vr_frame(fb, &w, eye, yaw, shear);
+    for (int i = 0; i < 8; i++) vr_page(fb + 128*i, i, &w, eye, yaw, shear);
     unsigned dark = 0;
-    for (int i = 0; i < 1024; ++i) dark += (unsigned)__builtin_popcount(fb[i]);
+    /* FNV-1a of the original full-frame renderer's LCD bytes. */
+    uint32_t hash = 2166136261u;
+    for (int i = 0; i < 1024; ++i) {
+        dark += (unsigned)__builtin_popcount(fb[i]);
+        hash = (hash ^ fb[i]) * 16777619u;
+    }
+    CHECK_EQ_INT(hash, expected);
     if (out_dir) {
         char path[512];
         snprintf(path, sizeof path, "%s/%s.pbm", out_dir, name);
@@ -217,11 +226,11 @@ static void pictures(void)
     for (int x = 98; x < 103; ++x) vw_set(&w, x, 5, -44, VW_LIGHT);
     vw_set(&w, 96, 4, -47, VW_LIQUID);
     int32_t ex = 100 * 4096 + 2048, ey = 4 * 4096 + 6636, ez = -50 * 4096 + 2048;
-    unsigned level = picture("level", ex, ey, ez, 0, 0);
-    unsigned down = picture("down", ex, ey, ez, 0, -3000);
-    unsigned up = picture("up", ex, ey, ez, 0, 4000);
-    picture("turned", ex, ey, ez, 0xe000, -1200);
-    picture("diagonal", ex, ey, ez, 0x2000, -600);
+    unsigned level = picture("level", ex, ey, ez, 0, 0, 0x410809c6u);
+    unsigned down = picture("down", ex, ey, ez, 0, -3000, 0x45e9d2f0u);
+    unsigned up = picture("up", ex, ey, ez, 0, 4000, 0xe8a53deau);
+    picture("turned", ex, ey, ez, 0xe000, -1200, 0x8f108da3u);
+    picture("diagonal", ex, ey, ez, 0x2000, -600, 0x2e0c8e10u);
     CHECK(level > 500 && level < 6000);
     CHECK(down > level);
     CHECK(up < level);

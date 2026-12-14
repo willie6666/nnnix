@@ -2,7 +2,7 @@
 /* The Minecraft Java Edition protocol 47 (1.8.x) reader for vox, the board's
  * client (docs/MINECRAFT_PLAN.md). It takes the server's bytes in pieces of
  * any size and keeps no packet in RAM: packets of 125 KB (Map Chunk Bulk) go
- * by in about 260 bytes of state. Fields it does not need are skipped by the
+ * by in under 400 bytes of state. Fields it does not need are skipped by the
  * packet's length, and so are the light arrays and biomes of chunks.
  *
  * The server must not compress (network-compression-threshold=-1) or encrypt
@@ -17,6 +17,7 @@
 #define VP_NAME_MAX 16
 
 enum {
+    VP_UI = 0,         /* v[0] packet ID, v[1] byte count, text is binary during callback */
     VP_LOGIN = 1,      /* text: the name                                       */
     VP_JOIN,           /* v[0] entity id, v[1] game mode, v[2] dimension       */
     VP_RESPAWN,        /* v[0] dimension, v[1] game mode                       */
@@ -26,13 +27,15 @@ enum {
                           v[5] flags: bits 0-4 make x y z yaw pitch relative  */
     VP_COLUMN,         /* v[0] cx, v[1] cz, v[2] section mask, v[3] ground-up:
                           the blocks of its sections follow (vp_blocks)        */
+    VP_READY,          /* cx, cz after all blocks of a full column arrived     */
     VP_UNLOAD,         /* v[0] cx, v[1] cz                                      */
     VP_BULK_SKIPPED,   /* v[0] columns in a 0x26 too large to follow           */
     VP_BLOCK,          /* v[0..2] x y z, v[3] id << 4 | meta                   */
-    VP_CHAT,           /* v[0] bytes of JSON (not kept)                        */
+    VP_CHAT,           /* v[0] JSON length, v[1] prefix bytes in text           */
     VP_KICK,           /* v[0] bytes of JSON (not kept)                        */
     VP_BAD,            /* v[0] packet id: shorter than its fields, or a chunk of
                           the wrong size; the rest of it was skipped          */
+    VP_ITEM,           /* slot, item id (0 empty), count, damage                */
     VP_FATAL,          /* v[0] 1 encryption, 2 compression, 3 a broken length;
                           nothing more is read                                */
 };
@@ -40,7 +43,7 @@ enum {
 struct vp_event {
     uint8_t type;
     int32_t v[6];
-    const char *text;
+    const char *text;                 /* valid during the callback */
 };
 
 /* Called for each event, and with the blocks of each section as they arrive:
@@ -61,12 +64,12 @@ struct vp {
     uint32_t count;                  /* records still to read (0x22, 0x26) */
     int32_t pid;
     int32_t cx, cz;
-    uint16_t mask;
-    uint8_t in_packet, play, sky, read, step, shift, got, done, fatal;
+    uint16_t mask, got;
+    uint8_t in_packet, play, sky, read, step, shift, done, fatal;
     uint8_t ground, colsky, sy, bulk_n, bulk_i, odd, odd_byte;
-    uint8_t field[33];
-    char name[VP_NAME_MAX + 1];
-    struct { int32_t x, z; uint16_t mask; } bulk[VP_BULK_MAX];
+    /* Bulk headers are contiguous and no RD_FIELD occurs while their
+     * blocks go by. Keep the wire representation in the field buffer. */
+    uint8_t field[320];              /* chat prefix or inventory scratch */
 };
 
 void vp_init(struct vp *p, const struct vp_sink *sink);

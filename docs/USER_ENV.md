@@ -853,9 +853,14 @@ left anywhere does not tilt the view at the start; its ends look straight up
 and down. The mouse looks as far (88.6 degrees each way). Looking up, the
 picture is sky above the 10 blocks the window holds over the feet; looking
 down, it reaches 5 blocks below them. A pitched view draws at about 120 ms a
-frame on the board, a level one about 100. Walking into a step one block
-high, with room above it, jumps onto it; a wall two blocks high or a block
-at head height does not.
+frame on the board, a level one about 100.
+
+There is no auto-jump: a block one high takes a jump (Space or 5). Blocks at
+most half a block high are walked onto, as in 1.8: bottom slabs, stairs the
+right way up, beds, cakes and daylight sensors. vox's window holds these as
+whole blocks, so the first time the player walks into one it asks the
+server what it is (a dig abort, which the server answers with the block)
+and steps up a moment later; it remembers the last one asked about.
 
 The four seven-segment digits show HP on the left and food on the right.
 For example, `1807` means 18 HP and 7 food. The driver scans one digit per ms

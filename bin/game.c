@@ -79,7 +79,11 @@ static unsigned key_action(unsigned code)
     case NN_KEY_LEFT: case NN_KEY_A: return GAME_LEFT;
     case NN_KEY_RIGHT: case NN_KEY_A + 'd' - 'a': return GAME_RIGHT;
 #endif
+#ifdef VOX_INPUT
+    case NN_KEY_SPACE: return GAME_A;               /* vox: Enter sends chat, not a jump */
+#else
     case NN_KEY_SPACE: case NN_KEY_ENTER: return GAME_A;
+#endif
     case NN_KEY_ESC: case NN_KEY_A + 'q' - 'a': return GAME_QUIT;
     case 0x2e: case 0x57: return GAME_LOUDER;       /* = (+) and the keypad's + */
     case 0x2d: case 0x56: return GAME_QUIETER;      /* - and the keypad's - */

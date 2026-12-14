@@ -38,7 +38,7 @@ def join(step=False):
     return stream
 
 
-def run(folder, data, steps):
+def run(folder, data, steps, block=3 << 4):
     with socket.socket() as server:
         server.bind(('127.0.0.1', 0))
         server.settimeout(5)
@@ -58,15 +58,17 @@ def run(folder, data, steps):
                 else:
                     conn.sendall(data)
                 wire = bytearray()
-                answered = 0
+                done = 0
                 while part := conn.recv(4096):
                     wire.extend(part)
                     # Answer a dig abort (0x07 status 1) as the server does:
-                    # with the block there, dirt here (0.75 s by hand).
-                    aborts = wire.count(b'\x0b\x07\x01')
-                    for _ in range(answered, aborts):
-                        conn.sendall(packet(0x23, position_word(8, 5, 10) + varint(3 << 4)))
-                    answered = aborts
+                    # with the block there, BLOCK wherever it is (dirt: 0.75 s
+                    # to mine by hand).
+                    while done < len(wire) and done + 1 + wire[done] <= len(wire):
+                        frame = bytes(wire[done + 1:done + 1 + wire[done]])
+                        done += 1 + wire[done]
+                        if frame[:2] == b'\x07\x01':
+                            conn.sendall(packet(0x23, frame[2:10] + varint(block)))
             output = proc.communicate(timeout=3)[0]
             assert proc.returncode == 0, output
         finally:
@@ -110,14 +112,19 @@ def main():
         frames = run(folder, (data[:200], data[200:]), '1000:esc')
         heights = [unpack_from('>d', f, 9)[0] for f in frames if f[0] == 6]
         assert heights and all(y == 4 for y in heights), heights
-        # Walking into a block at head height does not jump; into a step
-        # one block high it does, onto the step. A and D step aside.
-        frames = run(folder, join(), '600:+w 1600:-w 1700:esc')
-        heights = [unpack_from('>d', f, 9)[0] for f in frames if f[0] == 6]
-        assert heights and max(heights) == 4, heights
-        frames = run(folder, join(True), '600:+w 1800:-w 1900:esc')
-        heights = [unpack_from('>d', f, 9)[0] for f in frames if f[0] == 6]
-        assert 5.0 in heights, heights           # stood on it (and walked off its far side)
+        # No jumping by itself: not into a block at head height, nor onto a
+        # step a block high, which takes a jump. A bottom slab vox walks onto
+        # (the server says what the block is). A and D step aside.
+        def heights(*args):
+            return [unpack_from('>d', f, 9)[0] for f in run(folder, *args) if f[0] == 6]
+        got = heights(join(), '600:+w 1600:-w 1700:esc')
+        assert got and max(got) == 4, got
+        got = heights(join(True), '600:+w 1800:-w 1900:esc')
+        assert got and max(got) == 4, got
+        got = heights(join(True), '600:+w 650:+space 1800:-w 1850:-space 1900:esc')
+        assert 5.0 in got, got                   # jumped onto it (and walked off its far side)
+        got = heights(join(True), '600:+w 1800:-w 1900:esc', 44 << 4)
+        assert 5.0 in got and max(got) == 5, got     # a slab: walked onto it, no jump
         frames = run(folder, join(), '600:+d 900:-d 1000:esc')
         xs = [unpack_from('>d', f, 1)[0] for f in frames if f[0] == 6]
         assert xs[0] == 8.5 and min(xs) < 8, xs   # facing +z, right is -x

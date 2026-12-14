@@ -44,7 +44,8 @@ static unsigned txn;
 static struct {
     int32_t pos[3], vy, pitch;           /* feet, Q12; the look up (+) or down, 1/65536 turn */
     uint16_t yaw;
-    uint8_t placed, ground, on_ground, owe, bumped, buttons;
+    uint8_t placed, ground, on_ground, owe, half, buttons;
+    int32_t step[3];                     /* the last block walked into that vox asked about; half: it is a half one */
     int16_t knob;                        /* VR1 where it last took effect */
     uint32_t keepalive;
     const char *end;                     /* why it ended */
@@ -274,8 +275,22 @@ __attribute__((noinline)) static void teleport(const struct vp_event *e)
 /* A block changed: in the window, and its column to be written back. */
 static void change(int32_t x, int32_t y, int32_t z, unsigned cls)
 {
+    if (vw_get(&world, x, y, z) == cls) return;         /* e.g. the answer to an abort */
     vw_set(&world, x, y, z, cls);
     vs_dirty(&world, x, z);
+}
+
+/* Is block WORD (id << 4 | meta) at most half a block high, so that walking
+ * steps onto it as in 1.8 (step height 0.6)? Bottom slabs, stairs the right
+ * way up, beds, cakes, daylight sensors. vox's window holds them as whole
+ * blocks. */
+static int half_block(unsigned word)
+{
+    static const uint8_t ids[] = { 26, 92, 151, 178, 44, 126, 182,
+                                   53, 67, 108, 109, 114, 128, 134, 135, 136, 156, 163, 164, 180 };
+    for (unsigned i = 0; i < sizeof ids; ++i)
+        if (ids[i] == word >> 4) return i < 4 || !(word & (i < 7 ? 8u : 4u));
+    return 0;
 }
 
 static void progress(uint8_t interval)
@@ -353,6 +368,7 @@ static void on_event(void *ctx, const struct vp_event *e)
         break;
     case VP_UNLOAD: vs_unload(v[0], v[1]); break;
     case VP_BLOCK:
+        if (!memcmp(me.step, v, sizeof me.step)) me.half = half_block((unsigned)v[3]);
         /* The block mined: gone, or what it is (the answer to dig()'s abort). */
         if (ui.dug && !memcmp(ui.block, v, sizeof ui.block)) {
             if (!v[3]) ui.dug = 0;
@@ -397,9 +413,28 @@ static void move(int a, int32_t d)
     p[a] += d;
     if (!d) return;
     if (!blocked(p) || blocked(me.pos)) { me.pos[a] = p[a]; return; }   /* free, or stuck inside: let go */
-    if (a != 1) {                       /* a step one block high, room above it: jump onto it */
+    if (a != 1 && me.on_ground && !ui.dug) {
+        /* The block walked into at the feet, with room above it: step onto
+         * it if it is a half one. Only the server knows; it answers a dig
+         * abort with the block (as dig() does). Not while mining: the abort
+         * would stop it. */
+        int32_t c[3] = { me.pos[0] >> 12, me.pos[1] >> 12, me.pos[2] >> 12 };
+        c[a] = (d > 0 ? p[a] + HALF - 1 : p[a] - HALF) >> 12;
         p[1] += 4096;
-        me.bumped |= !blocked(p);
+        if (!blocked(p)) {
+            if (memcmp(c, me.step, sizeof c)) {
+                memcpy(me.step, c, sizeof c);
+                me.half = 0;
+                begin(7);
+                put(1);
+                put_position(c);
+                put(1);
+                send();
+            } else if (me.half) {
+                memcpy(me.pos, p, sizeof p);
+                return;
+            }
+        }
         p[1] -= 4096;
     }
     int32_t size = a == 1 ? HEIGHT : HALF, low = a == 1 ? 0 : HALF;
@@ -421,9 +456,9 @@ __attribute__((noinline)) static void tick(unsigned held)
     vr_forward(me.yaw, &fx, &fz);
     int32_t speed = f && s ? 625 : 884, vx = (f * fx - s * fz) * speed >> 12, vz = (f * fz + s * fx) * speed >> 12;
     if (!me.ground) return;                             /* nothing to stand on yet */
-    if ((held & GAME_A || me.bumped) && me.on_ground) me.vy = 1720;   /* jumps, also up a step walked into */
+    if ((held & GAME_A) && me.on_ground) me.vy = 1720;
     if (me.vy < -3600) me.vy = -3600;                   /* less than a block a tick */
-    me.on_ground = me.bumped = 0;
+    me.on_ground = 0;
     move(1, me.vy);
     move(0, vx);
     move(2, vz);
@@ -620,6 +655,7 @@ __attribute__((noinline)) static int controls(unsigned *pressed, unsigned *held)
         } else if (c == 'e' || c == 'E') ui.page = ui.page == PACK ? PLAY : PACK;
         else if (ui.page == PACK && (c == 'c' || c == 'C')) ui.cursor = ui.window ? 46 : 1;
         else if (ui.page == PACK && (c == 'r' || c == 'R')) ui.cursor = 0;
+        else if (ui.page == PACK && (c == '\n' || c == '\r')) click(0, 0);   /* as Space */
         else if (ui.page != PACK && (c == 't' || c == 'T')) { ui.page = TYPE; ui.len = 0; }
         else if (c == 'q' || c == 'Q') return 1;
         else if (c >= '1' && c <= '9') {
@@ -994,6 +1030,7 @@ int cmd_vox(int argc, char **argv)
     if (seg >= 0) { ui.seg = sys_dup2(seg, 0) == 0; sys_close(seg); }
     me.owe |= OWE_SEG;
     me.knob = -1;
+    me.step[1] = -1;                                    /* no block asked about yet */
     screen("connecting to", host);
     vs_init();
     vp_init(&vp, &sink);

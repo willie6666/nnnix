@@ -21,7 +21,9 @@
 
 enum { HOME, GAMES, APPS, SHELL, NETWORK, DEVICES, SYSTEM,
        VIDEO, TIMER, KEYS, DETAILS, STATIC_IP, CONFIRM, PINS, ABOUT, SERVICES };
-static uint8_t slide_knob;
+/* Slide from the launcher: audible (slide itself starts silent) and, with
+ * no mouse or keyboard attached, VR1 setting the pitch (keypad 6 toggles). */
+static uint8_t slide_knob = 1;
 static const char *const tiles[] = { "Games", "Apps", "Console", "Network", "Devices", "System" };
 static const char *const games[] = { "/bin/slide", "/bin/snake", "/bin/tetris", "/bin/flappy" };
 static const char *const devices[] = { "W5500", "CH376S", "CH9350", "Onboard" };
@@ -55,8 +57,8 @@ void menu_worker(void *arg)
     if (m->page == VIDEO) nn_snprintf(path, sizeof path, "/usb/%s", m->video[m->field]);
     else strcpy(path, m->page == GAMES ? "/home" : "/usb");
     int slide = m->page == APPS || (m->page == GAMES && !m->row);
-    char *argv[] = { (char *)file + 5, path, "-k", 0 };
-    int argc = slide ? 2 + slide_knob : m->page == VIDEO ? 2 : 1;
+    char *argv[] = { (char *)file + 5, path, "-v", "7", "-k", 0 };
+    int argc = slide ? 4 + slide_knob : m->page == VIDEO ? 2 : 1;
     struct nn_exec req = { file, argv, argc, -1, -1 };
     int pid = launch_program(&req);
     task_exit(pid < 0 ? pid : 0);

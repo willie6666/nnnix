@@ -606,12 +606,12 @@ A held keypad button counts once. The IP at the top follows the current interfac
 
 | Tile | Actions |
 | --- | --- |
-| Games | Launch Slide with the charts in `/home`, Snake, Tetris or Flappy. Use 1 to leave a game or go back through Slide's screens. SW_INT stops the running game. |
+| Games | Launch Slide with the charts in `/home`, Snake, Tetris or Flappy. Slide starts at volume 7 (keypad 3/9 change it) with VR1 setting the pitch (keypad 6 toggles it). Use 1 to leave a game or go back through Slide's screens. SW_INT stops the running game. |
 | Apps | USB video lists the first four `.nnv` files at the root of `/usb`. Press 5 to play, SW_INT to stop. Slide USB opens the chart picker in `/usb`. Stopwatch uses 5 to start/pause and 9 to reset. Key tester highlights the last key pressed, including 1, so use SW_INT to go back. |
 | Console | Open `nsh`. Enter on a keyboard is a shortcut to Console. Type `exit` or press SW_INT at an empty prompt to return. |
 | Network | Select IP and use 4/6 for addresses, MAC and lease details. DHCP requests a lease. Set static IP edits the IP, mask, gateway and DNS. Services toggles Telnet and HTTP. Only enable them on a trusted LAN. |
 | Devices | View module responses. Press 5 for the expected pins and 4/6 to change devices. |
-| System | Check uptime, clock, free heap and SPI flash. Change console font or scrollback (0/512/1024 bytes), or toggle VR1 pitch control for the next Slide launch. |
+| System | Check uptime, clock, free heap and SPI flash. Change console font or scrollback (0/512/1024 bytes), or toggle VR1 pitch control (on by default) for the next Slide launch. |
 
 In the static IP editor, **4/6** move between octets. **2/8** add or subtract one,
 and **3/9** add or subtract ten. Press **5** to review, then **5** again to apply.
@@ -769,8 +769,8 @@ The board's **SW_INT** button is not an input: it ends the program holding
 program stuck in a loop that never makes a system call (ended where it was
 preempted), so a game that hangs cannot take the board's keyboard and display
 with it. The kernel log says `input: SW_INT: ending pid N`. The keypad and
-SW_INT are read every 20 ms, only while a program holds `/dev/input` or
-`/dev/lcd`.
+SW_INT are read every 20 ms; with no program holding `/dev/input` or
+`/dev/lcd`, their presses go to the [LCD launcher](#lcd-launcher).
 
 The knob VR1 is read with them while a program holds `/dev/input` (the ADC
 is powered only then; `drivers/adc.c`, ADC7 at HCLK / 8): each scan reads

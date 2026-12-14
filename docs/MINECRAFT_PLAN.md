@@ -1,0 +1,230 @@
+# A 3D Minecraft client for the board: version choice and plan
+
+Created 2026-12-14. Status: **phase 0 done** (2026-12-14): the test server runs on the Mac
+and the board reaches it. Phase 1 is next.
+
+Goal: a program on the NUC140 (working name `vox`) that connects to a
+Minecraft Java Edition server running on the Mac, in offline mode, and
+shows the world in 3D on the 128x64 LCD. It moves with the keypad and
+VR1, and later breaks and places blocks. The server runs the game. The
+board is only a client. It speaks the real protocol, uses no Mojang assets
+and draws its own shaded blocks.
+
+## 1. What the board can give the client
+
+| Resource | Available to one program | Consequence |
+| --- | --- | --- |
+| Code | **17 KiB** of APROM above the 111 KiB firmware (`make size`: "XIP: 17408 B"). `slide` already uses 13 KiB | The hardest limit. The protocol, renderer, physics and UI must fit, or the firmware must shrink |
+| RAM | 12.9 KiB heap, about 7.7 KiB free with the launcher. `launch` frees the shell's share. `slide` runs in about 4.1 KiB | No chunk storage. Only a small voxel window, the frame and the parse state fit |
+| CPU | Cortex-M0, 50 MHz, no FPU, no divide instruction | Fixed-point only. Divisions are software calls and must stay out of inner loops |
+| Network | W5500 hardware TCP. A socket gets 2 or 4 KiB of the chip's buffer. About 600 KiB/s measured (PLAN.md) | The chip buffers TCP, so a slow reader only slows the server. Every byte the server sends must still be read and parsed |
+| Display | 128x64, 1 bit. Writing a frame takes 4.6 ms. The crystal smears above about 20 frames/s. Stable gray is not proven (GRAYSCALE.md) | Shade faces with dither patterns. 5 to 10 frames/s is enough |
+| Input | Keypad 1-9, SW_INT, VR1 (ADC7). USB keyboard and mouse via CH9350 later | Movement on the keypad, looking up and down on VR1 |
+| Storage | 2 MiB SPI flash (littlefs, about 50 KiB/s write), USB drive (CH376S) | A chunk cache that does not fit in RAM can go to a file (phase 7) |
+
+## 2. Which protocol version
+
+What matters on this board: no mandatory compression, because inflate needs a
+32 KiB window and the board has 16 KiB of RAM. A short login. A chunk format
+that can be parsed as a stream. Block IDs that map to "solid or not" with a
+small table. As little code as possible.
+
+| Version | Protocol | Fits? | Why |
+| --- | --- | --- | --- |
+| Classic, Alpha, Beta 1.7.3 | old | **No** | Level and chunk data always arrive zlib/gzip-compressed. The inflate window alone is 32 KiB |
+| **1.8.x (1.8.8 / 1.8.9)** | **47** | **Best** | Compression has been switchable since 1.8: `network-compression-threshold=-1` sends everything raw. Offline login is Handshake, Login Start, Login Success. Chunks are raw 16-bit `blockId << 4 \| meta` per block, all sections' blocks first and then light, so the light can be skipped. A 256-entry table classifies blocks. Very widely documented and implemented |
+| 1.9 - 1.12.2 | 107 - 340 | Possible | Palette sections in packed longs, entries crossing long boundaries, teleport confirmation and more packets. Chunks are about half the size, but there is more code |
+| 1.13 - 1.20.1 | 393 - 763 | Hard | "The flattening": thousands of block-state IDs (a table in flash), NBT heightmaps in each chunk packet, light in separate packets from 1.14, biome palettes from 1.18 |
+| 1.20.2 - current (26.x) | 764+ | No | Adds a configuration phase with large NBT registry data and known packs before play starts. The code would not fit in 17 KiB |
+
+**Choice: protocol 47 (1.8.x).**
+
+Two ways to run the server on the Mac:
+
+- **A (recommended to start): Paper 1.8.8**, last build 445 (2021). It needs
+  Java 8; Paper's docs recommend Java 8 for 1.7.10-1.11. It speaks protocol
+  47 natively, with no translation layer, so bugs on the board are bugs on
+  the board.
+- **B (later, optional): current Paper with ViaVersion + ViaBackwards +
+  ViaRewind.** ViaRewind lets 1.8.x clients join newer servers; release
+  4.2.0 lists Paper 1.8-26.3. It needs a newer Java. Blocks that 1.8 lacks
+  arrive as substitutes.
+
+Server settings for development (`server.properties`):
+
+```
+online-mode=false                  # offline: no Mojang login, no encryption
+network-compression-threshold=-1   # no zlib on any packet
+level-type=FLAT                    # one 16-block section per column while developing
+view-distance=3                    # Paper 1.8.8 logs "View Distance: 3" (7x7 columns)
+allow-flight=true                  # the client's own physics must not get it kicked
+spawn-protection=0
+max-players=4
+gamemode=creative                  # spectator for the first movement tests
+```
+
+Running any server requires accepting the Minecraft EULA (`eula.txt`).
+The server jar, Java and world stay outside the repository (`build/mcserver/`).
+
+## 3. Data volume and memory
+
+1.8 chunk data per 16x16x16 section: blocks 8192 B, block light 2048 B,
+sky light 2048 B (overworld). Each full column adds a 256 B biome array.
+
+| World | Sections a column | Per column | 7x7 columns (view distance 3) at join |
+| --- | --- | --- | --- |
+| Superflat | 1 | about 12.5 KiB | about 600 KiB |
+| Normal terrain, sea level | about 5 | about 60 KiB | about 3 MiB |
+
+At join the board must read all of it, at perhaps 300-600 KiB/s: 1-2 s
+superflat, 5-10 s normal. Only the blocks are decoded. The light is read
+and thrown away.
+
+RAM plan (program heap):
+
+| Part | Size |
+| --- | --- |
+| Voxel window around the player: 32x32x16 blocks, 2 bits each (air, solid A, solid B, liquid) | 4096 B |
+| Frame buffer (1 bit) | 1024 B |
+| Packet reader: VarInt state, current field, a 128-byte scratch for short fields | about 200 B |
+| Chat lines (2 lines, stripped of JSON) | about 64 B |
+| Stack | about 1 KiB |
+| **Total** | **about 6.4 KiB** |
+
+The server never resends a column the client already has. Leaving the window
+means losing that data. Phase 7 handles this with a cache in a file.
+
+## 4. Phases
+
+Each phase ends with something that runs and has been tested.
+
+### Phase 0: server on the Mac (done 2026-12-14)
+
+- Java 8: Azul Zulu 8.0.514 JRE for macOS aarch64, the tar.gz (no
+  installer, no sudo), unpacked to `build/mcserver/` with `jre` linking to
+  it; SHA-256 checked against Azul's metadata API. The Homebrew casks are
+  .pkg installers that need an administrator password.
+- Paper 1.8.8 build 445 (19,520,829 B) from PaperMC's v3 API
+  (`fill.papermc.io`; the v2 API is shut down), SHA-256 checked.
+- The user accepted the Minecraft EULA. `tools/mcserver.sh start|stop|
+  status|log|cmd` runs it in the background from `build/mcserver/server`
+  (world, settings, `console.log`), writes the settings above with also
+  peaceful difficulty, no animals or NPCs, and RCON on 25575 with a random
+  password, which `cmd` uses (`tools/mcserver.sh cmd 'gamemode 3 NAME'`).
+  It starts in about 3 s.
+- `tools/mcprobe.py --status 192.168.2.224`: "PaperSpigot 1.8.8 (protocol
+  47)". From the board, `wget http://192.168.2.224:25565/` connects (the
+  server then drops the non-Minecraft request). The Mac's firewall is off;
+  if it is turned on, Java needs to be allowed incoming connections.
+
+Notes from a second opinion (ChatGPT, 2026-12-14) taken into the plan:
+
+- Start with **1 bit a block** (air or not): 32x32x16 is then 2 KiB, and
+  2-bit classes come when collision needs liquids and plants.
+- Positions are IEEE 754 doubles and angles floats, and the SDK has no
+  floating point helpers: convert between them and fixed point with
+  integer bit operations (sign, exponent, mantissa shifts), in both
+  directions.
+- Use sin/cos and reciprocal tables and Bayer dithering in the renderer;
+  no division inside the ray loop.
+- PrismarineJS `minecraft-data` (`data/pc/1.8/protocol.json`) is a
+  machine-readable protocol 47 definition to check packet fields against.
+- Its "24 KiB for NXE programs" predates the launcher; `make size` now
+  says 17 KiB.
+
+### Phase 1: protocol on the Mac first (Python, then C)
+
+- `tools/mcprobe.py`: a protocol-47 client in about 300 lines of Python.
+  Server list ping, offline login, Keep Alive replies, and Chunk Data
+  (0x21) and Map Chunk Bulk (0x26) decoded into a block-count summary.
+  Position updates and chat printing too.
+- It saves the raw received stream to `build/mc/capture.bin` and the
+  decoded columns to `build/mc/columns.json`.
+- This settles details the documentation search left open: the 0x21/0x26
+  field layout, byte order of the 16-bit block words and the light nibbles.
+- Then the C protocol reader (`bin/vox_proto.c`): a streaming state machine
+  that is fed any number of bytes and never needs a whole packet in RAM.
+  `tests/host/test_vox_proto.c` replays the captures and compares with the
+  Python decode.
+- Done when: the C reader decodes the capture exactly as Python does, and
+  its `-Os` ARM object size is known.
+
+### Phase 2: headless client on the board
+
+- `vox HOST [NAME]`: connect, log in, answer Keep Alive, follow the
+  server's Player Position And Look (0x08) and send position (0x04/0x06).
+  The LCD shows text: position, columns received, KiB/s, free heap.
+- Launch from the launcher (Games or Apps) with the server address from
+  `/etc/vox` (one line), so no keyboard is needed.
+- Measure join time, throughput, RAM peak, code size.
+- **Gate:** if the code budget is clearly exceeded at this point, decide
+  before going on: shrink the firmware (a build option that leaves out
+  kernel features the client does not need, freeing APROM for XIP), or
+  move part of the work to a Mac-side helper (section 5).
+
+### Phase 3: world window
+
+- Fill the 32x32x16 2-bit window from the chunk stream, centred on the
+  player, with the vertical range following the player's feet.
+- Block classes from a 256-entry table generated from the 1.8 block list
+  (air, liquids, plants and other non-solids, dark solids, light solids).
+- Apply Block Change (0x23) and Multi Block Change (0x22).
+- Host test: the window from a capture equals the Python decode's slice.
+
+### Phase 4: 3D renderer (host first, then the board)
+
+- A grid ray caster (DDA) in fixed point: one ray per pixel column pair at
+  first (64x64 or 64x32 rays, doubled), up to 16 blocks.
+- The face hit (top, side X, side Z) chooses a dither pattern. Distance
+  fades to lighter patterns. A crosshair and a 1-line status bar.
+- Developed with the existing host game simulator (PBM screenshots), then
+  on the board. Target: 5 frames/s or more at 64x32 rays, 8192 rays as the
+  stretch goal.
+
+### Phase 5: moving
+
+- Spectator mode first (no collision on the server side): keypad 8/2
+  forward and back, 4/6 turn, 7/9 strafe, VR1 looks up and down, 5 up, 3
+  down.
+- Then creative and survival: gravity, jumping, collision against the
+  window, `onGround`, and server corrections (0x08) applied instantly.
+- Done when: walking around the superflat world for 10 minutes keeps the
+  connection and does not get kicked.
+
+### Phase 6: interacting
+
+- Break the block under the crosshair (Player Digging 0x07, creative
+  instant break first). Place a block (0x08 Block Placement) from a fixed
+  hotbar slot.
+- Chat display: the last message, JSON reduced to its text.
+- Other players and entities as simple markers (Spawn Player 0x0C, Entity
+  Relative Move 0x15), if code space allows.
+
+### Phase 7: beyond the window
+
+- Cache every column the server sends in a compact form (top 32 blocks
+  around the play height, 2 bits each = 2 KiB a column) in
+  `/home/vox.cache` or on the USB drive. Reload the window from it when
+  the player moves.
+- Optional: the modern server with ViaVersion/ViaBackwards/ViaRewind,
+  USB keyboard and mouse, 2-level gray if GRAYSCALE.md finds a stable
+  method.
+
+## 5. Risks and fallbacks
+
+| Risk | Effect | Fallback |
+| --- | --- | --- |
+| Code over 17 KiB | The program will not load | Shrink the firmware with a build option, drop features per phase, or a Mac-side proxy that turns the protocol into a compact one (the board then no longer speaks the real protocol, so this is the last resort) |
+| Join floods (normal terrain, 3 MiB) | Slow join, Keep Alive late | Superflat or a small world; the parser must keep up and answer Keep Alive in between |
+| Columns not resent | Black areas after walking | Phase 7 cache |
+| Server movement checks | "Moved too quickly" / "Flying is not enabled" kicks | `allow-flight=true`, spectator first, send positions every 50 ms like the real client |
+| 1.8 documentation gaps | Wrong field layouts | Phase 1 verifies everything against the real server before C code |
+
+## 6. References
+
+- Protocol 47 is 1.8.x; wiki.vg's protocol pages, including per-version
+  history, moved to minecraft.wiki when wiki.vg closed (2024-11-30).
+- 1.8.1 chunk data notes from the server source:
+  https://gist.github.com/JCThePants/a614dddfb82bb1f51b60
+- Compression switch: https://docs.papermc.io/paper/reference/server-properties
+- ViaRewind (1.8 clients on newer servers): https://hangar.papermc.io/ViaVersion/ViaRewind

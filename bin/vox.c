@@ -12,7 +12,8 @@
  * Keypad: 2/8 forward and back, 4/6 turn, 7/9 step sideways, 5 jump,
  * 3 break, 1 place stone; VR1 looks up and down; SW_INT ends. A keyboard:
  * arrows or WASD, [ and ] step sideways, Space jumps, = breaks, Page Down
- * places, Esc or q ends. */
+ * places, Esc or q ends. A mouse looks around; its left button breaks, the
+ * right one places. Walking into a step one block high jumps onto it. */
 #include "game.h"
 #include "vox_proto.h"
 #include "vox_render.h"
@@ -27,6 +28,10 @@ enum { DIG = GAME_LOUDER, PLACE = GAME_PAGE, SIDE_L = GAME_SLOWER, SIDE_R = GAME
 #define HEIGHT 7373
 #define EYE 6636
 #define STONE 1
+/* The steepest looks (slopes, Q12): up, the lowest row still meets the
+ * ground within about 8 blocks; down, about 30 degrees. */
+#define LOOK_UP 1000
+#define LOOK_DOWN 2400
 enum { OWE_STONE = 1, OWE_KEEPALIVE = 2, OWE_MOVE = 4 };
 
 static struct vp vp;
@@ -37,7 +42,8 @@ static unsigned txn;
 static struct {
     int32_t pos[3], vy, shear;           /* feet, Q12; the look's slope */
     uint16_t yaw;
-    uint8_t placed, ground, on_ground, owe;
+    uint8_t placed, ground, on_ground, owe, bumped, buttons;
+    int16_t knob;                        /* VR1 where it last took effect */
     uint32_t keepalive;
     const char *end;                     /* why it ended */
     uint32_t bytes, columns, frames, auto_ms;
@@ -204,6 +210,7 @@ static void move(int a, int32_t d)
     p[a] += d;
     if (!d) return;
     if (!blocked(p) || blocked(me.pos)) { me.pos[a] = p[a]; return; }   /* free, or stuck inside: let go */
+    if (a != 1) me.bumped = 1;
     int32_t size = a == 1 ? HEIGHT : HALF, low = a == 1 ? 0 : HALF;
     if (d > 0) me.pos[a] = (int32_t)((uint32_t)((p[a] + size - 1) >> 12) << 12) - size;   /* against its face */
     else me.pos[a] = (int32_t)((uint32_t)(((p[a] - low) >> 12) + 1) << 12) + low;
@@ -223,9 +230,9 @@ __attribute__((noinline)) static void tick(unsigned held)
     vr_forward(me.yaw, &fx, &fz);
     int32_t speed = f && s ? 625 : 884, vx = (f * fx - s * fz) * speed >> 12, vz = (f * fz + s * fx) * speed >> 12;
     if (!me.ground) return;                             /* nothing to stand on yet */
-    if (held & GAME_A && me.on_ground) me.vy = 1720;
+    if ((held & GAME_A || me.bumped) && me.on_ground) me.vy = 1720;   /* jumps, also up a step walked into */
     if (me.vy < -3600) me.vy = -3600;                   /* less than a block a tick */
-    me.on_ground = 0;
+    me.on_ground = me.bumped = 0;
     move(1, me.vy);
     move(0, vx);
     move(2, vz);
@@ -238,7 +245,7 @@ static int aim(struct vw_hit *h)
 {
     int32_t fx, fz, eye[3] = { me.pos[0], me.pos[1] + EYE, me.pos[2] };
     vr_forward(me.yaw, &fx, &fz);
-    struct vw_ray r = { { fx, me.shear, fz }, { vw_inv(fx), vw_inv(me.shear), vw_inv(fz) }, 4 << 12 };
+    struct vw_ray r = { { fx, me.shear, fz }, { vw_inv(fx), vw_inv(me.shear), vw_inv(fz) }, 5 << 12 };
     return vw_cast(&world, eye, &r, h);
 }
 
@@ -305,6 +312,27 @@ static int receive(void)
     return 1;
 }
 
+/* Looking: the mouse turns and tilts; VR1 tilts when it is turned (its
+ * middle is level), so a knob left anywhere does not hold the view. Mouse
+ * buttons: left breaks, right places (not the jump game.c makes them). */
+__attribute__((noinline)) static void look(unsigned *pressed, unsigned *held)
+{
+    int k = game_knob(), dx = game_mouse_dx(), dy = game_mouse_dy();
+    unsigned b = game_mouse_buttons(), down = b & ~(unsigned)me.buttons;
+    if (b) *held &= ~(unsigned)GAME_A;
+    *pressed |= (down & NN_MOUSE_LEFT ? DIG : 0) | (down & NN_MOUSE_RIGHT ? PLACE : 0);
+    me.buttons = (uint8_t)b;
+    me.yaw = (uint16_t)(me.yaw + dx * 96);
+    me.shear -= dy * 24;
+    if (k >= 0 && (me.knob < 0 || k - me.knob > 48 || me.knob - k > 48)) {
+        if (me.knob >= 0) me.shear = (k - 2048) * (k > 2048 ? LOOK_UP : LOOK_DOWN) / 2048;
+        me.knob = (int16_t)k;
+    }
+    if (me.auto_ms) me.shear = -LOOK_DOWN;
+    if (me.shear > LOOK_UP) me.shear = LOOK_UP;
+    if (me.shear < -LOOK_DOWN) me.shear = -LOOK_DOWN;
+}
+
 static void play(void)
 {
     uint32_t start = sys_uptime(), last = start, shown = last, frames = 0, fps10 = 0, idle = 0, beat = 0;
@@ -316,13 +344,11 @@ static void play(void)
             uint32_t t = sys_uptime() - start;
             if (t > me.auto_ms) { me.end = "autopilot done"; return; }
             held = GAME_UP | (t % 4000 < 400 ? GAME_RIGHT : 0) | (t % 3000 < 100 ? GAME_A : 0);
-            me.shear = -2600;
             if (t / 2500 != beat) { beat = t / 2500; pressed |= beat & 1 ? DIG : PLACE; }
         }
         if (!receive()) { if (!me.end) me.end = "the server closed the connection"; }
         if (me.end) return;
-        int k = game_knob();
-        if (k >= 0 && !me.auto_ms) me.shear = (k - 2048) * 3 / 2;   /* about 37 degrees up and down */
+        look(&pressed, &held);
         uint32_t now = sys_uptime();
         if (now - last > 1000) last = now - 50;          /* fell behind: skip, do not race */
         for (; now - last >= 50; last += 50) {
@@ -431,6 +457,7 @@ int cmd_vox(int argc, char **argv)
     game_pad_map(1, PLACE);
     game_pad_map(7, SIDE_L);
     game_pad_map(9, SIDE_R);
+    me.knob = -1;
     screen("connecting to", host);
     vp_init(&vp, &sink);
     if (connect(&addr)) me.end = "could not connect";

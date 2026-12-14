@@ -250,6 +250,24 @@ The server logged no movement warnings ("moved too quickly", "moved
 wrongly") in any run. A join is about 610 KiB and the window is drawn within
 a few seconds of logging in.
 
+First test by the user (2026-12-14), and what changed:
+
+- The picture was empty but for the status line and the cross, at 2.1
+  frames/s. VR1 sends its position when a program opens the input, and it
+  stood at about 3443; vox took that as a look upwards of slope 0.51, while
+  the screen spans only 0.49 either side of the look, so every row looked
+  above the horizon (and rays into the sky cross the whole window, hence
+  the slow frames). Now the knob counts only once it is turned, with its
+  middle level, and the look is limited to slope 0.24 up (the lowest row
+  still meets the ground within about 8 blocks) and 0.59 down.
+- The mouse did nothing: there was no mouse look. Now it turns and tilts,
+  its left button breaks and the right one places (game.c gained
+  `game_mouse_dx` and `game_mouse_buttons`).
+- Walking into a step one block high now jumps onto it.
+- The keyboard: in that session the CH9350 sent 6,871 bytes, 978 mouse
+  frames (7 bytes each, 6,846) and about two keyboard frames, so keys did
+  not reach the board; the server saw the player stand still.
+
 Open:
 
 - One launcher run (the first after flashing) ended with "bad stream" after

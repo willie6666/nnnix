@@ -835,8 +835,14 @@ vox -a 30 192.168.2.224                       autopilot for 30 s: walks, turns, 
 | jump | 5 | Space |
 | break the block at the cross | 3 | = |
 | place stone against it | 1 | Page Down |
-| look up and down | VR1 | |
+| look around | VR1 (up and down) | the mouse |
+| break, place (mouse) | | left, right button |
 | end | SW_INT | Esc, q |
+
+VR1's middle is level; it takes effect only once it is turned, so a knob
+left anywhere does not tilt the view at the start. Looking up stops where the
+lowest row still meets the ground about 8 blocks away, looking down at about
+30 degrees. Walking into a step one block high jumps onto it.
 
 The top line shows the block position (x, y, z) and frames per second. Each
 run adds a line to `/home/vox.log`: why it ended, KiB received, columns,

@@ -30,6 +30,10 @@ unsigned game_pressed(void);
 unsigned game_held(void);
 /* The mouse's up-down motion since the last call (> 0: down). */
 int game_mouse_dy(void);
+/* Its left-right motion since the last call (> 0: right), and the buttons
+ * held now (NN_MOUSE_*). */
+int game_mouse_dx(void);
+unsigned game_mouse_buttons(void);
 /* The board's knob (VR1): its last position 0-4095, or -1 before any. */
 int game_knob(void);
 /* Keypad key 1-9 as `action` instead of its usual one, for this game. */

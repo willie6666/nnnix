@@ -8,9 +8,10 @@
  *         MS:+KEY   press only        MS:-KEY  release
  *         MS:shot   save the screen as DIR/MS.pbm (DIR: the current one)
  *         MS:dy=N   move the mouse N counts down (up when negative, -127..127)
+ *         MS:dx=N   move it N counts right (left when negative)
  *         MS:knob=N the knob (ADC7) at N, 0-4095
  *   KEY: up down left right space enter esc minus equal bs tab pgdn f2, a letter or digit (it
- *        types itself), pad1 ... pad9, mouse (the left button)
+ *        types itself), pad1 ... pad9, mouse (the left button), mouse2 (the right)
  * ARGs go to the game after its name; it may open host files (one at a time)
  * and directories to read them, and allocate memory.
  * /dev/audio takes samples into DIR/audio.u8, each stamped with the clock:
@@ -54,7 +55,7 @@ const char *errstr(int e) { (void)e; return "error"; }
 #define FD_SOCK 16
 #define STEPS 512
 
-static struct step { uint32_t at; uint8_t type, code, down, shot; int8_t dy; char ch; uint16_t knob; } steps[STEPS];
+static struct step { uint32_t at; uint8_t type, code, down, shot; int8_t dy; char ch; uint16_t knob; int8_t dx; } steps[STEPS];
 static DIR *dirp;
 static FILE *file, *audio, *audio_log, *tone;
 static int nsteps, next_step;
@@ -259,7 +260,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
             if (s->type == NN_INPUT_MOUSE) {
                 static uint8_t buttons;
                 if (s->code) buttons = s->down ? (uint8_t)(buttons | s->code) : (uint8_t)(buttons & ~s->code);
-                e[got++] = (struct nn_input_event){ NN_INPUT_MOUSE, buttons, 0, 0, 0, s->dy, (uint16_t)s->at };
+                e[got++] = (struct nn_input_event){ NN_INPUT_MOUSE, buttons, 0, 0, s->dx, s->dy, (uint16_t)s->at };
                 continue;
             }
             e[got++] = (struct nn_input_event){ s->type, s->code, s->down, s->down ? s->ch : 0, 0, 0, (uint16_t)s->at };
@@ -280,7 +281,7 @@ static int add_dy(uint32_t at, int type, int code, int down, int is_shot, int dy
     char ch = 0;                     /* the character a letter or digit key types */
     if (type == NN_INPUT_KEY && code >= NN_KEY_A && code < NN_KEY_1) ch = (char)('a' + code - NN_KEY_A);
     if (type == NN_INPUT_KEY && code >= NN_KEY_1 && code < NN_KEY_ENTER) ch = code == NN_KEY_1 + 9 ? '0' : (char)('1' + code - NN_KEY_1);
-    steps[i] = (struct step){ at, (uint8_t)type, (uint8_t)code, (uint8_t)down, (uint8_t)is_shot, (int8_t)dy, ch, 0 };
+    steps[i] = (struct step){ at, (uint8_t)type, (uint8_t)code, (uint8_t)down, (uint8_t)is_shot, (int8_t)dy, ch, 0, 0 };
     return 0;
 }
 
@@ -300,6 +301,7 @@ static int key(const char *name, int *type, int *code)
         return 0;
     }
     if (!strcmp(name, "mouse")) { *type = NN_INPUT_MOUSE; *code = NN_MOUSE_LEFT; return 0; }
+    if (!strcmp(name, "mouse2")) { *type = NN_INPUT_MOUSE; *code = NN_MOUSE_RIGHT; return 0; }
     if (!strncmp(name, "pad", 3) && name[3] >= '1' && name[3] <= '9' && !name[4]) {
         *type = NN_INPUT_PAD;
         *code = name[3] - '0';
@@ -325,6 +327,12 @@ int main(int argc, char **argv)
             ok = v >= 0 && v <= 4095 && !add(at, NN_INPUT_KNOB, 0, 0, 0);
             if (ok) for (int j = nsteps - 1; j >= 0; --j)
                 if (steps[j].at == at && steps[j].type == NN_INPUT_KNOB && !steps[j].knob) { steps[j].knob = (uint16_t)v; break; }
+        }
+        else if (ok && !strncmp(name, "dx=", 3)) {
+            long dx = strtol(name + 3, 0, 10);
+            ok = dx >= -127 && dx <= 127 && !add_dy(at, NN_INPUT_MOUSE, 0, 0, 0, 0);
+            if (ok) for (int j = nsteps - 1; j >= 0; --j)
+                if (steps[j].at == at && steps[j].type == NN_INPUT_MOUSE && !steps[j].dy && !steps[j].dx) { steps[j].dx = (int8_t)dx; break; }
         }
         else if (ok && !strncmp(name, "dy=", 3)) {
             long dy = strtol(name + 3, 0, 10);

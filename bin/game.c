@@ -19,7 +19,7 @@ static unsigned held, pressed;
 static uint8_t keys_down[32];
 static uint16_t pad_down;
 static uint8_t mouse_buttons;
-static int mouse_dy;                  /* motion since game_mouse_dy() was last called */
+static int mouse_dx, mouse_dy;        /* motion since game_mouse_dx()/dy() were last called */
 static int any;                       /* some key or keypad key was pressed (game_over) */
 static int typing;
 static int knob = -1;
@@ -39,7 +39,7 @@ int game_open(const char *name)
     memset(keys_down, 0, sizeof keys_down);
     pad_down = 0;
     mouse_buttons = 0;
-    mouse_dy = 0;
+    mouse_dx = mouse_dy = 0;
     knob = -1;
     return 0;
 }
@@ -116,6 +116,7 @@ void game_poll(void)
             } else if (e->type == NN_INPUT_MOUSE) {
                 /* Motion adds up; a button going down is the action key. */
                 unsigned down = e->code & (unsigned)~mouse_buttons;
+                mouse_dx += e->dx;
                 mouse_dy += e->dy;
                 mouse_buttons = e->code;
                 if ((int8_t)e->value) pressed |= (int8_t)e->value > 0 ? GAME_LOUDER : GAME_QUIETER;   /* the wheel */
@@ -155,6 +156,15 @@ int game_typed(char *out, int max)
 }
 
 int game_knob(void) { return knob; }
+
+int game_mouse_dx(void)
+{
+    int dx = mouse_dx;
+    mouse_dx = 0;
+    return dx;
+}
+
+unsigned game_mouse_buttons(void) { return mouse_buttons; }
 
 int game_mouse_dy(void)
 {

@@ -8,7 +8,8 @@
 # the plan says where they come from. The world, settings and logs are in
 # build/mcserver/server, outside the repository. Running the server means
 # accepting the Minecraft EULA: `start` writes eula.txt only when MC_EULA=yes.
-# `cmd` sends a console command over RCON (localhost only).
+# `cmd` types a console command into the server through a named pipe
+# (server/console.in, only this user can write it) and shows its output.
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DIR=$ROOT/build/mcserver
@@ -16,6 +17,7 @@ RUN=$DIR/server
 JAVA=$DIR/jre/Contents/Home/bin/java
 JAR=$DIR/paper-1.8.8-445.jar
 PID=$RUN/server.pid
+FIFO=$RUN/console.in
 
 running() { [ -f "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null; }
 
@@ -31,7 +33,6 @@ setup() {
     [ -f "$RUN/server.properties" ] && return
     # Development settings: offline, no packet compression, a small flat world,
     # nothing that floods the client with entities.
-    pass=$(LC_ALL=C tr -dc 'a-zA-Z0-9' < /dev/urandom | head -c 20)
     cat > "$RUN/server.properties" <<EOF
 online-mode=false
 network-compression-threshold=-1
@@ -51,30 +52,17 @@ spawn-npcs=false
 pvp=false
 snooper-enabled=false
 motd=nnnix test server
-enable-rcon=true
-rcon.port=25575
-rcon.password=$pass
+enable-rcon=false
+enable-query=false
 EOF
 }
 
-rcon() {
-    pass=$(sed -n 's/^rcon\.password=//p' "$RUN/server.properties")
-    MC_RCON_PASS=$pass python3 -I -c '
-import os, socket, struct, sys
-def pkt(i, t, body):
-    b = struct.pack("<ii", i, t) + body.encode() + b"\0\0"
-    return struct.pack("<i", len(b)) + b
-def recv(s):
-    n = struct.unpack("<i", s.recv(4))[0]
-    d = b""
-    while len(d) < n: d += s.recv(n - len(d))
-    return struct.unpack("<ii", d[:8]) + (d[8:-2].decode(errors="replace"),)
-s = socket.create_connection(("127.0.0.1", 25575), timeout=5)
-s.sendall(pkt(1, 3, os.environ["MC_RCON_PASS"]))
-if recv(s)[0] == -1: sys.exit("mcserver: RCON login refused")
-s.sendall(pkt(2, 2, sys.argv[1]))
-print(recv(s)[2])
-' "$1"
+# Type a line into the server's console and show what it printed meanwhile.
+console() {
+    before=$(wc -l < "$RUN/console.log")
+    printf '%s\n' "$1" > "$FIFO"
+    sleep "${2:-1}"
+    tail -n +"$((before + 1))" "$RUN/console.log"
 }
 
 case "${1:-status}" in
@@ -82,7 +70,11 @@ start)
     running && { echo "mcserver: already running (pid $(cat "$PID"))"; exit 0; }
     setup
     cd "$RUN"
-    nohup "$JAVA" -Xms512M -Xmx1G -jar "$JAR" nogui > console.log 2>&1 < /dev/null &
+    [ -p "$FIFO" ] || { rm -f "$FIFO"; mkfifo -m 600 "$FIFO"; }
+    # The server reads its console from the pipe, opened for reading and
+    # writing so that it never sees an end of file between commands.
+    nohup sh -c 'exec 3<>"$1"; shift; exec "$@" <&3' sh "$FIFO" \
+        "$JAVA" -Xms512M -Xmx1G -jar "$JAR" nogui > console.log 2>&1 &
     echo $! > "$PID"
     for _ in $(seq 1 120); do
         grep -q 'Done (' console.log 2>/dev/null && { grep 'Done (' console.log; exit 0; }
@@ -92,13 +84,15 @@ start)
     echo "mcserver: still starting, see tools/mcserver.sh log" ;;
 stop)
     running || { echo "mcserver: not running"; exit 0; }
-    kill -TERM "$(cat "$PID")"           # Bukkit saves the worlds on SIGTERM
+    printf 'stop\n' > "$FIFO"
     for _ in $(seq 1 60); do running || break; sleep 1; done
+    running && kill -TERM "$(cat "$PID")"     # Bukkit also saves the worlds on SIGTERM
+    for _ in $(seq 1 30); do running || break; sleep 1; done
     rm -f "$PID"
     echo "mcserver: stopped" ;;
 status)
     if running; then echo "mcserver: running, pid $(cat "$PID"), port 25565"; else echo "mcserver: stopped"; fi ;;
 log) tail -n "${2:-40}" "$RUN/console.log" ;;
-cmd) running || { echo "mcserver: not running" >&2; exit 1; }; rcon "$2" ;;
+cmd) running || { echo "mcserver: not running" >&2; exit 1; }; console "$2" "${3:-1}" ;;
 *) sed -n '3,12p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

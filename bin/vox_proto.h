@@ -1,0 +1,81 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* The Minecraft Java Edition protocol 47 (1.8.x) reader for vox, the board's
+ * client (docs/MINECRAFT_PLAN.md). It takes the server's bytes in pieces of
+ * any size and keeps no packet in RAM: packets of 125 KB (Map Chunk Bulk) go
+ * by in about 260 bytes of state. Fields it does not need are skipped by the
+ * packet's length, and so are the light arrays and biomes of chunks.
+ *
+ * The server must not compress (network-compression-threshold=-1) or encrypt
+ * (online-mode=false); a request for either ends the stream with VP_FATAL.
+ * tools/mcprobe.py is the reference: tests/host/test_vox_proto.c prints the
+ * same event lines from the same captures. */
+#ifndef VOX_PROTO_H
+#define VOX_PROTO_H
+#include <stdint.h>
+
+#define VP_BULK_MAX 16               /* 0x26 column headers kept; more: VP_BULK_SKIPPED */
+#define VP_NAME_MAX 16
+
+enum {
+    VP_LOGIN = 1,      /* text: the name                                       */
+    VP_JOIN,           /* v[0] entity id, v[1] game mode, v[2] dimension       */
+    VP_RESPAWN,        /* v[0] dimension, v[1] game mode                       */
+    VP_KEEPALIVE,      /* v[0] the id to send back                             */
+    VP_POSITION,       /* v[0..2] x y z in 1/256 block (floor), v[3] yaw, v[4] pitch in
+                          1/65536 turn (floor; yaw modulo a turn, pitch signed),
+                          v[5] flags: bits 0-4 make x y z yaw pitch relative  */
+    VP_COLUMN,         /* v[0] cx, v[1] cz, v[2] section mask, v[3] ground-up:
+                          the blocks of its sections follow (vp_blocks)        */
+    VP_UNLOAD,         /* v[0] cx, v[1] cz                                      */
+    VP_BULK_SKIPPED,   /* v[0] columns in a 0x26 too large to follow           */
+    VP_BLOCK,          /* v[0..2] x y z, v[3] id << 4 | meta                   */
+    VP_CHAT,           /* v[0] bytes of JSON (not kept)                        */
+    VP_KICK,           /* v[0] bytes of JSON (not kept)                        */
+    VP_BAD,            /* v[0] packet id: shorter than its fields, or a chunk of
+                          the wrong size; the rest of it was skipped          */
+    VP_FATAL,          /* v[0] 1 encryption, 2 compression, 3 a broken length;
+                          nothing more is read                                */
+};
+
+struct vp_event {
+    uint8_t type;
+    int32_t v[6];
+    const char *text;
+};
+
+/* Called for each event, and with the blocks of each section as they arrive:
+ * COUNT block words, little-endian in LE (2 bytes each, id << 4 | meta), the
+ * first at INDEX (y * 256 + z * 16 + x) of section SY of column CX, CZ. */
+struct vp_sink {
+    void (*event)(void *ctx, const struct vp_event *e);
+    void (*blocks)(void *ctx, int32_t cx, int32_t cz, unsigned sy, unsigned index,
+                   const uint8_t *le, unsigned count);
+    void *ctx;
+};
+
+struct vp {
+    const struct vp_sink *sink;
+    uint32_t left;                   /* bytes of the packet still to come */
+    uint32_t need;                   /* of the current read */
+    uint32_t v;                      /* a VarInt so far */
+    uint32_t count;                  /* records still to read (0x22, 0x26) */
+    int32_t pid;
+    int32_t cx, cz;
+    uint16_t mask;
+    uint8_t in_packet, play, sky, read, step, shift, got, done, fatal;
+    uint8_t ground, colsky, sy, bulk_n, bulk_i, odd, odd_byte;
+    uint8_t field[33];
+    char name[VP_NAME_MAX + 1];
+    struct { int32_t x, z; uint16_t mask; } bulk[VP_BULK_MAX];
+};
+
+void vp_init(struct vp *p, const struct vp_sink *sink);
+void vp_feed(struct vp *p, const uint8_t *bytes, uint32_t n);
+
+/* The wire's numbers as the reader converts them, exposed for the client's
+ * own packets and for tests: a big-endian double to 1/256 units (floor,
+ * clamped to int32), a big-endian float in degrees to 1/65536 turn (floor,
+ * modulo a turn). */
+int32_t vp_f64_fix8(const uint8_t be[8]);
+uint16_t vp_f32_angle(const uint8_t be[4]);
+#endif

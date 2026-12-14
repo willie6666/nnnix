@@ -1,0 +1,358 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* The protocol 47 reader (vox_proto.h). A packet is read as a short program
+ * of steps, each asking for a VarInt, a few bytes of fields, bytes to skip or
+ * a section's blocks; whatever is left of a packet when its steps are done is
+ * skipped by its length, so unknown packets and trailing fields cost nothing.
+ * Numbers on the wire are big-endian; the doubles and floats are converted
+ * with 32-bit integer arithmetic (the board has no floating point helpers). */
+#include "vox_proto.h"
+
+enum { RD_VARINT, RD_FIELD, RD_SKIP, RD_BLOCKS };
+#define LOGIN 0x100                       /* added to the packet ids of the login state */
+#define SECTION_BYTES 8192u               /* 16x16x16 block words */
+
+static uint32_t be32(const uint8_t *b)
+{
+    return (uint32_t)b[0] << 24 | (uint32_t)b[1] << 16 | (uint32_t)b[2] << 8 | b[3];
+}
+
+int32_t vp_f64_fix8(const uint8_t be[8])
+{
+    uint32_t hi = be32(be), lo = be32(be + 4);
+    uint32_t neg = hi >> 31, e = (hi >> 20) & 0x7ffu;
+    uint32_t mh = (hi & 0xfffffu) | 0x100000u, mag, inexact;
+    if (e == 0x7ffu) return 0;                                  /* infinity, NaN */
+    if (!e) return neg && ((hi & 0xfffffu) | lo) ? -1 : 0;      /* zero, subnormal */
+    /* value * 256 = M * 2^(e - 1067), M = mh:lo, 53 bits */
+    if (e >= 1067u - 21u) return neg ? INT32_MIN : INT32_MAX;   /* 2^31 or more */
+    uint32_t k = 1067u - e;                                     /* 22 or more */
+    if (k >= 53u) { mag = 0; inexact = 1; }
+    else if (k >= 32u) {
+        k -= 32u;
+        mag = mh >> k;
+        inexact = (mh & ((1u << k) - 1u)) || lo;
+    } else {
+        mag = mh << (32u - k) | lo >> k;
+        inexact = (lo & ((1u << k) - 1u)) != 0;
+    }
+    return neg ? (int32_t)(0u - mag - inexact) : (int32_t)mag;
+}
+
+uint16_t vp_f32_angle(const uint8_t be[4])
+{
+    uint32_t w = be32(be), neg = w >> 31, e = (w >> 23) & 0xffu;
+    uint32_t m = (w & 0x7fffffu) | 0x800000u, q, inexact;
+    if (e == 0xffu) return 0;
+    if (!e) return neg && (w & 0x7fffffu) ? 0xffffu : 0;
+    /* degrees * 65536 / 360 = M * 2^(e - 134) / 360 */
+    if (e < 134u) {
+        uint32_t k = 134u - e;
+        if (k >= 16u) { q = 0; inexact = 1; }                  /* M < 2^24 <= 360 << k */
+        else { uint32_t d = 360u << k; q = m / d; inexact = m % d != 0; }
+    } else {
+        /* Only the angle modulo a turn counts: M << n modulo 360 << 16. */
+        const uint32_t turn = 360u << 16;
+        uint32_t x = m;                                         /* m < turn */
+        for (uint32_t n = e - 134u; n; --n) { x <<= 1; if (x >= turn) x -= turn; }
+        q = x / 360u;
+        inexact = x % 360u != 0;
+    }
+    return (uint16_t)(neg ? 0u - q - inexact : q);
+}
+
+static void event(struct vp *p, uint8_t type, int32_t a, int32_t b, int32_t c, int32_t d)
+{
+    struct vp_event e = { type, { a, b, c, d, 0, 0 }, 0 };
+    p->sink->event(p->sink->ctx, &e);
+}
+
+static void want(struct vp *p, uint8_t read, uint32_t n)
+{
+    p->read = read;
+    p->need = n;
+    p->got = 0;
+    p->v = 0;
+    p->shift = 0;
+}
+
+static void fatal(struct vp *p, int why)
+{
+    p->fatal = 1;
+    event(p, VP_FATAL, why, 0, 0, 0);
+}
+
+/* 1 when the VarInt is complete. */
+static int varint(struct vp *p, uint8_t c)
+{
+    p->v |= (uint32_t)(c & 0x7fu) << p->shift;
+    if (!(c & 0x80u)) return 1;
+    p->shift += 7;
+    if (p->shift > 28) fatal(p, 3);
+    return 0;
+}
+
+static unsigned sections(uint16_t mask)
+{
+    unsigned n = 0;
+    for (; mask; mask &= (uint16_t)(mask - 1u)) ++n;
+    return n;
+}
+
+/* Light arrays (block light, and sky light when sent) and the biomes. */
+static uint32_t tail_bytes(const struct vp *p)
+{
+    return sections(p->mask) * (p->colsky ? 4096u : 2048u) + (p->ground ? 256u : 0u);
+}
+
+static void column(struct vp *p)
+{
+    event(p, VP_COLUMN, p->cx, p->cz, p->mask, p->ground);
+    p->sy = 0xff;
+}
+
+/* The packet's next step, after its last read completed. */
+static void step(struct vp *p)
+{
+    const uint8_t *f = p->field;
+    int32_t v = (int32_t)p->v;
+    switch (p->pid) {
+    case LOGIN + 0x02:                                  /* Login Success: UUID, name */
+        switch (p->step++) {
+        case 0: want(p, RD_VARINT, 0); return;
+        case 1: want(p, RD_SKIP, p->v); return;
+        case 2: want(p, RD_VARINT, 0); return;
+        case 3: want(p, RD_FIELD, p->v > VP_NAME_MAX ? VP_NAME_MAX : p->v); return;
+        }
+        for (unsigned i = 0; i < p->got; ++i) p->name[i] = (char)f[i];
+        p->name[p->got] = 0;
+        p->play = 1;
+        {
+            struct vp_event e = { VP_LOGIN, { 0 }, p->name };
+            p->sink->event(p->sink->ctx, &e);
+        }
+        break;
+    case LOGIN + 0x01: fatal(p, 1); return;             /* Encryption Request */
+    case LOGIN + 0x03: fatal(p, 2); return;             /* Set Compression */
+    case LOGIN + 0x00:                                  /* Disconnect */
+    case 0x40:
+    case 0x02:                                          /* Chat */
+        if (!p->step++) { want(p, RD_VARINT, 0); return; }
+        event(p, p->pid == 0x02 ? VP_CHAT : VP_KICK, v, 0, 0, 0);
+        break;
+    case 0x00:                                          /* Keep Alive */
+        if (!p->step++) { want(p, RD_VARINT, 0); return; }
+        event(p, VP_KEEPALIVE, v, 0, 0, 0);
+        break;
+    case 0x01:                                          /* Join Game: int eid, u8 mode, i8 dim */
+    case 0x07:                                          /* Respawn: int dim, u8 difficulty, u8 mode */
+        if (!p->step++) { want(p, RD_FIELD, 6); return; }
+        if (p->pid == 0x01) {
+            p->sky = (int8_t)f[5] == 0;
+            event(p, VP_JOIN, (int32_t)be32(f), f[4], (int8_t)f[5], 0);
+        } else {
+            p->sky = be32(f) == 0;
+            event(p, VP_RESPAWN, (int32_t)be32(f), f[5], 0, 0);
+        }
+        break;
+    case 0x08:                                          /* Player Position And Look */
+        if (!p->step++) { want(p, RD_FIELD, 33); return; }
+        {
+            struct vp_event e = { VP_POSITION, { vp_f64_fix8(f), vp_f64_fix8(f + 8), vp_f64_fix8(f + 16),
+                                  vp_f32_angle(f + 24), (int16_t)vp_f32_angle(f + 28), (int8_t)f[32] }, 0 };
+            p->sink->event(p->sink->ctx, &e);
+        }
+        break;
+    case 0x23:                                          /* Block Change: position, VarInt */
+        if (!p->step++) { want(p, RD_FIELD, 8); return; }
+        if (p->step == 2) { want(p, RD_VARINT, 0); return; }
+        {
+            uint32_t hi = be32(f), lo = be32(f + 4);
+            event(p, VP_BLOCK, (int32_t)hi >> 6, (int32_t)((hi << 26 | lo >> 6) & 0xfff00000u) >> 20,
+                  (int32_t)(lo << 6) >> 6, v);
+        }
+        break;
+    case 0x22:                                          /* Multi Block Change */
+        switch (p->step) {
+        case 0: p->step = 1; want(p, RD_FIELD, 8); return;
+        case 1: p->cx = (int32_t)be32(f); p->cz = (int32_t)be32(f + 4); p->step = 2; want(p, RD_VARINT, 0); return;
+        case 2: p->count = p->v; p->step = 3; break;
+        case 4: p->step = 5; want(p, RD_VARINT, 0); return;     /* the record's xz, y are in field */
+        case 5:
+            event(p, VP_BLOCK, p->cx * 16 + (f[0] >> 4), f[1], p->cz * 16 + (f[0] & 15), v);
+            --p->count;
+            p->step = 3;
+            break;
+        }
+        if (p->count) { p->step = 4; want(p, RD_FIELD, 2); return; }
+        break;
+    case 0x21:                                          /* Chunk Data */
+    case 0x26:                                          /* Map Chunk Bulk */
+        switch (p->step) {
+        case 0: p->step = 1; want(p, RD_FIELD, p->pid == 0x21 ? 11 : 1); return;
+        case 1:
+            if (p->pid == 0x21) {
+                p->cx = (int32_t)be32(f);
+                p->cz = (int32_t)be32(f + 4);
+                p->ground = f[8];
+                p->mask = (uint16_t)(f[9] << 8 | f[10]);
+                p->colsky = p->sky;
+            } else p->colsky = f[0];
+            p->step = 2;
+            want(p, RD_VARINT, 0);                      /* 0x21: data size; 0x26: columns */
+            return;
+        case 2:
+            if (p->pid == 0x21) {
+                if (p->ground && !p->mask) { event(p, VP_UNLOAD, p->cx, p->cz, 0, 0); goto done; }
+                if (p->v != sections(p->mask) * SECTION_BYTES + tail_bytes(p)) {
+                    event(p, VP_BAD, p->pid, 0, 0, 0);
+                    goto done;
+                }
+                column(p);
+                goto next_section;
+            }
+            if (p->v > VP_BULK_MAX) { event(p, VP_BULK_SKIPPED, v, 0, 0, 0); goto done; }
+            p->bulk_n = (uint8_t)p->v;
+            p->bulk_i = 0;
+            goto next_head;
+        case 4:                                         /* a bulk column header */
+            p->bulk[p->bulk_i].x = (int32_t)be32(f);
+            p->bulk[p->bulk_i].z = (int32_t)be32(f + 4);
+            p->bulk[p->bulk_i].mask = (uint16_t)(f[8] << 8 | f[9]);
+            ++p->bulk_i;
+            goto next_head;
+        case 10: goto next_section;                     /* a section's blocks went by */
+        case 11:                                        /* the column's light and biomes skipped */
+            if (p->pid == 0x21) goto done;
+            goto next_column;
+        }
+        goto done;
+    next_head:
+        if (p->bulk_i < p->bulk_n) { p->step = 4; want(p, RD_FIELD, 10); return; }
+        p->bulk_i = 0;
+    next_column:
+        if (p->bulk_i == p->bulk_n) goto done;
+        p->cx = p->bulk[p->bulk_i].x;
+        p->cz = p->bulk[p->bulk_i].z;
+        p->mask = p->bulk[p->bulk_i].mask;
+        p->ground = 1;
+        ++p->bulk_i;
+        column(p);
+    next_section: {
+            unsigned sy = p->sy == 0xff ? 0 : p->sy + 1u;
+            while (sy < 16 && !(p->mask >> sy & 1u)) ++sy;
+            if (sy < 16) { p->sy = (uint8_t)sy; p->step = 10; want(p, RD_BLOCKS, SECTION_BYTES); return; }
+            p->step = 11;
+            want(p, RD_SKIP, tail_bytes(p));
+            return;
+        }
+    default:
+        break;                                          /* not needed: skipped */
+    }
+done:
+    p->done = 1;
+}
+
+static void end_packet(struct vp *p)
+{
+    p->in_packet = 0;
+    want(p, RD_VARINT, 0);                              /* the next length */
+}
+
+/* After a read completed: run the packet's steps until one needs bytes. */
+static void advance(struct vp *p)
+{
+    if (p->done) { end_packet(p); return; }             /* its skipped tail is over */
+    if (p->pid < 0) {
+        p->pid = (int32_t)p->v + (p->play ? 0 : LOGIN);
+        p->step = 0;
+    }
+    for (;;) {
+        p->read = 0xff;
+        step(p);
+        if (p->fatal) return;
+        if (p->done || p->read == 0xff) {               /* the rest is skipped */
+            p->done = 1;
+            if (p->left) want(p, RD_SKIP, p->left);
+            else end_packet(p);
+            return;
+        }
+        if (p->read == RD_VARINT || p->need) {
+            if (!p->left) { event(p, VP_BAD, p->pid & 0xff, 0, 0, 0); end_packet(p); }
+            return;
+        }
+        /* a read of nothing completes at once */
+    }
+}
+
+void vp_init(struct vp *p, const struct vp_sink *sink)
+{
+    uint8_t *b = (uint8_t *)p;
+    for (unsigned i = 0; i < sizeof *p; ++i) b[i] = 0;
+    p->sink = sink;
+    p->sky = 1;
+    want(p, RD_VARINT, 0);
+}
+
+void vp_feed(struct vp *p, const uint8_t *b, uint32_t n)
+{
+    while (n && !p->fatal) {
+        if (!p->in_packet) {                            /* the next packet's length */
+            uint8_t c = *b++;
+            --n;
+            if (!varint(p, c)) continue;
+            if (!p->v) { fatal(p, 3); return; }
+            p->left = p->v;
+            p->in_packet = 1;
+            p->done = 0;
+            p->pid = -1;
+            p->odd = 0;
+            want(p, RD_VARINT, 0);
+            continue;
+        }
+        uint32_t avail = n < p->left ? n : p->left, take = 1;
+        int complete = 0;
+        switch (p->read) {
+        case RD_VARINT:
+            complete = varint(p, *b);
+            break;
+        case RD_FIELD:
+            take = p->need - p->got < avail ? p->need - p->got : avail;
+            for (uint32_t i = 0; i < take; ++i) p->field[p->got + i] = b[i];
+            p->got = (uint8_t)(p->got + take);
+            complete = p->got == p->need;
+            break;
+        case RD_SKIP:
+            take = p->need < avail ? p->need : avail;
+            p->need -= take;
+            complete = !p->need;
+            break;
+        case RD_BLOCKS: {
+            take = p->need < avail ? p->need : avail;
+            unsigned index = (SECTION_BYTES - p->need) / 2u;
+            uint32_t used = 0, words;
+            if (p->odd) {                               /* a word split between two pieces */
+                uint8_t w[2] = { p->odd_byte, b[0] };
+                if (p->sink->blocks) p->sink->blocks(p->sink->ctx, p->cx, p->cz, p->sy, index++, w, 1);
+                p->odd = 0;
+                used = 1;
+            }
+            words = (take - used) / 2u;
+            if (words && p->sink->blocks) p->sink->blocks(p->sink->ctx, p->cx, p->cz, p->sy, index, b + used, words);
+            used += words * 2u;
+            if (used < take) { p->odd = 1; p->odd_byte = b[used]; }
+            p->need -= take;
+            complete = !p->need;
+            break;
+        }
+        }
+        b += take;
+        n -= take;
+        p->left -= take;
+        if (p->fatal) return;
+        if (complete) advance(p);
+        else if (!p->left) {                            /* the packet ended inside a read */
+            if (!p->done) event(p, VP_BAD, p->pid & 0xff, 0, 0, 0);
+            end_packet(p);
+        }
+    }
+}

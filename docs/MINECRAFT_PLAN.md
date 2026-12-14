@@ -1,7 +1,8 @@
 # A 3D Minecraft client for the board: version choice and plan
 
-Created 2026-12-14. Status: **phase 0 done** (2026-12-14): the test server runs on the Mac
-and the board reaches it. Phase 1 is next.
+Created 2026-12-14. Status: **phases 0 and 1 done** (2026-12-14): the test server runs on the
+Mac, the board reaches it, and the C protocol reader decodes real captures exactly
+like the Python reference. Phase 2 (on the board) is next.
 
 Goal: a program on the NUC140 (working name `vox`) that connects to a
 Minecraft Java Edition server running on the Mac, in offline mode, and
@@ -109,8 +110,8 @@ Each phase ends with something that runs and has been tested.
 - The user accepted the Minecraft EULA. `tools/mcserver.sh start|stop|
   status|log|cmd` runs it in the background from `build/mcserver/server`
   (world, settings, `console.log`), writes the settings above with also
-  peaceful difficulty, no animals or NPCs, and RCON on 25575 with a random
-  password, which `cmd` uses (`tools/mcserver.sh cmd 'gamemode 3 NAME'`).
+  peaceful difficulty and no animals or NPCs; `cmd` types a console
+  command (`tools/mcserver.sh cmd 'gamemode 3 NAME'`, see phase 1 for how).
   It starts in about 3 s.
 - `tools/mcprobe.py --status 192.168.2.224`: "PaperSpigot 1.8.8 (protocol
   47)". From the board, `wget http://192.168.2.224:25565/` connects (the
@@ -132,22 +133,49 @@ Notes from a second opinion (ChatGPT, 2026-12-14) taken into the plan:
 - Its "24 KiB for NXE programs" predates the launcher; `make size` now
   says 17 KiB.
 
-### Phase 1: protocol on the Mac first (Python, then C)
+### Phase 1: protocol on the Mac first (Python, then C) (done 2026-12-14)
 
-- `tools/mcprobe.py`: a protocol-47 client in about 300 lines of Python.
-  Server list ping, offline login, Keep Alive replies, and Chunk Data
-  (0x21) and Map Chunk Bulk (0x26) decoded into a block-count summary.
-  Position updates and chat printing too.
-- It saves the raw received stream to `build/mc/capture.bin` and the
-  decoded columns to `build/mc/columns.json`.
-- This settles details the documentation search left open: the 0x21/0x26
-  field layout, byte order of the 16-bit block words and the light nibbles.
-- Then the C protocol reader (`bin/vox_proto.c`): a streaming state machine
-  that is fed any number of bytes and never needs a whole packet in RAM.
-  `tests/host/test_vox_proto.c` replays the captures and compares with the
-  Python decode.
-- Done when: the C reader decodes the capture exactly as Python does, and
-  its `-Os` ARM object size is known.
+- `tools/mcprobe.py --join HOST`: offline login, Keep Alive replies,
+  teleports confirmed with Position And Look (0x06), a position (0x04)
+  every second, and every received byte saved (`--capture`). The decoder
+  writes one line per event (`--events`); the format is in its docstring.
+  `--decode` reruns it on a capture, `--synth` writes a made-up stream with
+  the edge cases.
+- `tools/mcserver.sh` no longer uses RCON (Paper 1.8 bound it to every
+  interface): `cmd` writes to the server's console through a named pipe
+  (mode 600) and shows what it printed.
+- Packet fields were checked against PrismarineJS minecraft-data's 1.8
+  `protocol.json` and the 1.8 branch of Minecraft Console Client's chunk
+  reader (`Protocol18Terrain.cs`); their code is not used.
+
+What the real server sends (Paper 1.8.8, superflat, view distance 3):
+
+| | |
+| --- | --- |
+| Join | 615,887 B in total, nearly all in five Map Chunk Bulk packets of 10, 10, 10, 10 and 9 columns, 125,543 B each |
+| A column | one section (the four flat layers, 1024 blocks not air) |
+| Block words | little-endian 16-bit `id << 4 \| meta`, y-major then z then x; all the column's sections' blocks first, then their block light, sky light (overworld), and the 256 biome bytes when ground-up |
+| Small edits | Block Change (0x23), e.g. grass turning to dirt (`3 << 4`) under placed stone |
+| Large edits | `fill` of 1,642 blocks: the whole column again as Chunk Data (0x21, ground-up, sections 0-2) |
+| Other packets at join | Update Time (0x03) every second, Player List, abilities, inventory, world border, plugin channel: all skippable |
+
+So the client must take a column it already has again (replace it), and
+read packets of 125 KB without holding them.
+
+- `bin/vox_proto.c`: the C reader. A packet is a short program of steps,
+  each asking for a VarInt, up to 33 bytes of fields, bytes to skip or a
+  section's 8192 block bytes; what is left of a packet afterwards is
+  skipped by its length. Blocks go to a callback in whole words as they
+  arrive (a word split between two reads is joined). Doubles become 1/256
+  block and floats 1/65536 turn with 32-bit integer arithmetic.
+- `tests/host/test_vox_proto.c` (in `make host-test`): the made-up stream
+  and, when present, `build/mc/capture.bin` fed in pieces of 1, 2, 3, 7
+  and random sizes must give exactly mcprobe's event lines (section lines
+  carry a CRC-32 of the blocks), plus conversion cases at the edges.
+  Changing one expected line makes it fail.
+- Size on the board: **2.4 KiB at -Oz** (3.1 KiB at -Os), 292 B of state.
+  It needs only `__aeabi_uidiv` and `__aeabi_memclr4`, which programs
+  already get from `sdk/crt0.c`.
 
 ### Phase 2: headless client on the board
 

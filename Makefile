@@ -146,6 +146,20 @@ HOST_TESTS += build/host/test_nngray
 HOST_TESTS += build/host/test_lcd build/host/test_lcdmode
 HOST_TESTS += build/host/test_lcdphase
 HOST_TESTS += build/host/test_grayfreq build/host/test_menu
+HOST_TESTS += build/host/test_vox_proto
+
+# vox's protocol reader against tools/mcprobe.py: a made-up stream with the edge
+# cases, and a capture from a real server when tools/mcprobe.py --join left one
+# in build/mc (capture.bin, capture.events).
+VOX_CAPTURES = build/host/vox_synth.bin build/host/vox_synth.events \
+	$(if $(wildcard build/mc/capture.bin build/mc/capture.events),build/mc/capture.bin build/mc/capture.events)
+build/host/vox_synth.bin: tools/mcprobe.py
+	@mkdir -p build/host
+	$(PYTHON) tools/mcprobe.py --synth $@ --events build/host/vox_synth.events
+build/host/vox_synth.events: build/host/vox_synth.bin
+build/host/test_vox_proto: tests/host/test_vox_proto.c bin/vox_proto.c bin/vox_proto.h build/host/vox_synth.bin
+	@mkdir -p build/host
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined,address -fno-sanitize-recover=undefined $< -o $@
 
 build/host/test_menu: tests/host/test_menu.c kernel/menu.c kernel/menu.h net/netcfg.c lib/fmt.c drivers/font5x7.c drivers/font3x5.c
 	@mkdir -p build/host
@@ -307,7 +321,8 @@ ifeq ($(shell uname -s),Darwin)
 host-test: export TMPDIR := /tmp
 endif
 host-test: $(HOST_TESTS) build/bin/wget.elf $(GAMES:%=build/host/sim_%) build/host/sim_nsh build/host/sim_textutil
-	@for t in $(HOST_TESTS); do echo "== $$t"; (cd tests/host && ../../$$t) || exit 1; done
+	@for t in $(filter-out build/host/test_vox_proto,$(HOST_TESTS)); do echo "== $$t"; (cd tests/host && ../../$$t) || exit 1; done
+	@echo "== build/host/test_vox_proto"; build/host/test_vox_proto $(VOX_CAPTURES)
 	@echo "== tests/host/test_mknnf.py"; $(PYTHON) tests/host/test_mknnf.py
 	@echo "== tests/host/test_mknxe.py"; $(PYTHON) tests/host/test_mknxe.py build/bin/wget.elf
 	@echo "== tests/host/test_mkslide.py"; $(PYTHON) tests/host/test_mkslide.py

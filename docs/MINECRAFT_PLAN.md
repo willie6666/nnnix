@@ -268,6 +268,17 @@ First test by the user (2026-12-14), and what changed:
   frames (7 bytes each, 6,846) and about two keyboard frames, so keys did
   not reach the board; the server saw the player stand still.
 
+Normal terrain (2026-12-14): `MC_WORLD=normal tools/mcserver.sh start` runs
+a second server on port 25566 with the default generator. In the simulator
+vox joined it: 3,570 KiB, 56 columns, 296 sections, all decoded, spawn at
+y 73 among hills and trees. What it shows is right only near where it
+joined: the window is 15 blocks high and 32 wide, the server does not send
+a column twice, so hills more than 10 blocks above the join height are cut
+off, and ground the window moves onto is filled with one column's profile,
+which on hills is wrong. Leaves count as dark solid blocks, so forests are
+dark masses. Doing it properly needs phase 7 (columns kept in flash), and a
+window that can move up and down from it. Not yet tried on the board.
+
 Open:
 
 - One launcher run (the first after flashing) ended with "bad stream" after

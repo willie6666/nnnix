@@ -807,14 +807,16 @@ __attribute__((noinline)) static void panel(int i)
 /* The view in four shades (docs/VOX_GRAY_PLAN.md, sdk/include/nngray4.h):
  * screen pages 1-6 as 64 columns of two pixels, 2 bits a pixel (vr_page),
  * shown as three 1-bit pictures in turn, one each scan of the panel. pump()
- * writes the next picture when its time comes; it runs between the
- * renderer's columns and the reads from the server. Text pages are written
+ * writes the next picture when its time comes; play() calls it between the
+ * renderer's columns, and receive() between reads from the server. Not from
+ * inside the renderer: the LCD write's system call runs on vox's 1 KB stack,
+ * and on top of the renderer's frame it overflowed (the board rebooted). Text pages are written
  * once, when drawn: the panel keeps them. The picture goes out in rx, which
  * is free wherever pump() runs. */
 static uint8_t view[6][2][64];
 static struct { uint32_t next; uint8_t phase, pages; } gray;   /* pages: bit i, page i shows the view */
 
-static void pump(void)
+__attribute__((noinline)) static void pump(void)
 {
     if (!gray.pages) return;
     uint32_t now = nngray4_micros();
@@ -929,7 +931,6 @@ static void play(void)
     uint32_t start = sys_uptime(), last = start, shown = last, frames = 0, fps10 = 0, idle = 0, beat = 0;
     sys_lcdmode(NN_LCD_FAST);                           /* the panel scans at 95 Hz; SPI at 12.5 MHz */
     nngray4_divider(NNGRAY4_DIV);
-    vr_tick = pump;
     for (;;) {
         unsigned pressed = game_pressed(), held = game_held();
         if (controls(&pressed, &held)) break;
@@ -983,7 +984,11 @@ static void play(void)
                 memset(rx, 0, 128);
                 game_page_text(rx, 1, ui.line[i-4], 0);
             } else {
-                vr_page(view[i - 1][0], view[i - 1][1], i, &world, eye, me.yaw, me.pitch);
+                /* A column at a time, the phases going out between: from
+                 * here, not from inside the renderer, so the LCD's system
+                 * call does not sit on the renderer's stack frame. */
+                vr_start(view[i - 1][0], view[i - 1][1], i, &world, eye, me.yaw, me.pitch);
+                for (int x = 0; x < 64; ++x) { vr_column(x); pump(); }
                 if (!gray.pages) gray.next = nngray4_micros();
                 gray.pages |= (uint8_t)(1u << i);
                 continue;
@@ -1003,7 +1008,6 @@ static void play(void)
         }
     }
     gray.pages = 0;
-    vr_tick = 0;
     nngray4_divider(NNGRAY4_KERNEL_DIV);
     sys_lcdmode(NN_LCD_NORMAL);
     vs_save(&world, rx);                                /* the files as the window has them */

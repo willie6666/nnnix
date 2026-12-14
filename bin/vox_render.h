@@ -28,8 +28,12 @@ void vr_look(unsigned yaw, int32_t pitch, int32_t d[3]);
  * black). eye: Q12 world. */
 void vr_page(uint8_t lo[64], uint8_t hi[64], int page, const struct vw *w, const int32_t eye[3], unsigned yaw,
              int32_t pitch);
-/* Called after each column when set, so the gray phases keep their time. */
-extern void (*vr_tick)(void);
+/* The same a column at a time, so the caller can do other work between
+ * columns: vr_start, then vr_column(x) for x 0..63. lo, hi, w and eye must
+ * stay in place until the last column. */
+void vr_start(uint8_t lo[64], uint8_t hi[64], int page, const struct vw *w, const int32_t eye[3], unsigned yaw,
+              int32_t pitch);
+void vr_column(int x);
 /* Moves the water's texture across (a texel each step). */
 extern uint8_t vr_frame;
 

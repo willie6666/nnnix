@@ -82,7 +82,7 @@ bit a block (+1,920 B, not likely to fit). Decide after steps 1 and 2.
 - **Display:** `pump()` in vox.c writes pages 1-6 (only those showing the
   view) every 10,549 µs, the phases of nngray4.h, waiting out the last
   millisecond so the writes start on time. It runs after each rendered
-  column (`vr_tick`) and after each read from the server. The HUD, hotbar,
+  column (play() calls `vr_column` and then `pump`) and after each read from the server. The HUD, hotbar,
   chat lines and menus are written once when drawn; the panel keeps them.
   The crosshair is inverted in each phase's picture, so it stays 1 pixel
   wide. The panel scans at 95 Hz and SPI3 runs at 12.5 MHz from the start
@@ -133,3 +133,15 @@ bit a block (+1,920 B, not likely to fit). Decide after steps 1 and 2.
   sets the SPI divider back too, so a gray program that crashes does not
   leave the kernel's console at 12.5 MHz. Needs the firmware reflashed;
   vox does not depend on it.
+
+## Stack fix (2026-12-15)
+
+On the board the first vox-gray build rebooted as soon as the view came up.
+pump() ran from a hook inside vr_page, so the LCD write's system call sat
+on cmd_vox (240 B) + vr_page (280) + pump (56) + game_write_page (16), and
+the kernel's write path (about 280 B with the SVC frame) plus a saved
+context went past vox's 1 KB stack less the kernel's 128 B red zone: the
+scheduler panics with "stack overflow vox". The renderer is now
+vr_start() + vr_column(x), its per-page values in a static (120 B of bss),
+and play() calls pump() between columns, at cmd_vox's depth. The renderer's
+own peak no longer includes a system call.

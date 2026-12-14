@@ -34,8 +34,6 @@ void vr_forward(unsigned yaw, int32_t *fx, int32_t *fz)
  * textures, about as dark as the textures nearer. */
 static const uint8_t level[3][3] = { { 11, 11, 13 }, { 5, 5, 7 }, { 5, 5, 7 } };
 
-void (*vr_tick)(void);
-
 static const uint8_t others[3][2] = { { 1, 2 }, { 2, 0 }, { 0, 1 } };
 
 /* Textures, 8x8, 2 bits a texel (texel c of a row at bits 2c): the
@@ -133,52 +131,75 @@ void vr_look(unsigned yaw, int32_t pitch, int32_t d[3])
     d[2] = d[2] * c >> 12;
 }
 
-void vr_page(uint8_t lo[64], uint8_t hi[64], int page, const struct vw *w, const int32_t eye[3], unsigned yaw,
-             int32_t pitch)
+/* The page being drawn: what vr_start works out once and each column uses.
+ * Kept here, not on the stack: vox writes the LCD between columns, and a
+ * system call there on top of the renderer's frame would not fit its 1 KB
+ * stack. */
+static struct {
+    const struct vw *w;
+    const int32_t *eye;
+    uint8_t *lo, *hi;
+    int32_t s, fx, fz, hy[8], dy[8], inv_row[8];
+} pg;
+
+void vr_start(uint8_t lo[64], uint8_t hi[64], int page, const struct vw *w, const int32_t eye[3], unsigned yaw,
+              int32_t pitch)
 {
     /* A pixel's ray: forward + u * right + v * up, where forward = (fx c, s,
      * fz c), right = (-fz, 0, fx), up = (-fx s, c, -fz s) for the pitch's
      * cosine c and sine s. So row y has a horizontal length hy = c - v s and
      * a height c v + s; u is 90 degrees across, v about 53 down. */
-    int32_t hy[8], dy[8], inv_row[8];
-    int32_t s = vr_sin((unsigned)pitch), c = vr_sin((unsigned)pitch + 16384u), fx, fz;
-    vr_forward(yaw, &fx, &fz);
+    int32_t s = vr_sin((unsigned)pitch), c = vr_sin((unsigned)pitch + 16384u);
+    vr_forward(yaw, &pg.fx, &pg.fz);
+    pg.s = s;
+    pg.w = w;
+    pg.eye = eye;
+    pg.lo = lo;
+    pg.hi = hi;
     for (int y = 0; y < 8; ++y) {
         int32_t v = (63 - (page * 8 + y) * 2) * 32;
-        hy[y] = c - (v * s >> 12);
-        dy[y] = s + (v * c >> 12);
-        inv_row[y] = vw_inv(dy[y]);                     /* a division per pixel is slow */
+        pg.hy[y] = c - (v * s >> 12);
+        pg.dy[y] = s + (v * c >> 12);
+        pg.inv_row[y] = vw_inv(pg.dy[y]);               /* a division per pixel is slow */
     }
+}
+
+void vr_column(int x)
+{
     struct vw_ray r;
     struct vw_hit h;
+    int32_t u = (4 * x - 126) * 32, fx = pg.fx, fz = pg.fz;   /* the middle of screen columns 2x and 2x + 1 */
+    unsigned l = 0, m = 0;
     r.tmax = TMAX;
-    for (int x = 0; x < 64; ++x) {
-        int32_t u = (4 * x - 126) * 32;                 /* the middle of screen columns 2x and 2x + 1 */
-        unsigned l = 0, m = 0;
-        for (int y = 0; y < 8; ++y) {
-            if (s) {                                    /* pitched: every pixel */
-                r.d[0] = (fx * hy[y] >> 12) - (u * fz >> 12);
-                r.d[2] = (fz * hy[y] >> 12) + (u * fx >> 12);
-                r.inv[0] = vr_inv(r.d[0]);
-                r.inv[2] = vr_inv(r.d[2]);
-            } else if (!y) {                            /* level: hy is c, the same in a column */
-                r.d[0] = fx - (u * fz >> 12);
-                r.d[2] = fz + (u * fx >> 12);
-                r.inv[0] = vw_inv(r.d[0]);
-                r.inv[2] = vw_inv(r.d[2]);
-            }
-            r.d[1] = dy[y];
-            r.inv[1] = inv_row[y];
-            if (!vw_cast(w, eye, &r, &h)) continue;
-            /* Seven tones: the four levels and, between two of them, a
-             * checkerboard of both. */
-            unsigned v = (shade(w, eye, &r, &h) + ((x ^ y) & 1)) >> 1;
-            if (v > 3) v = 3;                           /* tone 7: a black texel on a z side, or past 6 by fog */
-            l |= (v & 1u) << y;
-            m |= (v >> 1) << y;
+    for (int y = 0; y < 8; ++y) {
+        if (pg.s) {                                     /* pitched: every pixel */
+            r.d[0] = (fx * pg.hy[y] >> 12) - (u * fz >> 12);
+            r.d[2] = (fz * pg.hy[y] >> 12) + (u * fx >> 12);
+            r.inv[0] = vr_inv(r.d[0]);
+            r.inv[2] = vr_inv(r.d[2]);
+        } else if (!y) {                                /* level: hy is c, the same in a column */
+            r.d[0] = fx - (u * fz >> 12);
+            r.d[2] = fz + (u * fx >> 12);
+            r.inv[0] = vw_inv(r.d[0]);
+            r.inv[2] = vw_inv(r.d[2]);
         }
-        lo[x] = (uint8_t)l;
-        hi[x] = (uint8_t)m;
-        if (vr_tick) vr_tick();
+        r.d[1] = pg.dy[y];
+        r.inv[1] = pg.inv_row[y];
+        if (!vw_cast(pg.w, pg.eye, &r, &h)) continue;
+        /* Seven tones: the four levels and, between two of them, a
+         * checkerboard of both. */
+        unsigned v = (shade(pg.w, pg.eye, &r, &h) + ((x ^ y) & 1)) >> 1;
+        if (v > 3) v = 3;                               /* tone 7: a black texel on a z side, or past 6 by fog */
+        l |= (v & 1u) << y;
+        m |= (v >> 1) << y;
     }
+    pg.lo[x] = (uint8_t)l;
+    pg.hi[x] = (uint8_t)m;
+}
+
+void vr_page(uint8_t lo[64], uint8_t hi[64], int page, const struct vw *w, const int32_t eye[3], unsigned yaw,
+             int32_t pitch)
+{
+    vr_start(lo, hi, page, w, eye, yaw, pitch);
+    for (int x = 0; x < 64; ++x) vr_column(x);
 }

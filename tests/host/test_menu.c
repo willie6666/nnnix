@@ -68,6 +68,14 @@ int main(void)
     screen("Slide");
     CHECK_EQ_INT(press("85"), MENU_LOAD);
     CHECK_EQ_INT(m.row, 1);
+    press("888");                     /* the fifth game: the list scrolls */
+    screen("Vox");
+    screen("MC 1.8");
+    CHECK_EQ_INT(press("5"), MENU_LOAD);
+    CHECK_EQ_INT(m.row, 4);
+    press("8");                       /* wraps to the first */
+    CHECK_EQ_INT(m.row, 0);
+    screen("Flappy");
     press("1855");
     screen("255.255.255.0");
     press("6");

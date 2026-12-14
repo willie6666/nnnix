@@ -1,0 +1,163 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* vox's world window and ray caster (vox_world.h). */
+#include "vox_world.h"
+
+/* Block ids 0-255 of 1.8, 2 bits each. Air: air, plants, torches, rails,
+ * signs, ladders, buttons, plates, redstone, snow layers, carpets, banners.
+ * Liquid: water and lava. Light: grass, planks, sand, sponge, glass (and
+ * stained), sandstone, wool, gold, iron, diamond, oak/spruce/birch/jungle/
+ * acacia/dark oak stairs, ice, snow, clay, glowstone, panes, end stone,
+ * quartz, slime, sea lantern, packed ice, red sandstone. Dark: the rest. */
+static const uint8_t classes[64] = {
+    0x64, 0x49, 0xff, 0x56, 0x95, 0x56, 0x16, 0x04, 0x94, 0x00, 0x68, 0x55, 0x05, 0x19, 0x19, 0x15,
+    0x41, 0x40, 0x14, 0x80, 0x26, 0x55, 0x49, 0x81, 0x55, 0x65, 0x40, 0x15, 0x15, 0x15, 0x59, 0x55,
+    0x15, 0xa4, 0x56, 0x00, 0x15, 0x40, 0x95, 0x52, 0x96, 0x5a, 0x19, 0x25, 0x90, 0x56, 0x55, 0x55,
+    0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+};
+
+unsigned vw_class(unsigned word)
+{
+    unsigned id = word >> 4;
+    return id > 255 ? VW_DARK : classes[id >> 2] >> ((id & 3) * 2) & 3u;
+}
+
+static unsigned index_of(int32_t x, int32_t wy, int32_t z)
+{
+    return (unsigned)wy << 10 | (unsigned)(z & 31) << 5 | (unsigned)(x & 31);
+}
+
+static void put(struct vw *w, unsigned i, unsigned cls)
+{
+    uint8_t *c = &w->cell[i >> 2];
+    unsigned s = (i & 3) * 2;
+    *c = (uint8_t)((*c & ~(3u << s)) | cls << s);
+}
+
+/* x and z in [x0, x1) and [z0, z1), every height: the profile, or air. */
+static void fill(struct vw *w, int32_t x0, int32_t x1, int32_t z0, int32_t z1, int profile)
+{
+    for (int32_t wy = 0; wy < VW_H; ++wy)
+        for (int32_t z = z0; z < z1; ++z)
+            for (int32_t x = x0; x < x1; ++x) put(w, index_of(x, wy, z), profile ? w->tmpl[wy] : VW_AIR);
+}
+
+void vw_reset(struct vw *w, int32_t x, int32_t y, int32_t z)
+{
+    y -= 5;
+    w->yb = y < 0 ? 0 : y > 256 - VW_H ? 256 - VW_H : y;
+    w->ox = (x - 12) & ~7;
+    w->oz = (z - 12) & ~7;
+    fill(w, w->ox, w->ox + VW_W, w->oz, w->oz + VW_W, 1);
+}
+
+void vw_follow(struct vw *w, int32_t x, int32_t z)
+{
+    int32_t nx = (x - 12) & ~7, nz = (z - 12) & ~7, dx = nx - w->ox, dz = nz - w->oz;
+    if (!dx && !dz) return;
+    if (dx >= VW_W || dx <= -VW_W || dz >= VW_W || dz <= -VW_W) {
+        w->ox = nx;
+        w->oz = nz;
+        fill(w, nx, nx + VW_W, nz, nz + VW_W, 1);
+        return;
+    }
+    /* The strips the window moved onto (their old cells held the far side). */
+    if (dx > 0) fill(w, w->ox + VW_W, nx + VW_W, nz, nz + VW_W, 1);
+    if (dx < 0) fill(w, nx, w->ox, nz, nz + VW_W, 1);
+    if (dz > 0) fill(w, nx, nx + VW_W, w->oz + VW_W, nz + VW_W, 1);
+    if (dz < 0) fill(w, nx, nx + VW_W, nz, w->oz, 1);
+    w->ox = nx;
+    w->oz = nz;
+}
+
+unsigned vw_get(const struct vw *w, int32_t x, int32_t y, int32_t z)
+{
+    int32_t wy = y - w->yb;
+    if (wy < 0) return VW_DARK;
+    if (wy >= VW_H || (uint32_t)(x - w->ox) >= VW_W || (uint32_t)(z - w->oz) >= VW_W) return VW_AIR;
+    unsigned i = index_of(x, wy, z);
+    return w->cell[i >> 2] >> ((i & 3) * 2) & 3u;
+}
+
+void vw_set(struct vw *w, int32_t x, int32_t y, int32_t z, unsigned cls)
+{
+    int32_t wy = y - w->yb;
+    if ((uint32_t)wy < VW_H && (uint32_t)(x - w->ox) < VW_W && (uint32_t)(z - w->oz) < VW_W)
+        put(w, index_of(x, wy, z), cls);
+}
+
+/* A whole column (ground-up): what the window has of it becomes air, then
+ * its sections' blocks come. */
+void vw_column(struct vw *w, int32_t cx, int32_t cz, int ground)
+{
+    if (!ground) return;
+    int32_t x0 = cx * 16, z0 = cz * 16, x1 = x0 + 16, z1 = z0 + 16;
+    if (x0 < w->ox) x0 = w->ox;
+    if (z0 < w->oz) z0 = w->oz;
+    if (x1 > w->ox + VW_W) x1 = w->ox + VW_W;
+    if (z1 > w->oz + VW_W) z1 = w->oz + VW_W;
+    if (x0 < x1 && z0 < z1) fill(w, x0, x1, z0, z1, 0);
+}
+
+void vw_blocks(struct vw *w, int32_t cx, int32_t cz, unsigned sy, unsigned index, const uint8_t *le, unsigned count)
+{
+    int32_t base = (int32_t)sy * 16 - w->yb;            /* the section's lowest y in the window */
+    if (base <= -16 || base >= VW_H) return;
+    int32_t wx0 = cx * 16 - w->ox, wz0 = cz * 16 - w->oz;
+    int inside = wx0 > -16 && wx0 < VW_W && wz0 > -16 && wz0 < VW_W;
+    for (; count; --count, ++index, le += 2) {
+        int32_t wy = base + (int32_t)(index >> 8);
+        if ((uint32_t)wy >= VW_H) continue;
+        unsigned x = index & 15, z = index >> 4 & 15, cls = vw_class((unsigned)le[0] | (unsigned)le[1] << 8);
+        if (x == 8 && z == 8) w->tmpl[wy] = (uint8_t)cls;
+        if (inside && (uint32_t)(wx0 + (int32_t)x) < VW_W && (uint32_t)(wz0 + (int32_t)z) < VW_W)
+            put(w, index_of(cx * 16 + (int32_t)x, wy, cz * 16 + (int32_t)z), cls);
+    }
+}
+
+/* t per block along a direction component: 2^24 / |d|, at most 2^22. */
+int32_t vw_inv(int32_t d)
+{
+    uint32_t a = d < 0 ? (uint32_t)-d : (uint32_t)d;
+    return a < 5 ? 1 << 22 : (int32_t)((1u << 24) / a);
+}
+
+/* Grid traversal (Amanatides and Woo): from block to block along the ray
+ * until a block that is not air, the window's side, the sky or tmax. */
+int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h)
+{
+    int32_t b[3], tm[3], s[3];
+    for (int a = 0; a < 3; ++a) {
+        int32_t f = (eye[a] & 4095) >> 4;
+        b[a] = eye[a] >> 12;
+        s[a] = r->d[a] > 0 ? 1 : -1;
+        tm[a] = !r->d[a] ? INT32_MAX : (int32_t)((uint32_t)(r->d[a] > 0 ? 256 - f : f) * (uint32_t)r->inv[a] >> 8);
+    }
+    for (;;) {
+        int a = tm[0] < tm[1] ? (tm[0] < tm[2] ? 0 : 2) : (tm[1] < tm[2] ? 1 : 2);
+        int32_t t = tm[a];
+        if (t > r->tmax) return 0;
+        b[a] += s[a];
+        tm[a] += r->inv[a];
+        int32_t wy = b[1] - w->yb;
+        if (wy >= VW_H) {
+            if (s[1] > 0 || !r->d[1]) return 0;          /* the sky */
+            continue;
+        }
+        if ((uint32_t)(b[0] - w->ox) >= VW_W || (uint32_t)(b[2] - w->oz) >= VW_W) return 0;
+        unsigned cls = VW_DARK;
+        if (wy >= 0) {
+            unsigned i = index_of(b[0], wy, b[2]);
+            cls = w->cell[i >> 2] >> ((i & 3) * 2) & 3u;
+        }
+        if (cls) {
+            h->b[0] = b[0];
+            h->b[1] = b[1];
+            h->b[2] = b[2];
+            h->t = t;
+            h->axis = (uint8_t)a;
+            h->step = (int8_t)s[a];
+            h->cls = (uint8_t)cls;
+            return 1;
+        }
+    }
+}

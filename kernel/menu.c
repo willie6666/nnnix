@@ -25,7 +25,8 @@ enum { HOME, GAMES, APPS, SHELL, NETWORK, DEVICES, SYSTEM,
  * no mouse or keyboard attached, VR1 setting the pitch (keypad 6 toggles). */
 static uint8_t slide_knob = 1;
 static const char *const tiles[] = { "Games", "Apps", "Console", "Network", "Devices", "System" };
-static const char *const games[] = { "/bin/slide", "/bin/snake", "/bin/tetris", "/bin/flappy" };
+/* Games: five rows, four shown at a time. Vox reads its server from /etc/vox. */
+static const char *const games[] = { "/bin/slide", "/bin/snake", "/bin/tetris", "/bin/flappy", "/bin/vox" };
 static const char *const devices[] = { "W5500", "CH376S", "CH9350", "Onboard" };
 static const char *const dhcp[] = { "Static", "Seeking", "Request", "Bound", "Renew", "Failed" };
 
@@ -154,7 +155,7 @@ int menu_key(struct menu *m, int k)
         break;
     case ABOUT: break;
     default:
-        if (dir) m->row = wrap(r, dir, 4);
+        if (dir) m->row = wrap(r, dir, m->page == GAMES ? 5 : 4);
         if (k != 5) break;
         m->field = 0;
         if (m->page == GAMES) return MENU_LOAD;
@@ -437,17 +438,17 @@ size_t menu_render(const struct menu *m, uint8_t *pixels, char *text, size_t siz
         hint = "2/8/4/6 MOVE     5 OPEN";
         break;
     case GAMES: case APPS: {
-        static const char *const list[][4] = {
-            { "Slide", "Snake", "Tetris", "Flappy" },
+        static const char *const list[][5] = {
+            { "Slide", "Snake", "Tetris", "Flappy", "Vox" },
             { "USB video", "Slide USB", "Stopwatch", "Key tester" }
         };
-        static const char *const info[][4] = {
-            { "/home", "Arcade", "Blocks", "Arcade" },
+        static const char *const info[][5] = {
+            { "/home", "Arcade", "Blocks", "Arcade", "MC 1.8" },
             { ".nnv", ".nns", "Timer", "1-9" }
         };
-        int i = m->page == APPS;
+        int i = m->page == APPS, first = r > 3 ? (int)r - 3 : 0;
         header(c, tiles[m->tile], "QUICK START");
-        for (int j = 0; j < 4; j++) row(c, j, j == r, list[i][j], info[i][j]);
+        for (int j = 0; j < 4; j++) row(c, j, first + j == (int)r, list[i][first + j], info[i][first + j]);
         break;
     }
     case VIDEO:

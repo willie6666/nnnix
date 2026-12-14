@@ -1,0 +1,203 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* bin/vox_world.c and bin/vox_render.c: the window's addressing and moving,
+ * the block classes, the ray caster, a captured join filling the window (when
+ * given), and pictures of a made-up scene.
+ *
+ *   test_vox_world [-o DIR] [CAPTURE]     -o: write the pictures as PBM there
+ */
+#include "../../bin/vox_proto.h"
+#include "../../bin/vox_render.h"
+#include "../../bin/vox_world.h"
+#include "check.h"
+#include <stdlib.h>
+#include <string.h>
+
+static struct vw w;
+
+static void flat(void)
+{
+    static const uint8_t profile[VW_H] = { VW_DARK, VW_DARK, VW_DARK, VW_LIGHT };   /* superflat from y 0 */
+    memcpy(w.tmpl, profile, sizeof profile);
+    vw_reset(&w, 100, 4, -50);
+}
+
+static void window(void)
+{
+    flat();
+    CHECK_EQ_INT(w.yb, 0);
+    CHECK_EQ_INT(w.ox, 88);                             /* 100 - 12, down to a multiple of 8 */
+    CHECK_EQ_INT(w.oz, -64);
+    CHECK_EQ_INT(vw_get(&w, 100, 3, -50), VW_LIGHT);
+    CHECK_EQ_INT(vw_get(&w, 100, 4, -50), VW_AIR);
+    CHECK_EQ_INT(vw_get(&w, 100, -1, -50), VW_DARK);    /* below the window */
+    CHECK_EQ_INT(vw_get(&w, 87, 3, -50), VW_AIR);       /* beside it */
+    vw_set(&w, 100, 5, -50, VW_DARK);
+    vw_set(&w, 119, 14, -33, VW_LIQUID);                /* the far corner */
+    CHECK_EQ_INT(vw_get(&w, 100, 5, -50), VW_DARK);
+    CHECK_EQ_INT(vw_get(&w, 119, 14, -33), VW_LIQUID);
+    CHECK_EQ_INT(vw_get(&w, 119, 13, -33), VW_AIR);
+    CHECK_EQ_INT(vw_get(&w, 119, 15, -33), VW_AIR);                /* above */
+    vw_set(&w, 120, 5, -50, VW_DARK);                   /* outside: nothing, and not wrapped onto x 88 */
+    CHECK_EQ_INT(vw_get(&w, 88, 5, -50), VW_AIR);
+    /* Moving 8 east: x 88-95 leave, 120-127 come with the profile; the rest stays. */
+    vw_follow(&w, 108, -50);
+    CHECK_EQ_INT(w.ox, 96);
+    CHECK_EQ_INT(vw_get(&w, 100, 5, -50), VW_DARK);
+    CHECK_EQ_INT(vw_get(&w, 120, 5, -50), VW_AIR);
+    CHECK_EQ_INT(vw_get(&w, 120, 3, -50), VW_LIGHT);
+    CHECK_EQ_INT(vw_get(&w, 127, 3, -33), VW_LIGHT);
+    CHECK_EQ_INT(vw_get(&w, 92, 3, -50), VW_AIR);       /* gone */
+    vw_follow(&w, 108, -62);                            /* 16 north */
+    CHECK_EQ_INT(w.oz, -80);
+    CHECK_EQ_INT(vw_get(&w, 100, 5, -50), VW_DARK);
+    CHECK_EQ_INT(vw_get(&w, 100, 3, -80), VW_LIGHT);
+    CHECK_EQ_INT(vw_get(&w, 119, 14, -33), VW_AIR);     /* z -33 left the window */
+    vw_follow(&w, 1000, 1000);                          /* far: all profile */
+    CHECK_EQ_INT(vw_get(&w, 1000, 3, 1000), VW_LIGHT);
+    CHECK_EQ_INT(vw_get(&w, 1000, 4, 1000), VW_AIR);
+    /* Classes. */
+    CHECK_EQ_INT(vw_class(0), VW_AIR);
+    CHECK_EQ_INT(vw_class(1 << 4), VW_DARK);            /* stone */
+    CHECK_EQ_INT(vw_class(2 << 4), VW_LIGHT);           /* grass */
+    CHECK_EQ_INT(vw_class(9 << 4), VW_LIQUID);          /* water */
+    CHECK_EQ_INT(vw_class(31 << 4 | 1), VW_AIR);        /* tall grass */
+    CHECK_EQ_INT(vw_class(35 << 4 | 14), VW_LIGHT);     /* red wool */
+    CHECK_EQ_INT(vw_class(50 << 4 | 5), VW_AIR);        /* torch */
+    CHECK_EQ_INT(vw_class(197 << 4), VW_DARK);          /* dark oak door */
+    CHECK_EQ_INT(vw_class(300 << 4), VW_DARK);
+}
+
+static void cast(void)
+{
+    flat();
+    vw_set(&w, 103, 4, -50, VW_DARK);
+    struct vw_hit h;
+    int32_t eye[3] = { 100 * 4096 + 2048, 5 * 4096 + 2548, -50 * 4096 + 2048 };
+    struct vw_ray down = { { 0, -4096, 0 }, { 0, vw_inv(-4096), 0 }, 20 << 12 };
+    down.inv[0] = down.inv[2] = 1 << 22;
+    CHECK(vw_cast(&w, eye, &down, &h));
+    CHECK_EQ_INT(h.b[1], 3);
+    CHECK_EQ_INT(h.axis, 1);
+    CHECK_EQ_INT(h.step, -1);
+    CHECK_EQ_INT(h.cls, VW_LIGHT);
+    CHECK(h.t > 4096 + 2548 - 16 && h.t <= 4096 + 2548);   /* from 5.62 to the top of y 3, at 4 (1/256 steps) */
+    struct vw_ray east = { { 4096, 0, 0 }, { vw_inv(4096), 1 << 22, 1 << 22 }, 20 << 12 };
+    east.d[1] = -1;                                     /* not exactly level */
+    eye[1] = 4 * 4096 + 2048;
+    CHECK(vw_cast(&w, eye, &east, &h));
+    CHECK_EQ_INT(h.b[0], 103);
+    CHECK_EQ_INT(h.axis, 0);
+    CHECK_EQ_INT(h.step, 1);
+    CHECK_EQ_INT(h.t, 2 * 4096 + 2048);
+    struct vw_ray up = { { 0, 4096, 0 }, { 1 << 22, vw_inv(4096), 1 << 22 }, 20 << 12 };
+    CHECK(!vw_cast(&w, eye, &up, &h));                  /* the sky */
+    struct vw_ray west = { { -4096, 0, 0 }, { vw_inv(-4096), 1 << 22, 1 << 22 }, 40 << 12 };
+    CHECK(!vw_cast(&w, eye, &west, &h));                /* off the window's side */
+    CHECK_EQ_INT(vr_sin(0), 0);
+    CHECK_EQ_INT(vr_sin(16384), 4096);
+    CHECK_EQ_INT(vr_sin(32768), 0);
+    CHECK_EQ_INT(vr_sin(49152), -4096);
+    int32_t fx, fz;
+    vr_forward(16384, &fx, &fz);                        /* yaw 90: west */
+    CHECK_EQ_INT(fx, -4096);
+    CHECK_EQ_INT(fz, 0);
+}
+
+/* A join captured from the superflat server: the window around the spawn
+ * fills with the flat profile. */
+static struct vp vp;
+static int placed;
+
+static void on_event(void *ctx, const struct vp_event *e)
+{
+    (void)ctx;
+    if (e->type == VP_POSITION && !placed) {
+        vw_reset(&w, e->v[0] >> 8, e->v[1] >> 8, e->v[2] >> 8);
+        placed = 1;
+    }
+    if (e->type == VP_COLUMN) vw_column(&w, e->v[0], e->v[1], e->v[3]);
+    if (e->type == VP_BLOCK) vw_set(&w, e->v[0], e->v[1], e->v[2], vw_class((unsigned)e->v[3]));
+}
+
+static void on_blocks(void *ctx, int32_t cx, int32_t cz, unsigned sy, unsigned index, const uint8_t *le, unsigned count)
+{
+    (void)ctx;
+    vw_blocks(&w, cx, cz, sy, index, le, count);
+}
+
+static void capture(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) { fprintf(stderr, "test_vox_world: no %s\n", path); exit(2); }
+    static uint8_t buf[4096];
+    struct vp_sink sink = { on_event, on_blocks, 0 };
+    memset(&w, 0, sizeof w);
+    memset(w.cell, 0x55, sizeof w.cell);               /* all dark: the columns must clear it */
+    vp_init(&vp, &sink);
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) vp_feed(&vp, buf, (uint32_t)n);
+    fclose(f);
+    CHECK(placed);
+    unsigned wrong = 0;
+    for (int32_t y = w.yb; y < w.yb + VW_H; ++y)
+        for (int32_t z = w.oz; z < w.oz + VW_W; ++z)
+            for (int32_t x = w.ox; x < w.ox + VW_W; ++x) {
+                unsigned want = y < 3 ? VW_DARK : y == 3 ? VW_LIGHT : VW_AIR;
+                wrong += vw_get(&w, x, y, z) != want;
+            }
+    CHECK_EQ_INT(wrong, 0);
+    CHECK_EQ_INT(w.tmpl[3 - w.yb], VW_LIGHT);
+    printf("test_vox_world: %s: window at %d %d %d\n", path, (int)w.ox, (int)w.yb, (int)w.oz);
+}
+
+static const char *out_dir;
+
+static unsigned picture(const char *name, int32_t ex, int32_t ey, int32_t ez, unsigned yaw, int32_t shear)
+{
+    static uint8_t fb[1024];
+    int32_t eye[3] = { ex, ey, ez };
+    vr_frame(fb, &w, eye, yaw, shear);
+    unsigned dark = 0;
+    for (int i = 0; i < 1024; ++i) dark += (unsigned)__builtin_popcount(fb[i]);
+    if (out_dir) {
+        char path[512];
+        snprintf(path, sizeof path, "%s/%s.pbm", out_dir, name);
+        FILE *f = fopen(path, "w");
+        fprintf(f, "P1\n128 64\n");
+        for (int y = 0; y < 64; ++y) {
+            for (int x = 0; x < 128; ++x) fputc('0' + (fb[x + 128 * (y / 8)] >> (y % 8) & 1), f);
+            fputc('\n', f);
+        }
+        fclose(f);
+    }
+    return dark;
+}
+
+static void pictures(void)
+{
+    flat();
+    for (int y = 4; y < 7; ++y) vw_set(&w, 104, y, -46, VW_DARK);         /* a pillar */
+    for (int x = 98; x < 103; ++x) vw_set(&w, x, 4, -44, VW_LIGHT);       /* a wall */
+    for (int x = 98; x < 103; ++x) vw_set(&w, x, 5, -44, VW_LIGHT);
+    vw_set(&w, 96, 4, -47, VW_LIQUID);
+    int32_t ex = 100 * 4096 + 2048, ey = 4 * 4096 + 6636, ez = -50 * 4096 + 2048;
+    unsigned level = picture("level", ex, ey, ez, 0, 0);
+    unsigned down = picture("down", ex, ey, ez, 0, -3000);
+    unsigned up = picture("up", ex, ey, ez, 0, 4000);
+    picture("turned", ex, ey, ez, 0xe000, -1200);
+    picture("diagonal", ex, ey, ez, 0x2000, -600);
+    CHECK(level > 500 && level < 6000);
+    CHECK(down > level);
+    CHECK(up < level);
+}
+
+int main(int argc, char **argv)
+{
+    int i = 1;
+    if (argc > 2 && !strcmp(argv[1], "-o")) { out_dir = argv[2]; i = 3; }
+    window();
+    cast();
+    pictures();
+    if (i < argc) capture(argv[i]);
+    return check_summary("test_vox_world");
+}

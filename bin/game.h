@@ -44,6 +44,9 @@ int  game_typed(char *out, int max);
 void game_show_until(uint32_t at);
 void game_wait_until(uint32_t at);
 
+/* The picture itself: GAME_W x GAME_H in /dev/lcd's layout (byte x + 128 * (y / 8),
+ * bit y % 8, set is dark), for drawing it all at once. */
+uint8_t *game_fb(void);
 void game_clear(void);
 void game_pixel(int x, int y, int on);
 int  game_get(int x, int y);

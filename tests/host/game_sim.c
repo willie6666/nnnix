@@ -16,6 +16,9 @@
  * /dev/audio takes samples into DIR/audio.u8, each stamped with the clock:
  * DIR/audio.txt lists "MS BYTES" per write. /dev/tone's words go to
  * DIR/tone.txt as "MS CENTIHERTZ", "MS volume V", "MS wave W" and "MS close".
+ * One TCP socket is real (vox: build/host/sim_vox ... -- IP PORT NAME): while
+ * it is open the clock follows real time, since the other end does not wait,
+ * and the bytes received are kept in DIR/net.bin.
  * The game's output goes to stdout, then "sim: ended at MS ms". It must end
  * by the script's last step + 60 s (a script that does not end it fails). */
 #include <stdint.h>
@@ -24,7 +27,12 @@
 #include <string.h>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
 #include "../../lib/nnlib.h"
 #include "../../lib/sys.h"
 #include "../../drivers/font3x5.h"
@@ -43,6 +51,7 @@ const char *errstr(int e) { (void)e; return "error"; }
 #define FD_FILE 13
 #define FD_TONE 14
 #define FD_DIR 15
+#define FD_SOCK 16
 #define STEPS 512
 
 static struct step { uint32_t at; uint8_t type, code, down, shot; int8_t dy; char ch; uint16_t knob; } steps[STEPS];
@@ -52,6 +61,7 @@ static int nsteps, next_step;
 static uint32_t now, limit;
 static uint8_t frame[1024];
 static const char *dir = ".";
+static int sock = -1;                 /* a real TCP connection; while open, time is real too */
 
 static void shot(uint32_t at)
 {
@@ -76,11 +86,63 @@ static void advance(uint32_t ms)
     if (now > limit) { printf("sim: still running at %u ms\n", (unsigned)now); exit(1); }
 }
 
+static FILE *fopen_in_dir(const char *name)
+{
+    char path[512];
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    return fopen(path, "wb");
+}
+
+/* While a connection is open, `now` keeps up with the real clock. */
+static uint32_t real_base;
+static uint64_t real_start;
+
+static uint64_t real_us(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
+}
+
+static uint32_t real_ms(void) { return real_base + (uint32_t)((real_us() - real_start) / 1000u); }
+
 intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
 {
     switch (n) {
-    case SYS_UPTIME: return (intptr_t)now;
-    case SYS_SLEEP: advance((uint32_t)a); return 0;
+    case SYS_UPTIME:
+        if (sock >= 0) {                     /* real time: the server does not wait */
+            uint32_t real = real_ms();
+            if (real > now) advance(real - now);
+        }
+        return (intptr_t)now;
+    case SYS_SLEEP:
+        if (sock >= 0) usleep((useconds_t)a * 1000u);
+        advance((uint32_t)a);
+        return 0;
+    case SYS_SOCKET:
+        if (a != NN_SOCK_TCP || sock >= 0) return SYS_EMFILE;
+        sock = socket(AF_INET, SOCK_STREAM, 0);
+        real_base = now;
+        real_start = real_us();
+        return sock < 0 ? SYS_EIO : FD_SOCK;
+    case SYS_CONNECT: {
+        const struct nn_sockaddr *na = (const struct nn_sockaddr *)b;
+        struct sockaddr_in sa = { .sin_family = AF_INET, .sin_port = htons(na->port) };
+        memcpy(&sa.sin_addr, na->ip, 4);
+        return a == FD_SOCK && !connect(sock, (struct sockaddr *)&sa, sizeof sa) ? 0 : SYS_EIO;
+    }
+    case SYS_SOCKINFO: {
+        struct nn_sockinfo *i = (struct nn_sockinfo *)b;
+        int avail = 0;
+        char c;
+        if (a != FD_SOCK) return SYS_EBADF;
+        memset(i, 0, sizeof *i);
+        ioctl(sock, FIONREAD, &avail);
+        i->state = avail || recv(sock, &c, 1, MSG_PEEK | MSG_DONTWAIT) < 0 ? NN_SS_ESTABLISHED : NN_SS_CLOSE_WAIT;
+        i->rx = (uint16_t)(avail > 2048 ? 2048 : avail);
+        i->tx_free = 2048;
+        return 0;
+    }
     case SYS_OPEN: {
         char path[512];
         if (!strcmp((const char *)a, "/dev/input")) return FD_INPUT;
@@ -142,12 +204,14 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         if (a == FD_DIR && dirp) { closedir(dirp); dirp = 0; }
         if (a == FD_AUDIO && audio) { fclose(audio); fclose(audio_log); audio = audio_log = 0; }
         if (a == FD_TONE && tone) { fprintf(tone, "%u close\n", (unsigned)now); fclose(tone); tone = 0; }
+        if (a == FD_SOCK && sock >= 0) { close(sock); sock = -1; }
         return 0;
     case SYS_LSEEK:
         if (a != FD_FILE || !file || fseek(file, (long)b, (int)c)) return SYS_EINVAL;
         return (intptr_t)ftell(file);
     case SYS_WRITE:
         if (a == FD_LCD) { memcpy(frame, (const void *)b, c < 1024 ? (size_t)c : 1024u); return c; }
+        if (a == FD_SOCK) return send(sock, (const void *)b, (size_t)c, 0) == c ? c : SYS_EIO;
         if (a == FD_TONE && tone) {
             if (c % 4) return SYS_EINVAL;
             for (intptr_t i = 0; i < c; i += 4) {
@@ -175,6 +239,12 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         return c;
     case SYS_READ: {
         if (a == FD_FILE && file) return (intptr_t)fread((void *)b, 1, (size_t)c, file);
+        if (a == FD_SOCK) {                  /* what came is kept in DIR/net.bin */
+            static FILE *net;
+            ssize_t got = recv(sock, (void *)b, (size_t)c, MSG_DONTWAIT);
+            if (got > 0 && (net || (net = fopen_in_dir("net.bin")))) { fwrite((void *)b, 1, (size_t)got, net); fflush(net); }
+            return got;
+        }
         if (a != FD_INPUT) return 0;
         struct nn_input_event *e = (struct nn_input_event *)b;
         int got = 0;

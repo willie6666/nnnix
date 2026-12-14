@@ -13,7 +13,7 @@
 #define VOX_PROTO_H
 #include <stdint.h>
 
-#define VP_BULK_MAX 16               /* 0x26 column headers kept; more: VP_BULK_SKIPPED */
+#define VP_BULK_MAX 10               /* 0x26 column headers kept (Paper and vanilla send up to 10); more: VP_BULK_SKIPPED */
 #define VP_NAME_MAX 16
 
 enum {

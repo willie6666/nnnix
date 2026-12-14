@@ -181,6 +181,8 @@ void game_wait_until(uint32_t at)
 
 void game_clear(void) { memset(fb, 0, sizeof fb); }
 
+uint8_t *game_fb(void) { return fb; }
+
 void game_pixel(int x, int y, int on)
 {
     if (x < 0 || x >= GAME_W || y < 0 || y >= GAME_H) return;

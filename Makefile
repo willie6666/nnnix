@@ -70,7 +70,7 @@ status: build/nnnix.bin
 # Programs for /bin, built like the SDK's (sdk/Makefile: -fropi -frwpi, run
 # from APROM by kernel/xip.c) from the commands in bin/: bin/main.c calls
 # cmd_NAME. tools/nnupdate.py --bin build/bin installs them.
-PROGRAMS = play ed wc head tail grep hexdump wget host snake tetris flappy slide remote ping
+PROGRAMS = play ed wc head tail grep hexdump wget host snake tetris flappy slide remote ping vox
 PROG_SRCS_play = bin/play.c
 PROG_SRCS_remote = bin/remote.c
 PROG_SRCS_ed = bin/ed.c bin/edcore.c
@@ -86,6 +86,7 @@ PROG_SRCS_snake = bin/snake.c bin/game.c
 PROG_SRCS_tetris = bin/tetris.c bin/game.c
 PROG_SRCS_flappy = bin/flappy.c bin/game.c
 PROG_SRCS_slide = bin/slide.c bin/game.c
+PROG_SRCS_vox = bin/vox.c bin/vox_proto.c bin/vox_world.c bin/vox_render.c bin/game.c
 PROG_CFLAGS = --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin \
               -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib
 PROG_LDFLAGS = -nostdlib -fuse-ld=lld -Wl,-T,sdk/nxe.ld,--emit-relocs,--gc-sections
@@ -146,7 +147,7 @@ HOST_TESTS += build/host/test_nngray
 HOST_TESTS += build/host/test_lcd build/host/test_lcdmode
 HOST_TESTS += build/host/test_lcdphase
 HOST_TESTS += build/host/test_grayfreq build/host/test_menu
-HOST_TESTS += build/host/test_vox_proto
+HOST_TESTS += build/host/test_vox_proto build/host/test_vox_world
 
 # vox's protocol reader against tools/mcprobe.py: a made-up stream with the edge
 # cases, and a capture from a real server when tools/mcprobe.py --join left one
@@ -157,6 +158,9 @@ build/host/vox_synth.bin: tools/mcprobe.py
 	@mkdir -p build/host
 	$(PYTHON) tools/mcprobe.py --synth $@ --events build/host/vox_synth.events
 build/host/vox_synth.events: build/host/vox_synth.bin
+build/host/test_vox_world: tests/host/test_vox_world.c bin/vox_world.c bin/vox_render.c bin/vox_proto.c
+	@mkdir -p build/host
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined,address -fno-sanitize-recover=undefined $^ -o $@
 build/host/test_vox_proto: tests/host/test_vox_proto.c bin/vox_proto.c bin/vox_proto.h build/host/vox_synth.bin
 	@mkdir -p build/host
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined,address -fno-sanitize-recover=undefined $< -o $@
@@ -249,6 +253,10 @@ GAMES = snake tetris flappy slide
 build/host/sim_%: tests/host/game_sim.c bin/%.c bin/game.c lib/fmt.c drivers/font3x5.c drivers/font5x7.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -D_DEFAULT_SOURCE -DNNNIX_HOST -DGAME=cmd_$* -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+# vox in the simulator, with a real connection: build/host/sim_vox -o DIR STEPS -- IP PORT NAME
+build/host/sim_vox: tests/host/game_sim.c bin/vox.c bin/vox_proto.c bin/vox_world.c bin/vox_render.c bin/game.c lib/fmt.c drivers/font3x5.c drivers/font5x7.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -D_DEFAULT_SOURCE -DNNNIX_HOST -DGAME=cmd_vox -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
 build/host/test_inputev: tests/host/test_inputev.c kernel/inputev.c drivers/hidkey.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
@@ -320,9 +328,10 @@ build/host/test_audio: tests/host/test_audio.c drivers/audioring.h lib/nnv.h bui
 ifeq ($(shell uname -s),Darwin)
 host-test: export TMPDIR := /tmp
 endif
-host-test: $(HOST_TESTS) build/bin/wget.elf $(GAMES:%=build/host/sim_%) build/host/sim_nsh build/host/sim_textutil
-	@for t in $(filter-out build/host/test_vox_proto,$(HOST_TESTS)); do echo "== $$t"; (cd tests/host && ../../$$t) || exit 1; done
+host-test: $(HOST_TESTS) build/bin/wget.elf $(GAMES:%=build/host/sim_%) build/host/sim_nsh build/host/sim_textutil build/host/sim_vox
+	@for t in $(filter-out build/host/test_vox_proto build/host/test_vox_world,$(HOST_TESTS)); do echo "== $$t"; (cd tests/host && ../../$$t) || exit 1; done
 	@echo "== build/host/test_vox_proto"; build/host/test_vox_proto $(VOX_CAPTURES)
+	@echo "== build/host/test_vox_world"; build/host/test_vox_world $(if $(wildcard build/mc/capture.bin),build/mc/capture.bin)
 	@echo "== tests/host/test_mknnf.py"; $(PYTHON) tests/host/test_mknnf.py
 	@echo "== tests/host/test_mknxe.py"; $(PYTHON) tests/host/test_mknxe.py build/bin/wget.elf
 	@echo "== tests/host/test_mkslide.py"; $(PYTHON) tests/host/test_mkslide.py

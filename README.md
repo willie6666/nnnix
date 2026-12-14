@@ -75,6 +75,7 @@ pid name prio state stack_used stack_size cpu_ms
 - SDK file fonts: `libnnfont.a` reads Unicode glyph pixels from compact NNF
   files; `fontdemo` displays WenQuanYi Bitmap Song 12×12 text on the LCD
   ([API, font conversion and demo](docs/FONTS.md)).
+- `vox`: a Minecraft 1.8 client in 12 KiB. It joins a server on the computer (offline mode, no compression), draws the blocks around the player in 3D on the LCD at 4-5 frames/s, and walks, jumps, breaks and places blocks with the keypad ([usage](docs/USER_ENV.md#vox-a-minecraft-18-client), [plan and measurements](docs/MINECRAFT_PLAN.md))
 - LCD grayscale experiments: `graydemo` compares three-phase patterns,
   `graycal` adjusts intermediate shades, and `lcdpwm` tests global pixel
   switching ([measurements, controls and visual limitations](docs/GRAYSCALE.md)).

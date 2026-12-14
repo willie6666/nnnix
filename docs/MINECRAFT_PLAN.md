@@ -1,8 +1,10 @@
 # A 3D Minecraft client for the board: version choice and plan
 
-Created 2026-12-14. Status: **phases 0 and 1 done** (2026-12-14): the test server runs on the
-Mac, the board reaches it, and the C protocol reader decodes real captures exactly
-like the Python reference. Phase 2 (on the board) is next.
+Created 2026-12-14. Status (2026-12-14): **phases 0-5 done, phase 6 in part, phase 7 not
+started.** `vox` runs on the board: it joins the server on the Mac, draws the world in 3D at
+4-6 frames/s, walks, jumps, breaks and places blocks, and starts from the launcher (Games >
+Vox). Not done: chat on the screen, other players, and keeping columns beyond the window
+(phase 7). Results are in "Phases 2-6: what was built" below.
 
 Goal: a program on the NUC140 (working name `vox`) that connects to a
 Minecraft Java Edition server running on the Mac, in offline mode, and
@@ -176,6 +178,92 @@ read packets of 125 KB without holding them.
 - Size on the board: **2.4 KiB at -Oz** (3.1 KiB at -Os), 292 B of state.
   It needs only `__aeabi_uidiv` and `__aeabi_memclr4`, which programs
   already get from `sdk/crt0.c`.
+
+### Phases 2-6: what was built (2026-12-14)
+
+| File | What | ARM size (-Os) |
+| --- | --- | --- |
+| `bin/vox.c` | Connecting, login, answers (Keep Alive, teleports), physics, breaking and placing, the status line, `/etc/vox`, the autopilot (`-a`), `/home/vox.log` | 4.5 KiB |
+| `bin/vox_proto.c` | The phase 1 reader | 3.1 KiB |
+| `bin/vox_world.c` | The window, block classes, the ray caster | 1.3 KiB |
+| `bin/vox_render.c` | The picture | 0.8 KiB |
+| `bin/game.c` | The games' keys and picture (shared) | 2.4 KiB |
+| `sdk/crt0.c` | Program start and the firmware's library calls | 0.8 KiB |
+| | **`vox.nxe`: text 11.7 KiB** (17 KiB available; linked, with unused sections dropped), data and bss 5.6 KiB, stack 1 KiB | |
+
+Decisions and findings:
+
+- **Window:** 32 x 32 blocks, 15 high (5 below the feet, 10 above), 2 bits a
+  block: air, dark solid, light solid, liquid (3,840 B). A 256-entry table
+  (64 B) classes the 1.8 block ids. Addressing is modulo 32, so the window
+  moves (in steps of 8, keeping the player 12-20 blocks from its sides)
+  without copying. The strips it moves onto get the profile of the last
+  column seen at its centre, because the server never resends a column:
+  exact on superflat, a stand-in elsewhere. Phase 7 would replace this.
+- **Renderer:** a ray per pixel (128 x 64), grid traversal in Q12 fixed
+  point. Looking up and down shears the picture (y-shearing) instead of
+  pitching the camera, so a column of pixels shares one horizontal
+  direction and a row one vertical slope: 128 + 2 x 128 divisions a frame
+  instead of three per pixel. Faces are shaded by direction and class with a
+  4x4 Bayer dither; edges are dark lines about a pixel wide, wider where a
+  face is seen aslant; fog lightens beyond 14 blocks. VR1 sets the slope
+  (about 37 degrees up and down).
+- **Physics:** the real client's numbers per 50 ms tick (walk 4.3 blocks/s,
+  jump 0.42, gravity 0.08, drag 0.98), box 0.6 x 1.8, collision per axis
+  against the window. Nothing moves until the column under the player has
+  arrived. Position and look go out each tick they change, else once a
+  second.
+- **Breaking and placing:** a ray from the eyes along the cross, 4 units.
+  Breaking sends Player Digging (start), which creative mode completes at
+  once; placing sends Block Placement against the face hit. At join a
+  Creative Inventory Action puts stone in the first hotbar slot, which is
+  what the server places. Both change the window at once; the server's
+  Block Change confirms. Checked: a second client saw the changed columns.
+- **The stack:** a program's system calls run on its own stack, so sending
+  from inside the reader's callbacks (the kernel's socket code on top of the
+  reader) overflowed it (`/proc/crash`: "stack overflow vox"). The callbacks
+  now only note what to answer; `answer()` sends after the reader returns.
+- **RAM:** `launch` allocates the program while the telnet shell still holds
+  its memory (7,136 B free), so vox must fit beside one telnet session: the
+  window went from 16 to 15 blocks high, the bulk table from 16 to 10
+  entries (Paper and vanilla send at most 10 columns a packet), and buffers
+  shrank.
+- **Testing without hands:** `tests/host/game_sim.c` now has real TCP
+  sockets (time follows the real clock while one is open, and what arrives
+  is kept in `DIR/net.bin`), so `build/host/sim_vox` plays against the
+  server on the Mac and saves PBM screenshots. `tests/host/test_vox_world.c`
+  (in `make host-test`) checks the window, the classes, the ray caster, a
+  captured join filling the window, and renders a made-up scene. `vox -a
+  SECONDS` (autopilot) walks a square, jumps, breaks and places by itself.
+
+Measured on the board (Paper 1.8.8, superflat, view distance 3):
+
+| Run | Result in `/home/vox.log` |
+| --- | --- |
+| `launch vox -a 30` | autopilot done; 954 KiB, 77 columns, 162 frames in 31 s, 5.2/s |
+| `launch vox -a 40` | autopilot done; 1310 KiB, 105 columns, 190 frames in 40 s, 4.7/s |
+| Launcher, server `tp`, then `kick` | kicked by the server; 612 KiB, 49 columns, 128 frames in 30 s, 4.2/s |
+| Launcher, keypad 2 held through diag, then `kick` | kicked by the server; 610 KiB, 49 columns, 102 frames in 21 s, 4.6/s |
+| `launch vox -a 30`, final build | autopilot done; 738 KiB, 60 columns, 184 frames in 31 s, 5.9/s |
+
+The server logged no movement warnings ("moved too quickly", "moved
+wrongly") in any run. A join is about 610 KiB and the window is drawn within
+a few seconds of logging in.
+
+Open:
+
+- One launcher run (the first after flashing) ended with "bad stream" after
+  491 KiB and 40 of 49 columns: the reader got a zero length or an overlong
+  VarInt. Diag key presses and a `tp` had been sent during it. The same
+  steps did not repeat it, and the W5500 driver already reads the received
+  size until two reads agree. Cause unknown.
+- In the launcher, the first keypad press after a telnet session ended
+  started nothing twice; the second did.
+- The diag service has no RAM while vox runs, so it cannot press keys or
+  read the screen then.
+- Phase 6 rest: the chat line and other players. Phase 7: columns beyond
+  the window. Both need RAM that vox does not have beside a telnet shell
+  (about 250 B is left); from the launcher alone there is more.
 
 ### Phase 2: headless client on the board
 

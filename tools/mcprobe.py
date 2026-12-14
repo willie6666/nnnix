@@ -44,7 +44,7 @@ import time
 from fractions import Fraction
 
 PROTOCOL = 47
-BULK_MAX = 16                       # bin/vox_proto.c keeps this many 0x26 column headers
+BULK_MAX = 10                       # bin/vox_proto.c keeps this many 0x26 column headers
 
 
 # --- encoding ---------------------------------------------------------------

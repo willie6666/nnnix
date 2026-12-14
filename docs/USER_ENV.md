@@ -606,7 +606,7 @@ A held keypad button counts once. The IP at the top follows the current interfac
 
 | Tile | Actions |
 | --- | --- |
-| Games | Launch Slide with the charts in `/home`, Snake, Tetris or Flappy. Slide starts at volume 7 (keypad 3/9 change it) with VR1 setting the pitch (keypad 6 toggles it). Use 1 to leave a game or go back through Slide's screens. SW_INT stops the running game. |
+| Games | Launch Slide with the charts in `/home`, Snake, Tetris, Flappy or Vox (the list scrolls to its fifth row; Vox needs `/etc/vox`, see below). Slide starts at volume 7 (keypad 3/9 change it) with VR1 setting the pitch (keypad 6 toggles it). Use 1 to leave a game or go back through Slide's screens. SW_INT stops the running game. |
 | Apps | USB video lists the first four `.nnv` files at the root of `/usb`. Press 5 to play, SW_INT to stop. Slide USB opens the chart picker in `/usb`. Stopwatch uses 5 to start/pause and 9 to reset. Key tester highlights the last key pressed, including 1, so use SW_INT to go back. |
 | Console | Open `nsh`. Enter on a keyboard is a shortcut to Console. Type `exit` or press SW_INT at an empty prompt to return. |
 | Network | Select IP and use 4/6 for addresses, MAC and lease details. DHCP requests a lease. Set static IP edits the IP, mask, gateway and DNS. Services toggles Telnet and HTTP. Only enable them on a trusted LAN. |
@@ -812,6 +812,44 @@ RAM (its stack and a 1 KiB picture) while it runs. They are also built for
 the host (`make build/host/sim_tetris` ...): `tests/host/game_sim.c` runs one
 on a simulated clock with keys from the command line and saves the screen as
 PBM pictures.
+
+### vox: a Minecraft 1.8 client
+
+`vox` joins a Minecraft Java Edition 1.8.x server (protocol 47) and shows
+the world in 3D on the LCD. The server must be in offline mode with
+compression off; `tools/mcserver.sh` runs such a server on a computer
+(docs/MINECRAFT_PLAN.md: Paper 1.8.8, a superflat world, creative mode).
+
+```
+echo 192.168.2.224 25565 nnnix > /etc/vox   server IP, port (default 25565), player name (default nnnix)
+vox                                           join the server in /etc/vox (also Games > Vox in the launcher)
+vox 192.168.2.224                             or name it
+vox -a 30 192.168.2.224                       autopilot for 30 s: walks, turns, jumps, breaks and places by itself
+```
+
+| | keypad | keyboard |
+| --- | --- | --- |
+| forward, back | 2, 8 | up, down (W, S) |
+| turn left, right | 4, 6 | left, right (A, D) |
+| step left, right | 7, 9 | [ and ] |
+| jump | 5 | Space |
+| break the block at the cross | 3 | = |
+| place stone against it | 1 | Page Down |
+| look up and down | VR1 | |
+| end | SW_INT | Esc, q |
+
+The top line shows the block position (x, y, z) and frames per second. Each
+run adds a line to `/home/vox.log`: why it ended, KiB received, columns,
+frames and the frame rate. On the board it draws 4 to 5 frames a second; a
+join to the superflat world is about 610 KiB.
+
+It keeps only the blocks around the player: 32 by 32 blocks, from 5 below
+the feet to 10 above them. Further away the picture ends (the horizon), and
+ground the server sent while it was outside that window comes back as the
+ground last seen (right on a superflat world, not on hills or buildings).
+The program takes 12 KiB of APROM and about 6.7 KiB of RAM (5.6 KiB of data, a 1 KiB stack), so it starts from
+the launcher or with `launch` beside one telnet session, not from a shell that
+holds more.
 
 ### slide: a melody game for a slide instrument
 

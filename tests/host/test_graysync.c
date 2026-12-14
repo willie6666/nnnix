@@ -141,16 +141,20 @@ int main(void)
     /* The command goes out on the first phase of every n-th cycle only. */
     unsigned due = 0;
     for (uint32_t p = 0; p < 60; ++p) {
-        due += (unsigned)sync_due(&c, p);
-        if (sync_due(&c, p)) CHECK_EQ_INT(p % 6, 0);
+        due += (unsigned)sync_due(&c, p, 0);
+        if (sync_due(&c, p, 0)) CHECK_EQ_INT(p % 6, 0);
+        CHECK(sync_due(&c, p, 1));                         /* S: the next phase, whatever it is */
     }
     CHECK_EQ_INT(due, 10);
-    c.method = 0; CHECK(!sync_due(&c, 0));
+    c.every = 0;                                           /* the default: only on S */
+    for (uint32_t p = 0; p < 60; ++p) CHECK(!sync_due(&c, p, 0));
+    CHECK(sync_due(&c, 7, 1));
+    c.method = 0; CHECK(!sync_due(&c, 0, 0)); CHECK(!sync_due(&c, 0, 1));
 
     c = (struct config){13158, 3, 5, 2}; CHECK(valid(&c));
     c.period = 7999; CHECK(!valid(&c)); c.period = 40001; CHECK(!valid(&c)); c.period = 13158;
     c.cycle = 4; CHECK(!valid(&c)); c.cycle = 3;
-    c.every = 0; CHECK(!valid(&c)); c.every = 9; CHECK(!valid(&c)); c.every = 8; CHECK(valid(&c));
+    c.every = 0; CHECK(valid(&c)); c.every = 9; CHECK(!valid(&c)); c.every = 8; CHECK(valid(&c));
     c.method = 4; CHECK(!valid(&c));
     CHECK_EQ_INT(method_index("den"), 1); CHECK_EQ_INT(method_index("frm"), 3); CHECK_EQ_INT(method_index("x"), -1);
     unsigned v = 0;

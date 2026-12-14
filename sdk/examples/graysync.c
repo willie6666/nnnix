@@ -23,13 +23,16 @@
  * the phase starts, when the scan should be past it; then the command; then
  * pages 1-7, which outrun a top-down scan (0.6 ms a page against ~1.6 ms).
  *
- * The command goes out once every N gray cycles (an even number of scans by
- * default, so a polarity counter reset by it still alternates). It is sent
+ * M only picks the method; S (or keypad 5) sends its commands once, at the
+ * next phase start. With -n N (or the N key) they also go out every N gray
+ * cycles; N=0, the default, never repeats them, because on the board DEN
+ * repeated every 6 scans blanked the panel. With a 3-phase cycle use an even
+ * N, so a polarity counter reset by the command still alternates. It is sent
  * directly on SPI3 with interrupts off for a few microseconds, while this
  * program holds /dev/lcd; every sequence ends in the state it started from.
  * Whether any of them really restarts the scan is what is being tested.
  *
- * -m off|den|mux|frm  -p US|-r HZ (phase)  -c 3|5  -n CYCLES  -t SECS
+ * -m off|den|mux|frm  -p US|-r HZ (phase)  -c 3|5  -n 0..8 CYCLES  -t SECS
  */
 #include "nnnix.h"
 #include "../../arch/nuc140/regs.h"
@@ -132,14 +135,14 @@ static void caption(uint8_t *ink, const struct config *c)
     snprintf(line, sizeof line, "%s %uUS %u.%02uHZ C%u N%u", methods[c->method].name, c->period,
              mhz / 1000, mhz % 1000 / 10, c->cycle, c->every);
     text(ink, 0, 0, line);
-    text(ink, 0, 6, "M:SYNC C:3/5 N:EVERY Q/E A/D");
-    text(ink, 0, 11, "<>:200US TOP:SAME BOT:MIX");
+    text(ink, 0, 6, "M:PICK S:SEND N:AUTO C:3/5");
+    text(ink, 0, 11, "Q/E:1 A/D:50 <>:200US");
 }
 
 static int valid(const struct config *c)
 {
     return c->period >= MIN_US && c->period <= MAX_US && c->method < METHODS &&
-           (c->cycle == 3 || c->cycle == 5) && c->every >= 1 && c->every <= 8;
+           (c->cycle == 3 || c->cycle == 5) && c->every <= 8;
 }
 
 /* The method's commands, chip select held, interrupts off so nothing can
@@ -171,11 +174,12 @@ static int write_run(int lcd, const uint8_t *frame, unsigned offset, unsigned le
     return n == (int)length ? 0 : n < 0 ? n : SYS_EIO;
 }
 
-/* Is this phase one that carries the command? The first phase of every
- * n-th gray cycle. */
-static int sync_due(const struct config *c, uint32_t phases)
+/* Does this phase carry the command? The first phase of every n-th gray
+ * cycle, or the next phase after S; never with OFF. */
+static int sync_due(const struct config *c, uint32_t phases, int once)
 {
-    return c->method && phases % (c->cycle * c->every) == 0;
+    if (!c->method) return 0;
+    return once || (c->every && phases % (c->cycle * c->every) == 0);
 }
 
 static uint32_t micros(void)
@@ -228,7 +232,7 @@ static void report(const struct stats *s)
 
 int main(int argc, char **argv)
 {
-    struct config c = {13158, 0, 3, 2};
+    struct config c = {13158, 0, 3, 0};
     unsigned seconds = 0;
     for (int i = 1; i < argc; ++i) {
         unsigned *v, max, rate = 0;
@@ -262,7 +266,7 @@ int main(int argc, char **argv)
     struct stats s = {0};
     uint32_t start = sys_uptime(), next = 0;
     unsigned phase = 0;
-    int changed = 1;
+    int changed = 1, once = 0;
     for (;;) {
         struct config proposal = c;
         struct nn_input_event events[4] = {0};
@@ -273,12 +277,15 @@ int main(int argc, char **argv)
             if (!ev->value) continue;
             unsigned key = ev->code;
             if (ev->type == NN_INPUT_PAD && key >= 1 && key <= METHODS) proposal.method = key - 1;
+            if (ev->type == NN_INPUT_PAD && key == 5) once = 1;
             if (ev->type != NN_INPUT_KEY) continue;
             if (key == NN_KEY_ENTER || key == NN_KEY_ESC) goto finished;
             if (key == NN_KEY_A + 12) proposal.method = (proposal.method + 1) % METHODS;   /* M */
             if (key >= NN_KEY_1 && key < NN_KEY_1 + METHODS) proposal.method = key - NN_KEY_1;
             if (key == NN_KEY_A + 2) proposal.cycle = proposal.cycle == 3 ? 5 : 3;          /* C */
-            if (key == NN_KEY_A + 13) proposal.every = proposal.every >= 8 ? 1 : proposal.every >= 4 ? 8 : proposal.every >= 2 ? 4 : 2; /* N */
+            if (key == NN_KEY_A + 13)                                                        /* N */
+                proposal.every = proposal.every >= 8 ? 0 : proposal.every >= 4 ? 8 : proposal.every >= 2 ? 4 : proposal.every + 1;
+            if (key == NN_KEY_A + 18) once = 1;                                              /* S */
             if (key == NN_KEY_LEFT) proposal.period += 200;
             if (key == NN_KEY_RIGHT) proposal.period -= 200;
             if (key == NN_KEY_A) proposal.period += 50;
@@ -296,7 +303,7 @@ int main(int argc, char **argv)
             if (s.phases) report(&s);
             caption(ink, &c);
             unsigned mhz = 1000000000u / c.period;
-            printf("graysync: %s every %u cycles, phase %u us (%u.%03u Hz), %u-phase cycle\n",
+            printf("graysync: %s, repeat every %u cycles (0: only on S), phase %u us (%u.%03u Hz), %u-phase cycle\n",
                    methods[c.method].name, c.every, c.period, mhz / 1000, mhz % 1000, c.cycle);
             memset(&s, 0, sizeof s);
             s.start = sys_uptime();
@@ -313,10 +320,12 @@ int main(int argc, char **argv)
         if (late > 100) ++s.late;
         if (late > 0 && (uint32_t)late > s.worst) s.worst = (uint32_t)late;
         if (late > 500) { next = at; ++s.restarts; }
-        if (sync_due(&c, s.phases)) {
+        if (sync_due(&c, s.phases, once)) {
             if (send_commands(&methods[c.method]) < 0) ++s.errors;
             else ++s.syncs;
         }
+        if (once) printf("graysync: %s sent once\n", c.method ? methods[c.method].name : "OFF: nothing");
+        once = 0;
         e = write_run(lcd, out, 128, 896);       /* pages 1-7, ahead of the scan */
         if (e < 0) break;
         unsigned tx = micros() - at;
@@ -334,6 +343,6 @@ done:
     if (e < 0) { printf("graysync: %s\n", errstr(e)); return e == SYS_EINTR ? 130 : 1; }
     return 0;
 usage:
-    puts("usage: graysync [-m off|den|mux|frm] [-p US|-r HZ] [-c 3|5] [-n 1..8] [-t SECS]");
+    puts("usage: graysync [-m off|den|mux|frm] [-p US|-r HZ] [-c 3|5] [-n 0..8] [-t SECS]");
     return 2;
 }

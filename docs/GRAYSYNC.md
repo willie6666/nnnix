@@ -54,14 +54,16 @@ One phase is one picture, held for about one scan (`-p`, default 13158 µs =
 
 1. Page 0 of the next picture is written 600 µs early, when a top-down scan
    should be at the bottom.
-2. On the first phase of every N-th cycle (`-n`, default 2) the method's two
-   commands go out, with interrupts off for a few microseconds so the
-   program can never stop between "off" and "on".
+2. When S (or the board's keypad 5) was pressed, or on the first phase of
+   every N-th cycle when `-n` is above 0, the method's two commands go out,
+   with interrupts off for a few microseconds so the program can never stop
+   between "off" and "on". The default `-n 0` sends them only on S.
 3. Pages 1-7 follow; they take about 0.6 ms a page, faster than the scan's
    ~1.6 ms, so they stay ahead of it.
 
-With N=2 the command comes every 6 (or 10) scans, an even number: if it
-resets an alternating drive polarity, both polarities still get equal time.
+With a 3-phase cycle and an even N the command comes every 6, 12 or 24
+scans, an even number: if it resets an alternating drive polarity, both
+polarities still get equal time.
 
 The top text pages are the same in every phase. Rows 16-39 (**SAME**) switch
 every pixel of a shade together, which shows tearing most clearly; rows
@@ -83,21 +85,21 @@ python3 tools/nncp.py --host 192.168.2.214 put sdk/build/graysync.nxe /bin/grays
 ## Trying it on the board
 
 ```sh
-graysync -t 60                 # OFF, 76 Hz phases: find the panel's real scan rate
-graysync -m den -t 60          # then each method in turn
-graysync -m mux -t 60
-graysync -m frm -t 60
-graysync -m den -c 5 -t 60     # five-phase cycle, 40%/60% middle shades
+graysync                       # OFF, 76 Hz phases: find the panel's real scan rate
+graysync -m mux                # M picks a method, S sends it once
+graysync -m frm -n 8           # and every 8 cycles (24 scans) as well
+graysync -c 5                  # five-phase cycle, 40%/60% middle shades
 ```
 
 | Key | Effect |
 | --- | --- |
-| M, or USB keyboard 1-4, or the board's keypad 1-4 | OFF, DEN, MUX, FRM |
+| M, or USB keyboard 1-4, or the board's keypad 1-4 | pick OFF, DEN, MUX, FRM (sends nothing) |
+| S, or the board's keypad 5 | send the picked method's commands once |
 | Left / Right | phase 200 µs longer / shorter |
 | A / D | phase 50 µs longer / shorter |
 | Q / E | phase 1 µs longer / shorter |
 | C | 3- or 5-phase cycle |
-| N | command every 1, 2, 4, 8 cycles |
+| N | repeat every 0 (only on S), 1, 2, 4, 8 cycles |
 | Enter / Escape / SW_INT / Ctrl-C | end |
 
 The summary printed on exit or on every change gives phases per second,
@@ -124,6 +126,30 @@ Run tests for a minute or so at a time. If a faint copy of the test picture
 stays on the panel after the program ends, stop and leave the board running
 the normal console for a while; an LCD driven with an unbalanced polarity
 can hold an image.
+
+## On the board, 2026-12-14
+
+The first version repeated the command every 6 scans as soon as M picked a
+method. The user reported that OFF (no command, 13158 µs a phase) already
+looked good, with the shades now and then shifting slightly; after pressing
+M the picture could vanish and a single line ran from top to bottom over and
+over. One press of M picks DEN, so the likeliest reading is that `AE` puts
+the controller to sleep and lets the LCD voltage fall, and the panel never
+recovered before the next `AE AF`. Which method was showing was not
+confirmed. The line suggests that the command does disturb the scan, but
+this is not proof of a usable restart.
+
+So M now only picks a method and S sends it once. The slight shade shift in
+OFF fits the phase period running a little off the panel's own scan: each
+time the boundary between two pictures crosses the screen, one band shows a
+phase twice or skips one. With A/D and then Q/E it should be possible to
+make that rare; a period 1 µs from the panel's gives one crossing every
+few minutes, though temperature moves the panel's clock.
+
+Next on the board: tune OFF until the shift is rare and note the period;
+then pick MUX or FRM and press S at moments when a shifted band is visible,
+and see whether the band jumps away or disappears. DEN only once, if at
+all.
 
 ## Not done yet
 

@@ -85,8 +85,8 @@ static unsigned shade(const struct vw *w, const int32_t eye[3], const struct vw_
             else k = a == 1 ? T_GRASS : T_SIDE;
             return 2 * (texture[k][row] >> (2 * col) & 3) + (a == 2);
         }
-    } else {
-        lv -= (t - (14 << 12)) >> 13;                   /* fog: a level lighter every 2 blocks */
+    } else if (t > (14 << 12)) {
+        lv -= (t - (14 << 12)) >> 13;                   /* fog: a level lighter every 2 blocks from 14 */
         if (lv < 0) lv = 0;
     }
     return (unsigned)(lv * 6 + 8) >> 4;
@@ -173,6 +173,7 @@ void vr_page(uint8_t lo[64], uint8_t hi[64], int page, const struct vw *w, const
             /* Seven tones: the four levels and, between two of them, a
              * checkerboard of both. */
             unsigned v = (shade(w, eye, &r, &h) + ((x ^ y) & 1)) >> 1;
+            if (v > 3) v = 3;                           /* tone 7: a black texel on a z side, or past 6 by fog */
             l |= (v & 1u) << y;
             m |= (v >> 1) << y;
         }

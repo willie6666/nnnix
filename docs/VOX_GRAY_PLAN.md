@@ -117,3 +117,19 @@ bit a block (+1,920 B, not likely to fit). Decide after steps 1 and 2.
   for steps 1 and 2 together.
 - **Tests:** new reference hashes; the water differs between two values of
   `vr_frame`; stone near by has light specks and far off has none.
+
+## Review fixes (2026-12-15)
+
+- A black texel on a z side made tone 7, which wrapped: that pixel showed
+  white and set a bit in the row below. Tones now stop at level 3; the test
+  for near stone checks that it has no white.
+- Faces 11 to 14 blocks away were drawn a level darker than nearer and
+  farther ones (the fog's formula went negative before 14). Fog now starts
+  at 14 only.
+- The crosshair was an XOR of each phase, so over level 1 or 2 it only
+  became the other middle level. It is now black over levels 0-1 and white
+  over 2-3, the same in every phase.
+- drivers/lcd.c: lcd_clear(), which runs when a program lets the LCD go,
+  sets the SPI divider back too, so a gray program that crashes does not
+  leave the kernel's console at 12.5 MHz. Needs the firmware reflashed;
+  vox does not depend on it.

@@ -831,8 +831,12 @@ static void pump(void)
             unsigned a = l[x >> 1], b = h[x >> 1];
             rx[x] = (uint8_t)((a & b) | (a & ~b & d1[x & 7]) | (b & ~a & d2[x & 7]));
         }
-        if (i == 3) rx[64] ^= 0xc0;                     /* the crosshair, centred on (64,32) */
-        if (i == 4) { rx[62] ^= 1; rx[63] ^= 1; rx[64] ^= 7; rx[65] ^= 1; rx[66] ^= 1; }
+        /* The crosshair, centred on (64,32): black over levels 0-1, white
+         * over 2-3, the same in every phase, so it stays sharp on gray. */
+#define CROSS(x, m) (rx[x] = (uint8_t)((rx[x] & ~(m)) | ((m) & ~h[(x) >> 1])))
+        if (i == 3) CROSS(64, 0xc0);
+        if (i == 4) { CROSS(62, 1); CROSS(63, 1); CROSS(64, 7); CROSS(65, 1); CROSS(66, 1); }
+#undef CROSS
         game_write_page((int)i, rx);
     }
     gray.next += NNGRAY4_US;

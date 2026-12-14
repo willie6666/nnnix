@@ -242,11 +242,11 @@ static void pictures(void)
     for (int x = 98; x < 103; ++x) vw_set(&w, x, 5, -44, VW_LIGHT);
     vw_set(&w, 96, 4, -47, VW_LIQUID);
     int32_t ex = 100 * 4096 + 2048, ey = 4 * 4096 + 6636, ez = -50 * 4096 + 2048;
-    unsigned level = picture("level", ex, ey, ez, 0, 0, 0x46f33401u);
-    unsigned down = picture("down", ex, ey, ez, 0, -6600, 0x1f8c6f89u);         /* 36 degrees */
+    unsigned level = picture("level", ex, ey, ez, 0, 0, 0x9269ef9bu);
+    unsigned down = picture("down", ex, ey, ez, 0, -6600, 0x24442289u);         /* 36 degrees */
     unsigned up = picture("up", ex, ey, ez, 0, 8000, 0x907a7e15u);              /* 44 degrees */
-    picture("turned", ex, ey, ez, 0xe000, -3000, 0x31d5ab45u);
-    picture("diagonal", ex, ey, ez, 0x2000, -1500, 0x078e5643u);
+    picture("turned", ex, ey, ez, 0xe000, -3000, 0x9e6dc8edu);
+    picture("diagonal", ex, ey, ez, 0x2000, -1500, 0x083b98a5u);
     unsigned floor = picture("floor", ex, ey, ez, 0x1000, -16128, 0x2bef45e4u);           /* straight down */
     unsigned sky = picture("sky", ex, ey, ez, 0x1000, 16128, 0x1f116dc5u);                /* straight up */
     CHECK(level > 500 && level < 6000);
@@ -271,6 +271,7 @@ static void pictures(void)
             for (int y = 0; y < 8; ++y) levels[i] |= 1u << ((a[0][x] >> y & 1) | (a[1][x] >> y & 1) << 1);
     }
     CHECK(levels[0] & 2u);                              /* the stone's light specks */
+    CHECK(!(levels[0] & 1u));                           /* no white: its darkest texels stay dark on a z side */
     CHECK(!(levels[1] & 2u) && levels[1] & 4u);
 }
 

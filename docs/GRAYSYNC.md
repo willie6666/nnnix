@@ -89,8 +89,9 @@ graysync                       # OFF, 76 Hz phases: find the panel's real scan r
 graysync -m mux                # M picks a method, S sends it once
 graysync -m frm -n 8           # and every 8 cycles (24 scans) as well
 graysync -c 5                  # five-phase cycle, 40%/60% middle shades
-graysync -f                    # controller at 95 Hz, 10526 µs phases: 31.7 Hz cycle
+graysync -f                    # controller at 95 Hz, 10549 µs phases (94.80 Hz)
 graysync -f -b                 # and level 1 at 1/2 instead of 1/3
+graysync -f -v 3               # SPI at 6.3 MHz instead of 3.1 (-v 1: 12.5 MHz)
 ```
 
 | Key | Effect |
@@ -101,8 +102,9 @@ graysync -f -b                 # and level 1 at 1/2 instead of 1/3
 | A / D | phase 50 µs longer / shorter |
 | Q / E | phase 1 µs longer / shorter |
 | C | 3- or 5-phase cycle |
-| F | controller at 76 or 95 Hz; resets the phase to 13158 or 10526 µs |
+| F | controller at 76 or 95 Hz; resets the phase to 13158 or 10549 µs |
 | B | level 1 at 1/3, or boosted to 1/2 (a checkerboard of 1/3 and 2/3) |
+| V | SPI clock divider 7, 3, 1: 3.1, 6.3, 12.5 MHz (7 again at exit) |
 | N | repeat every 0 (only on S), 1, 2, 4, 8 cycles |
 | Enter / Escape / SW_INT / Ctrl-C | end |
 
@@ -176,10 +178,30 @@ Two options were added for that:
   half the area dark (33/31/32 of 64 pixels). Spreading by the plain Bayer
   value would give 33/21/42 and flicker.
 
+### Third look: 94.80 Hz
+
+The user's results with F: at 76 Hz a flash about every 0.5 s, at the
+95 Hz default about every 3 s, and around 94.80 Hz (10549 µs, now the
+default for F) only about every 20 s, at irregular intervals. Between
+flashes the four shades look right. Each flash is several lines sweeping
+down and changing shade for about 1.5 s. B was not needed.
+
+Pressing S with MUX or FRM during a sweep did nothing, so neither command
+restarts the scan; there is no way found yet to lock to it.
+
+A sweep is the panel's scan passing through the part of the frame being
+written, so some rows show one phase twice or skip one. Tuning the period
+makes this rarer but longer, by the same factor; the irregular spacing fits
+the panel's own oscillator wandering a little (temperature, supply), since
+near the match a tiny change moves the interval a lot. What can shorten a
+sweep is a shorter write: V / `-v` raise the SPI clock. If the panel takes
+6.3 or 12.5 MHz cleanly, each sweep should pass in about a half or a
+quarter of the time. If the picture breaks up, the controller can't take
+that speed.
+
 ## Not done yet
 
-- Whether any of the three commands restarts the scan is unknown until
-  someone looks at the board.
+- MUX and FRM do not restart the scan (2026-12-14); DEN was not retried.
 - If one does, the next step is the ArduboyG approach in full: tune the
   phase to just over one scan, choose shade steps by eye, and then decide
   whether vox can afford it. vox renders page by page from a 128-byte

@@ -17,9 +17,12 @@ const struct nn_lib *__nn_lib = &library;
 static uint32_t spi_cntrl, spi_tx, gpiod = 0xffffffffu, other;
 static uint32_t sent[8], sent_cs[8];
 static unsigned nsent, hang;
+static uint32_t spi_div = 7;
+
 volatile uint32_t *host_reg(uint32_t addr)
 {
     if (addr == SPI3_BASE + 0x20u) return &spi_tx;
+    if (addr == SPI3_BASE + 0x04u) return &spi_div;
     if (addr == 0x50004008u + 0x40u * PORTD) return &gpiod;
     if (addr == SPI3_BASE) {
         /* Called for both reads and writes: a fresh GO bit is a transfer. */
@@ -112,8 +115,11 @@ static void commands(void)
     CHECK_EQ_INT(methods[1].cmd[1], 0xaf);
     CHECK_EQ_INT(methods[2].cmd[1], 0x23);
     CHECK_EQ_INT(methods[3].cmd[1], 0xa0);
+    set_divider(3); CHECK_EQ_INT(spi_div, 3);
+    spi_cntrl = 1u; hang = 1; set_divider(1); CHECK_EQ_INT(spi_div, 1);   /* busy forever: still bounded */
+    hang = 0; spi_cntrl = 0; set_divider(KERNEL_DIV); CHECK_EQ_INT(spi_div, 7);
     {   /* FRM at 95 Hz goes to 76 Hz and back to 95. */
-        struct config f = {10526, 3, 3, 0, 1, 0};
+        struct config f = {10549, 3, 3, 0, 1, 0, 7};
         CHECK_EQ_INT(method_for(&f)->cmd[0], 0xa0); CHECK_EQ_INT(method_for(&f)->cmd[1], 0xa1);
         f.fast = 0; CHECK(method_for(&f) == &methods[3]);
         f.method = 1; f.fast = 1; CHECK(method_for(&f) == &methods[1]);
@@ -142,7 +148,7 @@ int main(void)
     commands();
 
     uint8_t ink[256];
-    struct config c = {13158, 1, 3, 2, 1, 1};
+    struct config c = {13158, 1, 3, 2, 1, 1, 3};
     caption(ink, &c);
     unsigned set = 0;
     for (unsigned i = 0; i < 256; ++i) set += ink[i] != 0;
@@ -169,7 +175,9 @@ int main(void)
     CHECK(sync_due(&c, 7, 1));
     c.method = 0; CHECK(!sync_due(&c, 0, 0)); CHECK(!sync_due(&c, 0, 1));
 
-    c = (struct config){13158, 3, 5, 2, 0, 0}; CHECK(valid(&c));
+    c = (struct config){13158, 3, 5, 2, 0, 0, 7}; CHECK(valid(&c));
+    c.div = 3; CHECK(valid(&c)); c.div = 1; CHECK(valid(&c));
+    c.div = 0; CHECK(!valid(&c)); c.div = 5; CHECK(!valid(&c)); c.div = 7;
     c.fast = 2; CHECK(!valid(&c)); c.fast = 1; CHECK(valid(&c));
     c.boost = 2; CHECK(!valid(&c)); c.boost = 1; CHECK(valid(&c));
     c.period = 7999; CHECK(!valid(&c)); c.period = 40001; CHECK(!valid(&c)); c.period = 13158;

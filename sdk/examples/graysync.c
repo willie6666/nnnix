@@ -33,7 +33,9 @@
  * Whether any of them really restarts the scan is what is being tested.
  *
  * -m off|den|mux|frm  -p US|-r HZ (phase)  -c 3|5  -n 0..8 CYCLES  -t SECS
- * -f: controller at 95 Hz, phase 10526 us (less flicker); -b: level 1 at 1/2
+ * -f: controller at 95 Hz, phase 10549 us (less flicker); -b: level 1 at 1/2
+ * -v 7|3|1: SPI clock divider, 3.1, 6.3 or 12.5 MHz; a faster write makes
+ * the band where the scan meets the write thinner and quicker to pass
  */
 #include "nnnix.h"
 #include "../../arch/nuc140/regs.h"
@@ -55,6 +57,8 @@ static void irq_restore(uint32_t m) { __asm volatile("msr primask, %0" : : "r"(m
 #endif
 
 #define SPI3_BASE 0x40134000u
+#define KERNEL_DIV 7u       /* drivers/lcd.c: 50.19 MHz / 16 = 3.1 MHz */
+#define FAST_US 10549u      /* 94.80 Hz: the user's panel at A1, 2026-12-14 */
 #define LEAD_US   600u                  /* page 0 goes out this long before a phase */
 #define MIN_US    8000u                 /* 4.6 ms of writes, the lead and the input */
 #define MAX_US    40000u
@@ -66,7 +70,8 @@ static const struct method methods[] = {
 #define METHODS (sizeof methods / sizeof methods[0])
 
 /* fast: controller at 95 Hz (A1) instead of 76; boost: level 1 at 1/2. */
-struct config { unsigned period, method, cycle, every, fast, boost; };
+/* div: SPI3 clock divider, PCLK / (2 * (div + 1)); the kernel uses 7 (3.1 MHz). */
+struct config { unsigned period, method, cycle, every, fast, boost, div; };
 struct stats { uint32_t start, phases, late, worst, restarts, syncs, errors, txmax; };
 
 /* 8x8 Bayer matrix, 0..63: neighbouring pixels get well separated phases. */
@@ -148,17 +153,18 @@ static void caption(uint8_t *ink, const struct config *c)
     char line[33];
     unsigned mhz = 1000000000u / c->period;
     memset(ink, 0, 256);
-    snprintf(line, sizeof line, "%s %uUS %u.%02uHZ C%uN%u%s%s", methods[c->method].name, c->period,
-             mhz / 1000, mhz % 1000 / 10, c->cycle, c->every, c->fast ? "F" : "", c->boost ? "B" : "");
+    snprintf(line, sizeof line, "%s %uUS %u.%02uHZ C%uN%u%s%s V%u", methods[c->method].name, c->period,
+             mhz / 1000, mhz % 1000 / 10, c->cycle, c->every, c->fast ? "F" : "", c->boost ? "B" : "", c->div);
     text(ink, 0, 0, line);
     text(ink, 0, 6, "M:PICK S:SEND N:AUTO C:3/5");
-    text(ink, 0, 11, "F:95HZ B:LV1 Q/E A/D <>");
+    text(ink, 0, 11, "F:95HZ B:LV1 V:SPI Q/E A/D <>");
 }
 
 static int valid(const struct config *c)
 {
     return c->period >= MIN_US && c->period <= MAX_US && c->method < METHODS &&
-           (c->cycle == 3 || c->cycle == 5) && c->every <= 8 && c->fast <= 1 && c->boost <= 1;
+           (c->cycle == 3 || c->cycle == 5) && c->every <= 8 && c->fast <= 1 && c->boost <= 1 &&
+           (c->div == 7 || c->div == 3 || c->div == 1);
 }
 
 /* The method's commands, chip select held, interrupts off so nothing can
@@ -180,6 +186,15 @@ static int send_commands(const struct method *m)
     GPIO_DOUT(PORTD) |= BIT(8);
     irq_restore(saved);
     return e;
+}
+
+/* Change the SPI3 clock between transfers (this program holds /dev/lcd, so
+ * the kernel is not mid-transfer); the kernel's own speed goes back at exit. */
+static void set_divider(unsigned div)
+{
+    unsigned n = 0;
+    while ((SPI_CNTRL(SPI3_BASE) & 1u) && ++n < 10000u) {}
+    SPI_DIVIDER(SPI3_BASE) = div;
 }
 
 static int write_run(int lcd, const uint8_t *frame, unsigned offset, unsigned length)
@@ -255,7 +270,7 @@ static void report(const struct stats *s)
 
 int main(int argc, char **argv)
 {
-    struct config c = {13158, 0, 3, 0, 0, 0};
+    struct config c = {13158, 0, 3, 0, 0, 0, KERNEL_DIV};
     unsigned seconds = 0;
     int period_given = 0;
     for (int i = 1; i < argc; ++i) {
@@ -266,13 +281,14 @@ int main(int argc, char **argv)
             c.method = (unsigned)m;
             continue;
         }
-        if (!strcmp(argv[i], "-f")) { c.fast = 1; if (!period_given) c.period = 10526; continue; }
+        if (!strcmp(argv[i], "-f")) { c.fast = 1; if (!period_given) c.period = FAST_US; continue; }
         if (!strcmp(argv[i], "-b")) { c.boost = 1; continue; }
         if (!strcmp(argv[i], "-p")) { v = &c.period; max = MAX_US; period_given = 1; }
         else if (!strcmp(argv[i], "-r")) { v = &rate; max = 125; }
         else if (!strcmp(argv[i], "-c")) { v = &c.cycle; max = 5; }
         else if (!strcmp(argv[i], "-n")) { v = &c.every; max = 8; }
         else if (!strcmp(argv[i], "-t")) { v = &seconds; max = 3600; }
+        else if (!strcmp(argv[i], "-v")) { v = &c.div; max = 7; }
         else goto usage;
         if (++i == argc || !number(argv[i], max, v)) goto usage;
         if (v == &rate) { if (rate < 25) goto usage; c.period = 1000000u / rate; period_given = 1; }
@@ -312,9 +328,10 @@ int main(int argc, char **argv)
             if (key == NN_KEY_A + 18) once = 1;                                              /* S */
             if (key == NN_KEY_A + 5) {                                                       /* F */
                 proposal.fast ^= 1;
-                proposal.period = proposal.fast ? 10526 : 13158;   /* one picture per scan */
+                proposal.period = proposal.fast ? FAST_US : 13158;   /* one picture per scan */
             }
             if (key == NN_KEY_A + 1) proposal.boost ^= 1;                                    /* B */
+            if (key == NN_KEY_A + 21) proposal.div = proposal.div == 7 ? 3 : proposal.div == 3 ? 1 : 7; /* V */
             if (key == NN_KEY_LEFT) proposal.period += 200;
             if (key == NN_KEY_RIGHT) proposal.period -= 200;
             if (key == NN_KEY_A) proposal.period += 50;
@@ -330,13 +347,14 @@ int main(int argc, char **argv)
         if (seconds && sys_uptime() - start >= seconds * 1000u) break;
         if (changed) {
             if (s.phases) report(&s);
+            set_divider(c.div);
             e = sys_lcdmode(c.fast ? NN_LCD_FAST : NN_LCD_NORMAL);
             if (e < 0) break;
             caption(ink, &c);
             unsigned mhz = 1000000000u / c.period;
-            printf("graysync: %s, repeat every %u cycles (0: only on S), phase %u us (%u.%03u Hz), %u-phase cycle, %s Hz scan, level 1 %s\n",
+            printf("graysync: %s, repeat every %u cycles (0: only on S), phase %u us (%u.%03u Hz), %u-phase cycle, %s Hz scan, level 1 %s, SPI divider %u\n",
                    methods[c.method].name, c.every, c.period, mhz / 1000, mhz % 1000, c.cycle,
-                   c.fast ? "95" : "76", c.boost ? "1/2" : "1/3");
+                   c.fast ? "95" : "76", c.boost ? "1/2" : "1/3", c.div);
             memset(&s, 0, sizeof s);
             s.start = sys_uptime();
             phase = 0;
@@ -369,12 +387,13 @@ int main(int argc, char **argv)
 finished:
     report(&s);
 done:
+    set_divider(KERNEL_DIV);
     if (lcd >= 0) { int r = sys_lcdmode(NN_LCD_NORMAL); if (e >= 0 && r < 0) e = r; sys_close(lcd); }
     if (input >= 0) sys_close(input);
     free(ink);
     if (e < 0) { printf("graysync: %s\n", errstr(e)); return e == SYS_EINTR ? 130 : 1; }
     return 0;
 usage:
-    puts("usage: graysync [-m off|den|mux|frm] [-f] [-b] [-p US|-r HZ] [-c 3|5] [-n 0..8] [-t SECS]");
+    puts("usage: graysync [-m off|den|mux|frm] [-f] [-b] [-p US|-r HZ] [-c 3|5] [-n 0..8] [-v 7|3|1] [-t SECS]");
     return 2;
 }

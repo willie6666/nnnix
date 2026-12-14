@@ -226,10 +226,13 @@ Decisions and findings:
   without copying. (Until phase 7 the strips it moved onto got the profile
   of the last column seen at its centre: exact on superflat only.)
 - **Renderer:** a ray per pixel (128 x 64), grid traversal in Q12 fixed
-  point. Looking up and down shears the picture (y-shearing) instead of
-  pitching the camera, so a column of pixels shares one horizontal
-  direction and a row one vertical slope: 128 + 2 x 128 divisions a frame
-  instead of three per pixel. Faces are shaded by direction and class with a
+  point. Until 2026-12-14 looking up and down sheared the picture
+  (y-shearing), so a column of pixels shared one horizontal direction and a
+  row one vertical slope (128 + 2 x 128 divisions a frame), but that only
+  looked right from 14 degrees up to 30 down. The camera now pitches to
+  88.6 degrees either way: level, the divisions are as before; pitched, two
+  a pixel, by a 450-byte reciprocal table with interpolation (vr_inv, within
+  3/10000), which keeps a frame at about 120 ms against 190 by division. Faces are shaded by direction and class with a
   4x4 Bayer dither; edges are dark lines about a pixel wide, wider where a
   face is seen aslant; fog lightens beyond 14 blocks. VR1 sets the slope
   (about 37 degrees up and down).

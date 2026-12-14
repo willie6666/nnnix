@@ -27,10 +27,8 @@ enum { DIG = GAME_LOUDER, PLACE = GAME_PAGE, SIDE_L = GAME_SLOWER, SIDE_R = GAME
 #define HALF 1229                        /* the player's box: 0.6 wide, 1.8 high; eyes at 1.62 (Q12) */
 #define HEIGHT 7373
 #define EYE 6636
-/* The steepest looks (slopes, Q12): up, the lowest row still meets the
- * ground within about 8 blocks; down, about 30 degrees. */
-#define LOOK_UP 1000
-#define LOOK_DOWN 2400
+/* The steepest look up or down, 1/65536 turn: 88.6 degrees. */
+#define LOOK_MAX 16128
 enum { OWE_BAR = 64, OWE_SEG = 1, OWE_ACK = 16, OWE_CHAT = 32, OWE_KEEPALIVE = 2, OWE_MOVE = 4, OWE_FOLLOW = 8 };
 
 static struct vp vp;
@@ -43,7 +41,7 @@ _Static_assert(sizeof rx == GAME_W, "one page fits rx");
 #define tx rx
 static unsigned txn;
 static struct {
-    int32_t pos[3], vy, shear;           /* feet, Q12; the look's slope */
+    int32_t pos[3], vy, pitch;           /* feet, Q12; the look up (+) or down, 1/65536 turn */
     uint16_t yaw;
     uint8_t placed, ground, on_ground, owe, bumped, buttons;
     int16_t knob;                        /* VR1 where it last took effect */
@@ -234,7 +232,7 @@ static void send_move(void)
     put_real(me.pos[1], 12, 1);
     put_real(me.pos[2], 12, 1);
     put_real(me.yaw * 45, 13, 0);                       /* 1/65536 turn in degrees */
-    put_real(-me.shear * 90, 13, 0);                    /* slope 1 is about 45 degrees down */
+    put_real(-me.pitch * 45, 13, 0);                    /* degrees, down positive */
     put(me.on_ground);
     send();
 }
@@ -430,9 +428,11 @@ __attribute__((noinline)) static void tick(unsigned held)
 /* The block under the crosshair, within reach. */
 static int aim(struct vw_hit *h)
 {
-    int32_t fx, fz, eye[3] = { me.pos[0], me.pos[1] + EYE, me.pos[2] };
-    vr_forward(me.yaw, &fx, &fz);
-    struct vw_ray r = { { fx, me.shear, fz }, { vw_inv(fx), vw_inv(me.shear), vw_inv(fz) }, 5 << 12 };
+    int32_t eye[3] = { me.pos[0], me.pos[1] + EYE, me.pos[2] };
+    struct vw_ray r;
+    vr_look(me.yaw, me.pitch, r.d);
+    for (int a = 0; a < 3; ++a) r.inv[a] = vw_inv(r.d[a]);
+    r.tmax = 5 << 12;
     return vw_cast(&world, eye, &r, h);
 }
 
@@ -805,7 +805,8 @@ static int receive(uint32_t ms)
 }
 
 /* Looking: the mouse turns and tilts; VR1 tilts when it is turned (its
- * middle is level), so a knob left anywhere does not hold the view. Mouse
+ * middle is level, its ends straight up and down), so a knob left anywhere
+ * does not hold the view. Mouse
  * buttons: left breaks, right places (not the jump game.c makes them). */
 __attribute__((noinline)) static void look(unsigned *pressed, unsigned *held)
 {
@@ -815,15 +816,15 @@ __attribute__((noinline)) static void look(unsigned *pressed, unsigned *held)
     *pressed |= (down & NN_MOUSE_LEFT ? DIG : 0) | (down & NN_MOUSE_RIGHT ? PLACE : 0);
     me.buttons = (uint8_t)b;
     me.yaw = (uint16_t)(me.yaw + dx * 96);
-    me.shear -= dy * 24;
+    me.pitch -= dy * 64;
     if (k >= 0 && (me.knob < 0 || k - me.knob > 48 || me.knob - k > 48)) {
-        if (me.knob >= 0) me.shear = (k - 2048) * (k > 2048 ? LOOK_UP : LOOK_DOWN) / 2048;
+        if (me.knob >= 0) me.pitch = (k - 2048) * 8;
         me.knob = (int16_t)k;
     }
     if (b & NN_MOUSE_LEFT) *held |= DIG;
-    if (me.auto_ms) me.shear = -LOOK_DOWN;
-    if (me.shear > LOOK_UP) me.shear = LOOK_UP;
-    if (me.shear < -LOOK_DOWN) me.shear = -LOOK_DOWN;
+    if (me.auto_ms) me.pitch = -5461;                   /* 30 degrees down */
+    if (me.pitch > LOOK_MAX) me.pitch = LOOK_MAX;
+    if (me.pitch < -LOOK_MAX) me.pitch = -LOOK_MAX;
 }
 
 __attribute__((noinline)) static void loading(void)
@@ -859,12 +860,12 @@ static void play(void)
         uint32_t now = sys_uptime();
         if (now - last > 1000) last = now - 50;          /* fell behind: skip, do not race */
         for (; now - last >= 50; last += 50) {
-            int32_t was[4] = { me.pos[0], me.pos[1], me.pos[2], me.yaw + me.shear * 7 };
+            int32_t was[4] = { me.pos[0], me.pos[1], me.pos[2], me.yaw + me.pitch * 7 };
             if (!ui.hp) continue;
             tick(held);
             if (!me.placed) continue;
             if (me.ground) follow();
-            if (was[0] != me.pos[0] || was[1] != me.pos[1] || was[2] != me.pos[2] || was[3] != me.yaw + me.shear * 7 ||
+            if (was[0] != me.pos[0] || was[1] != me.pos[1] || was[2] != me.pos[2] || was[3] != me.yaw + me.pitch * 7 ||
                 ++idle >= 20) {
                 idle = 0;
                 send_move();
@@ -887,7 +888,7 @@ static void play(void)
             else if ((i == 5 || i == 6) && (int32_t)(ui.notice - now) > 0) {
                 memset(rx, 0, 128);
                 game_page_text(rx, 1, ui.line[i-4], 0);
-            } else vr_page(rx, i, &world, eye, me.yaw, me.shear);
+            } else vr_page(rx, i, &world, eye, me.yaw, me.pitch);
             game_write_page(rx);
         }
         me.draw_ms += sys_uptime() - t0;

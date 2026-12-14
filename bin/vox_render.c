@@ -58,25 +58,81 @@ static unsigned shade(const int32_t eye[3], const struct vw_ray *r, const struct
     return (unsigned)lv;
 }
 
-void vr_page(uint8_t out[128], int page, const struct vw *w, const int32_t eye[3], unsigned yaw, int32_t shear)
+/* 2^20 / k for k = 32..256 (tools: round(2**20 / k)). */
+static const uint16_t recip[225] = {
+    32768, 31775, 30840, 29959, 29127, 28340, 27594, 26887, 26214, 25575, 24966, 24385, 23831, 23302, 22795,
+    22310, 21845, 21400, 20972, 20560, 20165, 19784, 19418, 19065, 18725, 18396, 18079, 17772, 17476, 17190,
+    16913, 16644, 16384, 16132, 15888, 15650, 15420, 15197, 14980, 14769, 14564, 14364, 14170, 13981, 13797,
+    13618, 13443, 13273, 13107, 12945, 12788, 12633, 12483, 12336, 12193, 12053, 11916, 11782, 11651, 11523,
+    11398, 11275, 11155, 11038, 10923, 10810, 10700, 10592, 10486, 10382, 10280, 10180, 10082, 9986, 9892,
+    9800, 9709, 9620, 9533, 9447, 9362, 9279, 9198, 9118, 9039, 8962, 8886, 8812, 8738, 8666,
+    8595, 8525, 8456, 8389, 8322, 8257, 8192, 8128, 8066, 8004, 7944, 7884, 7825, 7767, 7710,
+    7654, 7598, 7544, 7490, 7437, 7384, 7333, 7282, 7232, 7182, 7133, 7085, 7037, 6991, 6944,
+    6899, 6853, 6809, 6765, 6722, 6679, 6637, 6595, 6554, 6513, 6473, 6433, 6394, 6355, 6317,
+    6279, 6242, 6205, 6168, 6132, 6096, 6061, 6026, 5992, 5958, 5924, 5891, 5858, 5825, 5793,
+    5761, 5730, 5699, 5668, 5638, 5607, 5578, 5548, 5519, 5490, 5461, 5433, 5405, 5377, 5350,
+    5323, 5296, 5269, 5243, 5217, 5191, 5165, 5140, 5115, 5090, 5066, 5041, 5017, 4993, 4970,
+    4946, 4923, 4900, 4877, 4855, 4832, 4810, 4788, 4766, 4745, 4723, 4702, 4681, 4660, 4640,
+    4619, 4599, 4579, 4559, 4539, 4520, 4500, 4481, 4462, 4443, 4424, 4406, 4387, 4369, 4351,
+    4333, 4315, 4297, 4280, 4263, 4245, 4228, 4211, 4194, 4178, 4161, 4145, 4128, 4112, 4096,
+};
+
+int32_t vr_inv(int32_t d)
 {
-    int32_t inv_row[8];
-    shear += (63 - page * 16) * 32;             /* vertical slope of the page's first row */
-    int32_t fx, fz;
+    uint32_t a = d < 0 ? 0u - (uint32_t)d : (uint32_t)d, k, f;
+    if (a < 16 || a >= 8192) return vw_inv(d);
+    if (a < 128) return (int32_t)recip[2 * a - 32] << 5;
+    if (a < 1024) {
+        k = (a >> 2) - 32; f = a & 3;
+        return (int32_t)(recip[k] * (4 - f) + recip[k + 1] * f);
+    }
+    k = (a >> 5) - 32; f = a & 31;
+    return (int32_t)((recip[k] * (32 - f) + recip[k + 1] * f + 32) >> 6);
+}
+
+void vr_look(unsigned yaw, int32_t pitch, int32_t d[3])
+{
+    int32_t c = vr_sin((unsigned)pitch + 16384u);
+    vr_forward(yaw, &d[0], &d[2]);
+    d[0] = d[0] * c >> 12;
+    d[1] = vr_sin((unsigned)pitch);
+    d[2] = d[2] * c >> 12;
+}
+
+void vr_page(uint8_t out[128], int page, const struct vw *w, const int32_t eye[3], unsigned yaw, int32_t pitch)
+{
+    /* A pixel's ray: forward + u * right + v * up, where forward = (fx c, s,
+     * fz c), right = (-fz, 0, fx), up = (-fx s, c, -fz s) for the pitch's
+     * cosine c and sine s. So row y has a horizontal length hy = c - v s and
+     * a height c v + s; u is 90 degrees across, v about 53 down. */
+    int32_t hy[8], dy[8], inv_row[8];
+    int32_t s = vr_sin((unsigned)pitch), c = vr_sin((unsigned)pitch + 16384u), fx, fz;
     vr_forward(yaw, &fx, &fz);
-    for (int y = 0; y < 8; ++y) inv_row[y] = vw_inv(shear - y * 64);   /* a division per pixel is slow */
+    for (int y = 0; y < 8; ++y) {
+        int32_t v = (63 - (page * 8 + y) * 2) * 32;
+        hy[y] = c - (v * s >> 12);
+        dy[y] = s + (v * c >> 12);
+        inv_row[y] = vw_inv(dy[y]);                     /* a division per pixel is slow */
+    }
     struct vw_ray r;
     struct vw_hit h;
     r.tmax = TMAX;
     for (int x = 0; x < 128; ++x) {
-        int32_t u = 2 * x - 127;                        /* 90 degrees across */
-        r.d[0] = fx - (u * fz >> 7);                    /* forward + u * right; right = (-fz, fx) */
-        r.d[2] = fz + (u * fx >> 7);
-        r.inv[0] = vw_inv(r.d[0]);
-        r.inv[2] = vw_inv(r.d[2]);
+        int32_t u = (2 * x - 127) * 32;
         unsigned bits = 0;
         for (int y = 0; y < 8; ++y) {
-            r.d[1] = shear - y * 64;
+            if (s) {                                    /* pitched: every pixel */
+                r.d[0] = (fx * hy[y] >> 12) - (u * fz >> 12);
+                r.d[2] = (fz * hy[y] >> 12) + (u * fx >> 12);
+                r.inv[0] = vr_inv(r.d[0]);
+                r.inv[2] = vr_inv(r.d[2]);
+            } else if (!y) {                            /* level: hy is c, the same in a column */
+                r.d[0] = fx - (u * fz >> 12);
+                r.d[2] = fz + (u * fx >> 12);
+                r.inv[0] = vw_inv(r.d[0]);
+                r.inv[2] = vw_inv(r.d[2]);
+            }
+            r.d[1] = dy[y];
             r.inv[1] = inv_row[y];
             if (vw_cast(w, eye, &r, &h) && bayer[(y & 3) << 2 | (x & 3)] < shade(eye, &r, &h)) bits |= 1u << y;
         }

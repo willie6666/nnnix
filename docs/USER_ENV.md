@@ -849,9 +849,12 @@ vox -a 30 192.168.2.224                       autopilot for 30 s: walks, turns, 
 | end | SW_INT | Esc, q |
 
 VR1's middle is level; it takes effect only once it is turned, so a knob
-left anywhere does not tilt the view at the start. Looking up stops where the
-lowest row still meets the ground about 8 blocks away, looking down at about
-30 degrees. Walking into a step one block high jumps onto it.
+left anywhere does not tilt the view at the start; its ends look straight up
+and down. The mouse looks as far (88.6 degrees each way). Looking up, the
+picture is sky above the 10 blocks the window holds over the feet; looking
+down, it reaches 5 blocks below them. A pitched view draws at about 120 ms a
+frame on the board, a level one about 100. Walking into a step one block
+high jumps onto it.
 
 The four seven-segment digits show HP on the left and food on the right.
 For example, `1807` means 18 HP and 7 food. The driver scans one digit per ms

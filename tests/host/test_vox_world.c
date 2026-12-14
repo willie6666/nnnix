@@ -191,11 +191,11 @@ static void capture(const char *path)
 
 static const char *out_dir;
 
-static unsigned picture(const char *name, int32_t ex, int32_t ey, int32_t ez, unsigned yaw, int32_t shear, uint32_t expected)
+static unsigned picture(const char *name, int32_t ex, int32_t ey, int32_t ez, unsigned yaw, int32_t pitch, uint32_t expected)
 {
     static uint8_t fb[1024];
     int32_t eye[3] = { ex, ey, ez };
-    for (int i = 0; i < 8; i++) vr_page(fb + 128*i, i, &w, eye, yaw, shear);
+    for (int i = 0; i < 8; i++) vr_page(fb + 128*i, i, &w, eye, yaw, pitch);
     unsigned dark = 0;
     /* FNV-1a of the original full-frame renderer's LCD bytes. */
     uint32_t hash = 2166136261u;
@@ -218,6 +218,17 @@ static unsigned picture(const char *name, int32_t ex, int32_t ey, int32_t ez, un
     return dark;
 }
 
+/* The table reciprocal against the division it stands for. */
+static void reciprocals(void)
+{
+    unsigned worse = 0;
+    for (int32_t d = -9000; d <= 9000; ++d) {
+        double want = d > -5 && d < 5 ? 1 << 22 : 16777216.0 / (d < 0 ? -d : d), got = vr_inv(d);
+        if (got < want * 0.9997 - 1 || got > want * 1.0003 + 1) ++worse;
+    }
+    CHECK_EQ_INT(worse, 0);
+}
+
 static void pictures(void)
 {
     flat();
@@ -227,13 +238,17 @@ static void pictures(void)
     vw_set(&w, 96, 4, -47, VW_LIQUID);
     int32_t ex = 100 * 4096 + 2048, ey = 4 * 4096 + 6636, ez = -50 * 4096 + 2048;
     unsigned level = picture("level", ex, ey, ez, 0, 0, 0x410809c6u);
-    unsigned down = picture("down", ex, ey, ez, 0, -3000, 0x45e9d2f0u);
-    unsigned up = picture("up", ex, ey, ez, 0, 4000, 0xe8a53deau);
-    picture("turned", ex, ey, ez, 0xe000, -1200, 0x8f108da3u);
-    picture("diagonal", ex, ey, ez, 0x2000, -600, 0x2e0c8e10u);
+    unsigned down = picture("down", ex, ey, ez, 0, -6600, 0x4a1453f3u);         /* 36 degrees */
+    unsigned up = picture("up", ex, ey, ez, 0, 8000, 0xfe5be12eu);              /* 44 degrees */
+    picture("turned", ex, ey, ez, 0xe000, -3000, 0xef9cfd82u);
+    picture("diagonal", ex, ey, ez, 0x2000, -1500, 0xfa752fceu);
+    unsigned floor = picture("floor", ex, ey, ez, 0x1000, -16128, 0x5e57db7eu);           /* straight down */
+    unsigned sky = picture("sky", ex, ey, ez, 0x1000, 16128, 0xe8a53deau);                /* straight up */
     CHECK(level > 500 && level < 6000);
     CHECK(down > level);
     CHECK(up < level);
+    CHECK(floor > 200);                                 /* the ground under the feet */
+    CHECK(sky < 50);
 }
 
 int main(int argc, char **argv)
@@ -242,6 +257,7 @@ int main(int argc, char **argv)
     if (argc > 2 && !strcmp(argv[1], "-o")) { out_dir = argv[2]; i = 3; }
     window();
     cast();
+    reciprocals();
     pictures();
     if (i < argc) capture(argv[i]);
     return check_summary("test_vox_world");

@@ -1,0 +1,136 @@
+# Locking gray phases to the LCD's scan: graysync
+
+Every gray test so far (`graydemo`, `graycal`, `grayfreq`, `lcdpwm`,
+`lcdphase`) wrote pictures on a free-running timer. The controller scans its
+RAM on its own clock, so the place where one picture gives way to the next
+drifts across the panel; that fits the moving dots, rolling bands and slow
+diagonal refresh seen on the board. `graysync` tests the one idea not tried
+yet: **force the controller's scan to restart at a known moment, then write
+each picture just ahead of it.**
+
+## Where the idea comes from
+
+- **Arduboy (SSD1306, no VSYNC pin).** The ArduboyG library gets steady
+  3- and 4-shade gray at about 135-150 planes a second by "parking" the
+  controller: it shrinks the multiplex ratio (`A8`) so the row counter sits
+  on one row, writes the next plane, then restores the ratio, so every scan
+  starts when the MCU says. See the
+  [ArduboyG thread](https://community.arduboy.com/t/arduboyg-grayscale-library/10617)
+  and the author's
+  [park-row prototype](https://gist.github.com/tiberiusbrown/6da1a02d06f263efb796103154e6b0f6).
+- **Grayscale on 1-bit FSTN panels.** A
+  [project driving the panel's own sync lines](https://hackaday.io/project/185071-grayscale-on-1-bit-lcds/details)
+  found that with frames locked to the host, a 3-frame cycle gives 4 levels
+  at about 40 Hz, and that giving neighbouring pixels different phases is
+  what removes visible flicker.
+- **TI-83/84 calculators** never had a sync either; their gray relied on
+  checkered phase patterns and tuning the timer by hand
+  ([forum discussion](https://omnimaga.org/asm-language/flickerless-grayscale)).
+  That is what `graycal` MIX already does.
+- **Game Boy.** Its LCD and controller take 2 bits a pixel and do the
+  frame-rate control in hardware, in step with their own scan. It shows how
+  far careful 4-shade art can go, but there is no technique in it to copy
+  for a 1-bit controller.
+
+The [UC1601 data sheet](https://www.orientdisplay.com/wp-content/uploads/2022/08/uc1601.v1.0d1.pdf)
+has no gray mode, no partial display, no COM-end and no sync output. It
+does have three commands that might restart the scan:
+
+| Method | Commands | Why it might restart the scan |
+| --- | --- | --- |
+| DEN | `AE AF` | display off (sleep) and on: the oscillator and scan may start again |
+| MUX | `22 23` | multiplex rate 49, back to 65: the nearest thing to ArduboyG's `A8` |
+| FRM | `A1 A0` | frame rate 95 Hz, back to 76 Hz: the scan clock divider is reloaded |
+| OFF | none | the same schedule with no command, for comparison |
+
+None of these is documented to reset the scan; that is what the board has
+to show.
+
+## What the program does
+
+One phase is one picture, held for about one scan (`-p`, default 13158 µs =
+76 Hz, the data sheet's nominal rate). A gray cycle is 3 phases (levels dark
+0/1/2/3 of them) or 5 (0/2/3/5, near `graycal`'s 44%/56%). Each phase:
+
+1. Page 0 of the next picture is written 600 µs early, when a top-down scan
+   should be at the bottom.
+2. On the first phase of every N-th cycle (`-n`, default 2) the method's two
+   commands go out, with interrupts off for a few microseconds so the
+   program can never stop between "off" and "on".
+3. Pages 1-7 follow; they take about 0.6 ms a page, faster than the scan's
+   ~1.6 ms, so they stay ahead of it.
+
+With N=2 the command comes every 6 (or 10) scans, an even number: if it
+resets an alternating drive polarity, both polarities still get equal time.
+
+The top text pages are the same in every phase. Rows 16-39 (**SAME**) switch
+every pixel of a shade together, which shows tearing most clearly; rows
+40-63 (**MIX**) give each pixel a phase from an 8x8 Bayer cell, as `graycal`
+did. Shades 0-3 run left to right.
+
+The commands are written straight to SPI3 while the program holds
+`/dev/lcd`, so no firmware update is needed. Each pair ends in the state it
+started from (display on, multiplex 65, 76 Hz); closing still restores
+`A4/A6/A0`. It uses 1280 bytes of heap and a 2048-byte stack.
+
+## Building and installing
+
+```sh
+make sdk
+python3 tools/nncp.py --host 192.168.2.214 put sdk/build/graysync.nxe /bin/graysync
+```
+
+## Trying it on the board
+
+```sh
+graysync -t 60                 # OFF, 76 Hz phases: find the panel's real scan rate
+graysync -m den -t 60          # then each method in turn
+graysync -m mux -t 60
+graysync -m frm -t 60
+graysync -m den -c 5 -t 60     # five-phase cycle, 40%/60% middle shades
+```
+
+| Key | Effect |
+| --- | --- |
+| M, or USB keyboard 1-4, or the board's keypad 1-4 | OFF, DEN, MUX, FRM |
+| Left / Right | phase 200 µs longer / shorter |
+| A / D | phase 50 µs longer / shorter |
+| Q / E | phase 1 µs longer / shorter |
+| C | 3- or 5-phase cycle |
+| N | command every 1, 2, 4, 8 cycles |
+| Enter / Escape / SW_INT / Ctrl-C | end |
+
+The summary printed on exit or on every change gives phases per second,
+commands sent, SPI errors, late phases and the slowest page write.
+
+### What to look for
+
+1. **OFF first.** Watch the SAME rows. A band rolling up or down is the
+   phase period beating against the scan. Change the period with
+   Left/Right, then A/D, until the band moves as slowly as you can get it:
+   that period is this panel's real scan period. Note it.
+2. **Then each method at that period.** If a method restarts the scan, the
+   band **stops in place**, and stays still when you move the period a
+   little either way (a few A/D presses), where OFF would start rolling
+   again. That is the result that matters.
+3. If one method holds still, compare the MIX rows with `graycal`: the
+   moving dots should be gone; what remains should be a fixed fine texture.
+   Then try `-c 5` and `N`.
+4. If a method makes the whole panel flash, go dim or show a dark line at
+   each command, note it: that tells us the command does something, but not
+   the right thing.
+
+Run tests for a minute or so at a time. If a faint copy of the test picture
+stays on the panel after the program ends, stop and leave the board running
+the normal console for a while; an LCD driven with an unbalanced polarity
+can hold an image.
+
+## Not done yet
+
+- Whether any of the three commands restarts the scan is unknown until
+  someone looks at the board.
+- If one does, the next step is the ArduboyG approach in full: tune the
+  phase to just over one scan, choose shade steps by eye, and then decide
+  whether vox can afford it. vox renders page by page from a 128-byte
+  buffer, and temporal gray needs the phases re-sent all the time, not only
+  when the scene changes.

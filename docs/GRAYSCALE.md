@@ -18,6 +18,11 @@ acceptable, but with a slow diagonal refresh. All four RAM write orders still
 showed moving patterns; `graycal`'s 75 Hz, 7/16 and 9/16 MIX calibration
 screen is back in use. See [the write-order experiment and its results](LCD_ORDER_2026-10-21.md).
 
+On 2026-12-14 `graysync` was added to test restarting the controller's scan
+with a command, the approach the Arduboy uses for steady gray, so each
+picture can be written ahead of the scan; see
+[locking gray phases to the LCD's scan](GRAYSYNC.md).
+
 The most acceptable so far is **MIX at 45 or 75 Hz**. The uneven shades of a
 fixed 1/3 and 2/3 led to the **44% / 56%** calibration; MIX still shows small
 moving dots. Switching the whole panel quickly drifts darker and lighter by

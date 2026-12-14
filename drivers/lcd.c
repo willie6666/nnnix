@@ -67,6 +67,7 @@ void lcd_init(void)
 
 void lcd_clear(void)
 {
+    SPI_DIVIDER(SPI3_BASE) = DIVIDER;               /* a gray program may have left it faster (nngray4.h) */
     cs(1);
     uint32_t before = timeouts;
     command(0xa4);                                  /* restore RAM pixels after an override */

@@ -21,6 +21,7 @@
  * One TCP socket is real (vox: build/host/sim_vox ... -- IP PORT NAME): while
  * it is open the clock follows real time, since the other end does not wait,
  * and the bytes received are kept in DIR/net.bin.
+ * /dev/lcd takes lseek to a page, and lcdmode. SysTick moves on as it is read.
  * The game's output goes to stdout, then "sim: ended at MS ms". It must end
  * by the script's last step + 60 s (a script that does not end it fails). */
 #include <stdint.h>
@@ -122,6 +123,24 @@ static uint64_t real_us(void)
 }
 
 static uint32_t real_ms(void) { return real_base + (uint32_t)((real_us() - real_start) / 1000u); }
+
+/* The registers a program reads directly: SysTick, which counts 1 ms down
+ * at 50 MHz and moves 2 us on at each look (so a wait for it ends), and the
+ * SPI's, which are never busy. */
+static uint32_t sub_us;
+volatile uint32_t *host_reg(uint32_t addr);
+volatile uint32_t *host_reg(uint32_t addr)
+{
+    static uint32_t reg;
+    reg = 0;
+    if (addr == 0xe000e014u) reg = 49999;
+    if (addr == 0xe000e018u) {
+        sub_us += 2;
+        if (sub_us >= 1000) { sub_us -= 1000; advance(1); }
+        reg = 49999 - sub_us * 50;
+    }
+    return &reg;
+}
 
 intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
 {
@@ -238,6 +257,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     }
     case SYS_GETCWD:
         return getcwd((char *)a, (size_t)b) ? (intptr_t)strlen((char *)a) : SYS_EINVAL;
+    case SYS_LCDMODE: return 0;
     case SYS_ALLOC: return (intptr_t)malloc((size_t)a);
     case SYS_FREE: free((void *)a); return 0;
     case SYS_CLOSE:
@@ -248,6 +268,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         if (a == FD_SOCK && sock >= 0) { close(sock); sock = -1; }
         return 0;
     case SYS_LSEEK:
+        if (a == FD_LCD && c == SEEK_SET && b >= 0 && b < (intptr_t)sizeof frame) { lcd_pos = (size_t)b; return b; }
         if (!file_of(a) || fseek(file_of(a), (long)b, (int)c)) return SYS_EINVAL;
         return (intptr_t)ftell(file_of(a));
     case SYS_WRITE:

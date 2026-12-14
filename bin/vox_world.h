@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* vox's world: the blocks around the player, 32x32 wide and 15 high, 2 bits
+/* vox's world: the blocks around the player, 32x32 wide and 12 high, 2 bits
  * each (air, dark solid, light solid, liquid), filled from the chunk stream
  * (vox_proto.h) and from the columns kept in flash (vox_store.h). The window
  * keeps the player 12 to 20 blocks from its sides, moving in steps of 8, and
- * its feet 3 to 8 blocks above its bottom. Coordinates are world blocks;
+ * its feet 2 to 6 blocks above its bottom. Coordinates are world blocks;
  * positions in 1/4096 block (Q12). Addressing is modulo 32 across, so a
  * step aside costs no copying: only the strip it moves onto is new.
  *
@@ -14,7 +14,8 @@
 #include <stdint.h>
 
 #define VW_W 32                          /* x and z */
-#define VW_H 15                          /* y: 5 below the feet, 10 from them up */
+#define VW_H 12                          /* y: 4 below the feet, 8 from them up (15 before
+                                            the gray view, whose planes took 768 B) */
 enum { VW_AIR, VW_DARK, VW_LIGHT, VW_LIQUID };
 
 struct vw {

@@ -65,3 +65,36 @@ bit a block (+1,920 B, not likely to fit). Decide after steps 1 and 2.
 2. Step 1 on a new branch, with host tests (the renderer's reference
    hashes become 2-bit), then try on the board.
 3. Step 2 once step 1 looks right.
+
+## Step 1 as built (branch vox-gray, 2026-12-14)
+
+- **The view is 64x48 in gray**, a ray for every two screen columns, 2 bits
+  a pixel: 768 B (`view` in vox.c). Rendering takes half the rays it did.
+- **RAM:** the world window went from 15 to 12 layers high (4 below the
+  feet, 8 above, moving when the feet are less than 2 or more than 6 above
+  its bottom), which frees exactly the 768 B. bss: 5,152 B before, 5,172
+  after (the gray state, a counter and the renderer's hook).
+- **Shading:** `shade()`'s 0-16 becomes 7 tones, `(shade * 6 + 8) / 16`:
+  even tones are levels 0-3, odd ones a checkerboard of the two levels
+  either side. Edges are black (level 3); lines that stand upright on the
+  screen are drawn half as wide again, since rays are two pixels apart
+  across.
+- **Display:** `pump()` in vox.c writes pages 1-6 (only those showing the
+  view) every 10,549 µs, the phases of nngray4.h, waiting out the last
+  millisecond so the writes start on time. It runs after each rendered
+  column (`vr_tick`) and after each read from the server. The HUD, hotbar,
+  chat lines and menus are written once when drawn; the panel keeps them.
+  The crosshair is inverted in each phase's picture, so it stays 1 pixel
+  wide. The panel scans at 95 Hz and SPI3 runs at 12.5 MHz from the start
+  of play until vox ends.
+- **Where it goes wrong:** anything that takes longer than a phase without
+  a `pump()` (a window move with its file reads, about 0.17 s; writing the
+  column files) leaves one phase's picture on the panel for that time, so
+  the view flickers once, and the cycle starts again. The log's second line
+  counts these as "gray restarts".
+- **Code:** text 23,904 B to 24,812 B with this container's clang 18
+  (+908 B); data 36 B.
+- **Tests:** the renderer's reference hashes are of the two planes now, and
+  `test_vox_world -o DIR` writes PGM pictures; game_sim takes an LCD
+  lseek, lcdmode and a SysTick that moves on as it is read, so sim_vox and
+  test_vox_client.py run the gray loop.

@@ -199,8 +199,9 @@ int game_mouse_dy(void)
     return dy;
 }
 
-void game_write_page(const uint8_t page[GAME_W])
+void game_write_page(int i, const uint8_t page[GAME_W])
 {
+    sys_lseek(lcd, i * GAME_W, SEEK_SET);
     sys_write(lcd, page, GAME_W);
 }
 

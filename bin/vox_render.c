@@ -28,10 +28,11 @@ void vr_forward(unsigned yaw, int32_t *fx, int32_t *fz)
     *fz = vr_sin(yaw + 16384u);
 }
 
-/* Dark pixels out of 16 for a face: by class (dark, light, liquid) and by
+/* How dark a face is, out of 16: by class (dark, light, liquid) and by
  * axis (x sides, tops, z sides); undersides are darker. */
 static const uint8_t level[3][3] = { { 11, 7, 13 }, { 5, 2, 7 }, { 4, 3, 5 } };
-static const uint8_t bayer[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+
+void (*vr_tick)(void);
 
 static const uint8_t others[3][2] = { { 1, 2 }, { 2, 0 }, { 0, 1 } };
 
@@ -43,9 +44,11 @@ static unsigned shade(const int32_t eye[3], const struct vw_ray *r, const struct
     if (t < (11 << 12)) {
         /* Near an edge of the face is dark. A line about a pixel wide: half a
          * pixel each side, more along the direction the face is seen aslant. */
-        int32_t half = t >> 7;
         for (unsigned k = 0; k < 2; ++k) {
             unsigned o = others[a][k];
+            /* Rays are a pixel apart down and two across; a line along y
+             * stands upright on the screen, so it is drawn wider. */
+            int32_t half = o == 1 ? t >> 7 : (t >> 7) + (t >> 8);
             int32_t f = (eye[o] + (t * r->d[o] >> 12)) & 4095, d = r->d[o] < 0 ? -r->d[o] : r->d[o];
             int32_t ew = half + ((((half * d) >> 12) * (r->inv[a] >> 10)) >> 2);
             if (ew > 600) ew = 600;
@@ -99,7 +102,8 @@ void vr_look(unsigned yaw, int32_t pitch, int32_t d[3])
     d[2] = d[2] * c >> 12;
 }
 
-void vr_page(uint8_t out[128], int page, const struct vw *w, const int32_t eye[3], unsigned yaw, int32_t pitch)
+void vr_page(uint8_t lo[64], uint8_t hi[64], int page, const struct vw *w, const int32_t eye[3], unsigned yaw,
+             int32_t pitch)
 {
     /* A pixel's ray: forward + u * right + v * up, where forward = (fx c, s,
      * fz c), right = (-fz, 0, fx), up = (-fx s, c, -fz s) for the pitch's
@@ -117,9 +121,9 @@ void vr_page(uint8_t out[128], int page, const struct vw *w, const int32_t eye[3
     struct vw_ray r;
     struct vw_hit h;
     r.tmax = TMAX;
-    for (int x = 0; x < 128; ++x) {
-        int32_t u = (2 * x - 127) * 32;
-        unsigned bits = 0;
+    for (int x = 0; x < 64; ++x) {
+        int32_t u = (4 * x - 126) * 32;                 /* the middle of screen columns 2x and 2x + 1 */
+        unsigned l = 0, m = 0;
         for (int y = 0; y < 8; ++y) {
             if (s) {                                    /* pitched: every pixel */
                 r.d[0] = (fx * hy[y] >> 12) - (u * fz >> 12);
@@ -134,14 +138,15 @@ void vr_page(uint8_t out[128], int page, const struct vw *w, const int32_t eye[3
             }
             r.d[1] = dy[y];
             r.inv[1] = inv_row[y];
-            if (vw_cast(w, eye, &r, &h) && bayer[(y & 3) << 2 | (x & 3)] < shade(eye, &r, &h)) bits |= 1u << y;
+            if (!vw_cast(w, eye, &r, &h)) continue;
+            /* Seven tones: the four levels and, between two of them, a
+             * checkerboard of both. */
+            unsigned tone = (shade(eye, &r, &h) * 6 + 8) >> 4, v = (tone + ((x ^ y) & 1)) >> 1;
+            l |= (v & 1u) << y;
+            m |= (v >> 1) << y;
         }
-        out[x] = (uint8_t)bits;
-    }
-    /* Crosshair centred on (64,32) straddles two pages. */
-    if (page == 3) out[64] ^= 0xc0;
-    if (page == 4) {
-        for (int i = 62; i <= 66; i++) out[i] ^= 1;
-        out[64] ^= 6;
+        lo[x] = (uint8_t)l;
+        hi[x] = (uint8_t)m;
+        if (vr_tick) vr_tick();
     }
 }

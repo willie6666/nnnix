@@ -48,7 +48,7 @@ static unsigned clear(struct vw *w, int32_t x0, int32_t x1, int32_t z0, int32_t 
 
 static int32_t bottom(int32_t y)
 {
-    y -= 5;
+    y -= 4;
     return y < 0 ? 0 : y > 256 - VW_H ? 256 - VW_H : y;
 }
 
@@ -63,7 +63,7 @@ void vw_reset(struct vw *w, int32_t x, int32_t y, int32_t z)
 int vw_moves(const struct vw *w, int32_t x, int32_t y, int32_t z)
 {
     int32_t nx = (x - 12) & ~7, nz = (z - 12) & ~7, dx = nx - w->ox, dz = nz - w->oz;
-    if ((y - w->yb < 3 || y - w->yb > 8) && bottom(y) != w->yb) return 2;
+    if ((y - w->yb < 2 || y - w->yb > 6) && bottom(y) != w->yb) return 2;
     if (dx >= VW_W || dx <= -VW_W || dz >= VW_W || dz <= -VW_W) return 2;
     return dx || dz;
 }

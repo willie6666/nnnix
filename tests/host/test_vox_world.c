@@ -3,7 +3,7 @@
  * the block classes, the ray caster, a captured join filling the window (when
  * given), and pictures of a made-up scene.
  *
- *   test_vox_world [-o DIR] [CAPTURE]     -o: write the pictures as PBM there
+ *   test_vox_world [-o DIR] [CAPTURE]     -o: write the pictures as PGM there
  */
 #include "../../bin/vox_proto.h"
 #include "../../bin/vox_render.h"
@@ -34,19 +34,19 @@ static void window(void)
     CHECK_EQ_INT(vw_get(&w, 100, -1, -50), VW_DARK);    /* below the window */
     CHECK_EQ_INT(vw_get(&w, 87, 3, -50), VW_AIR);       /* beside it */
     vw_set(&w, 100, 5, -50, VW_DARK);
-    vw_set(&w, 119, 14, -33, VW_LIQUID);                /* the far corner */
+    vw_set(&w, 119, 11, -33, VW_LIQUID);                /* the far corner */
     CHECK_EQ_INT(vw_get(&w, 100, 5, -50), VW_DARK);
-    CHECK_EQ_INT(vw_get(&w, 119, 14, -33), VW_LIQUID);
-    CHECK_EQ_INT(vw_get(&w, 119, 13, -33), VW_AIR);
-    CHECK_EQ_INT(vw_get(&w, 119, 15, -33), VW_AIR);                /* above */
+    CHECK_EQ_INT(vw_get(&w, 119, 11, -33), VW_LIQUID);
+    CHECK_EQ_INT(vw_get(&w, 119, 10, -33), VW_AIR);
+    CHECK_EQ_INT(vw_get(&w, 119, 12, -33), VW_AIR);                /* above */
     vw_set(&w, 120, 5, -50, VW_DARK);                   /* outside: nothing, and not wrapped onto x 88 */
     CHECK_EQ_INT(vw_get(&w, 88, 5, -50), VW_AIR);
-    /* When it must move: feet 3 to 8 above its bottom (unless at y 0), 12 to
+    /* When it must move: feet 2 to 6 above its bottom (unless at y 0), 12 to
      * 20 from its sides. */
     CHECK_EQ_INT(vw_moves(&w, 100, 4, -50), 0);
     CHECK_EQ_INT(vw_moves(&w, 100, 1, -50), 0);         /* the bottom cannot go lower */
-    CHECK_EQ_INT(vw_moves(&w, 100, 8, -50), 0);
-    CHECK_EQ_INT(vw_moves(&w, 100, 9, -50), 2);
+    CHECK_EQ_INT(vw_moves(&w, 100, 6, -50), 0);
+    CHECK_EQ_INT(vw_moves(&w, 100, 7, -50), 2);
     CHECK_EQ_INT(vw_moves(&w, 107, 4, -50), 0);
     CHECK_EQ_INT(vw_moves(&w, 108, 4, -50), 1);
     CHECK_EQ_INT(vw_moves(&w, 100, 4, -45), 0);
@@ -65,7 +65,7 @@ static void window(void)
     CHECK_EQ_INT(w.oz, -80);
     CHECK_EQ_INT(vw_get(&w, 100, 5, -50), VW_DARK);
     CHECK_EQ_INT(vw_get(&w, 100, 3, -80), VW_AIR);
-    CHECK_EQ_INT(vw_get(&w, 119, 14, -33), VW_AIR);     /* z -33 left the window */
+    CHECK_EQ_INT(vw_get(&w, 119, 11, -33), VW_AIR);     /* z -33 left the window */
     CHECK_EQ_INT(vw_follow(&w, 108, -62), 0);
     CHECK_EQ_INT(vw_follow(&w, 1000, 1000), VW_ALL);    /* far: all new */
     CHECK_EQ_INT(vw_get(&w, 1000, 3, 1000), VW_AIR);
@@ -193,24 +193,29 @@ static const char *out_dir;
 
 static unsigned picture(const char *name, int32_t ex, int32_t ey, int32_t ez, unsigned yaw, int32_t pitch, uint32_t expected)
 {
-    static uint8_t fb[1024];
+    static uint8_t lo[512], hi[512];
     int32_t eye[3] = { ex, ey, ez };
-    for (int i = 0; i < 8; i++) vr_page(fb + 128*i, i, &w, eye, yaw, pitch);
+    for (int i = 0; i < 8; i++) vr_page(lo + 64*i, hi + 64*i, i, &w, eye, yaw, pitch);
     unsigned dark = 0;
-    /* FNV-1a of the original full-frame renderer's LCD bytes. */
+    /* FNV-1a of the two planes, low then high, a page at a time. */
     uint32_t hash = 2166136261u;
-    for (int i = 0; i < 1024; ++i) {
-        dark += (unsigned)__builtin_popcount(fb[i]);
-        hash = (hash ^ fb[i]) * 16777619u;
+    for (int i = 0; i < 512; ++i) {
+        dark += (unsigned)__builtin_popcount(lo[i]) + 2u * (unsigned)__builtin_popcount(hi[i]);
+        hash = (hash ^ lo[i]) * 16777619u;
+        hash = (hash ^ hi[i]) * 16777619u;
     }
+    if (hash != expected) printf("test_vox_world: %s: 0x%08xu\n", name, (unsigned)hash);
     CHECK_EQ_INT(hash, expected);
     if (out_dir) {
         char path[512];
-        snprintf(path, sizeof path, "%s/%s.pbm", out_dir, name);
+        snprintf(path, sizeof path, "%s/%s.pgm", out_dir, name);
         FILE *f = fopen(path, "w");
-        fprintf(f, "P1\n128 64\n");
+        fprintf(f, "P2\n128 64\n3\n");
         for (int y = 0; y < 64; ++y) {
-            for (int x = 0; x < 128; ++x) fputc('0' + (fb[x + 128 * (y / 8)] >> (y % 8) & 1), f);
+            for (int x = 0; x < 128; ++x) {
+                unsigned i = (unsigned)(x / 2 + 64 * (y / 8)), v = (lo[i] >> (y % 8) & 1u) | (hi[i] >> (y % 8) & 1u) << 1;
+                fprintf(f, "%u ", 3 - v);
+            }
             fputc('\n', f);
         }
         fclose(f);
@@ -237,13 +242,13 @@ static void pictures(void)
     for (int x = 98; x < 103; ++x) vw_set(&w, x, 5, -44, VW_LIGHT);
     vw_set(&w, 96, 4, -47, VW_LIQUID);
     int32_t ex = 100 * 4096 + 2048, ey = 4 * 4096 + 6636, ez = -50 * 4096 + 2048;
-    unsigned level = picture("level", ex, ey, ez, 0, 0, 0x410809c6u);
-    unsigned down = picture("down", ex, ey, ez, 0, -6600, 0x4a1453f3u);         /* 36 degrees */
-    unsigned up = picture("up", ex, ey, ez, 0, 8000, 0xfe5be12eu);              /* 44 degrees */
-    picture("turned", ex, ey, ez, 0xe000, -3000, 0xef9cfd82u);
-    picture("diagonal", ex, ey, ez, 0x2000, -1500, 0xfa752fceu);
-    unsigned floor = picture("floor", ex, ey, ez, 0x1000, -16128, 0x5e57db7eu);           /* straight down */
-    unsigned sky = picture("sky", ex, ey, ez, 0x1000, 16128, 0xe8a53deau);                /* straight up */
+    unsigned level = picture("level", ex, ey, ez, 0, 0, 0x6d43a312u);
+    unsigned down = picture("down", ex, ey, ez, 0, -6600, 0xa36cebdeu);         /* 36 degrees */
+    unsigned up = picture("up", ex, ey, ez, 0, 8000, 0xa4f28df5u);              /* 44 degrees */
+    picture("turned", ex, ey, ez, 0xe000, -3000, 0xdacb4916u);
+    picture("diagonal", ex, ey, ez, 0x2000, -1500, 0xd20416b2u);
+    unsigned floor = picture("floor", ex, ey, ez, 0x1000, -16128, 0xfe6f8623u);           /* straight down */
+    unsigned sky = picture("sky", ex, ey, ez, 0x1000, 16128, 0x1f116dc5u);                /* straight up */
     CHECK(level > 500 && level < 6000);
     CHECK(down > level);
     CHECK(up < level);

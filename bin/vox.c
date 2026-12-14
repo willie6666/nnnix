@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* vox: a Minecraft 1.8 (protocol 47) client for a server in offline mode
  * without compression (docs/MINECRAFT_PLAN.md). It walks, jumps, breaks and
- * places blocks, and shows the world in 3D on the LCD.
+ * places blocks, and shows the world in 3D on the LCD in four shades of gray.
  *
  *   vox [-a SECONDS] [IP [PORT [NAME]]]   no IP: /etc/vox's first line, "IP [PORT [NAME]]"
  *
@@ -23,6 +23,7 @@
 #include "../lib/stdio.h"
 #include "../lib/string.h"
 #include "../lib/sys.h"
+#include "nngray4.h"
 
 enum { DIG = GAME_LOUDER, PLACE = GAME_PAGE, SIDE_L = GAME_SLOWER, SIDE_R = GAME_FASTER };   /* game.h's keys */
 #define HALF 1229                        /* the player's box: 0.6 wide, 1.8 high; eyes at 1.62 (Q12) */
@@ -51,6 +52,7 @@ static struct {
     const char *end;                     /* why it ended */
     uint32_t bytes, columns, frames, auto_ms;
     uint32_t draw_ms, net_ms, keep_ms, moves, move_ms;    /* where the time went (keep: the column files) */
+    uint32_t gray_late;                  /* gray phases that came too late, so the cycle started again */
 } me;
 
 static void put(unsigned b) { tx[txn++] = (uint8_t)b; }
@@ -802,6 +804,48 @@ __attribute__((noinline)) static void panel(int i)
     } else pack_page(i, t);
 }
 
+/* The view in four shades (docs/VOX_GRAY_PLAN.md, sdk/include/nngray4.h):
+ * screen pages 1-6 as 64 columns of two pixels, 2 bits a pixel (vr_page),
+ * shown as three 1-bit pictures in turn, one each scan of the panel. pump()
+ * writes the next picture when its time comes; it runs between the
+ * renderer's columns and the reads from the server. Text pages are written
+ * once, when drawn: the panel keeps them. The picture goes out in rx, which
+ * is free wherever pump() runs. */
+static uint8_t view[6][2][64];
+static struct { uint32_t next; uint8_t phase, pages; } gray;   /* pages: bit i, page i shows the view */
+
+static void pump(void)
+{
+    if (!gray.pages) return;
+    uint32_t now = nngray4_micros();
+    int32_t early = (int32_t)(gray.next - now);
+    if (early > 1000) return;                          /* the last millisecond is waited for */
+    if (early < -(int32_t)NNGRAY4_LATE_US) { gray.next = now; ++me.gray_late; }
+    else nngray4_until(gray.next);
+    uint8_t d1[8], d2[8];
+    nngray4_masks(gray.phase, d1, d2);
+    for (unsigned i = 1; i < 7; ++i) {
+        if (!(gray.pages >> i & 1)) continue;
+        const uint8_t *l = view[i - 1][0], *h = view[i - 1][1];
+        for (unsigned x = 0; x < 128; ++x) {
+            unsigned a = l[x >> 1], b = h[x >> 1];
+            rx[x] = (uint8_t)((a & b) | (a & ~b & d1[x & 7]) | (b & ~a & d2[x & 7]));
+        }
+        if (i == 3) rx[64] ^= 0xc0;                     /* the crosshair, centred on (64,32) */
+        if (i == 4) { rx[62] ^= 1; rx[63] ^= 1; rx[64] ^= 7; rx[65] ^= 1; rx[66] ^= 1; }
+        game_write_page((int)i, rx);
+    }
+    gray.next += NNGRAY4_US;
+    gray.phase = gray.phase == NNGRAY4_PHASES - 1 ? 0 : gray.phase + 1;
+}
+
+/* Page i as text, in rx: the view leaves it first. */
+static void text_page(int i)
+{
+    gray.pages &= (uint8_t)~(1u << i);
+    game_write_page(i, rx);
+}
+
 static void screen(const char *line1, const char *line2)
 {
     for (int i = 0; i < 8; i++) {
@@ -809,7 +853,7 @@ static void screen(const char *line1, const char *line2)
         if (i == 2) game_page_text(rx, -1, "vox", 1);
         if (i == 4) game_page_text(rx, -1, line1, 0);
         if (i == 5 && line2) game_page_text(rx, -1, line2, 0);
-        game_write_page(rx);
+        text_page(i);
     }
     game_poll();
 }
@@ -841,6 +885,7 @@ static int receive(uint32_t ms)
         vs_flush(&world, rx);
         me.keep_ms += sys_uptime() - t;
         answer();
+        pump();
     } while (!me.end && sys_uptime() - start < ms);
     return 1;
 }
@@ -878,6 +923,9 @@ __attribute__((noinline)) static void loading(void)
 static void play(void)
 {
     uint32_t start = sys_uptime(), last = start, shown = last, frames = 0, fps10 = 0, idle = 0, beat = 0;
+    sys_lcdmode(NN_LCD_FAST);                           /* the panel scans at 95 Hz; SPI at 12.5 MHz */
+    nngray4_divider(NNGRAY4_DIV);
+    vr_tick = pump;
     for (;;) {
         unsigned pressed = game_pressed(), held = game_held();
         if (controls(&pressed, &held)) break;
@@ -929,8 +977,14 @@ static void play(void)
             else if ((i == 5 || i == 6) && (int32_t)(ui.notice - now) > 0) {
                 memset(rx, 0, 128);
                 game_page_text(rx, 1, ui.line[i-4], 0);
-            } else vr_page(rx, i, &world, eye, me.yaw, me.pitch);
-            game_write_page(rx);
+            } else {
+                vr_page(view[i - 1][0], view[i - 1][1], i, &world, eye, me.yaw, me.pitch);
+                if (!gray.pages) gray.next = nngray4_micros();
+                gray.pages |= (uint8_t)(1u << i);
+                continue;
+            }
+            text_page(i);
+            pump();
         }
         me.draw_ms += sys_uptime() - t0;
         if (ui.page || !ui.hp) sys_sleep(30);
@@ -943,6 +997,10 @@ static void play(void)
             frames = 0;
         }
     }
+    gray.pages = 0;
+    vr_tick = 0;
+    nngray4_divider(NNGRAY4_KERNEL_DIV);
+    sys_lcdmode(NN_LCD_NORMAL);
     vs_save(&world, rx);                                /* the files as the window has them */
 }
 
@@ -1054,9 +1112,9 @@ int cmd_vox(int argc, char **argv)
     char *line = (char *)rx;
     int fd = sys_open("/home/vox.log", O_WRONLY | O_CREAT | O_APPEND);
     for (int i = 0; i < 2; ++i) {                       /* the run, then where its time went */
-        int len = i ? nn_snprintf(line, sizeof rx, "vox: ms drawing %u, network %u, files %u, %u window moves %u\n",
+        int len = i ? nn_snprintf(line, sizeof rx, "vox: ms drawing %u, network %u, files %u, %u window moves %u, %u gray restarts\n",
                                   (unsigned)me.draw_ms, (unsigned)me.net_ms, (unsigned)me.keep_ms, (unsigned)me.moves,
-                                  (unsigned)me.move_ms)
+                                  (unsigned)me.move_ms, (unsigned)me.gray_late)
                     : nn_snprintf(line, sizeof rx, "vox: %s; %u KiB, %u columns, %u frames in %u s, %u.%u/s\n",
                                   me.end ? me.end : "ended", (unsigned)(me.bytes >> 10), (unsigned)me.columns,
                                   (unsigned)me.frames, (unsigned)(took / 1000u), (unsigned)(me.frames * 1000u / (took + 1)),

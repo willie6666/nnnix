@@ -220,7 +220,8 @@ read packets of 125 KB without holding them.
 Decisions and findings:
 
 - **Window:** 32 x 32 blocks, 15 high (5 below the feet, 10 above), 2 bits a
-  block: air, dark solid, light solid, liquid (3,840 B). A 256-entry table
+  block: air, dark solid, light solid, liquid (3,840 B). Since the gray view
+  (docs/VOX_GRAY_PLAN.md) it is 12 high (4 below, 8 above; 3,072 B). A 256-entry table
   (64 B) classes the 1.8 block ids. Addressing is modulo 32, so the window
   moves (in steps of 8, keeping the player 12-20 blocks from its sides)
   without copying. (Until phase 7 the strips it moved onto got the profile

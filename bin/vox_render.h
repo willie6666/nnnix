@@ -3,9 +3,10 @@
  * The camera turns up and down (pitch) as far as straight up or down. Level,
  * a column of pixels shares its horizontal direction, so its divisions are
  * made once per column; pitched, once per pixel, by table. Render eight rows at a time
- * to match the LCD. Faces are shaded by
- * their direction and the block's class with a 4x4 ordered dither, and
- * block edges are drawn dark. */
+ * to match the LCD. Faces are shaded by their direction and the block's
+ * class in four levels of gray (docs/VOX_GRAY_PLAN.md), with a
+ * checkerboard of two levels for the tones between, and block edges are
+ * drawn black. A ray covers two screen columns. */
 #ifndef NNNIX_VOX_RENDER_H
 #define NNNIX_VOX_RENDER_H
 #include <stdint.h>
@@ -20,7 +21,12 @@ void vr_forward(unsigned yaw, int32_t *fx, int32_t *fz);
 int32_t vr_inv(int32_t d);
 /* The look direction for yaw and pitch (1/65536 turn, positive up), Q12. */
 void vr_look(unsigned yaw, int32_t pitch, int32_t d[3]);
-/* Page 0..7, 128 bytes with bit 0 at the top. eye: Q12 world. */
-void vr_page(uint8_t out[128], int page, const struct vw *w, const int32_t eye[3], unsigned yaw, int32_t pitch);
+/* Page 0..7 of the screen as 64 columns, each two pixels wide: bit y of
+ * lo[x] and hi[x] are the low and high bits of row y's level (0 white to 3
+ * black). eye: Q12 world. */
+void vr_page(uint8_t lo[64], uint8_t hi[64], int page, const struct vw *w, const int32_t eye[3], unsigned yaw,
+             int32_t pitch);
+/* Called after each column when set, so the gray phases keep their time. */
+extern void (*vr_tick)(void);
 
 #endif

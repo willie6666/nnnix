@@ -20,6 +20,8 @@ static const char *lcd_frames;
 static FILE *lcd_file;
 static int lcd_busy, lcd_fail_write, lcd_fail_seek, lcd_short_write;
 static int launch_result = SYS_ENOSYS;
+static int model_children, child_status, next_pid = 10;
+static FILE *redirected;
 
 static void drop(int fd)
 {
@@ -44,6 +46,35 @@ static void drop(int fd)
 intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
 {
     switch (n) {
+    /* Only model descriptor use and exit status, not execution of child code. */
+    case SYS_PIPE: {
+        if (!model_children) return SYS_ENOSYS;
+        int *pipe = (int *)a, count = 0;
+        for (int i = 3; i < 8 && count < 2; ++i) if (!fds[i]) pipe[count++] = i;
+        if (count != 2) return SYS_EMFILE;
+        fds[pipe[0]] = fds[pipe[1]] = tmpfile();
+        if (!fds[pipe[0]]) abort();
+        return 0;
+    }
+    case SYS_SPAWN:
+        return model_children ? ++next_pid : SYS_ENOSYS;
+    case SYS_EXEC: {
+        if (!model_children) return SYS_ENOSYS;
+        const struct nn_exec *req = (const struct nn_exec *)a;
+        int loader = (int)host_syscall(SYS_OPEN, (intptr_t)req->path, O_RDONLY, 0);
+        if (loader < 0) return loader;
+        drop(loader);
+        if (req->fd_out >= 0) {
+            redirected = fds[req->fd_out];
+            if (!redirected) abort();
+            fputs("child", redirected);
+        }
+        return ++next_pid;
+    }
+    case SYS_WAIT:
+        if (!model_children) return SYS_ENOSYS;
+        *(int *)b = child_status;
+        return a;
     case SYS_LAUNCH: {
         const struct nn_exec *req = (const struct nn_exec *)a;
         if (req->fd_in != -1 || req->fd_out != -1 || req->argc < 1) abort();
@@ -80,6 +111,11 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     case SYS_CLOSE:
         if (a < 0 || a >= 8 || !fds[a]) return SYS_EBADF;
         if (a < 3 && fds[a] == (a == 0 ? stdin : a == 1 ? stdout : stderr)) return SYS_EBADF;
+        if (fds[a] == redirected) {
+            redirected = 0;
+            drop((int)a);
+            return fail_close ? SYS_EIO : 0;
+        }
         drop((int)a);
         if (a < 3) fds[a] = a == 0 ? stdin : a == 1 ? stdout : stderr;
         return a == 1 && fail_close ? SYS_EIO : 0;
@@ -141,7 +177,9 @@ STUB(dhcp) STUB(service) STUB(netstat) STUB(nc) STUB(ntpdate) STUB(sysctl)
 int main(int argc, char **argv)
 {
     for (int i = 1; i < argc; ++i) {
-        if (!strcmp(argv[i], "--launch-ok")) launch_result = 23;
+        if (!strcmp(argv[i], "--children")) model_children = 1;
+        else if (!strcmp(argv[i], "--child-error")) child_status = 1;
+        else if (!strcmp(argv[i], "--launch-ok")) launch_result = 23;
         else if (!strcmp(argv[i], "--launch-oom")) launch_result = SYS_ENOMEM;
         else if (!strcmp(argv[i], "--launch-busy")) launch_result = SYS_EBUSY;
         else if (!strcmp(argv[i], "--boot") && i + 1 < argc) boot_path = argv[++i];

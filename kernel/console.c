@@ -292,6 +292,7 @@ static void gray_main(void *arg)
 /* kd: show the launcher in gray (a redraw if it already is); 0 if it cannot. */
 static int gray_show(void)
 {
+    gray_dirty = 1;                    /* the new worker can preempt task_spawn */
     if (!gray) {
         struct gray *g = kmalloc_high(sizeof *g);
         if (!g) return 0;
@@ -303,14 +304,15 @@ static int gray_show(void)
             return 0;
         }
     }
-    gray_dirty = 1;
     return 1;
 }
 
 /* Stop the gray launcher and wait until it has let the LCD go. */
 static void gray_stop(void)
 {
+    uint32_t s = irq_save();          /* gray_main can independently exit on graphics */
     if (gray) gray->stop = 1;
+    irq_restore(s);
     while (gray) task_sleep(2);
 }
 
@@ -676,5 +678,6 @@ void console_init(void)
     vt.scrolled = scrolled;
     vt.unscroll = unscroll;
     flush();
-    show_menu();
+    /* console_poll draws the first frame on kd's stack. Until then the
+     * high end of the heap is still the boot stack (link.ld). */
 }

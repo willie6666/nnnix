@@ -84,7 +84,7 @@ int vfs_pipe(int fds[2]);            /* read end, write end */
 int vfs_install(struct file *f);     /* lowest free fd from 3 */
 struct file *vfs_get(int fd);
 int vfs_fd_is_open(int fd);          /* for read/write: fd 0-2 unset means the terminal */
-void vfs_task_exit(void);            /* close the calling task's files */
+int vfs_task_exit(void);             /* close all files and return the first error */
 
 /* Build a normalised absolute path (".", "..", repeated slashes resolved). */
 int vfs_abspath(const char *cwd, const char *path, char *out, uint32_t size);

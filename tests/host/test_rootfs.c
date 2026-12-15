@@ -177,6 +177,36 @@ static int after_migration_boot(void)
     CHECK_EQ_INT(rootfs_mount(&root), 0);
     CHECK_EQ_INT(rootfs_legacy(), 0);
     CHECK(strstr(log_text, "format") == NULL);
+
+    char buf[16];
+    /* Independent descriptors, opened before either writer closes. */
+    struct file a = { .mnt = &root }, b = { .mnt = &root };
+    CHECK_EQ_INT(write_file("/home/log", "0"), 1);
+    CHECK_EQ_INT(lfs_ops.open(&root, "/home/log", O_WRONLY | O_APPEND, &a), 0);
+    CHECK_EQ_INT(lfs_ops.open(&root, "/home/log", O_WRONLY | O_APPEND, &b), 0);
+    CHECK_EQ_INT(lfs_ops.write(&a, "A", 1), 1);
+    CHECK_EQ_INT(lfs_ops.close(&a), 0);
+    CHECK_EQ_INT(lfs_ops.write(&b, "B", 1), 1);
+    CHECK_EQ_INT(lfs_ops.close(&b), 0);
+    CHECK_EQ_INT(read_file("/home/log", buf, sizeof buf), 3);
+    CHECK(!strcmp(buf, "0AB"));
+
+    CHECK_EQ_INT(lfs_ops.open(&root, "/home/log", O_RDWR, &a), 0);
+    CHECK_EQ_INT(lfs_ops.open(&root, "/home/log", O_WRONLY | O_APPEND, &b), 0);
+    struct file c = { .mnt = &root };
+    CHECK_EQ_INT(lfs_ops.open(&root, "/home/log", O_WRONLY | O_TRUNC, &c), SYS_EBUSY);
+    CHECK_EQ_INT(lfs_ops.rename(&root, "/home", "/else"), SYS_EBUSY);
+    CHECK_EQ_INT(lfs_ops.remove(&root, "/home/log"), SYS_EBUSY);
+    CHECK_EQ_INT(lfs_ops.write(&a, "1", 1), 1);
+    CHECK_EQ_INT(lfs_ops.write(&b, "C", 1), 1);
+    CHECK_EQ_INT(lfs_ops.read(&a, buf, 1), 1);
+    CHECK_EQ_INT(buf[0], 'A');
+    CHECK_EQ_INT(lfs_ops.lseek(&b, 0, SEEK_CUR), 4);
+    CHECK_EQ_INT(lfs_ops.close(&b), 0);
+    CHECK_EQ_INT(lfs_ops.close(&a), 0);
+    CHECK_EQ_INT(read_file("/home/log", buf, sizeof buf), 4);
+    CHECK(!strcmp(buf, "1ABC"));
+    CHECK_EQ_INT(lfs_ops.rename(&root, "/home/log", "/home/log2"), 0);
     return check_failures;
 }
 

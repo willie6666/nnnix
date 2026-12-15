@@ -43,16 +43,18 @@ build/third_party/littlefs/lfs.o: third_party/littlefs/lfs.c
 	@mkdir -p $(dir $@)
 	$(CLANG) $(CFLAGS) -Wno-error -w -MMD -MP -c $< -o $@
 
-# Leave the regular image and its symbol map available for development.
-# Compact keeps the shell commands but lists only their names in help.
-COMPACT_SPECIAL = build/kernel/diag.o build/kernel/main.o build/user/nsh.o
-COMPACT_OBJS = $(foreach o,$(OBJS),$(if $(filter $(COMPACT_SPECIAL),$(o)),build/compact/$(notdir $(o)),$(o)))
-build/compact/diag.o: kernel/diag.c
-build/compact/main.o: kernel/main.c build/.version
-build/compact/nsh.o: user/nsh.c
-build/compact/diag.o build/compact/main.o build/compact/nsh.o: build/.kernel-opt
+# Keep the regular image unchanged. For compact, optimize across translation
+# units. Leave assembly/runtime helpers, board_status.py's map inputs and
+# the daemon's stack-sensitive dispatch loop in standalone objects.
+COMPACT_NATIVE = $(filter build/arch/%,$(OBJS)) build/lib/aeabi.o build/lib/string.o \
+                 build/kernel/kd.o build/kernel/klog.o build/kernel/modules.o build/kernel/console.o build/net/netcfg.o
+COMPACT_LTO = $(patsubst build/%,build/compact/%,$(filter-out $(COMPACT_NATIVE),$(OBJS)))
+COMPACT_OBJS = $(COMPACT_NATIVE) $(COMPACT_LTO)
+build/compact/kernel/main.o: build/.version
+build/compact/third_party/littlefs/lfs.o: private CFLAGS += -w
+$(COMPACT_LTO): build/compact/%.o: %.c build/.kernel-opt Makefile
 	@mkdir -p $(@D)
-	$(CLANG) $(CFLAGS) -DNNNIX_COMPACT -MMD -MP -c $(filter %.c,$^) -o $@
+	$(CLANG) $(CFLAGS) -DNNNIX_COMPACT -flto -MMD -MP -c $< -o $@
 
 build/compact/nnnix.elf: $(COMPACT_OBJS)
 build/nnnix.elf: $(OBJS)
@@ -65,12 +67,12 @@ build/nnnix.bin build/compact/nnnix.bin: %.bin: %.elf
 
 .PHONY: compact flash-compact status-compact
 compact: build/compact/nnnix.bin programs
-	$(PYTHON) tools/nnsize.py $<
-flash-compact: build/compact/nnnix.bin
+	$(PYTHON) tools/nnsize.py --require vox $<
+flash-compact: build/compact/nnnix.bin compact
 	$(PYTHON) tools/flash.py $<
 status-compact: build/compact/nnnix.bin
 	$(PYTHON) tools/board_status.py --compact
--include build/compact/diag.d build/compact/main.d build/compact/nsh.d
+-include $(COMPACT_LTO:.o=.d)
 
 # Rebuild main.o when the git version changes.
 build/kernel/main.o: build/.version
@@ -126,9 +128,9 @@ PROG_CFLAGS = --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding 
 PROG_LDFLAGS = -nostdlib -fuse-ld=lld -Wl,-T,sdk/nxe.ld,--emit-relocs,--gc-sections
 
 programs: $(PROGRAMS:%=build/bin/%.nxe)
-# Save XIP pages on the client. Keep the ray traversal and world updates
-# at -Os, and never change flags on game.o shared with the other games.
-VOX_SMALL = build/prog/vox.o build/prog/vox_proto.o build/prog/vox_store.o
+# Save XIP pages on the client. Keep the renderer at -Os and leave the
+# shared game.o flags alone for the other games.
+VOX_SMALL = build/prog/vox.o build/prog/vox_proto.o build/prog/vox_store.o build/prog/vox_world.o
 $(VOX_SMALL): PROG_CFLAGS += -Oz
 $(VOX_SMALL): Makefile
 build/bin/vox.elf: build/prog/vox_game.o
@@ -404,4 +406,4 @@ size: build/nnnix.bin programs
 clean:
 	rm -rf build
 
--include $(OBJS:.o=.d) $(wildcard build/prog/*.d build/prog/lib/*.d build/boot/*.d)
+-include $(OBJS:.o=.d) $(wildcard build/prog/*.d build/prog/user/*.d build/prog/lib/*.d build/boot/*.d)

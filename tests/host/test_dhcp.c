@@ -9,7 +9,7 @@ volatile uint32_t jiffies;
 struct w5500_netcfg net_cfg = { .mac = { 2, 3, 4, 5, 6, 7 } };
 static uint8_t rx[2048], tx[512], sent[512];
 static unsigned rx_at, rx_len, tx_len;
-static int opens, binds, fail_recv, fail_skip, short_recv;
+static int opens, binds, fail_open, fail_recv, fail_skip, short_recv;
 static const uint8_t server[4] = { 192, 168, 1, 1 };
 static const uint8_t address[4] = { 192, 168, 1, 42 };
 
@@ -19,7 +19,7 @@ int w5500_open(int sn, uint8_t mode, uint16_t port)
 {
     (void)sn; (void)mode; (void)port;
     ++opens; rx_at = rx_len = tx_len = 0;
-    return 0;
+    return fail_open;
 }
 void w5500_close(int sn) { (void)sn; rx_at = rx_len = 0; }
 void w5500_set_peer(int sn, const uint8_t ip[4], uint16_t port) { (void)sn; (void)ip; (void)port; }
@@ -49,7 +49,7 @@ int w5500_skip(int sn, uint16_t n)
 {
     (void)sn;
     if (fail_skip && --fail_skip == 0) return -1;
-    if (n > rx_len - rx_at) n = (uint16_t)(rx_len - rx_at);
+    if (n > rx_len - rx_at) return -1;
     rx_at += n;
     return 0;
 }
@@ -113,6 +113,33 @@ int main(void)
     CHECK_EQ_INT(state(), NN_DHCP_RENEWING);
     queue(p, reply(p, 5), 67); dhcp_poll();
     CHECK_EQ_INT(state(), NN_DHCP_BOUND);
+
+    /* A second manual request times out while our lease expires. */
+    dhcp_start(); dhcp_poll();
+    jiffies += 2000; dhcp_poll();
+    jiffies += 4000; dhcp_poll();
+    jiffies += 8000; dhcp_poll();
+    jiffies += 47000; dhcp_poll();
+    CHECK(!memcmp(net_cfg.ip, (uint8_t[4]){0}, 4));
+
+    /* A failed socket open at renewal must not orphan the lease either. */
+    offered(); queue(p, reply(p, 5), 67); dhcp_poll();
+    fail_open = 1;
+    jiffies += 30000; dhcp_poll();
+    CHECK_EQ_INT(state(), NN_DHCP_FAILED);
+    CHECK(!memcmp(net_cfg.ip, address, 4));
+    jiffies += 30000; dhcp_poll();
+    CHECK(!memcmp(net_cfg.ip, (uint8_t[4]){0}, 4));
+    fail_open = 0;
+    jiffies += 30000; dhcp_poll();
+    CHECK_EQ_INT(state(), NN_DHCP_SELECTING);
+
+    /* A static fallback is not a lease. */
+    dhcp_stop();
+    memcpy(net_cfg.ip, address, 4);
+    dhcp_start(); dhcp_poll();
+    jiffies += 61000; dhcp_poll();
+    CHECK(!memcmp(net_cfg.ip, address, 4));
 
     /* Ignore a packet from a non-server port, even with the right xid. */
     start(); queue(p, reply(p, 2), 68); dhcp_poll();

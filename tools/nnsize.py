@@ -13,6 +13,8 @@ def main():
     parser.add_argument('image', nargs='?', type=Path, default=Path('build/nnnix.bin'))
     parser.add_argument('--programs', type=Path, default=Path('build/bin'))
     parser.add_argument('--group', action='append', default=[], help='comma-separated NXE names sharing XIP')
+    parser.add_argument('--require', action='append', default=[], metavar='NAME',
+                        help='fail if this NXE is missing or cannot fit in XIP')
     args = parser.parse_args()
     size = args.image.stat().st_size
     if not 0 < size <= 128 * 1024:
@@ -52,6 +54,11 @@ def main():
         needed = sum(slots[name] for name in names)
         print(f'Group {group}: {needed} B, {"fits" if needed <= room else "exceeds XIP"}')
     print('XIP capacity only; runtime RAM and device ownership also limit concurrency.')
+    for name in args.require:
+        if name not in slots:
+            parser.error(f'missing required NXE: {name}')
+        if slots[name] > room:
+            parser.error(f'{name} needs {slots[name] - room} more bytes of XIP')
 
 
 if __name__ == '__main__':

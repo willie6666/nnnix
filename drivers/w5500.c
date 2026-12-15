@@ -240,7 +240,7 @@ int w5500_recv(int sn, void *buf, uint16_t n)
 int w5500_skip(int sn, uint16_t n)
 {
     uint16_t avail = w5500_rx_available(sn), ptr;
-    if (n > avail) n = avail;
+    if (n > avail) return -1;   /* a short discard would lose the next packet boundary */
     if (!n) return 0;
     if (r16_checked(Sn_RX_RD, SREG(sn), &ptr) || w16(Sn_RX_RD, SREG(sn), (uint16_t)(ptr + n)) ||
         command(sn, CR_RECV)) return -1;

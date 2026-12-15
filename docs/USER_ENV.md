@@ -912,7 +912,7 @@ Every column the server sends is kept in flash, in `/home/.vox` (about
 6 KiB a column, some 50 at a time, removed when the server unloads them
 and at the next start), and the window is loaded from there as the player
 moves: a short pause every 8 blocks walked or few blocks climbed. Blocks
-broken and placed are written back. Vox uses a 21.5 KiB APROM slot, 5,176 B
+broken and placed are written back. Vox uses a 25.5 KiB APROM slot, 5,360 B
 of static RAM and a 1,024 B stack, plus OS overhead. Use Games > Vox or
 `launch vox` to release the shell's memory. This is the player inventory
 only. Crafting, containers, armor management and rendering other entities

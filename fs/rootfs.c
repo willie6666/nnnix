@@ -30,11 +30,25 @@ static struct lfs_config cfg = {
 /* An open file or directory; the per-file cache follows the littlefs state.
  * A directory's block ends after `d` (rfs_open): only dir and d are used. */
 struct lfile {
-    uint8_t dir;
+    uint8_t dir, writers;
     union { lfs_file_t file; lfs_dir_t d; };
     struct lfs_file_config fcfg;
     uint8_t cache[CACHE];
+    struct lfile *next;
+    char path[];                    /* canonical VFS path, for writers only */
 };
+
+/* fsd serializes these operations. Only one littlefs cache may commit a
+ * given file. Independent writer opens keep their own offsets in f->pos. */
+static struct lfile *writers;
+
+static int writing_under(const char *path)
+{
+    size_t n = strlen(path);
+    for (struct lfile *w = writers; w; w = w->next)
+        if (!strncmp(w->path, path, n) && (!w->path[n] || w->path[n] == '/')) return 1;
+    return 0;
+}
 
 /* littlefs keeps its superblock pair in blocks 0 and 1: all 0xff there means
  * the flash was never formatted. */
@@ -126,13 +140,40 @@ static int rfs_open(struct mount *m, const char *path, int flags, struct file *f
      * the directories' metadata blocks (tens of ms), and files are what
      * players and copies open. A directory is opened when littlefs says so. */
     if (!(flags & O_DIRECTORY)) {
-        struct lfile *lf = kmalloc(sizeof *lf);
+        int writable = (flags & O_ACCMODE) != O_RDONLY;
+        if (writable) {
+            for (struct lfile *w = writers; w; w = w->next) {
+                if (strcmp(w->path, path)) continue;
+                if (flags & O_EXCL) return SYS_EEXIST;
+                if (flags & O_TRUNC) return SYS_EBUSY;
+                ++w->writers;
+                f->priv = w;
+                f->flags = (uint16_t)flags;
+                f->pos = 0;
+                return 0;
+            }
+        }
+        struct lfile *lf = kmalloc(sizeof *lf + (writable ? strlen(path) + 1 : 0));
         if (!lf) return SYS_ENOMEM;
         memset(lf, 0, sizeof *lf);
         lf->fcfg.buffer = lf->cache;
-        int lflags = ((flags & O_ACCMODE) + 1) | (flags & (O_CREAT | O_EXCL | O_TRUNC | O_APPEND));
+        /* VFS checks individual permissions. Share an RDWR backing file
+         * so later RDWR opens can also read it. Append is per descriptor. */
+        int lflags = (writable ? LFS_O_RDWR : LFS_O_RDONLY) | (flags & (O_CREAT | O_EXCL));
+        if (writable && (flags & O_TRUNC)) lflags |= LFS_O_TRUNC;
         int e = lfs_file_opencfg(&lfs, &lf->file, path, lflags, &lf->fcfg);   /* same flag bits */
-        if (!e) { f->priv = lf; return 0; }
+        if (!e) {
+            if (writable) {
+                lf->writers = 1;
+                strcpy(lf->path, path);
+                lf->next = writers;
+                writers = lf;
+            }
+            f->priv = lf;
+            f->flags = (uint16_t)flags;
+            f->pos = 0;
+            return 0;
+        }
         kfree(lf);
         if (e != LFS_ERR_ISDIR) return e;
     }
@@ -153,6 +194,12 @@ static int rfs_open(struct mount *m, const char *path, int flags, struct file *f
 static int rfs_close(struct file *f)
 {
     struct lfile *lf = f->priv;
+    if (lf->writers) {
+        if (--lf->writers) return lfs_file_sync(&lfs, &lf->file);
+        struct lfile **link = &writers;
+        while (*link != lf) link = &(*link)->next;
+        *link = lf->next;
+    }
     int e = lf->dir ? lfs_dir_close(&lfs, &lf->d) : lfs_file_close(&lfs, &lf->file);
     kfree(lf);
     return e;
@@ -161,24 +208,38 @@ static int rfs_close(struct file *f)
 static int rfs_read(struct file *f, void *buf, uint32_t n)
 {
     struct lfile *lf = f->priv;
-    return lf->dir ? SYS_EISDIR : lfs_file_read(&lfs, &lf->file, buf, n);
+    if (lf->dir) return SYS_EISDIR;
+    if (lf->writers) {
+        int pos = lfs_file_seek(&lfs, &lf->file, (int32_t)f->pos, LFS_SEEK_SET);
+        if (pos < 0) return pos;
+    }
+    int got = lfs_file_read(&lfs, &lf->file, buf, n);
+    if (got > 0) f->pos += (uint32_t)got;
+    return got;
 }
 
 static int rfs_write(struct file *f, const void *buf, uint32_t n)
 {
     struct lfile *lf = f->priv;
-    return lf->dir ? SYS_EISDIR : lfs_file_write(&lfs, &lf->file, buf, n);
+    if (lf->dir) return SYS_EISDIR;
+    int append = f->flags & O_APPEND;
+    int pos = lfs_file_seek(&lfs, &lf->file, append ? 0 : (int32_t)f->pos, append ? LFS_SEEK_END : LFS_SEEK_SET);
+    if (pos < 0) return pos;
+    int wrote = lfs_file_write(&lfs, &lf->file, buf, n);
+    if (wrote > 0) f->pos = (uint32_t)pos + (uint32_t)wrote;
+    return wrote;
 }
 
 static int rfs_lseek(struct file *f, int32_t off, int whence)
 {
     struct lfile *lf = f->priv;
     if (lf->dir) return SYS_EISDIR;
-    lfs_soff_t cur = lfs_file_tell(&lfs, &lf->file), end = lfs_file_size(&lfs, &lf->file);
-    if (cur < 0) return cur;
+    lfs_soff_t end = lfs_file_size(&lfs, &lf->file);
     if (end < 0) return end;
-    int32_t pos = vfs_seek_pos((uint32_t)cur, (uint32_t)end, off, whence);
-    return pos < 0 ? pos : lfs_file_seek(&lfs, &lf->file, pos, LFS_SEEK_SET);
+    int32_t pos = vfs_seek_pos(f->pos, (uint32_t)end, off, whence);
+    if (pos >= 0) pos = lfs_file_seek(&lfs, &lf->file, pos, LFS_SEEK_SET);
+    if (pos >= 0) f->pos = (uint32_t)pos;
+    return pos;
 }
 
 static int rfs_readdir(struct file *f, struct nn_dirent *d)
@@ -213,10 +274,16 @@ static int rfs_stat(struct mount *m, const char *path, struct nn_stat *st)
 }
 
 static int rfs_mkdir(struct mount *m, const char *path) { (void)m; return mounted ? lfs_mkdir(&lfs, path) : SYS_ENODEV; }
-static int rfs_remove(struct mount *m, const char *path) { (void)m; return mounted ? lfs_remove(&lfs, path) : SYS_ENODEV; }
+static int rfs_remove(struct mount *m, const char *path)
+{
+    (void)m;
+    if (writing_under(path)) return SYS_EBUSY;
+    return mounted ? lfs_remove(&lfs, path) : SYS_ENODEV;
+}
 static int rfs_rename(struct mount *m, const char *from, const char *to)
 {
     (void)m;
+    if (writing_under(from) || writing_under(to)) return SYS_EBUSY;
     return mounted ? lfs_rename(&lfs, from, to) : SYS_ENODEV;
 }
 

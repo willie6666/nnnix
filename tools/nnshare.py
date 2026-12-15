@@ -204,7 +204,7 @@ def undo(p):
         steps.append(('sysctl', '-q', '-w', 'net.ipv4.ip_forward=0'))
     if p.get('add_address'):
         steps.append(('ip', 'addr', 'del', f'{HOST}/{PREFIX}', 'dev', p['iface']))
-    if p.get('add_address') and not p.get('was_up'):
+    if p.get('was_up') is False:
         steps.append(('ip', 'link', 'set', p['iface'], 'down'))
     failed = []
     for cmd in steps:

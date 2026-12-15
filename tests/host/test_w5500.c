@@ -51,6 +51,12 @@ int main(void)
         CHECK_EQ_INT(tx ? w5500_tx_free(5) : w5500_rx_available(5), 0);
         CHECK(reads <= 17);
     }
+    /* Datagram callers require either a complete discard or an error.
+     * The header and length were checked, then the count becomes unstable. */
+    reads = unstable = 0; value = 8;
+    CHECK_EQ_INT(w5500_rx_available(5), 8);
+    reads = 0; unstable = 256;
+    CHECK(w5500_skip(5, 8) < 0);
     /* Killing a sender must interrupt SEND_OK waits, not just TX-room waits. */
     reads = unstable = 0; value = 1;
     send_pending[5] = 1;

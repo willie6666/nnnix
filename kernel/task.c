@@ -243,7 +243,8 @@ void task_start(struct task *t)
 
 void task_exit(int code)
 {
-    vfs_task_exit();                 /* close files while this task can still block */
+    /* The last reference to redirected output may commit it here. */
+    if (vfs_task_exit() < 0 && !code) code = 1;
     uint32_t s = irq_save();
     struct task *t = cur();
     for (int i = 0; i < TASK_MAX; ++i) {          /* hang up the children */

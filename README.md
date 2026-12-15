@@ -239,9 +239,10 @@ make status             # reset again, wait six seconds, read log and link/IP th
 python3 tools/board_status.py --command 'echo hello | wc'
 ```
 
-**Vox requires the compact firmware.** Its 21.5 KiB slot exceeds the standard kernel’s 16.5 KiB XIP region; compact has 25 KiB.
+**Vox requires the compact firmware.** Its 25.5 KiB slot exceeds the standard kernel’s 14.5 KiB XIP region; compact has 25.5 KiB.
 `make compact` builds a separate image in
-`build/compact/` and shows each program's memory requirements. Use
+`build/compact/` with link-time optimization, shows each program's memory
+requirements, and fails if Vox no longer fits. Use
 `make flash-compact` to install it and `make status-compact` to inspect it.
 The compact build omits the diagnostic transfer benchmarks, raw SPI flash dump,
 scheduler demo and fault injection commands, and moves the shell commands

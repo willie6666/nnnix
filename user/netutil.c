@@ -279,18 +279,26 @@ static int nc_typist(int argc, char **argv)
     while ((n = sys_read(0, buf, sizeof buf)) > 0) {
         int w = sys_write(1, buf, (size_t)n);
         if (w == SYS_EINVAL) { nc_error("no peer yet", 0); continue; }
-        if (w < 0) return 1;
+        if (w != n) return 1;
     }
-    return 0;
+    return n == SYS_EINTR ? 130 : n < 0;
 }
 
 /* Socket to stdout until the peer closes, Ctrl-C, idle_ms of silence, or (with
  * until_child) the typist ends. */
-static int nc_pump(int fd, int proto, int child, int until_child, uint32_t idle_ms)
+static int nc_pump(int fd, int proto, int *child, int until_child, uint32_t idle_ms)
 {
     char buf[128];
     uint32_t last = sys_uptime();
     for (;;) {
+        /* A busy peer may never let the receive queue drain. */
+        if (!until_child && nn_interrupted()) return 130;
+        int status;
+        if (child && *child && sys_wait(*child, &status, 0) == *child) {
+            *child = 0;
+            if (status || until_child) return status;
+            last = sys_uptime();
+        }
         struct nn_sockinfo i;
         if (sys_sockinfo(fd, &i)) return 1;
         if (i.rx) {
@@ -303,14 +311,7 @@ static int nc_pump(int fd, int proto, int child, int until_child, uint32_t idle_
             continue;
         }
         if (proto == NN_SOCK_TCP && i.state != NN_SS_ESTABLISHED) return 0;     /* peer closed */
-        int status;
-        if (child > 0 && sys_wait(child, &status, 0) == child) {
-            child = 0;
-            if (until_child) return 0;                 /* ^D or ^C typed */
-            last = sys_uptime();                       /* all sent: the silence counts from here */
-        }
-        if (!until_child && nn_interrupted()) return 130;
-        if (idle_ms && !child && sys_uptime() - last >= idle_ms) return 0;
+        if (idle_ms && (!child || !*child) && sys_uptime() - last >= idle_ms) return 0;
         sys_sleep(20);
     }
 }
@@ -358,10 +359,12 @@ int cmd_nc(int argc, char **argv)
     struct nn_spawn sp = { nc_typist, child_argv, 1, tty ? -1 : 0, fd, 1024 };
     int pid = sys_spawn(&sp);
     if (pid < 0) { nc_error(errstr(pid), 0); goto out; }
-    rc = nc_pump(fd, proto, pid, tty, !tty && proto == NN_SOCK_UDP ? 2000u : 0);
-    int status;
-    sys_kill(pid);
-    sys_wait(pid, &status, NN_FOREVER);
+    rc = nc_pump(fd, proto, &pid, tty, !tty && proto == NN_SOCK_UDP ? 2000u : 0);
+    if (pid) {
+        int status;
+        sys_kill(pid);
+        sys_wait(pid, &status, NN_FOREVER);
+    }
 out:
     sys_close(fd);
     return rc;

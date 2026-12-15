@@ -118,6 +118,17 @@ int main(void)
     CHECK(strstr(log_text, "restoring") != NULL);
     CHECK(!memcmp(aprom, img, sizeof img));
 
+    /* Lose power at every word boundary of a FW_DONE restore. */
+    for (unsigned cut = 0; cut < sizeof img / 4; ++cut) {
+        memset(aprom, 0xff, sizeof aprom);
+        fail_after = (int)cut;
+        CHECK_EQ_INT(boot(), BOOT_STAY);
+        CHECK(!fw_vectors_valid(aprom[0], aprom[1], AP_SIZE));
+        fail_after = -1;
+        CHECK_EQ_INT(boot(), BOOT_RUN_APROM);
+        CHECK(!memcmp(aprom, img, sizeof img));
+    }
+
     /* A damaged staged image, or a damaged record, is not installed. */
     memcpy(aprom, old, sizeof old);
     stage(img, sizeof img, crc32(img, sizeof img) ^ 1u);

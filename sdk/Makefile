@@ -64,7 +64,13 @@ build/graysync.nxe: build/graysync.elf $(SDK)/../tools/mknxe.py
 build/grayshow.nxe: build/grayshow.elf $(SDK)/../tools/mknxe.py
 	$(PYTHON) $(SDK)/../tools/mknxe.py --stack 2048 $< $@
 
-build/%.nxe: build/%.elf $(SDK)/../tools/mknxe.py
+# Changing STACK only repackages programs using the configurable default.
+.PHONY: FORCE
+build/.stack: FORCE
+	@mkdir -p build
+	@echo '$(STACK)' | cmp -s - $@ || echo '$(STACK)' > $@
+
+build/%.nxe: build/%.elf $(SDK)/../tools/mknxe.py build/.stack
 	$(PYTHON) $(SDK)/../tools/mknxe.py --stack $(STACK) $< $@
 
 clean:

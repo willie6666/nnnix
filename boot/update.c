@@ -29,11 +29,11 @@ static uint32_t spi_image_crc(const struct boot_hw *hw, uint32_t size)
     return ~crc;
 }
 
-static uint32_t aprom_crc(const struct boot_hw *hw, uint32_t size)
+static uint32_t aprom_crc(const struct boot_hw *hw, uint32_t size, uint32_t sp)
 {
     uint32_t crc = ~0u;
     for (uint32_t off = 0; off < size; off += 4) {
-        uint32_t w = hw->ap_read(off);
+        uint32_t w = off ? hw->ap_read(off) : sp;
         uint8_t b[4] = { (uint8_t)w, (uint8_t)(w >> 8), (uint8_t)(w >> 16), (uint8_t)(w >> 24) };
         crc = boot_crc(crc, b, 4);
     }
@@ -43,16 +43,19 @@ static uint32_t aprom_crc(const struct boot_hw *hw, uint32_t size)
 /* Erase and write APROM from the SPI image, then check it. 0 on success. */
 static int program(const struct boot_hw *hw, const struct fw_record *r)
 {
-    uint32_t words[16];
+    /* Keep the initial SP erased until every other word verifies. A reset
+     * during a FW_DONE restore must still see an unbootable APROM. */
+    uint32_t words[16], sp = 0;
     for (uint32_t page = 0; page < r->size; page += AP_PAGE)
         if (hw->ap_erase(page)) { hw->log("boot: APROM erase failed\n"); return -1; }
     for (uint32_t off = 0; off < r->size; off += sizeof words) {
         uint32_t n = r->size - off < sizeof words ? r->size - off : sizeof words;
         hw->spi_read(FW_IMAGE_ADDR + off, words, n);
-        for (uint32_t i = 0; i < n / 4u; ++i)
+        if (!off) sp = words[0];
+        for (uint32_t i = off ? 0 : 1; i < n / 4u; ++i)
             if (hw->ap_write(off + 4u * i, words[i])) { hw->log("boot: APROM write failed\n"); return -1; }
     }
-    if (aprom_crc(hw, r->size) != r->crc) { hw->log("boot: APROM verify failed\n"); return -1; }
+    if (aprom_crc(hw, r->size, sp) != r->crc || hw->ap_write(0, sp) || hw->ap_read(0) != sp) { hw->log("boot: APROM verify failed\n"); return -1; }
     return 0;
 }
 
@@ -74,7 +77,7 @@ int boot_decide(const struct boot_hw *hw)
      * now, unless APROM already holds exactly it (only marking it done failed
      * or was cut short); a done one again only if APROM no longer holds a
      * firmware. */
-    if (have && r.state == FW_STAGED && aprom_crc(hw, r.size) == r.crc) {
+    if (have && r.state == FW_STAGED && aprom_crc(hw, r.size, hw->ap_read(0)) == r.crc) {
         hw->log("boot: update already in APROM\n");
     } else if (have && (r.state == FW_STAGED || !aprom_valid(hw))) {
         hw->log(r.state == FW_STAGED ? "boot: installing update\n" : "boot: APROM empty, restoring\n");

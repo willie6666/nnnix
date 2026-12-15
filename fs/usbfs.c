@@ -281,7 +281,7 @@ static int u_lseek(struct file *f, int32_t off, int whence)
     ch376_lock();
     int e = ensure();
     if (!e && u->gen != mounted) e = SYS_EIO;
-    if (!e && whence == SEEK_END && !u->dir) e = activate(u);  /* refresh the size */
+    if (!e && !u->dir) e = activate(u);   /* every origin clamps to the current size */
     ch376_unlock();
     if (e) return e;
     int32_t pos = vfs_seek_pos(f->pos, u->size, off, whence);

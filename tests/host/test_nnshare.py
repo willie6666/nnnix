@@ -90,5 +90,16 @@ nnshare.sh = gone
 check(nnshare.undo(PLAN) == [], 'an undo of what is already undone succeeds')
 nnshare.sh = real_sh
 
+# An existing address is independent of the interface's administrative state.
+calls.clear()
+for added in (True, False):
+    for was_up in (True, False):
+        calls.clear()
+        plan = dict(PLAN, add_address=added, was_up=was_up)
+        nnshare.apply(plan, False)
+        nnshare.undo(plan)
+        check((('ip', 'link', 'set', 'eth9', 'down') in calls) == (not was_up), 'restore link state')
+        check(any(c[:3] == ('ip', 'addr', 'del') for c in calls) == added, 'remove only our address')
+
 print(f'test_nnshare: {checks} checks, {failures} failed')
 sys.exit(1 if failures else 0)

@@ -47,7 +47,7 @@ int w5500_skip(int sn, uint16_t n)
 {
     (void)sn;
     if (fail_skip) { fail_skip = 0; return -1; }
-    if (n > wr - rd) n = (uint16_t)(wr - rd);
+    if (n > wr - rd) return -1;
     rd += n;
     if (++skips == kill_after_skip) me.killed = 1;
     return 0;

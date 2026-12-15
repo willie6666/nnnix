@@ -133,7 +133,7 @@ static void wait_enter(int from_stdin)
 {
     char line[32];                                   /* the terminal hands over whole lines */
     int fd = from_stdin ? sys_open("/dev/tty", O_RDONLY) : 0;
-    if (fd >= 0 && sys_isatty(fd) == 1) (void)sys_read(fd, line, sizeof line);
+    if (fd >= 0 && (from_stdin || sys_isatty(fd) == 1)) (void)sys_read(fd, line, sizeof line);
     if (from_stdin && fd >= 0) sys_close(fd);
 }
 

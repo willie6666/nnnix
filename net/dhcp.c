@@ -163,6 +163,7 @@ static void drop_address(const char *why)
     static const uint8_t none[4];
     kprintf("dhcp: %s, address removed\n", why);
     net_set_lease(none, none, none, none);
+    d.lease = 0;
     d.lost = 1;
 }
 
@@ -210,6 +211,7 @@ static void begin(uint8_t state)
 {
     if (w5500_open(SN, W5500_MODE_UDP, 68)) {
         kprintf("dhcp: cannot open socket\n");
+        d.next = jiffies + 30000u;
         d.state = NN_DHCP_FAILED;
         return;
     }
@@ -227,13 +229,13 @@ void dhcp_start(void)
     kd_notify();
 }
 
-void dhcp_stop(void) { d.start = 0; d.lost = 0; d.state = NN_DHCP_OFF; }
+void dhcp_stop(void) { d.lease = 0; d.start = 0; d.lost = 0; d.state = NN_DHCP_OFF; }
 
 void dhcp_status(struct nn_netcfg *c)
 {
     c->dhcp = d.state;
     memcpy(c->server, d.server, 4);
-    if (d.state == NN_DHCP_BOUND || d.state == NN_DHCP_RENEWING) {
+    if (d.lease) {
         uint32_t used = (jiffies - d.bound_at) / 1000u;
         c->lease = used < d.lease ? d.lease - used : 0;
     }
@@ -243,6 +245,11 @@ static int lease_over(void) { return due(d.bound_at + d.lease * 1000u); }
 
 void dhcp_poll(void)
 {
+    /* Lease ownership survives a manual restart and failed socket opens. */
+    if (d.lease && lease_over()) {
+        drop_address("lease expired");
+        d.start = 1;
+    }
     if (d.start) {
         d.start = 0;
         begin(NN_DHCP_SELECTING);
@@ -253,11 +260,6 @@ void dhcp_poll(void)
     case NN_DHCP_REQUESTING:
     case NN_DHCP_RENEWING:
         receive();
-        if (d.state == NN_DHCP_RENEWING && lease_over()) {
-            drop_address("lease expired");
-            begin(NN_DHCP_SELECTING);
-            break;
-        }
         if (d.state == NN_DHCP_BOUND || !due(d.next)) break;
         if (d.tries < TRIES) { transmit(); break; }
         close_socket();
@@ -271,12 +273,11 @@ void dhcp_poll(void)
         d.next = jiffies + 30000u;
         break;
     case NN_DHCP_BOUND:
-        if (lease_over()) { drop_address("lease expired"); begin(NN_DHCP_SELECTING); }
-        else if (due(d.next)) begin(NN_DHCP_RENEWING);
+        if (due(d.next)) begin(NN_DHCP_RENEWING);
         break;
     case NN_DHCP_FAILED:
         close_socket();
-        if (d.lost && due(d.next)) begin(NN_DHCP_SELECTING);     /* without an address: keep asking */
+        if ((d.lost || d.lease) && due(d.next)) begin(d.lease ? NN_DHCP_RENEWING : NN_DHCP_SELECTING);
         break;
     default:                                           /* stopped: drop a half-done exchange */
         close_socket();

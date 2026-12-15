@@ -204,11 +204,16 @@ int vfs_close(int fd)
     return release(f);
 }
 
-void vfs_task_exit(void)
+int vfs_task_exit(void)
 {
     struct task *t = task_self();
-    for (int fd = 0; fd < TASK_FDS; ++fd)
-        if (t->fds[fd]) vfs_close(fd);
+    int error = 0;
+    for (int fd = 0; fd < TASK_FDS; ++fd) {
+        if (!t->fds[fd]) continue;
+        int e = vfs_close(fd);
+        if (e < 0 && !error) error = e;
+    }
+    return error;
 }
 
 int vfs_dup2(int fd, int target)
@@ -294,12 +299,13 @@ int vfs_unlink(const char *path)
 int vfs_rename(const char *from, const char *to)
 {
     char abs[NN_PATH_MAX], abs2[NN_PATH_MAX];
-    struct vreq r = { .fn = do_rename }, r2 = { 0 };
+    /* Keep only one request on the caller's stack, even for two paths. */
+    struct vreq r = { .fn = do_rename };
     int e = resolve(from, abs, &r);
-    if (!e) e = resolve(to, abs2, &r2);
     if (e) return e;
-    if (r.m != r2.m) return SYS_EXDEV;
-    r.path2 = r2.path;
+    e = vfs_abspath(task_self()->cwd, to, abs2, sizeof abs2);
+    if (e < 0) return e;
+    if (lookup(abs2, &r.path2) != r.m) return SYS_EXDEV;
     return run(&r);
 }
 

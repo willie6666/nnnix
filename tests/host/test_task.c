@@ -18,7 +18,8 @@ void xip_release(struct loaded_image *p) { if (p) ++releases; }
 void launch_task_reaped(uint16_t pid) { reaped = pid; }
 void arch_pend_switch(void) { ++pended; if (exit_test) longjmp(exited, 1); }
 int exec_is_program_code(uint32_t pc) { (void)pc; return 0; }
-void vfs_task_exit(void) { }
+static int close_error;
+int vfs_task_exit(void) { return close_error; }
 int kmem_neighbours(const void *p, uint32_t out[5]) { (void)p; (void)out; return 0; }
 void kprintf(const char *fmt, ...) { (void)fmt; }
 void panic(const char *fmt, ...) { (void)fmt; abort(); }
@@ -99,6 +100,14 @@ int main(void)
     task_reap_detached(); CHECK_EQ_INT(frees, 1);
     c.state = TASK_READY; c.detached = 1;
     task_reap_detached(); CHECK(tasks[2] == &c);
+    /* A failed final write-back defeats success but retains an earlier error. */
+    close_error = SYS_EIO;
+    setup(); a.user = 1; exit_test = 1;
+    if (!setjmp(exited)) task_exit(0);
+    CHECK_EQ_INT(a.exit_code, 1);
+    setup(); a.user = 1;
+    if (!setjmp(exited)) task_exit(7);
+    CHECK_EQ_INT(a.exit_code, 7);
     /* A main() returning after an interrupted write still reports kill=130. */
     setup(); a.user = a.killed = 1; exit_test = 1;
     if (!setjmp(exited)) task_exit(0);

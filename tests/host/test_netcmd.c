@@ -5,10 +5,11 @@
 #include "../../lib/sys.h"
 #include "check.h"
 
+int cmd_nc(int argc, char **argv);
 int cmd_ping(int argc, char **argv);
 int cmd_ntpdate(int argc, char **argv);
 
-enum { OK, TIMEOUT, FORGED, NO_DNS, NXDOMAIN, INTERRUPT, DNS_INTERRUPT, WRITE_ERROR, SHORT_WRITE };
+enum { OK, TIMEOUT, FORGED, NO_DNS, NXDOMAIN, INTERRUPT, DNS_INTERRUPT, WRITE_ERROR, SHORT_WRITE, NC_BURST };
 static int mode, proto[8], service[8], sockets, closes, allocs, frees, queries, writes, at, total;
 static uint8_t heap[512], packets[8][512];
 static int lengths[8];
@@ -30,6 +31,11 @@ static void sign_packet(uint8_t *p, unsigned n)
 
 intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
 {
+    if (mode == NC_BURST) {
+        if (n == SYS_ISATTY) return a == 0;   /* receive only, redirected stdout */
+        if (n == SYS_TTYINTR) return at >= 1;
+        if (n == SYS_WRITE && a == 1) return c;
+    }
     switch (n) {
     case SYS_UPTIME: return now;
     case SYS_TIME: return 1700000000;
@@ -117,6 +123,8 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     default: return SYS_ENOSYS;
     }
 }
+int nn_write_all(int fd, const void *p, size_t n) { return sys_write(fd, p, n); }
+int fputs_fd(const char *s, int fd) { return nn_write_all(fd, s, strlen(s)); }
 int nn_interrupted(void) { return (int)host_syscall(SYS_TTYINTR, 0, 0, 0); }
 const char *errstr(int e) { (void)e; return "error"; }
 
@@ -161,5 +169,13 @@ int main(void)
     ntp[1] = "198.18.0.1";
     CHECK_EQ_INT(invoke(1, OK, 2, ntp), 0); CHECK_EQ_INT(queries, 0);
     CHECK_EQ_INT(invoke(1, TIMEOUT, 2, ntp), 1); CHECK_EQ_INT(writes, 3); CHECK_EQ_INT(clock_set, 0);
+    /* Ctrl-C arrives after one packet. Do not require the receive queue to empty. */
+    char *nc[] = { "nc", "-u", "198.18.0.1", "9000" };
+    mode = NC_BURST;
+    sockets = closes = at = 0;
+    total = 8;
+    for (int i = 0; i < total; ++i) lengths[i] = 1;
+    CHECK_EQ_INT(cmd_nc(4, nc), 130);
+    CHECK(at < total);
     return check_summary("test_netcmd");
 }

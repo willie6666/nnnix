@@ -36,6 +36,29 @@ class ShellTests(unittest.TestCase):
         out = self.run_shell(f'sh {path}\necho result=$?', *options, allow_stderr=allow_stderr)
         return out, int(re.search(r'result=(\d+)', out)[1])
 
+    def test_exit_after_interrupt(self):
+        out = self.run_shell('\x03\nexit\necho BAD')
+        self.assertNotIn('BAD', out)
+
+    def test_echo_propagates_write_error(self):
+        out = self.run_shell('echo hello > /dev/lcd\necho status=$?', '--lcd-fail-write', allow_stderr=True)
+        self.assertRegex(out, r'status=[1-9]')
+
+    def test_three_stages_leave_room_for_loader(self):
+        exe, dest = self.file('wc', ''), self.file('count', 'old')
+        command = f'echo hello | cat | {exe} > {dest}'
+        out, status = self.script(command, '--children')
+        self.assertEqual(status, 0, out)
+        self.assertEqual(dest.read_text(), 'child')
+
+    def test_child_close_errors_reach_shell(self):
+        exe, dest = self.file('exe', ''), self.file('dest', 'old')
+        for flag in ('--fail-close', '--child-error'):
+            out = self.run_shell(f'{exe} > {dest}\necho status=$?', '--children', flag, allow_stderr=True)
+            self.assertIn('status=1', out)
+        out = self.run_shell(f'{exe} > {dest} &\nwait\necho status=$?', '--children', '--child-error')
+        self.assertIn('status=1', out)
+
     def test_launch_arguments_and_shell_exit(self):
         game = self.file('game', '')
         out = self.run_shell(f'launch {game} "two words" 3\necho BAD', '--launch-ok')

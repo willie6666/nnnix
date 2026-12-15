@@ -35,7 +35,7 @@ struct shell {
     int status;
     /* Descriptors and flow bases live in the active script's allocation;
      * bounded indices fit bytes. Keep these together to avoid padding. */
-    uint8_t depth, spos, slen;
+    uint8_t depth, spos, slen, job_error;
     char status_text[12];
 };
 static volatile int boot_done;
@@ -55,9 +55,9 @@ static int cmd_help(int argc, char **argv);
 
 static int cmd_echo(int argc, char **argv)
 {
-    for (int i = 1; i < argc; ++i) printf(i + 1 < argc ? "%s " : "%s", argv[i]);
-    printf("\n");
-    return 0;
+    for (int i = 1; i < argc; ++i)
+        if (printf(i + 1 < argc ? "%s " : "%s", argv[i]) < 0) return 1;
+    return printf("\n") < 0;
 }
 
 static int cmd_ps(int argc, char **argv)
@@ -463,8 +463,12 @@ static void reap_jobs(struct shell *s, int report)
         for (int i = 0; i < STAGES; ++i) {
             if (job->pid[i] <= 0) continue;
             int st;
-            if (sys_wait(job->pid[i], &st, 0) == 0) live = 1;
-            else job->pid[i] = 0;
+            int r = sys_wait(job->pid[i], &st, 0);
+            if (!r) live = 1;
+            else {
+                if (i == STAGES - 1 && (r < 0 || st)) s->job_error = 1;
+                job->pid[i] = 0;
+            }
         }
         if (job->name[0] && !live) {         /* also after "wait" already reaped it */
             if (report) printf("[%d] done  %s\n", j + 1, job->name);
@@ -486,9 +490,12 @@ static int job_command(struct shell *s, int argc, char **argv)
             if (!s->jobs[j].name[0]) continue;
             int r = wait_children(s->jobs[j].pid, STAGES);
             if (r == 130) return 130;
+            if (r) s->job_error = 1;
         }
         reap_jobs(s, 1);
-        return 0;
+        int error = s->job_error;
+        s->job_error = 0;
+        return error;
     }
     /* kill %JOB | PID ... */
     if (argc < 2) { printf("usage: kill %%JOB|PID ...\n"); return 1; }
@@ -534,9 +541,14 @@ static int run_children(struct shell *s, int n, int background)
     /* Parsing already copied argv into s->cmd. Reuse the consumed source
      * line for the executable path, keeping 64 B off the small task stack. */
     char *path = s->line;
-    int pipes[STAGES - 1][2], pid[STAGES] = { 0 }, ok = 1;
+    int prev = -1, pid[STAGES] = { 0 }, ok = 1;
     for (int i = 0; i < n; ++i) {
         c[i] = find_command(s->cmd->cmd[i].argv[0]);
+        /* Budget the incoming read end, next pipe, redirects and temporary
+         * loader fd for each stage before any O_TRUNC takes effect. */
+        int need = s->depth + (i > 0) + 2 * (i + 1 < n) + (background && !i)
+                 + s->cmd->cmd[i].nredir + !c[i];
+        if (need > TASK_FDS - 3) { printf("nsh: too many open files\n"); return 1; }
         if (!c[i] && program_path(s->cmd->cmd[i].argv[0], path)) continue;
         if (!c[i]) { printf("nsh: %s: command not found\n", s->cmd->cmd[i].argv[0]); return 127; }
         if (!c[i]->run || c[i]->run == cmd_cd) {
@@ -550,12 +562,16 @@ static int run_children(struct shell *s, int n, int background)
         for (int j = 0; j < JOBS && job < 0; ++j) if (!s->jobs[j].name[0]) job = j;
         if (job < 0) { printf("nsh: too many jobs\n"); return 1; }
     }
-    for (int i = 0; i < n - 1; ++i) {
-        if (sys_pipe(pipes[i]) < 0) { printf("nsh: cannot create a pipe\n"); n = i + 1; ok = 0; break; }
-    }
     for (int i = 0; ok && i < n; ++i) {
-        int in = i ? pipes[i - 1][0] : -1, out = i < n - 1 ? pipes[i][1] : -1, opened[SH_REDIRS + 1], nopen = 0;
-        if (background && i == 0) {                  /* jobs must not read the terminal (hence + 1 above) */
+        int in = prev, out = -1, opened[SH_REDIRS + 2], nopen = 0;
+        if (prev >= 0) opened[nopen++] = prev;
+        prev = -1;
+        if (i + 1 < n) {
+            int pipe[2];
+            if (sys_pipe(pipe) < 0) { printf("nsh: cannot create a pipe\n"); ok = 0; }
+            else { prev = pipe[0]; opened[nopen++] = out = pipe[1]; }
+        }
+        if (ok && background && !i) {              /* jobs must not read the terminal */
             int null = sys_open("/dev/null", O_RDONLY);
             if (null >= 0) { opened[nopen++] = null; in = null; }
             else { printf("nsh: /dev/null: %s\n", errstr(null)); ok = 0; }   /* never the terminal instead */
@@ -577,9 +593,16 @@ static int run_children(struct shell *s, int n, int background)
             pid[i] = ex.path ? sys_exec(&ex) : SYS_ENOENT;
             if (pid[i] < 0) { printf("nsh: %s: cannot start (%s)\n", s->cmd->cmd[i].argv[0], errstr(pid[i])); pid[i] = 0; ok = 0; }
         }
-        for (int k = 0; k < nopen; ++k) sys_close(opened[k]);
+        /* Only the next reader stays in the parent. A short-lived child
+         * may already have closed its end, making this the final close. */
+        for (int k = 0; k < nopen; ++k) {
+            if (sys_close(opened[k]) < 0) {
+                fputs_fd("nsh: redirection close failed\n", 2);
+                ok = 0;
+            }
+        }
     }
-    for (int i = 0; i < n - 1; ++i) { sys_close(pipes[i][0]); sys_close(pipes[i][1]); }
+    if (prev >= 0) sys_close(prev);
     if (!ok) {
         for (int i = 0; i < n; ++i) if (pid[i] > 0) sys_kill(pid[i]);
         wait_children(pid, n);
@@ -593,7 +616,9 @@ static int run_children(struct shell *s, int n, int background)
         return wait_children(pid, n);
     }
     struct job *jb = &s->jobs[job];
-    for (int i = 0; i < STAGES; ++i) jb->pid[i] = i < n ? pid[i] : 0;
+    /* Right-align so wait and prompt-time reaping agree on the last stage. */
+    memset(jb->pid, 0, sizeof jb->pid);
+    memcpy(jb->pid + STAGES - n, pid, (size_t)n * sizeof *pid);
     uint32_t k = 0;
     for (int i = 0; i < n && k + 2 < sizeof jb->name; ++i) {
         if (i) { jb->name[k++] = '|'; }
@@ -639,7 +664,10 @@ static int execute_line(struct shell *s, const char *line, int condition)
         else s->status = push_script(s, argv[1], argc - 2, argv + 2, 0);
         return 0;
     }
-    if (!strcmp(argv[0], "exit") || !strcmp(argv[0], "logout")) return 1;
+    if (!strcmp(argv[0], "exit") || !strcmp(argv[0], "logout")) {
+        if (!s->depth) return 2;       /* explicit logout, even after a previous Ctrl-C */
+        return 1;
+    }
     const struct command *c = find_command(argv[0]);
     if (!c) {                                        /* a program from a file runs as a child */
         s->status = run_children(s, 1, 0);
@@ -746,8 +774,8 @@ static void run_shell(int interactive)
         } else if (sh_control_word(s->line)) {
             printf("nsh: control flow requires sh FILE\n"); s->status = 2;
         } else leave = execute(s, s->line, 0);
-        if (s->status == 130) { cancel(s); continue; }
         if (leave == 2) break;
+        if (s->status == 130) { cancel(s); continue; }
         if (leave) {
             if (scripted) pop_script(s);
             else break;

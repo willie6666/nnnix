@@ -176,6 +176,17 @@ int main(void)
     CHECK(!memcmp(buf, "ABC", 3));
     CHECK_EQ_INT(usbfs_ops.close(&a), 0);
 
+    /* A second handle grows the file, then the first seeks to the new end. */
+    CHECK_EQ_INT(open_file("/LOG.TXT", O_RDONLY, &a), 0);
+    CHECK_EQ_INT(open_file("/LOG.TXT", O_WRONLY | O_APPEND, &b), 0);
+    CHECK_EQ_INT(usbfs_ops.write(&b, "D", 1), 1);
+    CHECK_EQ_INT(usbfs_ops.close(&b), 0);
+    CHECK_EQ_INT(usbfs_ops.lseek(&a, 4, SEEK_SET), 4);
+    CHECK_EQ_INT(usbfs_ops.close(&a), 0);
+    CHECK_EQ_INT(open_file("/LOG.TXT", O_WRONLY | O_TRUNC, &a), 0);
+    CHECK_EQ_INT(usbfs_ops.write(&a, "ABC", 3), 3);
+    CHECK_EQ_INT(usbfs_ops.close(&a), 0);
+
     /* R9: a failed write-back is reported by close, also when it happened
      * while switching to another file. */
     CHECK_EQ_INT(open_file("/X.TXT", O_WRONLY | O_CREAT, &a), 0);

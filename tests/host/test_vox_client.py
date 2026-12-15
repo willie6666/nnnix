@@ -108,6 +108,7 @@ def server_form(folder):
         return steps + ' 4000:esc', [], 'nnnix'
 
     assert run(folder, join(), '', setup=keyboard)
+    (folder / 'home/.vox-server').unlink()       # exercise the config-only prefill below
 
     def pad(port):
         # Load the IP and a nearly-correct port; use only the NUC140 pad
@@ -167,6 +168,56 @@ def expect_status(folder, when, text):
     for y in range(5):
         line = ''.join(str(glyphs[ord(c)-32] >> (x*5+y) & 1) for c in text for x in range(4))
         assert rows[25+y] == '0'*left + line + '0'*(128-left-len(line)), (text, rows[25+y])
+
+
+def remembered_endpoint(folder):
+    conf = folder / 'vox.conf'
+    saved = folder / 'home/.vox-server'
+    staging = saved.with_name('.vox-tmp')
+    sim = [str(ROOT / 'build/host/sim_vox'), '-o', str(folder)]
+
+    def run_form(steps, args=(), env=None, rc=0):
+        result = subprocess.run([*sim, *steps.split(), '--', *args], env=env,
+                                capture_output=True, timeout=4)
+        assert result.returncode == rc, (result.stdout, result.stderr)
+
+    def enter_port(port, existing='25565'):
+        keys = ['tab', *(['bs'] * len(existing)), *str(port), 'enter']
+        return ' '.join(f'{200 + i*80}:{key}' for i, key in enumerate(keys))
+
+    def page(when):
+        return (folder / f'{when:06}.pbm').read_text().splitlines()[10:26]
+
+    with socket.socket() as closed, socket.socket() as other:
+        closed.bind(('127.0.0.1', 0))
+        other.bind(('127.0.0.1', 0))
+        port, new = closed.getsockname()[1], other.getsockname()[1]
+        conf.write_text('127.0.0.1 25565 willow\n')
+        run_form(enter_port(port) + ' 1700:shot 1800:esc')
+        expect_status(folder, 1700, 'Check server IP/port')
+        value = f'127.0.0.1 {port}\n'.encode()
+        assert saved.read_bytes() == value and not staging.exists()
+        old = saved.stat()
+        conf.write_text(f'127.0.0.2 {new} willow\n')       # defaults must not override saved endpoint
+        run_form('100:shot 200:enter 400:shot 500:esc')
+        expect_status(folder, 400, 'Check server IP/port')
+        assert saved.stat().st_ino == old.st_ino and saved.stat().st_mtime_ns == old.st_mtime_ns
+        assert page(100) == page(1700), 'next form did not prefill the last submitted endpoint'
+
+        run_form('100:tab 200:bs 300:esc')
+        run_form('100:tab 200:2 300:enter 500:esc')
+        run_form('', ['127.0.0.1', str(new)], rc=1)
+        assert saved.read_bytes() == value and saved.stat().st_mtime_ns == old.st_mtime_ns
+
+        env = dict(os.environ, NNNIX_SIM_NO_VOX_RENAME='1')
+        run_form(enter_port(new, str(port)) + ' 1700:shot 1800:esc', env=env)
+        expect_status(folder, 1700, 'Check server IP/port')  # storage error still allows dialing
+        assert saved.read_bytes() == value and not staging.exists()
+
+        remembered = page(100)
+        saved.write_bytes(b'127.0.')   # incomplete state; display /etc/vox defaults
+        run_form('600:shot 700:esc')
+        assert page(600) != remembered and saved.read_bytes() == b'127.0.'
 
 
 def retry_connection(folder):
@@ -244,6 +295,8 @@ def workspace_oom(folder):
 
 def main():
     with tempfile.TemporaryDirectory() as path:
+        remembered_endpoint(Path(path))
+    with tempfile.TemporaryDirectory() as path:
         retry_connection(Path(path))
     with tempfile.TemporaryDirectory() as path:
         workspace_oom(Path(path))
@@ -317,7 +370,7 @@ def main():
         clicks = [f for f in frames if f[0] == 0x0e]
         assert [unpack_from('>BhBhB', f, 1) for f in clicks] == [(2, 0, 0, 1, 0), (2, 81, 0, 2, 0)], clicks
         assert b'\x0d\x02' in frames
-    print('test_vox_client: connection failures and retry, workspace OOM, server form, survival, display, swap, use, mining, chat, respawn, furnace and chest passed')
+    print('test_vox_client: saved endpoint, connection failures and retry, workspace OOM, server form, survival, display, swap, use, mining, chat, respawn, furnace and chest passed')
 
 
 if __name__ == '__main__':

@@ -261,6 +261,13 @@ static void send(void)
     if (sys_write(sock, tx, txn) != (int)txn && !me.end) me.end = "sending failed";
 }
 
+static void send_byte(unsigned id, unsigned b)
+{
+    begin(id);
+    put(b);
+    send();
+}
+
 /* Position and look (0x06): also the answer to the server's teleport. */
 static void send_move(void)
 {
@@ -673,7 +680,7 @@ __attribute__((noinline)) static int controls(unsigned *pressed, unsigned *held)
     char keys[32];
     int n = game_typed(keys, sizeof keys);
     if (!ui.hp) {
-        if (p & GAME_A) { begin(0x16); put(0); send(); }
+        if (p & GAME_A) { send_byte(0x16, 0); }
         ui.page = PLAY;
         for (int i = 0; i < n; ++i) if (keys[i] == 27 || keys[i] == 'q') return 1;
         return 0;
@@ -703,15 +710,18 @@ __attribute__((noinline)) static int controls(unsigned *pressed, unsigned *held)
                 ui.len = ui.page = 0;
             } else if (c == '\b') { if (ui.len) --ui.len; }
             else if (c >= ' ' && ui.len < sizeof ui.edit - 1) ui.edit[ui.len++] = c;
-        } else if (c == 'e' || c == 'E') ui.page = ui.page == PACK ? PLAY : PACK;
-        else if (ui.page == PACK && (c == 'c' || c == 'C')) ui.cursor = ui.window ? (ui.kind == BOX ? 64 : 46) : 1;
-        else if (ui.page == PACK && (c == 'r' || c == 'R')) ui.cursor = 0;
-        else if (ui.page == PACK && (c == '\n' || c == '\r')) click(0, 0);   /* as Space */
-        else if (ui.page != PACK && (c == 't' || c == 'T')) { ui.page = TYPE; ui.len = 0; }
-        else if (c == 'q' || c == 'Q') return 1;
-        else if (c >= '1' && c <= '9') {
-            if (ui.page == PACK) click(c - '1', 2);
-            else select_slot(c - '1');
+        } else {
+            if (c >= 'A' && c <= 'Z') c |= 32;
+            if (c == 'e') ui.page = ui.page == PACK ? PLAY : PACK;
+            else if (ui.page == PACK && c == 'c') ui.cursor = ui.window ? (ui.kind == BOX ? 64 : 46) : 1;
+            else if (ui.page == PACK && c == 'r') ui.cursor = 0;
+            else if (ui.page == PACK && (c == '\n' || c == '\r')) click(0, 0);   /* as Space */
+            else if (ui.page != PACK && c == 't') { ui.page = TYPE; ui.len = 0; }
+            else if (c == 'q') return 1;
+            else if (c >= '1' && c <= '9') {
+                if (ui.page == PACK) click(c - '1', 2);
+                else select_slot(c - '1');
+            }
         }
         modal |= ui.page;
     }
@@ -726,7 +736,7 @@ __attribute__((noinline)) static int controls(unsigned *pressed, unsigned *held)
             ui.page = PACK;
             ui.blocked = 1;
         } else {
-            begin(0x0d); put(ui.window); send();
+            send_byte(0x0d, ui.window);
             if (ui.window) { ui.window = ui.slot[0].n = 0; ui.cursor = 9; }
         }
     }
@@ -754,19 +764,16 @@ static void shade(unsigned x0, unsigned x1, unsigned rows, unsigned level, unsig
 /* Small, position-independent labels. Unlisted items keep their numeric ID. */
 static const char *label(const struct item *s, char fallback[6])
 {
-    static const struct { uint16_t id; char name[8]; } names[] = {   /* 7 letters at most */
-        {1,"Stone"}, {2,"Grass"}, {3,"Dirt"}, {4,"Cobble"}, {5,"Planks"},
-        {6,"Sapling"}, {12,"Sand"}, {13,"Gravel"}, {14,"GoldOre"}, {15,"IronOre"},
-        {16,"CoalOre"}, {17,"Log"}, {18,"Leaves"}, {20,"Glass"}, {35,"Wool"},
-        {50,"Torch"}, {54,"Chest"}, {58,"Table"}, {61,"Furnace"}, {85,"Fence"},
-        {162,"Log"}, {260,"Apple"}, {263,"Coal"}, {264,"Diamond"}, {265,"Iron"},
-        {266,"Gold"}, {280,"Stick"}, {295,"Seeds"}, {296,"Wheat"}, {297,"Bread"},
-        {319,"Pork"}, {320,"Cooked"}, {364,"Steak"}, {391,"Carrot"}, {392,"Potato"}
-    };
+    static const uint8_t delta[] = { 1,1,1,1,1,1,6,1,1,1,1,1,1,2,15,15,4,4,3,24,77,98,3,1,1,1,14,15,1,1,22,1,44,27,1 };
+    static const char names[] = "Stone\0Grass\0Dirt\0Cobble\0Planks\0Sapling\0Sand\0Gravel\0GoldOre\0IronOre\0CoalOre\0Log\0Leaves\0Glass\0Wool\0Torch\0Chest\0Table\0Furnace\0Fence\0Log\0Apple\0Coal\0Diamond\0Iron\0Gold\0Stick\0Seeds\0Wheat\0Bread\0Pork\0Cooked\0Steak\0Carrot\0Potato\0";
     if (!s->n) return "Empty";
     unsigned id = item_id(s);
-    for (unsigned i = 0; i < sizeof names / sizeof names[0]; ++i)
-        if (names[i].id == id) return names[i].name;
+    const char *name = names;
+    for (unsigned i = 0, at = 0; i < sizeof delta; ++i) {
+        at += delta[i];
+        if (at == id) return name;
+        while (*name++) {}
+    }
     nn_snprintf(fallback, 6, "%u", id);
     return fallback;
 }
@@ -1157,7 +1164,7 @@ static int parse_ip(const char *s, uint8_t ip[4])
         }
         if (!digits || v > 255 || *s != (i < 3 ? '.' : 0)) return -1;
         ip[i] = (uint8_t)v;
-        if (i < 3) ++s;
+        ++s;
     }
     return 0;
 }
@@ -1180,15 +1187,15 @@ static void server_page(int i, const char *left, const char *right)
 
 static void server_form(const char *ip, const char *port, int field, char digit, const char *error)
 {
-    char choice[] = "2/8 PICK [ ]  6 ADD  4 DEL";
-    choice[10] = digit;
+    char choice[] = "2/8 [ ] 6 ADD 4 DEL";
+    choice[5] = digit;
     server_page(0, "VOX SERVER", 0);
     server_page(1, field ? " IPv4" : ">IPv4", ip);
     server_page(2, field ? ">PORT" : " PORT", port);
     server_page(3, error ? error : "", 0);
-    server_page(4, "TAB FIELD  ENTER CONNECT", 0);
+    server_page(4, "TAB FIELD ENTER CONNECT", 0);
     server_page(5, choice, 0);
-    server_page(6, "7 FIELD  5 NEXT/CONNECT", 0);
+    server_page(6, "7 FIELD 5 NEXT/GO", 0);
     server_page(7, "ESC/1 BACK", 0);
 }
 
@@ -1241,12 +1248,13 @@ static int server_edit(char ip[17], char port[7], struct nn_sockaddr *addr, cons
     }
 }
 
-/* /etc/vox's first line split into words, in place. */
-static int config(char *buf, unsigned size, char **word)
+/* Split the first line of a server settings file in place. */
+static int config(const char *path, char **word)
 {
-    int fd = sys_open("/etc/vox", O_RDONLY), n = 0, len;
+    char *buf = (char *)rx;
+    int fd = sys_open(path, O_RDONLY), n = 0, len;
     if (fd < 0) return 0;
-    len = sys_read(fd, buf, size - 1);
+    len = sys_read(fd, buf, sizeof rx - 1);
     sys_close(fd);
     if (len < 0) return 0;
     buf[len] = 0;
@@ -1260,6 +1268,27 @@ static int config(char *buf, unsigned size, char **word)
         *p++ = 0;
     }
     return n;
+}
+
+/* The two validated tokens "IP PORT" on one line. Keep saved form state
+ * separate from /etc/vox and the disposable /home/.vox column files.
+ * The exclusive LCD owner is the only writer to the staging file. */
+static const char last_server[] = "/home/.vox-server";
+static const char next_server[] = "/home/.vox-tmp";
+static void save_endpoint(const struct nn_sockaddr *a, struct nn_sockaddr *last, const char *host, const char *port)
+{
+    if (!memcmp(a, last, sizeof *a)) return;
+    int fd = sys_open(next_server, O_WRONLY | O_CREAT | O_TRUNC);
+    if (fd < 0) return;
+    int len = nn_snprintf((char *)rx, sizeof rx, "%s %s\n", host, port);
+    int n = sys_write(fd, rx, len), rc = sys_close(fd);
+    if (n == len && !rc && !sys_rename(next_server, last_server)) *last = *a;
+    else sys_unlink(next_server);
+}
+
+static void format_ip(char *out, const struct nn_sockaddr *addr)
+{
+    nn_snprintf(out, 17, "%u.%u.%u.%u", addr->ip[0], addr->ip[1], addr->ip[2], addr->ip[3]);
 }
 
 static const char no_ram[] = "not enough RAM for the view";
@@ -1286,9 +1315,9 @@ closed:;
     return !sys_netcfg(&net, NN_NET_GET) && !(net.link & 1) ? "No Ethernet link" : "Check server IP/port";
 }
 
-static const char *dial(const struct nn_sockaddr *addr)
+__attribute__((noinline)) static const char *dial(const struct nn_sockaddr *addr)
 {
-    server_page(3, "Connecting...", 0);
+    server_page(3, "Connecting", 0);
     const char *error = connect(addr);
     if (!error) {
         vs_init();
@@ -1313,7 +1342,7 @@ int cmd_vox(int argc, char **argv)
         argv += 2;
     }
     int edit = argc == 1 && !automatic;
-    int n = argc > 1 ? argc - 1 : config((char *)rx, sizeof rx, word);
+    int n = argc > 1 ? argc - 1 : config("/etc/vox", word);
     if (argc > 1)
         for (int i = 0; i < n && i < 3; ++i) word[i] = argv[i + 1];
     struct nn_sockaddr addr = { .port = (uint16_t)parse_port(word[1]) };
@@ -1326,11 +1355,20 @@ int cmd_vox(int argc, char **argv)
     host[0] = 0;
     if (ip_ok) strcpy(host, word[0]);
     if (game_open("vox")) return 1;
+    struct nn_sockaddr saved = { .port = 0 };
+    if (edit && config(last_server, word) == 2 && !parse_ip(word[0], saved.ip) &&
+        (saved.port = (uint16_t)parse_port(word[1]))) {
+        addr = saved;
+        strcpy(host, word[0]);
+    }
     uint32_t began;
     char port[7];
     nn_snprintf(port, sizeof port, "%u", addr.port ? addr.port : 25565u);
     for (;;) {
-        if (edit && server_edit(host, port, &addr, me.end)) { game_close(); return 0; }
+        if (edit) {
+            if (server_edit(host, port, &addr, me.end)) { game_close(); return 0; }
+            save_endpoint(&addr, &saved, host, port);
+        }
         began = sys_uptime();
         me.end = dial(&addr);
         if (!me.end || !edit) break;
@@ -1349,11 +1387,12 @@ int cmd_vox(int argc, char **argv)
     me.knob = -1;
     me.step[1] = -1;                                    /* no block asked about yet */
     if (!me.end) {
-        nn_snprintf(host, sizeof host, "%u.%u.%u.%u", addr.ip[0], addr.ip[1], addr.ip[2], addr.ip[3]);
+        format_ip(host, &addr);
         sys_lcdmode(NN_LCD_FAST);
         nngray4_divider(NNGRAY4_DIV);
         screen();
-        memset(big, 0, sizeof *big);
+        /* Closed chests and each new render page initialize their own data
+         * before a display phase can use the shared workspace. */
         vp_init(&vp, &sink);
         begin(0x00);                                    /* Handshake: protocol 47, then login */
         put_varint(47);

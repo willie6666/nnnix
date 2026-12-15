@@ -165,12 +165,12 @@ build/prog/slide_game.o: bin/game.c Makefile
 # Keep Slide within the standard firmware's XIP budget.
 build/prog/slide.o build/prog/picker.o: PROG_CFLAGS += -Oz
 build/prog/slide.o build/prog/picker.o: Makefile
-# Save XIP pages on the client. Keep the renderer at -Os and leave the
-# shared game.o flags alone for the other games.
-VOX_SMALL = build/prog/vox.o build/prog/vox_proto.o build/prog/vox_store.o build/prog/vox_world.o
+# Keep the client in one XIP slot. Its size flags do not affect other games.
+VOX_SMALL = build/prog/vox.o build/prog/vox_proto.o build/prog/vox_store.o build/prog/vox_world.o build/prog/vox_render.o
 $(VOX_SMALL): PROG_CFLAGS += -Oz
 $(VOX_SMALL): Makefile
-build/bin/vox.elf: build/prog/vox_game.o
+build/bin/vox.elf: PROG_LDFLAGS += -Wl,--icf=safe
+build/bin/vox.elf: build/prog/vox_game.o Makefile
 build/prog/vox_game.o: bin/game.c Makefile
 	@mkdir -p $(@D)
 	$(CLANG) $(PROG_CFLAGS) -DVOX_INPUT -Oz -MMD -MP -c $< -o $@

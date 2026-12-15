@@ -66,6 +66,9 @@ static void event(struct vp *p, uint8_t type, int32_t a, int32_t b, int32_t c, i
     p->sink->event(p->sink->ctx, &e);
 }
 
+__attribute__((noinline)) static void event2(struct vp *p, uint8_t type, int32_t a, int32_t b)
+{ event(p, type, a, b, 0, 0); }
+
 /* want() and step() out of line: inlined into vp_feed they cost about 360
  * bytes more (spills of its big frame); the stack stays the same. */
 __attribute__((noinline)) static void want(struct vp *p, uint8_t read, uint32_t n)
@@ -80,7 +83,7 @@ __attribute__((noinline)) static void want(struct vp *p, uint8_t read, uint32_t 
 static void fatal(struct vp *p, int why)
 {
     p->fatal = 1;
-    event(p, VP_FATAL, why, 0, 0, 0);
+    event2(p, VP_FATAL, why, 0);
 }
 
 /* 1 when the VarInt is complete. */
@@ -135,7 +138,7 @@ static void inventory(struct vp *p)
     case 2:
         p->mask = f[0] * 256u + f[1];
         if (p->mask == 65535) {
-            event(p, VP_ITEM, p->cx + p->bulk_i++, 0, 0, 0);
+            event2(p, VP_ITEM, p->cx + p->bulk_i++, 0);
             goto next;
         }
         p->step = 3; want(p, RD_FIELD, 4); return;
@@ -223,12 +226,12 @@ __attribute__((noinline)) static void step(struct vp *p)
     case LOGIN + 0x00:                                  /* Disconnect */
     case 0x40:
         if (!p->step++) { want(p, RD_VARINT, 0); return; }
-        event(p, VP_KICK, v, 0, 0, 0);
+        event2(p, VP_KICK, v, 0);
         break;
     case 0x02:                                          /* Chat */
         if (!p->step++) { want(p, RD_VARINT, 0); return; }
         if (p->step == 2) {
-            if (p->v > p->left) { event(p, VP_BAD, 2, 0, 0, 0); break; }
+            if (p->v > p->left) { event2(p, VP_BAD, 2, 0); break; }
             p->count = p->v;
             want(p, RD_FIELD, p->v < sizeof p->field ? p->v : sizeof p->field);
             return;
@@ -249,7 +252,7 @@ __attribute__((noinline)) static void step(struct vp *p)
     case 0x2f: case 0x30: inventory(p); return;
     case 0x00:                                          /* Keep Alive */
         if (!p->step++) { want(p, RD_VARINT, 0); return; }
-        event(p, VP_KEEPALIVE, v, 0, 0, 0);
+        event2(p, VP_KEEPALIVE, v, 0);
         break;
     case 0x01:                                          /* Join Game: int eid, u8 mode, i8 dim */
     case 0x07:                                          /* Respawn: int dim, u8 difficulty, u8 mode */
@@ -259,7 +262,7 @@ __attribute__((noinline)) static void step(struct vp *p)
             event(p, VP_JOIN, (int32_t)be32(f), f[4], (int8_t)f[5], 0);
         } else {
             p->sky = be32(f) == 0;
-            event(p, VP_RESPAWN, (int32_t)be32(f), f[5], 0, 0);
+            event2(p, VP_RESPAWN, (int32_t)be32(f), f[5]);
         }
         break;
     case 0x08:                                          /* Player Position And Look */
@@ -310,15 +313,15 @@ __attribute__((noinline)) static void step(struct vp *p)
             return;
         case 2:
             if (p->pid == 0x21) {
-                if (p->ground && !p->mask) { event(p, VP_UNLOAD, p->cx, p->cz, 0, 0); goto done; }
+                if (p->ground && !p->mask) { event2(p, VP_UNLOAD, p->cx, p->cz); goto done; }
                 if (p->v != sections(p->mask) * SECTION_BYTES + tail_bytes(p)) {
-                    event(p, VP_BAD, p->pid, 0, 0, 0);
+                    event2(p, VP_BAD, p->pid, 0);
                     goto done;
                 }
                 column(p);
                 goto next_section;
             }
-            if (p->v > VP_BULK_MAX) { event(p, VP_BULK_SKIPPED, v, 0, 0, 0); goto done; }
+            if (p->v > VP_BULK_MAX) { event2(p, VP_BULK_SKIPPED, v, 0); goto done; }
             p->bulk_n = (uint8_t)p->v;
             p->bulk_i = 0;
             p->step = 4;
@@ -344,7 +347,7 @@ __attribute__((noinline)) static void step(struct vp *p)
             unsigned sy = p->sy == 0xff ? 0 : p->sy + 1u;
             while (sy < 16 && !(p->mask >> sy & 1u)) ++sy;
             if (sy < 16) { p->sy = (uint8_t)sy; p->step = 10; want(p, RD_BLOCKS, SECTION_BYTES); return; }
-            if (p->ground) event(p, VP_READY, p->cx, p->cz, 0, 0);
+            if (p->ground) event2(p, VP_READY, p->cx, p->cz);
             p->step = 11;
             want(p, RD_SKIP, tail_bytes(p));
             return;
@@ -381,7 +384,7 @@ static void advance(struct vp *p)
             return;
         }
         if (p->read == RD_VARINT || p->need) {
-            if (!p->left) { event(p, VP_BAD, p->pid & 0xff, 0, 0, 0); end_packet(p); }
+            if (!p->left) { event2(p, VP_BAD, p->pid & 0xff, 0); end_packet(p); }
             return;
         }
         /* a read of nothing completes at once */
@@ -455,7 +458,7 @@ void vp_feed(struct vp *p, const uint8_t *b, uint32_t n)
         if (p->fatal) return;
         if (complete) advance(p);
         else if (!p->left) {                            /* the packet ended inside a read */
-            if (!p->done) event(p, VP_BAD, p->pid & 0xff, 0, 0, 0);
+            if (!p->done) event2(p, VP_BAD, p->pid & 0xff, 0);
             end_packet(p);
         }
     }

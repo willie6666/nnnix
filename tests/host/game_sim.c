@@ -296,6 +296,8 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         return remove(host_path((const char *)a, path, sizeof path)) ? SYS_ENOENT : 0;
     }
     case SYS_RENAME: {
+        if (getenv("NNNIX_SIM_NO_VOX_RENAME") && !strcmp((const char *)b, "/home/.vox-server"))
+            return SYS_EIO;
         char from[512], to[512];
         return rename(host_path((const char *)a, from, sizeof from), host_path((const char *)b, to, sizeof to)) ? SYS_ENOENT : 0;
     }

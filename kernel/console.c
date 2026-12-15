@@ -359,7 +359,9 @@ static int gray_show(void)
     gray_join();                     /* a failed worker can stop on its own */
     if (gray_fallback) return 0;
 
-    struct gray *g = kmalloc_high(sizeof *g);
+    /* A new Telnet session allocates from the top. Keep these temporary
+     * planes beside the low renderer stack so reclaiming both coalesces. */
+    struct gray *g = kmalloc(sizeof *g);
     if (!g) return 0;
     g->stop = 0;
     gray = g;

@@ -65,11 +65,16 @@ static volatile uint32_t *timer_reg(uint32_t address)
 static void *mono_buffer;
 void *kmalloc(size_t n)
 {
+    if (n == sizeof(struct gray)) return malloc(n);
     CHECK(n == LCD_FRAME && !frame_live);
     frame_live = 1;
     return mono_buffer = malloc(n);
 }
-void *kmalloc_high(size_t n) { return malloc(n); }
+void *kmalloc_high(size_t n)
+{
+    CHECK(n != sizeof(struct gray));  /* Telnet must not pin the planes above it */
+    return malloc(n);
+}
 void kfree(void *p)
 {
     if (p == mono_buffer) { frame_live = 0; mono_buffer = 0; }

@@ -11,6 +11,21 @@ static struct nn_netcfg config = {
     .link = 15, .dhcp = NN_DHCP_BOUND, .services = 3
 };
 static int last_op, history = 512;
+static const char *launch_path;
+static int launch_argc;
+static char source[NN_PATH_MAX];
+int launch_finish(const struct nn_exec *req)
+{
+    launch_path = req->path;
+    launch_argc = req->argc;
+    if (req->argc > 1) strcpy(source, req->argv[1]);
+    if (!strcmp(req->path, "/bin/slide")) {
+        CHECK_EQ_INT(strcmp(req->argv[2], "-v"), 0);
+        CHECK_EQ_INT(strcmp(req->argv[3], "7"), 0);
+        if (req->argc == 5) CHECK_EQ_INT(strcmp(req->argv[4], "-k"), 0);
+    }
+    return 1;
+}
 int board_module_int(int usb) { return !usb; }
 int input_hid_seen(void) { return 0; }
 uint32_t input_bad_bytes(void) { return 0; }
@@ -91,9 +106,28 @@ int main(void)
     screen("Console");
     CHECK(memcmp(initial, bytes+1, LCD_FRAME));
     CHECK_EQ_INT(press("65"), MENU_SHELL);
-    CHECK_EQ_INT(press("4455"), MENU_LOAD);
-    screen("Slide");
+    CHECK_EQ_INT(press("4455"), MENU_IDLE);
+    screen("SOURCE");
+    screen("Internal");
+    screen("USB");
+    CHECK_EQ_INT(press("5"), MENU_LOAD);
+    CHECK_EQ_INT(menu_finish_load(&m), 0);
+    CHECK(!strcmp(launch_path, "/bin/slide") && !strcmp(source, "/home"));
+    CHECK_EQ_INT(launch_argc, 5);
     CHECK_EQ_INT(press("85"), MENU_LOAD);
+    CHECK_EQ_INT(menu_finish_load(&m), 0);
+    CHECK(!strcmp(launch_path, "/bin/slide") && !strcmp(source, "/usb"));
+    CHECK_EQ_INT(menu_key(&m, 10), MENU_IDLE);
+    CHECK_EQ_INT(m.page, GAMES);
+    CHECK_EQ_INT(m.row, 0);
+    press("5");
+    CHECK_EQ_INT(menu_mouse(&m, 1, 40, 24 * 4, 0), 5);
+    CHECK_EQ_INT(m.row, 1);
+    CHECK_EQ_INT(press("5"), MENU_LOAD);
+    CHECK_EQ_INT(menu_finish_load(&m), 0);
+    CHECK(!strcmp(source, "/usb"));
+    CHECK_EQ_INT(menu_mouse(&m, 2, 0, 0, 0), 1);
+    CHECK_EQ_INT(press("185"), MENU_LOAD);
     CHECK_EQ_INT(m.row, 1);
     press("888");                     /* the fifth game: the list scrolls */
     screen("Vox");
@@ -147,7 +181,7 @@ int main(void)
     m.count = 1;
     screen("film.NNV");
     CHECK_EQ_INT(press("5"), MENU_LOAD);
-    press("18855");
+    press("1855");
     jiffies = 12345;
     screen("00:12.3");
     press("9");

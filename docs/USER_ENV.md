@@ -641,8 +641,8 @@ and down. The pointer hides when a key is pressed.
 
 | Tile | Actions |
 | --- | --- |
-| Games | Launch Slide with the charts in `/home`, Snake, Tetris, Flappy or Vox (the list scrolls to its fifth row; Vox opens a server connection screen). Slide starts at volume 7 (keypad 3/9 change it) with VR1 setting the pitch (keypad 6 toggles it). Use 1 to leave a game or go back through Slide's screens. SW_INT stops the running game. |
-| Apps | USB video lists the first four `.nnv` files at the root of `/usb`. Press 5 to play, SW_INT to stop. Slide USB opens the chart picker in `/usb`. Stopwatch uses 5 to start/pause and 9 to reset. Key tester highlights the last key pressed, including 1, so use SW_INT to go back. |
+| Games | Launch Slide (then choose Internal or USB), Snake, Tetris, Flappy or Vox (the list scrolls to its fifth row; Vox opens a server connection screen). Slide starts at volume 7 (keypad 3/9 change it) with VR1 setting the pitch (keypad 6 toggles it). Use 1 to leave a game or go back through Slide's screens. SW_INT stops the running game. |
+| Apps | USB video lists the first four `.nnv` files at the root of `/usb`. Press 5 to play, SW_INT to stop. Stopwatch uses 5 to start/pause and 9 to reset. Key tester highlights the last key pressed, including 1, so use SW_INT to go back. |
 | Console | Open `nsh`. Enter on a keyboard is a shortcut to Console. Type `exit` or press SW_INT at an empty prompt to return. |
 | Network | Select IP and use 4/6 for addresses, MAC and lease details. DHCP requests a lease. Set static IP edits the IP, mask, gateway and DNS. Services toggles Telnet and HTTP. Only enable them on a trusted LAN. |
 | Devices | View module responses. Press 5 for the expected pins and 4/6 to change devices. |
@@ -1061,11 +1061,11 @@ The devices are opened first and 1 KiB of heap is kept for the kernel; with
 less memory than the list needs it holds as many charts as fit and says how
 many were left out (`launch slide` frees the shell's memory).
 
-The knob: with it on (keypad 6 or F2 on any screen, or `-k`; "KNOB ON" or
-"KNOB OFF" for a second, and on the title screen), VR1's position is the pitch:
-from a little past one end to a little before the other spans 28 semitones
-around middle C, larger readings higher (`-r` the other way). The mouse and
-Up/Down do nothing meanwhile.
+With the knob enabled (keypad 6, F2, or `-k`), VR1 can set the pitch
+across 28 semitones around middle C (`-r` reverses it). Moving the mouse
+vertically or using Up/Down takes over immediately, even with VR1 enabled.
+Turn the knob deliberately to take over again; small ADC fluctuations
+do not override manual input.
 
 Scroll speed: levels 1-10 are 30 40 50 60 70 80 90 100 120 150% of the
 chart's own speed (from its note spacing), 4 by default; keypad 7 (or `]`)

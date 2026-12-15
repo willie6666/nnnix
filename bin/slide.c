@@ -98,6 +98,7 @@ static int sens = 4;
 #define KNOB_LO 40
 #define KNOB_HI 4055
 #define KNOB_SEMIS 14
+#define KNOB_TAKEOVER 64                /* ADC counts from the last manual pitch edit */
 static int knob_on, knob_reverse;
 
 /* The cursor (1/64 semitone) for the knob's position. */
@@ -393,14 +394,20 @@ static struct {
     uint32_t epoch, label_until, repeat_at;
     int32_t t;
     int pitch, armed, blowing;
+    int16_t knob_ref;                   /* -1 tracking VR1; -2 manual before first ADC sample */
     uint8_t buttons;
 } live;
 
-static void cursor_step(int step)
+static void manual_pitch(int pitch)
 {
-    if (step) live.pitch = ((live.pitch + 4096 + 32) & ~63) - 4096 + step;
-    if (knob_on && game_knob() >= 0) live.pitch = knob_pitch(game_knob());
-    live.pitch = live.pitch > PITCH_MAX * 4 ? PITCH_MAX * 4 : live.pitch < -PITCH_MAX * 4 ? -PITCH_MAX * 4 : live.pitch;
+    int knob = game_knob();
+    live.knob_ref = (int16_t)(knob < 0 ? -2 : knob);
+    live.pitch = pitch > PITCH_MAX * 4 ? PITCH_MAX * 4 : pitch < -PITCH_MAX * 4 ? -PITCH_MAX * 4 : pitch;
+}
+
+static void step_pitch(int step)
+{
+    manual_pitch(((live.pitch + 4096 + 32) & ~63) - 4096 + step);
 }
 
 SCREEN static void score_to(int32_t t)
@@ -468,21 +475,28 @@ SCREEN static void score_until(int32_t t)
 
 static void slide_input(const struct nn_input_event *e, unsigned action, uint32_t now)
 {
+    int move = e->type == NN_INPUT_MOUSE ? e->dy : 0;
     int edge = (action & BLOW) || (e->type == NN_INPUT_MOUSE && e->code != live.buttons);
-    if (!edge && !(action & (GAME_UP | GAME_DOWN)) &&
-        !(e->type == NN_INPUT_MOUSE && e->dy) && !(e->type == NN_INPUT_KNOB && knob_on)) return;
+    int step = e->value ? (action & GAME_UP ? 64 : action & GAME_DOWN ? -64 : 0) : 0;
+    int toggle = e->value && (action & GAME_KNOB);
+    int knob = -1;
+    if (e->type == NN_INPUT_KNOB && knob_on) {
+        knob = game_knob();
+        int ref = live.knob_ref;
+        if (ref == -2) { live.knob_ref = (int16_t)knob; return; }
+        if (ref >= 0 && knob - ref > -KNOB_TAKEOVER && knob - ref < KNOB_TAKEOVER) return;
+    }
+    if (!edge && !move && !step && !toggle && knob < 0) return;
     uint32_t at = now - (uint16_t)(now - e->ms);       /* latest matching 16-bit tick */
     score_until((int32_t)(at - live.epoch));
-    if (e->type == NN_INPUT_MOUSE) {
-        live.buttons = e->code;
-        if (!(knob_on && game_knob() >= 0)) live.pitch -= e->dy * sens;
+    if (e->type == NN_INPUT_MOUSE) live.buttons = e->code;
+    if (move) manual_pitch(live.pitch - move * sens);
+    if (step) { step_pitch(step); live.repeat_at = at + KEY_DELAY; }
+    if (toggle && knob_keys(action) && knob_on) {
+        live.knob_ref = -1;
+        knob = game_knob();
     }
-    int step = 0;
-    if (e->value && (action & (GAME_UP | GAME_DOWN))) {
-        step = action & GAME_UP ? 64 : -64;
-        live.repeat_at = at + KEY_DELAY;
-    }
-    cursor_step(step);
+    if (knob >= 0) { live.knob_ref = -1; live.pitch = knob_pitch(knob); }
     if (edge) {
         unsigned held = game_held();
         if (!(held & BLOW)) live.armed = 1;
@@ -505,7 +519,8 @@ SCREEN static void play(struct result *r)
     live.t = -LEAD_IN;
     live.armed = !(game_held() & BLOW);
     live.buttons = (uint8_t)game_mouse_buttons();
-    cursor_step(0);
+    live.knob_ref = -1;
+    if (knob_on && game_knob() >= 0) live.pitch = knob_pitch(game_knob());
     game_watch(slide_input);
     for (;;) {
         unsigned pressed = game_pressed(), held = game_held();
@@ -514,14 +529,14 @@ SCREEN static void play(struct result *r)
         if (pressed & GAME_QUIT) { r->stopped = 1; break; }
         if (volume_keys(pressed)) volume_until = now + 1000u;
         if (speed_keys(pressed)) speed_until = now + 1000u;
-        if (knob_keys(pressed)) knob_until = now + 1000u;
+        if (pressed & GAME_KNOB) knob_until = now + 1000u;
         game_mouse_dy();               /* moves already applied by the watcher */
 
         score_until(t);
         int step = held & GAME_UP ? 64 : held & GAME_DOWN ? -64 : 0;
         if (step && (int32_t)(now - live.repeat_at) >= 0) live.repeat_at += KEY_REPEAT;
         else step = 0;
-        cursor_step(step);
+        if (step) step_pitch(step);
         sound_set(live.pitch >> 2, live.blowing);
         while (win_n && (judged_slots >> win_first & 1u) && (int32_t)(win[win_first].start + win[win_first].len) < t - chart.behind) {
             win_first = ring(win_first + 1);

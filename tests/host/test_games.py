@@ -318,6 +318,36 @@ check(', 1 of 3 notes,' in out, f'slide: keypad 6 turns the knob off again: {out
 rc, out, _ = run('slide', '1000:space', '1100:knob=2047', '3300:+space', '4700:-space', '4800:knob=327',
                  '4900:+space', '5700:-space', '9500:esc', args=['-q', '-k', '-r', str(chart)])
 check(', 2 of 3 notes,' in out, f'slide -r: the knob the other way: {out!r}')
+# The launcher enables VR1. Mouse pitch must still take effect, then stay
+# there despite subsequent ADC samples within the takeover dead band.
+sound = {}
+rc, out, _ = run('slide', '1000:space', '1100:knob=2048', '3300:+space', '4700:-space',
+                 '4800:dy=-96', '4810:dy=-96', '4850:knob=2064', '4900:+space',
+                 '5010:knob=2020', '5210:knob=2095', '5700:-space', '9500:esc',
+                 args=['-k', str(chart)], audio=sound)
+check(rc == 0 and 'score 230, C, 2 of 3 notes' in out and near(tone_at(tones_of(sound), 5300), 104650),
+      f'slide -k: vertical mouse pitch scores normally through VR1 jitter: {out!r}, {tones_of(sound)}')
+
+# A late first sample establishes a baseline, rather than stealing pitch.
+# A deliberate turn then owns the cursor, a keyboard step wins it back, and
+# explicitly toggling VR1 off and back on can restore its current position.
+sound = {}
+rc, out, _ = run('slide', '1000:space', '1700:+space', '1750:dy=-16', '1900:knob=2048',
+                 '2010:knob=2088', '2160:knob=3768', '2280:up', '2390:knob=3783',
+                 '2550:f2', '2700:knob=2048', '2900:pad6', '3200:-space', '6000:esc', '7500:esc',
+                 args=['-k', str(chart)], audio=sound)
+tones = tones_of(sound)
+manual = tone_at(tones, 1850)
+turned = tone_at(tones, 2240)
+keyboard = tone_at(tones, 2360)
+check(rc == 0 and near(manual, 55437) and tone_at(tones, 2110) == manual,
+      f'slide -k: a late first ADC sample does not take manual pitch: {tones}')
+check(turned is not None and turned > 95000 and keyboard is not None and keyboard > turned and
+      tone_at(tones, 2480) == keyboard,
+      f'slide -k: deliberate knob movement, then keyboard input, retakes pitch: {tones}')
+check(tone_at(tones, 2800) == keyboard and near(tone_at(tones, 3000), 52325),
+      f'slide -k: disabled VR1 stays ignored; enabling it restores its pitch: {tones}')
+
 rc, out, _ = run('slide', '1000:space', '3300:+pad6', '4700:-pad6', '9500:esc', args=['-q', str(chart)])
 check(', 0 of 3 notes,' in out, f'slide: keypad 6 no longer blows: {out!r}')
 _, _, on = run('slide', '300:shot', '400:esc', args=['-q', '-k', str(chart)])

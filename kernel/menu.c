@@ -20,7 +20,7 @@
 #include "../net/net.h"
 
 enum { HOME, GAMES, APPS, SHELL, NETWORK, DEVICES, SYSTEM,
-       VIDEO, TIMER, KEYS, DETAILS, STATIC_IP, CONFIRM, PINS, ABOUT, SERVICES };
+       VIDEO, TIMER, KEYS, DETAILS, STATIC_IP, CONFIRM, PINS, ABOUT, SERVICES, SLIDE };
 /* Slide from the launcher: audible (slide itself starts silent) and, with
  * no mouse or keyboard attached, VR1 setting the pitch (keypad 6 toggles). */
 static uint8_t slide_knob = 1;
@@ -63,11 +63,13 @@ int menu_finish_load(const struct menu *m)
 {
     char path[NN_PATH_MAX];
     const char *file = menu_program(m);
-    if (m->page == VIDEO) nn_snprintf(path, sizeof path, "/usb/%s", m->video[m->field]);
-    else strcpy(path, m->page == GAMES ? "/home" : "/usb");
-    int slide = m->page == APPS || (m->page == GAMES && !m->row);
-    char *argv[] = { (char *)file + 5, path, "-v", "7", "-k", 0 };
-    int argc = slide ? 4 + slide_knob : m->page == VIDEO ? 2 : 1;
+    char *argv[] = { (char *)file + 5, m->row ? "/usb" : "/home", "-v", "7", "-k", 0 };
+    int argc = 1;
+    if (m->page == VIDEO) {
+        nn_snprintf(path, sizeof path, "/usb/%s", m->video[m->field]);
+        argv[1] = path;
+        argc = 2;
+    } else if (m->page == SLIDE) argc = 4 + slide_knob;
     struct nn_exec req = { file, argv, argc, -1, -1 };
     int pid = launch_finish(&req);
     return pid < 0 ? pid : 0;
@@ -97,6 +99,11 @@ static int valid_ip(const struct nn_netcfg *c)
     return prefix >= 31 || (host && inv);
 }
 
+static unsigned entries(unsigned page)
+{
+    return page == GAMES ? 5 : page == APPS ? 3 : page == SLIDE ? 2 : 4;
+}
+
 int menu_key(struct menu *m, int k)
 {
     int dir = k == 2 || k == 4 ? -1 : k == 6 || k == 8 ? 1 : 0;
@@ -106,6 +113,7 @@ int menu_key(struct menu *m, int k)
     if (k == 1 || k == 10) {
         m->running = 0;
         if (m->page == CONFIRM && r == 2) m->page = STATIC_IP;
+        else if (m->page == SLIDE) { m->page = GAMES; m->row = 0; }
         else if (m->page > SYSTEM) m->page = m->tile + 1;
         else m->page = HOME;
         return MENU_IDLE;
@@ -163,14 +171,18 @@ int menu_key(struct menu *m, int k)
         break;
     case ABOUT: break;
     default:
-        if (dir) m->row = wrap(r, dir, m->page == GAMES ? 5 : 4);
+        if (dir) m->row = wrap(r, dir, entries(m->page));
         if (k != 5) break;
         m->field = 0;
-        if (m->page == GAMES) return MENU_LOAD;
+        if (m->page == SLIDE) return MENU_LOAD;
+        if (m->page == GAMES) {
+            if (r) return MENU_LOAD;
+            m->page = SLIDE;
+            break;
+        }
         if (m->page == APPS) {
-            if (r == 1) return MENU_LOAD;
             if (r == 0) { m->page = VIDEO; m->count = 0; return MENU_SCAN; }
-            m->page = r == 2 ? TIMER : KEYS;
+            m->page = r == 1 ? TIMER : KEYS;
             m->running = m->last_key = 0;
             m->timer.elapsed = 0;
         } else if (m->page == NETWORK) {
@@ -194,9 +206,9 @@ static void hover(struct menu *m)
     int x = m->px / 4, y = m->py / 4, i = (y - 12) / 11;
     if (y < 12 || y >= 56) return;
     if (m->page == HOME) { m->tile = (uint8_t)(x / 43 + 3 * (y >= 34)); return; }
-    if (m->page < GAMES || m->page > SYSTEM || m->page == SHELL) return;
+    if ((m->page > SYSTEM && m->page != SLIDE) || m->page == SHELL) return;
     int first = m->row > 3 ? m->row - 3 : 0;
-    if (first + i < (m->page == GAMES ? 5 : 4)) m->row = (uint8_t)(first + i);
+    if ((unsigned)(first + i) < entries(m->page)) m->row = (uint8_t)(first + i);
 }
 
 int menu_mouse(struct menu *m, int b, int dx, int dy, int wheel)
@@ -518,15 +530,15 @@ size_t menu_render(const struct menu *m, uint8_t *pixels, uint8_t *hi, char *tex
     case GAMES: case APPS: {
         static const char *const list[][5] = {
             { "Slide", "Snake", "Tetris", "Flappy", "Vox" },
-            { "USB video", "Slide USB", "Stopwatch", "Key tester" }
+            { "USB video", "Stopwatch", "Key tester" }
         };
         static const char *const info[][5] = {
-            { "/home", "Arcade", "Blocks", "Arcade", "MC 1.8" },
-            { ".nnv", ".nns", "Timer", "1-9" }
+            { ".nns", "Arcade", "Blocks", "Arcade", "MC 1.8" },
+            { ".nnv", "Timer", "1-9" }
         };
         int i = m->page == APPS, first = r > 3 ? (int)r - 3 : 0;
         header(c, tiles[m->tile], "QUICK START");
-        for (int j = 0; j < 4; j++) row(c, j, first + j == (int)r, list[i][first + j], info[i][first + j]);
+        for (int j = 0; j < 4 - i; j++) row(c, j, first + j == (int)r, list[i][first + j], info[i][first + j]);
         if (!i) {                     /* five games, four rows: a scroll bar */
             c->ink = LIGHT;
             box(c, 126, 12, 2, 44, 0);
@@ -535,6 +547,11 @@ size_t menu_render(const struct menu *m, uint8_t *pixels, uint8_t *hi, char *tex
         }
         break;
     }
+    case SLIDE:
+        header(c, "Slide", "SOURCE");
+        row(c, 0, r == 0, "Internal", 0);
+        row(c, 1, r == 1, "USB", 0);
+        break;
     case VIDEO:
         header(c, "USB video", "/USB  TOP 4");
         for (int i = 0; i < m->count; ++i) row(c, i, m->field == i, m->video[i], 0);

@@ -61,6 +61,13 @@ static unsigned level_at(const uint8_t *planes, unsigned x, unsigned y)
     return (planes[at] >> bit & 1u) | (planes[NNGRAY_FRAME + at] >> bit & 1u) << 1;
 }
 
+static const uint8_t nngray4_bayer[8][8] = {
+    { 0, 32,  8, 40,  2, 34, 10, 42}, {48, 16, 56, 24, 50, 18, 58, 26},
+    {12, 44,  4, 36, 14, 46,  6, 38}, {60, 28, 52, 20, 62, 30, 54, 22},
+    { 3, 35, 11, 43,  1, 33,  9, 41}, {51, 19, 59, 27, 49, 17, 57, 25},
+    {15, 47,  7, 39, 13, 45,  5, 37}, {63, 31, 55, 23, 61, 29, 53, 21},
+};
+
 /* The rule written another way: the pixel's slot is (phase + its Bayer
  * value * 3 / 64) mod 3; it is dark while the slot is below its level. */
 static int expect_dark(unsigned level, unsigned phase, unsigned x, unsigned y)

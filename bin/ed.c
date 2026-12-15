@@ -5,6 +5,7 @@
 #include "../lib/stdio.h"
 #include "../lib/string.h"
 #include "../lib/sys.h"
+#include "../lib/savefile.h"
 
 #define LINE 128
 
@@ -20,7 +21,14 @@ void ed_release(void *p) { if (p) sys_free(p); }
 int ed_grow(void *p, uint32_t n) { return sys_grow(p, n); }
 int ed_open(const char *path, int write) { return sys_open(path, write ? O_WRONLY | O_CREAT | O_TRUNC : O_RDONLY); }
 int ed_read(int fd, void *buf, uint32_t n) { return sys_read(fd, buf, n); }
-int ed_write(int fd, const void *buf, uint32_t n) { return nn_write_all(fd, buf, n); }
+int ed_save(const char *path, const void *buf, uint32_t n)
+{
+    char temp[NN_PATH_MAX];
+    int fd = nn_save_open(path, temp);
+    if (fd < 0) return 1;
+    int e = nn_write_all(fd, buf, n);
+    return nn_save_finish(fd, path, temp, e < 0 ? e : 0);
+}
 int ed_close(int fd) { return sys_close(fd); }
 
 /* Next input line without its '\n': length, -1 at end of input, -2 on Ctrl-C.

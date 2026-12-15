@@ -275,22 +275,22 @@ static void send_move(void)
 
 /* The window moved with the player: what it had written back, what it
  * moves onto loaded (vox_store.h). Called from play() itself: the kernel's
- * file calls take much of the stack (a rename, 300 bytes). 2 when it moved
- * up, down or far. */
-__attribute__((noinline)) static int follow(void)
+ * file calls take much of the stack (a rename, 300 bytes). After far
+ * teleports, only re-enable physics on a fully loaded cached column. */
+__attribute__((noinline)) static void follow(int teleported)
 {
     int32_t x = me.pos[0] >> 12, y = me.pos[1] >> 12, z = me.pos[2] >> 12;
     int m = vw_moves(&world, x, y, z);
-    if (!m) return 0;
+    if (!m) return;
     uint32_t t = sys_uptime();
     vs_save(&world, rx);
     unsigned columns = VW_ALL;
     if (m == 2) vw_reset(&world, x, y, z);
     else columns = vw_follow(&world, x, z);
-    vs_load(&world, columns, rx);
+    int known = vs_load(&world, columns, rx, x >> 4, z >> 4);
+    if (teleported && m == 2) me.ground = (uint8_t)known;
     me.move_ms += sys_uptime() - t;
     me.moves++;
-    return m;
 }
 
 __attribute__((noinline)) static void teleport(const struct vp_event *e)
@@ -734,8 +734,8 @@ __attribute__((noinline)) static int controls(unsigned *pressed, unsigned *held)
 
 /* Gray on the text pages (docs/VOX_GRAY_PLAN.md, "Gray menus"): pump()
  * draws each of them again for every phase, so a shade is that phase's dots.
- * tone: the rows dark at level 1 and 2 this phase, by x & 7 (nngray4_masks). */
-static uint8_t tone[2][8];
+ * tone: the rows dark at level 1 and 2 this phase, by x & 7. */
+static const uint8_t (*tone)[8];
 
 static unsigned dots(unsigned x, unsigned level) { return level > 2 ? 255u : level ? tone[level - 1][x & 7] : 0u; }
 
@@ -982,14 +982,14 @@ __attribute__((noinline)) static void pump(void)
     int32_t early = (int32_t)(gray.next - now);
     if (early > 1000) return;                          /* the last millisecond is waited for */
     if (early < -(int32_t)NNGRAY4_LATE_US) { gray.next = now; if (gray.pages) ++me.gray_late; }
-    nngray4_masks(gray.phase, tone[0], tone[1]);
+    tone = nngray4_phase_masks[gray.phase];
     for (unsigned i = 0; i < 8; ++i) {
         if (gray.ui >> i & 1) ui_page((int)i);
         else if (gray.pages >> i & 1) {
             const uint8_t *l = view[i - 1][0], *h = view[i - 1][1];
             for (unsigned x = 0; x < 128; ++x) {
                 unsigned a = l[x >> 1], b = h[x >> 1];
-                rx[x] = (uint8_t)((a & b) | (a & ~b & tone[0][x & 7]) | (b & ~a & tone[1][x & 7]));
+                rx[x] = (uint8_t)((a & b) | (a & tone[0][x & 7]) | (b & tone[1][x & 7]));
             }
             /* The crosshair, centred on (64,32): black over levels 0-1, white
              * over 2-3, the same in every phase, so it stays sharp on gray. */
@@ -1090,7 +1090,7 @@ static void play(void)
         if (me.end) break;
         if (me.owe & OWE_FOLLOW) {                      /* teleported */
             me.owe = 0;
-            if (follow() == 2) me.ground = vs_known(me.pos[0] >> 16, me.pos[2] >> 16);   /* far: wait for its column */
+            follow(1);
         }
         if (!ui.page && ui.hp) look(&pressed, &held);
         else { pressed = held = 0; game_mouse_dx(); game_mouse_dy(); }
@@ -1101,7 +1101,7 @@ static void play(void)
             if (!ui.hp) continue;
             tick(held);
             if (!me.placed) continue;
-            if (me.ground) follow();
+            if (me.ground) follow(0);
             if (was[0] != me.pos[0] || was[1] != me.pos[1] || was[2] != me.pos[2] || was[3] != me.yaw + me.pitch * 7 ||
                 ++idle >= 20) {
                 idle = 0;

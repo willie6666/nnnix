@@ -24,6 +24,7 @@
 #include "../lib/nnv.h"
 
 #define AUDIO_RATE 8000u                 /* what /dev/adpcm plays */
+#define DEVICE_IO (-3)
 #define CUT_SHORT (-2)                   /* fewer frames than the header says */
 
 #define BUF_FILE 512u                    /* each fsd read, which waits its turn behind other jobs, brings more */
@@ -83,10 +84,10 @@ static int delta(struct player *p, uint32_t len)
 
 static int skip(struct player *p, uint32_t len)
 {
-    uint8_t scrap[16];
     while (len) {
-        uint32_t k = len < sizeof scrap ? len : sizeof scrap;
-        if (get(p, scrap, k) != (int)k) return -1;
+        if (fill(p)) return -1;
+        uint32_t k = p->have - p->at < len ? p->have - p->at : len;
+        p->at += k;
         len -= k;
     }
     return 0;
@@ -102,11 +103,11 @@ static int audio(struct player *p, const uint8_t rec[NNV_RECORD], uint32_t len)
     if (len < 3 || get(p, h + NNV_RECORD, 3) != 3 || nnv_adpcm_start(&a, h + NNV_RECORD)) return -1;
     len -= 3;
     if (p->snd < 0) return skip(p, len);
-    sys_write(p->snd, h, sizeof h);
+    if (sys_write(p->snd, h, sizeof h) != (int)sizeof h) return DEVICE_IO;
     while (len) {
         if (fill(p)) return -1;
         uint32_t k = p->have - p->at < len ? p->have - p->at : len;
-        sys_write(p->snd, p->buf + p->at, k);
+        if (sys_write(p->snd, p->buf + p->at, k) != (int)k) return DEVICE_IO;
         p->at += k;
         len -= k;
     }
@@ -124,7 +125,8 @@ static int next_frame(struct player *p)
         uint32_t len = nnv_u16(rec + 1);
         if (rec[0] == NNV_RAW) return len == NNV_FRAME && get(p, p->frame, NNV_FRAME) == NNV_FRAME ? 1 : -1;
         if (rec[0] == NNV_DELTA) return delta(p, len) ? -1 : 1;
-        if (rec[0] == NNV_AUDIO ? audio(p, rec, len) : skip(p, len)) return -1;
+        r = rec[0] == NNV_AUDIO ? audio(p, rec, len) : skip(p, len);
+        if (r) return r;
     }
 }
 
@@ -184,7 +186,7 @@ static int run(struct player *p, const char *path, int loop, int wait, int verbo
             ++late;
             if (early < -500) due = sys_uptime();   /* far behind (slow drive): don't race to catch up */
         }
-        sys_write(lcd, p->frame, NNV_FRAME);
+        if (sys_write(lcd, p->frame, NNV_FRAME) != (int)NNV_FRAME) { r = DEVICE_IO; break; }
         ++shown;
         ++pass;
         frac += info.frame_frac;                     /* 1/256 ms */
@@ -204,6 +206,7 @@ static int run(struct player *p, const char *path, int loop, int wait, int verbo
     sys_close(lcd);
     if (verbose) printf("play: %d frames in %u.%03u s, %d late\n", shown, took / 1000u, took % 1000u, late);
     if (r == CUT_SHORT) { printf("play: %s: cut short: %d of %u frames\n", path, pass, info.frames); return 1; }
+    if (r == DEVICE_IO) { printf("play: %s: display or audio write failed\n", path); return 1; }
     if (r < 0) { printf("play: %s: damaged after %d frames\n", path, shown); return 1; }
     return 0;
 }

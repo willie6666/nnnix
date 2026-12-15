@@ -168,11 +168,12 @@ void sched_tick(void)
     int resched = 0;
     c->cpu_ms++;
     for (int i = 0; i < TASK_MAX; ++i) {
-        struct task *t = tasks[i];
-        if (t && (t->state == TASK_SLEEPING || t->state == TASK_BLOCKED) && t->wake_at &&
-            (int32_t)(jiffies - t->wake_at) >= 0) {
-            sched_wake(t, -ETIMEDOUT);       /* pends a switch if it outranks the current task */
-        }
+        struct task *t = tasks[i];   /* PendSV cannot change the table here */
+        if (!t || !t->wake_at || (int32_t)(jiffies - t->wake_at) < 0) continue;
+        uint32_t s = irq_save();     /* a higher-priority device IRQ may signal the same waiter */
+        if (t->wake_at && (int32_t)(jiffies - t->wake_at) >= 0)
+            sched_wake(t, -ETIMEDOUT);       /* rechecks state while unlinking atomically */
+        irq_restore(s);
     }
     if (c->slice && --c->slice == 0) {
         for (int i = 0; i < TASK_MAX; ++i)

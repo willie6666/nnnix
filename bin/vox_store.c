@@ -9,13 +9,13 @@
 #define GONE 2                           /* unloads noted in one feed (more: their files stay) */
 #define LAYER 64
 #define SECTION 1024
+static const char incoming[] = DIR "/rx.tmp";
 
 static struct {
     int fd;                              /* the column being written, or -1 */
     int32_t cx, cz;                      /* the column coming (active) */
     uint32_t left;                       /* its blocks still to come */
-    int32_t dcx, dcz;                    /* one that did not finish, to remove (drop) */
-    uint8_t active, pending, lost, moved, drop, off, n, acc, nacc, ngone;
+    uint8_t active, pending, lost, moved, off, n, acc, nacc, ngone;
     uint16_t dirty;                      /* the window's columns changed since loaded (its column mask) */
     int16_t gone[GONE][2];
     uint8_t out[LAYER + 16];             /* batch a layer, plus at most 16 bytes per feed */
@@ -48,20 +48,20 @@ void vs_init(void)
     }
 }
 
+static unsigned sections(unsigned mask)
+{
+    unsigned n = 0;
+    for (; mask; mask &= mask - 1) ++n;
+    return n;
+}
+
 void vs_column(int32_t cx, int32_t cz, unsigned mask, int ground)
 {
     if (!ground || !mask) return;
-    if (st.active) {                                    /* the one before was cut short */
-        st.drop = 1;
-        st.dcx = st.cx;
-        st.dcz = st.cz;
-    }
-    unsigned sections = 0;
-    for (unsigned m = mask; m; m &= m - 1) ++sections;
     st.active = st.pending = 1;
     st.cx = cx;
     st.cz = cz;
-    st.left = sections * 4096u;
+    st.left = sections(mask) * 4096u;
     st.lost = st.off;
     st.moved = 0;
     st.out[0] = (uint8_t)mask;
@@ -99,35 +99,48 @@ __attribute__((noinline)) static int load(struct vw *w, int32_t cx, int32_t cz, 
     int fd = sys_open(path, O_RDONLY);
     if (fd < 0) return 0;
     unsigned mask = 0, ok = sys_read(fd, buf, 2) == 2;
-    if (ok) mask = (unsigned)buf[0] | (unsigned)buf[1] << 8;
+    if (ok) {
+        mask = (unsigned)buf[0] | (unsigned)buf[1] << 8;
+        ok = mask && sys_lseek(fd, 0, SEEK_END) == (int)(2 + sections(mask) * SECTION);
+    }
+    int touched = 0;
     for (unsigned sy = 0, at = 2; ok && sy < 16; ++sy) {
         if (!(mask >> sy & 1)) continue;
         int32_t lo = (int32_t)sy * 16, y0 = lo > w->yb ? lo : w->yb, y1 = lo + 16 < w->yb + VW_H ? lo + 16 : w->yb + VW_H;
-        if (y0 < y1 && sys_lseek(fd, (int32_t)(at + (uint32_t)(y0 - lo) * LAYER), SEEK_SET) >= 0)
+        if (y0 < y1) {
+            int off = (int)(at + (uint32_t)(y0 - lo) * LAYER);
+            ok = sys_lseek(fd, off, SEEK_SET) == off;
             for (int32_t y = y0; ok && y < y1; y += 2) {
                 int two = y + 1 < y1;
                 ok = sys_read(fd, buf, two ? 2 * LAYER : LAYER) == (two ? 2 * LAYER : LAYER);
                 if (!ok) break;
+                touched = 1;
                 vw_layer(w, cx, cz, y, buf, 0);
                 if (two) vw_layer(w, cx, cz, y + 1, buf + LAYER, 0);
             }
+        }
         at += SECTION;
     }
-    sys_close(fd);
-    return 1;
+    if (sys_close(fd)) ok = 0;
+    if (!ok && touched) vw_column(w, cx, cz, 1);     /* never leave half a terrain column */
+    return ok;
+}
+
+__attribute__((noinline)) static int publish(void)
+{
+    char path[32];
+    name(path, st.cx, st.cz);
+    return sys_rename(incoming, path);
 }
 
 void vs_flush(struct vw *w, uint8_t *buf)
 {
-    char path[32];
     if (st.pending) {
         if (st.fd >= 0) sys_close(st.fd);
         st.fd = -1;
-        if (st.drop) remove(st.dcx, st.dcz);
-        st.drop = st.pending = 0;
+        st.pending = 0;
         if (!st.lost) {
-            name(path, st.cx, st.cz);
-            st.fd = sys_open(path, O_WRONLY | O_CREAT | O_TRUNC);
+            st.fd = sys_open(incoming, O_WRONLY | O_CREAT | O_TRUNC);
             if (st.fd < 0) st.lost = 1;
         }
     }
@@ -139,8 +152,9 @@ void vs_flush(struct vw *w, uint8_t *buf)
         st.active = 0;
         if (st.fd >= 0 && sys_close(st.fd)) st.lost = 1;
         st.fd = -1;
-        if (st.lost) {                                  /* the flash is full, or failed: stop keeping */
-            remove(st.cx, st.cz);
+        if (!st.lost && publish()) st.lost = 1;
+        if (st.lost) {                                  /* keep the old column on failure */
+            sys_unlink(incoming);
             st.off = 1;
         } else if (st.moved) load(w, st.cx, st.cz, buf);   /* the window moved onto it meanwhile */
     }
@@ -201,20 +215,14 @@ void vs_save(struct vw *w, uint8_t *buf)
     st.dirty = 0;
 }
 
-void vs_load(struct vw *w, unsigned columns, uint8_t *buf)
+int vs_load(struct vw *w, unsigned columns, uint8_t *buf, int32_t want_x, int32_t want_z)
 {
     if (st.active) st.moved = 1;
+    int known = 0;
     for (unsigned b = 0; b < 9; ++b) {
         int32_t cx = (w->ox >> 4) + (int32_t)(b / 3), cz = (w->oz >> 4) + (int32_t)(b % 3);
-        if (columns >> b & 1 && bit(w, cx, cz)) load(w, cx, cz, buf);
+        if (columns >> b & 1 && bit(w, cx, cz) && load(w, cx, cz, buf) && cx == want_x && cz == want_z)
+            known = 1;
     }
-}
-
-int vs_known(int32_t cx, int32_t cz)
-{
-    char path[32];
-    struct nn_stat s;
-    if (st.active && cx == st.cx && cz == st.cz) return 0;
-    name(path, cx, cz);
-    return !sys_stat(path, &s);
+    return known;
 }

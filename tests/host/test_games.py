@@ -137,6 +137,13 @@ rc, out, shots = run('slide', '500:shot', '1000:space', '3000:shot', '3300:+mous
                      args=[str(chart)], audio=sound)
 check(rc == 0 and 'slide: Three: score 230, C, 2 of 3 notes, best combo 2, volume 0' in out,
       f'slide scores two of three: {out!r}')
+# A short blow crosses the low 16-bit input timestamp wrap, and must not
+# be rounded to a whole draw frame or lost between the press and release reads.
+rc, out, _ = run('slide', '63000:space', '65534:+space', '65552:-space', '71500:esc',
+                 args=['-q', str(chart)])
+check(rc == 0 and 'slide: Three: score 1, F, 0 of 3 notes' in out,
+      f'slide: short blow across timestamp wrap credits only its duration: {out!r}')
+
 check(dark(shots[500], 0, 0, 128, 12) > 40, 'slide shows the title')
 # Speed 4 (60%): the chart's 60 px/s is 36 px/s, so 540 ms before it starts
 # the first note (1 s long) runs from x 39 to 75.

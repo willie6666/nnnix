@@ -64,9 +64,10 @@ static void kd_main(void *arg)
     (void)arg;
     uint32_t poll_at = jiffies, second_at = jiffies, minute_at = jiffies + 60000u;
     for (;;) {
-        uint32_t timeout = until(poll_at), repeat = input_next_ms();
+        uint32_t timeout = until(poll_at), repeat = input_next_ms(), module = modules_next_ms();
         if (until(second_at) < timeout) timeout = until(second_at);
         if (repeat < timeout) timeout = repeat;
+        if (module < timeout) timeout = module;
         if (timeout) sem_take(&wake, timeout);
 
         input_poll();
@@ -83,9 +84,10 @@ static void kd_main(void *arg)
             console_poll(logins_open());
             launch_poll();
         }
-        if (due(second_at)) {
+        int second = due(second_at);
+        if (second || !modules_next_ms()) modules_poll();
+        if (second) {
             second_at += 1000u;
-            modules_poll();
             rtc_poll();
             task_report_leftovers();
             wdt_kick();

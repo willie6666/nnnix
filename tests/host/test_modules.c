@@ -10,14 +10,14 @@
 struct w5500_netcfg net_cfg;
 const uint8_t net_buffers_kib[8] = { 0 };
 static int rail = 1, chip = 1, ethernet = 1, busy, losses;
-static int ch_irq, spi;
+static int ch_irq, spi, reset, w_irq;
+volatile uint32_t jiffies;
 void usbfs_media_lost(void) { ++losses; }
 void kprintf(const char *fmt, ...) { (void)fmt; }
-void msleep(uint32_t ms) { (void)ms; }
 int board_modules_powered(void) { return rail; }
 void board_spi_pins(int on) { spi = on; }
-void board_w5500_reset(int on) { (void)on; }
-void board_w5500_irq(int on) { (void)on; }
+void board_w5500_reset(int on) { reset = on; }
+void board_w5500_irq(int on) { w_irq = on; }
 void board_ch376_irq(int on) { ch_irq = on; }
 int ch376_trylock(void) { return !busy; }
 void ch376_unlock(void) { }
@@ -29,12 +29,35 @@ void w5500_configure(const struct w5500_netcfg *cfg, const uint8_t buffers[8])
 { (void)cfg; (void)buffers; }
 unsigned net_prefix(const uint8_t mask[4]) { (void)mask; return 30; }
 
-int main(void)
+static void power_up(void)
 {
     modules_poll();
+    CHECK_EQ_INT(modules_next_ms(), 200);
+    CHECK(!spi && !modules.powered);
+    jiffies += 199;
+    modules_poll();
+    CHECK(!spi && modules_next_ms() == 1);
+    ++jiffies; modules_poll();
+    CHECK(spi && reset && !modules.powered && modules_next_ms() == 2);
+    jiffies += 2; modules_poll();
+    CHECK(spi && !reset && !modules.powered && modules_next_ms() == 60);
+    jiffies += 60; modules_poll();
+    CHECK(modules.powered && modules_next_ms() == UINT32_MAX);
+}
+
+int main(void)
+{
+    jiffies = UINT32_MAX - 100u;          /* a transition can cross uptime wrap */
+    power_up();
     CHECK_EQ_INT(modules.ch376, 1);
     CHECK_EQ_INT(losses, 0);
-    CHECK(ch_irq && spi);
+    CHECK(ch_irq && spi && w_irq);
+    busy = 1; ethernet = 0;
+    modules_poll();
+    CHECK(!w_irq && !modules.w5500 && modules.ch376);
+    busy = 0; ethernet = 1;
+    modules_poll();
+    CHECK(w_irq && modules.w5500 && modules.ch376);
     rail = 0;                          /* two pending interrupts are not a rail loss */
     modules_poll();
     CHECK(modules.powered);
@@ -63,7 +86,7 @@ int main(void)
     modules_poll();
     CHECK_EQ_INT(losses, 127);
     chip = ethernet = rail = 1;
-    modules_poll();
+    power_up();
     CHECK(modules.powered && modules.ch376 && ch_irq && spi);
     CHECK_EQ_INT(losses, 127);
     return check_summary("test_modules");

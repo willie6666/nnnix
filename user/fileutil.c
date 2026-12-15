@@ -4,6 +4,7 @@
 #include "../lib/stdio.h"
 #include "../lib/string.h"
 #include "../lib/sys.h"
+#include "../lib/savefile.h"
 
 #define CHUNK 128
 
@@ -135,41 +136,12 @@ int cmd_cat(int argc, char **argv)
     return rc;
 }
 
-/* Absolute path with "." and ".." resolved into out (NN_PATH_MAX); 0, or -1
- * if too long. Built in place: the shell's stack is small. */
-static int normalize(const char *path, char *out)
-{
-    uint32_t o = 0;
-    if (path[0] != '/') {
-        if (sys_getcwd(out, NN_PATH_MAX) < 0) return -1;   /* already normalized */
-        o = (uint32_t)strlen(out);
-        if (o == 1) o = 0;                                   /* "/" */
-    }
-    for (const char *p = path; *p;) {
-        while (*p == '/') ++p;
-        const char *c = p;
-        while (*p && *p != '/') ++p;
-        uint32_t len = (uint32_t)(p - c);
-        if (!len || (len == 1 && c[0] == '.')) continue;
-        if (len == 2 && c[0] == '.' && c[1] == '.') { while (o && out[--o] != '/') { } continue; }
-        if (o + 1 + len + 1 > NN_PATH_MAX) return -1;
-        out[o++] = '/';
-        memcpy(out + o, c, len);
-        o += len;
-    }
-    if (!o) out[o++] = '/';
-    out[o] = 0;
-    return 0;
-}
-
-static int under_usb(const char *p) { return !strncmp(p, "/usb", 4) && (!p[4] || p[4] == '/'); }
-
 /* Both name one file: FAT on the USB drive ignores case. */
 static int same_file(const char *a, const char *b)
 {
     char x[NN_PATH_MAX], y[NN_PATH_MAX];
-    if (normalize(a, x) || normalize(b, y)) return 0;
-    if (!under_usb(x) || !under_usb(y)) return !strcmp(x, y);
+    if (nn_normalize(a, x) || nn_normalize(b, y)) return 0;
+    if (!nn_under_usb(x) || !nn_under_usb(y)) return !strcmp(x, y);
     const char *p = x, *q = y;
     for (; *p && *q; ++p, ++q) {
         char c = *p >= 'a' && *p <= 'z' ? (char)(*p - 32) : *p, d = *q >= 'a' && *q <= 'z' ? (char)(*q - 32) : *q;
@@ -207,11 +179,12 @@ static int copy_file(const char *cmd, const char *src, const char *dst)
     if (st.type != NN_TYPE_FILE) { printf("%s: %s: not a plain file\n", cmd, src); return 1; }
     int in = sys_open(src, O_RDONLY);
     if (in < 0) return fail(cmd, src, in);
-    int out = sys_open(to, O_WRONLY | O_CREAT | O_TRUNC);
+    char temp[NN_PATH_MAX];
+    int out = nn_save_open(to, temp);
     if (out < 0) { sys_close(in); return fail(cmd, to, out); }
     e = copy_fd(in, out);
     sys_close(in);
-    int c = sys_close(out);
+    int c = nn_save_finish(out, to, temp, e);
     if (e == SYS_EINTR) return 130;
     if (e < 0) return fail(cmd, src, e);
     if (c < 0) return fail(cmd, to, c);

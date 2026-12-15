@@ -63,38 +63,22 @@ struct nngray4 {
     uint8_t page[128];
 };
 
-static const uint8_t nngray4_bayer[8][8] = {
-    { 0, 32,  8, 40,  2, 34, 10, 42}, {48, 16, 56, 24, 50, 18, 58, 26},
-    {12, 44,  4, 36, 14, 46,  6, 38}, {60, 28, 52, 20, 62, 30, 54, 22},
-    { 3, 35, 11, 43,  1, 33,  9, 41}, {51, 19, 59, 27, 49, 17, 57, 25},
-    {15, 47,  7, 39, 13, 45,  5, 37}, {63, 31, 55, 23, 61, 29, 53, 21},
+/* Rows dark at levels 1 and 2, per phase and column x & 7. Values
+ * follow (phase + Bayer[y][x] * 3 / 64) % 3 < level (see test_grayshow). */
+static const uint8_t nngray4_phase_masks[NNGRAY4_PHASES][2][8] = {
+    { { 0x55, 0x22, 0x55, 0x08, 0x55, 0x22, 0x55, 0x80 }, { 0x55, 0xbb, 0x55, 0xef, 0x55, 0xbb, 0x55, 0xff } },
+    { { 0xaa, 0x44, 0xaa, 0x10, 0xaa, 0x44, 0xaa, 0x00 }, { 0xff, 0x66, 0xff, 0x18, 0xff, 0x66, 0xff, 0x80 } },
+    { { 0x00, 0x99, 0x00, 0xe7, 0x00, 0x99, 0x00, 0x7f }, { 0xaa, 0xdd, 0xaa, 0xf7, 0xaa, 0xdd, 0xaa, 0x7f } },
 };
-
-/* For a phase and column x & 7: the rows (bits) dark at level 1 (dark1)
- * and at level 2 (dark2). Level 3 is always dark, level 0 never. */
-static inline void nngray4_masks(unsigned phase, uint8_t dark1[8], uint8_t dark2[8])
-{
-    for (unsigned x = 0; x < 8; ++x) {
-        uint8_t a = 0, b = 0;
-        for (unsigned y = 0; y < 8; ++y) {
-            unsigned slot = phase + nngray4_bayer[y][x] * NNGRAY4_PHASES / 64u;
-            if (slot >= NNGRAY4_PHASES) slot -= NNGRAY4_PHASES;
-            if (slot < 1) a |= (uint8_t)(1u << y);
-            if (slot < 2) b |= (uint8_t)(1u << y);
-        }
-        dark1[x] = a; dark2[x] = b;
-    }
-}
 
 /* One page (128 bytes) of the 1-bit picture for a phase. */
 static inline void nngray4_page(uint8_t *out, const uint8_t *planes, unsigned page, unsigned phase)
 {
-    uint8_t d1[8], d2[8];
-    nngray4_masks(phase, d1, d2);
+    const uint8_t (*m)[8] = nngray4_phase_masks[phase];
     const uint8_t *lo = planes + page * 128u, *hi = lo + NNGRAY_FRAME;
     for (unsigned x = 0; x < 128; ++x) {
         uint8_t l = lo[x], h = hi[x];
-        out[x] = (uint8_t)((l & h) | (l & (uint8_t)~h & d1[x & 7]) | (h & (uint8_t)~l & d2[x & 7]));
+        out[x] = (uint8_t)((l & h) | (l & m[0][x & 7]) | (h & m[1][x & 7]));
     }
 }
 

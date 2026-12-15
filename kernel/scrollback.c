@@ -6,13 +6,20 @@ void scrollback_init(struct scrollback *s, char *buf, uint32_t size)
     *s = (struct scrollback){ .buf = buf, .size = buf ? size : 0 };
 }
 
+static uint32_t at(const struct scrollback *s, uint32_t i)
+{
+    return i < s->size ? i : i - s->size;
+}
+
 static void put(struct scrollback *s, char c)
 {
     if (s->end - s->start == s->size) {              /* full: the oldest byte goes */
-        char old = s->buf[s->start++ % s->size];
+        char old = s->buf[s->start++];
         if (old == '\n') { s->newlines--; s->cut = 0; } else s->cut = 1;
     }
-    s->buf[s->end++ % s->size] = c;
+    s->buf[at(s, s->end++)] = c;
+    /* Normalise before these ever overflow (sizes need not be powers of two). */
+    if (s->start == s->size) { s->start = 0; s->end -= s->size; }
     if (c == '\n') s->newlines++;
 }
 
@@ -26,33 +33,47 @@ void scrollback_push(struct scrollback *s, const char *row, int n)
 
 uint32_t scrollback_lines(const struct scrollback *s) { return s->newlines - (s->cut && s->newlines ? 1u : 0u); }
 
-/* Where line `back` starts; *end just after its '\n'. */
-static uint32_t find(const struct scrollback *s, uint32_t back, uint32_t *end)
+void scrollback_iter(const struct scrollback *s, struct scrollback_iter *it)
 {
-    uint32_t e = s->end;
-    for (;;) {
-        uint32_t start = e - 1;
-        while (start > s->start && s->buf[(start - 1) % s->size] != '\n') --start;
-        if (!back--) { *end = e; return start; }
-        e = start;
+    *it = (struct scrollback_iter){ .end = s->end, .left = scrollback_lines(s) };
+}
+
+int scrollback_prev(const struct scrollback *s, struct scrollback_iter *it, char *row, int n)
+{
+    if (!it->left) return 0;
+    uint32_t newline = it->end - 1, i = newline, index = at(s, i);
+    while (i > s->start) {
+        uint32_t prev = index ? index - 1 : s->size - 1;
+        if (s->buf[prev] == '\n') break;
+        --i;
+        index = prev;
     }
+    int k = 0;
+    for (uint32_t j = i; j < newline && k < n; ++j) {
+        row[k++] = s->buf[index++];
+        if (index == s->size) index = 0;
+    }
+    while (k < n) row[k++] = ' ';
+    it->end = i;
+    --it->left;
+    return 1;
 }
 
 int scrollback_line(const struct scrollback *s, uint32_t back, char *row, int n)
 {
-    if (back >= scrollback_lines(s)) return 0;
-    uint32_t end, i = find(s, back, &end);
-    int k = 0;
-    for (; i < end - 1 && k < n; ++i) row[k++] = s->buf[i % s->size];
-    while (k < n) row[k++] = ' ';
-    return 1;
+    struct scrollback_iter it;
+    scrollback_iter(s, &it);
+    if (back >= it.left) return 0;
+    while (back--) scrollback_prev(s, &it, 0, 0);
+    return scrollback_prev(s, &it, row, n);
 }
 
 int scrollback_pop(struct scrollback *s, char *row, int n)
 {
-    if (!scrollback_line(s, 0, row, n)) return 0;
-    uint32_t end;
-    s->end = find(s, 0, &end);
+    struct scrollback_iter it;
+    scrollback_iter(s, &it);
+    if (!scrollback_prev(s, &it, row, n)) return 0;
+    s->end = it.end;
     s->newlines--;
     return 1;
 }

@@ -346,22 +346,31 @@ def convert(chart, zoom=1.0):
     out += struct.pack('<BBHI', difficulty, 0, year, 0)
     for n in notes:
         out += struct.pack('<IHhhH', *n, 0)
-    # The most notes the game must hold at once: from behind the screen's
-    # left edge (the cursor's 20 px) to its right edge.
-    span = round((LOOKAHEAD_PX + 20 + 8) * 10000 / px_per_10s)
-    most, j = 0, 0
-    for i, n in enumerate(notes):
-        while notes[j][0] + notes[j][1] < n[0] - span:
-            j += 1
-        most = max(most, i - j + 1)
+    most = notes_in_window(notes, px_per_10s)
     return bytes(out), {'notes': len(notes), 'length': length, 'title': title, 'tempo': tempo,
                         'px_per_10s': px_per_10s, 'clamped': clamped, 'most': most, 'artist': artist,
                         'difficulty': difficulty, 'year': year}
 
 
+def notes_in_window(notes, px_per_10s, percent=60):
+    """Peak ring occupancy at the board's default speed (or chosen percent).
+
+    Keep this aligned with apply_speed(), WINDOW and the margins in slide.c:
+    a long oldest note also retains entries that follow it in the ring.
+    """
+    speed = max(15, min(2000, px_per_10s * percent // 100))
+    span = LOOKAHEAD_PX * 10000 // speed + 24 * 10000 // speed + 80
+    most = j = 0
+    for i, n in enumerate(notes):
+        while notes[j][0] + notes[j][1] < n[0] - span:
+            j += 1
+        most = max(most, i - j + 1)
+    return most
+
+
 def read_nns(data):
     """Header and notes of a .nns; ValueError if it is not a valid one."""
-    if len(data) < HEADER or data[:4] != MAGIC:
+    if len(data) < HEADER_V1 or data[:4] != MAGIC:
         raise ValueError('not an NNSL file')
     version, hsize, count, length, tempo, speed = struct.unpack('<BBHIHH', data[4:16])
     if (version, hsize) not in ((1, HEADER_V1), (VERSION, HEADER)):
@@ -391,12 +400,12 @@ def describe(name, info):
     by = f' by {info["artist"]}' if info.get('artist') else ''
     level = f', difficulty {info["difficulty"]}' if info.get('difficulty') else ''
     print(f'{name}: "{info["title"]}"{by}{level}, {info["notes"]} notes, {m}:{s:02d}, {info["tempo"]:g} bpm, '
-          f'{info["px_per_10s"] / 10:g} px/s, up to {info["most"]} notes on screen', end='')
+          f'{info["px_per_10s"] / 10:g} px/s, up to {info["most"]} notes in the default-speed window', end='')
     if info['clamped']:
         print(f', {info["clamped"]} pitches clamped to +-16 semitones', end='')
     print()
     if info['most'] > WINDOW:
-        print(f'{name}: warning: more than {WINDOW} notes at once; slide shows them late (try -z 2)', file=sys.stderr)
+        print(f'{name}: warning: more than {WINDOW} notes at once; slide may show them late (try a faster scroll or -z 2)', file=sys.stderr)
 
 
 def short_name(path):
@@ -588,12 +597,7 @@ def main(argv):
             print(f'{argv[1]}: {e}', file=sys.stderr)
             return 1
         notes = h['notes']
-        span = round((LOOKAHEAD_PX + 28) * 10000 / h['px_per_10s'])
-        most, j = 0, 0
-        for i, n in enumerate(notes):
-            while notes[j][0] + notes[j][1] < n[0] - span:
-                j += 1
-            most = max(most, i - j + 1)
+        most = notes_in_window(notes, h['px_per_10s'])
         describe(argv[1], {**h, 'notes': len(notes), 'most': most, 'clamped': 0})
         return 0
     ap = argparse.ArgumentParser(description='Convert trombone-game charts (.tmb) for bin/slide.c.')

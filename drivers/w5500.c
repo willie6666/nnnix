@@ -76,13 +76,17 @@ static uint16_t r16_stable(uint16_t a, uint8_t b)
     return 0;
 }
 /* 0 once the chip has taken the command (Sn_CR reads 0 again), -1 if the
- * write failed or it did not within 100 ms. */
+ * SPI failed or it did not within 100 ms. */
 static int command(int sn, uint8_t cmd)
 {
     if (w8(Sn_CR, SREG(sn), cmd)) return -1;
     uint32_t start = jiffies;
-    while (r8(Sn_CR, SREG(sn))) if (jiffies - start >= 100u) return -1;
-    return 0;
+    for (;;) {
+        uint8_t state;
+        if (rd(Sn_CR, SREG(sn), &state, 1)) return -1;
+        if (!state) return 0;
+        if (jiffies - start >= 100u) return -1;
+    }
 }
 
 uint32_t w5500_missed_send_ok(void) { return missed_send_ok; }
@@ -166,13 +170,11 @@ static void reset_state(int sn)
 
 int w5500_open(int sn, uint8_t mode, uint16_t port)
 {
-    command(sn, CR_CLOSE);
-    w8(Sn_MR, SREG(sn), mode);
-    w16(Sn_PORT, SREG(sn), port);
+    if (command(sn, CR_CLOSE) || w8(Sn_MR, SREG(sn), mode) || w16(Sn_PORT, SREG(sn), port)) return -1;
     /* WIZnet W5500 IPRAW application note v1.1: Sn_PROTO is 0x14. */
     if (mode == W5500_MODE_ICMP && w8(Sn_PROTO, SREG(sn), 1)) return -1;
     reset_state(sn);
-    command(sn, CR_OPEN);
+    if (command(sn, CR_OPEN)) return -1;
     uint8_t want = (mode & 0x0fu) == W5500_MODE_UDP ? W5500_SOCK_UDP :
                    (mode & 0x0fu) == W5500_MODE_ICMP ? W5500_SOCK_IPRAW : W5500_SOCK_INIT;
     return r8(Sn_SR, SREG(sn)) == want ? 0 : -1;
@@ -187,7 +189,7 @@ void w5500_close(int sn)
 int w5500_tcp_listen(int sn, uint16_t port)
 {
     if (w5500_open(sn, W5500_MODE_TCP_ND, port)) return -1;
-    command(sn, CR_LISTEN);
+    if (command(sn, CR_LISTEN)) return -1;
     return r8(Sn_SR, SREG(sn)) == W5500_SOCK_LISTEN ? 0 : -1;
 }
 
@@ -200,9 +202,8 @@ void w5500_set_peer(int sn, const uint8_t ip[4], uint16_t port)
 int w5500_tcp_connect(int sn, const uint8_t ip[4], uint16_t port, uint16_t local_port)
 {
     if (w5500_open(sn, W5500_MODE_TCP_ND, local_port)) return -1;
-    w5500_set_peer(sn, ip, port);
-    command(sn, CR_CONNECT);
-    return 0;
+    if (wr(0x0c, SREG(sn), ip, 4) || w16(0x10, SREG(sn), port)) return -1;
+    return command(sn, CR_CONNECT);
 }
 
 uint8_t w5500_mode(int sn) { return r8(Sn_MR, SREG(sn)); }

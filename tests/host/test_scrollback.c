@@ -75,5 +75,20 @@ int main(void)
     push(&s, "ok");
     CHECK_EQ_INT(scrollback_lines(&s), 1);
     CHECK(line_is(&s, 0, "ok"));
+    char odd[17];
+    scrollback_init(&s, odd, sizeof odd);
+    for (unsigned i = 0; i < 100; ++i) {
+        push(&s, "alpha");
+        push(&s, "be");
+        push(&s, "c");
+    }
+    CHECK(s.start < s.size && s.end - s.start == s.size);
+    struct scrollback_iter it;
+    scrollback_iter(&s, &it);
+    CHECK(scrollback_prev(&s, &it, row, W) && row[0] == 'c' && row[1] == ' ');
+    CHECK(scrollback_prev(&s, &it, 0, 0));      /* skip be */
+    CHECK(scrollback_prev(&s, &it, row, W) && !memcmp(row, "alpha ", 6));
+    CHECK(line_is(&s, 3, "c"));
+    CHECK(scrollback_pop(&s, row, W) && row[0] == 'c' && line_is(&s, 0, "be"));
     return check_summary("test_scrollback");
 }

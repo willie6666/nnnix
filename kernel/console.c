@@ -82,8 +82,18 @@ static const char *shown_row(int r, char *buf)
 static uint8_t *frame;
 static int frame_at;
 
-static void run_begin(int p, int x_hi) { if (frame) frame_at = p * 128 + x_hi; else lcd_run_begin(p, x_hi); }
-static void run_byte(uint8_t b) { if (frame) frame[frame_at--] = b; else lcd_run_byte(b); }
+static int run_begin(int p, int x_hi)
+{
+    if (!frame) return lcd_run_begin(p, x_hi);
+    frame_at = p * 128 + x_hi;
+    return 0;
+}
+static int run_byte(uint8_t b)
+{
+    if (!frame) return lcd_run_byte(b);
+    frame[frame_at--] = b;
+    return 0;
+}
 static void run_end(void) { if (!frame) lcd_run_end(); }
 
 /* Pixel column i of character c, bit 0 at the top. */
@@ -96,15 +106,15 @@ static uint32_t glyph(char c, int i)
 
 /* The pixel columns x_hi down to x_lo of page p, which shows rows r0 = the
  * first that reaches into it, with text a, and r0 + 1 with text b (0: blank). */
-static void paint_rows(int p, int x_lo, int x_hi, const char *a, const char *b)
+static int paint_rows(int p, int x_lo, int x_hi, const char *a, const char *b)
 {
     const struct shape *s = &shapes[small];
     int r0 = 8 * p / s->h, top0 = r0 * s->h - 8 * p, top1 = top0 + s->h;
     int cx = view ? -1 : vt.x, cy = vt.y, under = 1 << (s->h - 1);
     if (top1 >= 8) b = 0;
-    run_begin(p, x_hi);
+    if (run_begin(p, x_hi)) return -1;
+    int col = x_hi / s->w, i = x_hi % s->w;
     for (int x = x_hi; x >= x_lo; --x) {
-        int col = x / s->w, i = x % s->w;
         uint32_t bits = 0;
         if (col < s->cols) {
             if (a) {
@@ -113,29 +123,61 @@ static void paint_rows(int p, int x_lo, int x_hi, const char *a, const char *b)
             }
             if (b) bits |= (glyph(b[col], i) | (col == cx && r0 + 1 == cy ? (uint32_t)under : 0)) << top1;
         }
-        run_byte((uint8_t)bits);
+        if (run_byte((uint8_t)bits)) return -1;
+        if (i) --i;
+        else { i = s->w - 1; --col; }
     }
     run_end();
+    return 0;
 }
 
 /* Page p of the live terminal: its rows come straight from the grid (this
  * runs on the stack of whoever writes to the console). */
-static void paint(int p, int x_lo, int x_hi)
+static int paint(int p, int x_lo, int x_hi)
 {
     const struct shape *s = &shapes[small];
     int r0 = 8 * p / s->h;
-    paint_rows(p, x_lo, x_hi, r0 < s->rows ? vt.grid[r0] : 0, r0 + 1 < s->rows ? vt.grid[r0 + 1] : 0);
+    return paint_rows(p, x_lo, x_hi, r0 < s->rows ? vt.grid[r0] : 0, r0 + 1 < s->rows ? vt.grid[r0 + 1] : 0);
 }
 
-/* The whole screen as shown, also scrolled back (rows from the scrollback):
- * for the console's keys and console_frame, not on writers' stacks. */
+/* Scrolled terminal, visited bottom first: walk the history just once,
+ * caching the two text rows that may share adjacent LCD pages. */
+struct view_rows {
+    struct scrollback_iter iter;
+    char buf[2][VT_COLS_MAX];
+    int last[2];
+    uint32_t lines;
+};
+
+static const char *view_row(struct view_rows *v, int r)
+{
+    if (r >= shapes[small].rows) return 0;
+    int back = (int)view - r - 1;
+    if (back < 0) return vt.grid[-back - 1];
+    if ((uint32_t)back >= v->lines) return 0;
+    int slot = r & 1;
+    if (v->last[slot] != r) {
+        uint32_t target = v->lines - (uint32_t)back;
+        while (v->iter.left > target) scrollback_prev(&hist, &v->iter, 0, 0);
+        if (!scrollback_prev(&hist, &v->iter, v->buf[slot], VT_COLS_MAX)) return 0;
+        v->last[slot] = r;
+    }
+    return v->buf[slot];
+}
+
 static void paint_all(void)
 {
-    const struct shape *s = &shapes[small];
-    char buf[2][VT_COLS_MAX];
-    for (int p = 0; p < 8; ++p) {
-        int r0 = 8 * p / s->h;
-        paint_rows(p, 0, 127, shown_row(r0, buf[0]), shown_row(r0 + 1, buf[1]));
+    if (!view) {
+        for (int p = 0; p < 8; ++p) if (paint(p, 0, 127)) break;
+        return;
+    }
+    struct view_rows v = { .last = { -1, -1 } };
+    scrollback_iter(&hist, &v.iter);
+    v.lines = v.iter.left;
+    for (int p = 7; p >= 0; --p) {
+        int r0 = 8 * p / shapes[small].h;
+        const char *b = view_row(&v, r0 + 1), *a = view_row(&v, r0);
+        if (paint_rows(p, 0, 127, a, b)) break;
     }
 }
 
@@ -156,7 +198,8 @@ static void mark(int p, int lo, int hi)
 static void flush(void)
 {
     for (int p = 0; p < 8; ++p) {
-        if (dirty_lo[p] <= dirty_hi[p] && !graphics && !view && !menu) paint(p, dirty_lo[p], dirty_hi[p]);
+        if (dirty_lo[p] <= dirty_hi[p] && !graphics && !view && !menu &&
+            paint(p, dirty_lo[p], dirty_hi[p])) break;   /* leave the undrawn range pending */
         dirty_lo[p] = 0xff;
         dirty_hi[p] = 0;
     }
@@ -240,29 +283,31 @@ static uint32_t until(uint32_t at)
 
 /* Page p of the picture for a phase: level 1 dark in one phase of three,
  * level 2 in two, the rows of each column taking turns by Bayer group. */
-static void gray_page(struct gray *g, unsigned p, unsigned phase)
+static int gray_page(struct gray *g, unsigned p, unsigned phase)
 {
     static const uint8_t group[3][8] = { { 0x55, 0x22, 0x55, 0x08, 0x55, 0x22, 0x55, 0x80 },
-                                         { 0x00, 0x99, 0x00, 0xe7, 0x00, 0x99, 0x00, 0x7f },
-                                         { 0xaa, 0x44, 0xaa, 0x10, 0xaa, 0x44, 0xaa, 0x00 } };
+                                         { 0xaa, 0x44, 0xaa, 0x10, 0xaa, 0x44, 0xaa, 0x00 },
+                                         { 0x00, 0x99, 0x00, 0xe7, 0x00, 0x99, 0x00, 0x7f } };
     const uint8_t *lo = g->planes + p * 128u, *hi = lo + LCD_FRAME;
-    const uint8_t *d1 = group[(3u - phase) % 3u], *d2 = group[(5u - phase) % 3u];
+    const uint8_t *d1 = group[phase], *d2 = group[phase == 2u ? 0 : phase + 1u];
     for (unsigned x = 0; x < 128; ++x) {
         uint8_t l = lo[x], h = hi[x];
-        g->page[x] = (uint8_t)((l & h) | (l & ~h & d1[x & 7u]) | (h & ~l & ~d2[x & 7u]));
+        g->page[x] = (uint8_t)((l & h) | (l & d1[x & 7u]) | (h & ~d2[x & 7u]));
     }
     mutex_lock(&lcd_lock);
-    lcd_bytes(p * 128u, g->page, 128);
+    int e = lcd_bytes(p * 128u, g->page, 128);
     mutex_unlock(&lcd_lock);
+    return e;
 }
 
 static void gray_main(void *arg)
 {
     struct gray *g = arg;
     mutex_lock(&lcd_lock);
-    lcd_set_mode(NN_LCD_FAST);
-    lcd_fast_spi();
+    int e = lcd_set_mode(NN_LCD_FAST);
+    if (!e) lcd_fast_spi();
     mutex_unlock(&lcd_lock);
+    if (e) goto done;
     uint32_t next = micros() + 2u * GRAY_US;
     unsigned phase = 0;
     while (!g->stop && !graphics) {
@@ -274,13 +319,14 @@ static void gray_main(void *arg)
             mutex_unlock(&lcd_lock);
         }
         until(next - GRAY_LEAD_US);
-        gray_page(g, 0, phase);
+        if (gray_page(g, 0, phase)) break;
         uint32_t at = until(next);
         if ((int32_t)(at - next) > (int32_t)GRAY_LATE_US) next = at;
-        for (unsigned p = 1; p < 8; ++p) gray_page(g, p, phase);
+        for (unsigned p = 1; p < 8; ++p) if (gray_page(g, p, phase)) goto done;
         next += GRAY_US;
         phase = phase == 2u ? 0 : phase + 1u;
     }
+done:
     mutex_lock(&lcd_lock);
     lcd_clear();
     mutex_unlock(&lcd_lock);
@@ -329,11 +375,12 @@ int console_lcd_claim(void)
 
 uint16_t console_lcd_owner(void) { return graphics ? graphics_owner : 0; }
 
-void console_lcd_write(uint32_t off, const void *p, uint32_t n)
+int console_lcd_write(uint32_t off, const void *p, uint32_t n)
 {
     mutex_lock(&lcd_lock);
-    lcd_bytes(off, p, n);
+    int e = lcd_bytes(off, p, n);
     mutex_unlock(&lcd_lock);
+    return e ? SYS_EIO : 0;
 }
 
 int console_lcd_mode(unsigned mode)

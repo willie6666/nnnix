@@ -239,7 +239,13 @@ make status             # reset again, wait six seconds, read log and link/IP th
 python3 tools/board_status.py --command 'echo hello | wc'
 ```
 
-**Vox requires the compact firmware.** Its 25.5 KiB slot exceeds the standard kernel’s 14.5 KiB XIP region; compact has 25.5 KiB.
+The host suite uses deterministic synthetic Vox fixtures by default. To also
+replay a local capture, use `make host-test VOX_CAPTURE_DIR=build/mc` with both
+`capture.bin` and `capture.events` in that directory. On Linux, if your
+account already has Nu-Link USB permissions (e.g. through udev), prefix the
+flash or status command with `NNNIX_OPENOCD_NO_SUDO=1` to use those permissions.
+
+**Vox requires the compact firmware.** Its program slot exceeds the standard kernel’s XIP region.
 `make compact` builds a separate image in
 `build/compact/` with link-time optimization, shows each program's memory
 requirements, and fails if Vox no longer fits. Use
@@ -248,7 +254,16 @@ The compact build omits the diagnostic transfer benchmarks, raw SPI flash dump,
 scheduler demo and fault injection commands, and moves the shell commands
 `mkfile`, `sum`, `sysctl`, `netstat`, `nc`, `ntpdate` and `date` into programs in
 `/bin` (the same sources; install them with `nncp.py put` like any program).
-The launcher, drivers and program ABI stay the same. Run `make flash` to restore the full diagnostics.
+The launcher, drivers and program ABI stay the same. The compact image also
+disables the TCP port 5000 diagnostics service; tools that use it require
+the standard firmware or a compact image built with diagnostics enabled.
+To build that opt-in image without the Vox size check, run
+`make COMPACT_DIAG=1 build/compact/nnnix.bin`. This updates the same compact
+artifact; include `COMPACT_DIAG=1` again when building or inspecting that
+variant. Re-enabling diagnostics can leave too little XIP space for Vox,
+in which case `make COMPACT_DIAG=1 compact` and `flash-compact` with that
+flag fail the size check. Use `make flash` to install the standard image
+with full diagnostics.
 Firmware flashing leaves the programs on the SPI filesystem intact.
 Update Vox separately with `python3 tools/nncp.py --host BOARD_IP put build/bin/vox.nxe /bin/vox`.
 

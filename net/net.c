@@ -84,8 +84,9 @@ int listener_poll(struct listener *l, int accept)
         /* The peer may have sent a complete request and then shutdown(SHUT_WR)
          * before kd's next poll. Hand buffered input to the server first. */
         if (w5500_rx_available(l->sn)) return 1;
-        w5500_disconnect(l->sn, 500);
-        relisten(l);
+        /* No accepted request or pending response. Drop the connection
+         * instead of waiting for its FIN handshake in the kernel daemon. */
+        relisten(l);   /* w5500_tcp_listen closes the socket first */
         return 0;
     case W5500_SOCK_CLOSED:
         relisten(l);

@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #include "../../lib/sys.h"
 #include "../../user/nsh.h"
 #include "../../user/cmds.h"
@@ -92,6 +93,16 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         if (!a) return 0;
         for (unsigned i = 0; i < 64; ++i) if ((intptr_t)heap[i].bytes == a && used[i]) { used[i] = 0; return 0; }
         abort();
+    case SYS_GETPID: return getpid();
+    case SYS_GETCWD: return getcwd((char *)a, (size_t)b) ? (intptr_t)strlen((const char *)a) : SYS_ENAMETOOLONG;
+    case SYS_UNLINK: return unlink((const char *)a) ? SYS_EIO : 0;
+    case SYS_RENAME: {
+        const char *src = (const char *)a, *name = strrchr(src, '/');
+        /* The simulation models direct mv as a cross-volume copy. Staging
+         * commits use the local filesystem's actual atomic rename. */
+        if (strncmp(name ? name + 1 : src, ".nn", 3)) return SYS_EXDEV;
+        return rename(src, (const char *)b) ? SYS_EIO : 0;
+    }
     case SYS_OPEN:
         if (boot_path && !strcmp((const char *)a, "/etc/rc")) a = (intptr_t)boot_path;
         if (!strcmp((const char *)a, "/dev/lcd")) {
@@ -104,6 +115,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         }
         for (int i = 3; i < 8; ++i) if (!fds[i]) {
             if (!strcmp((const char *)a, "/dev/tty")) { fds[i] = stdin; return i; }
+            if (b & O_EXCL && access((const char *)a, F_OK) == 0) return SYS_EEXIST;
             fds[i] = fopen((const char *)a, (b & O_WRONLY) ? (b & O_APPEND ? "ab" : "wb") : "rb");
             return fds[i] ? i : SYS_ENOENT;
         }

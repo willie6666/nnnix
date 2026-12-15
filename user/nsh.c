@@ -21,7 +21,11 @@
 struct job { int pid[STAGES]; char name[20]; };
 /* Packed copies survive freeing the command parser; each script owns its
  * positional arguments and shift count, independent of caller variables. */
-struct script_args { uint8_t count, shifted, fd, base; char words[]; };
+struct script_args {
+    uint32_t end;                  /* end of read-ahead, UINT32_MAX for an unseekable input */
+    uint8_t count, shifted, fd, base;
+    char words[];
+};
 _Static_assert(TASK_FDS < 256, "script descriptors must fit a byte");
 
 struct shell {
@@ -361,15 +365,21 @@ static int push_script(struct shell *s, const char *path, int argc, char **argv,
         if (!s->flow) { sys_free(args); sys_close(fd); printf("nsh: out of memory\n"); return 1; }
         memset(s->flow, 0, sizeof *s->flow);
     }
-    if (s->depth && s->slen > s->spos &&
-        sys_lseek(current_script(s)->fd, -(int32_t)(s->slen - s->spos), SEEK_CUR) < 0) {
-        /* The parent still owns its unread buffer. Do not start the child or
-         * discard those commands when the filesystem refuses the rewind. */
-        sys_free(args);
-        sys_close(fd);
-        printf("nsh: cannot rewind parent script\n");
-        return 1;
+    if (s->depth && s->slen > s->spos) {
+        struct script_args *parent = current_script(s);
+        int pos = sys_lseek(parent->fd, -(int32_t)(s->slen - s->spos), SEEK_CUR);
+        if (pos < 0) {
+            /* The parent still owns its unread buffer. Do not start the child
+             * or discard unread commands when the filesystem refuses rewind. */
+            sys_free(args);
+            sys_close(fd);
+            printf("nsh: cannot rewind parent script\n");
+            return 1;
+        }
+        parent->end = (uint32_t)pos;
     }
+    int pos = sys_lseek(fd, 0, SEEK_CUR);
+    args->end = pos < 0 ? UINT32_MAX : (uint32_t)pos;
     s->spos = s->slen = 0;
     if (!s->sbuf) s->sbuf = sys_alloc(SCRIPT_BUF);  /* without it: a byte at a time */
     args->base = (uint8_t)s->flow->depth;
@@ -391,10 +401,15 @@ static void pop_script(struct shell *s)
 
 static int script_byte(struct shell *s, char *c)
 {
-    if (!s->sbuf) return sys_read(current_script(s)->fd, c, 1);
-    if (s->spos == s->slen) {
-        int n = sys_read(current_script(s)->fd, s->sbuf, SCRIPT_BUF);
+    struct script_args *args = current_script(s);
+    if (!s->sbuf || s->spos == s->slen) {
+        int n = sys_read(args->fd, s->sbuf ? s->sbuf : c, s->sbuf ? SCRIPT_BUF : 1);
         if (n <= 0) return n;
+        if (args->end != UINT32_MAX) {
+            if (args->end > (uint32_t)INT32_MAX - (uint32_t)n) args->end = UINT32_MAX;
+            else args->end += (uint32_t)n;
+        }
+        if (!s->sbuf) return n;
         s->slen = (uint8_t)n;
         s->spos = 0;
     }
@@ -715,7 +730,9 @@ static int execute(void *ctx, const char *line, int condition)
 static int loop_seek(void *ctx, uint32_t offset)
 {
     struct shell *s = ctx;
-    int e = sys_lseek(current_script(s)->fd, (int32_t)offset, SEEK_SET);
+    struct script_args *args = current_script(s);
+    int e = sys_lseek(args->fd, (int32_t)offset, SEEK_SET);
+    if (e >= 0) args->end = (uint32_t)e;
     s->spos = s->slen = 0;
     sys_sleep(1);                  /* bounded loops also yield between iterations */
     return e < 0 ? -1 : 0;
@@ -746,8 +763,8 @@ static void run_shell(int interactive)
                 cancel(s);
                 continue;
             }
-            int at = sys_lseek(current_script(s)->fd, 0, SEEK_CUR);
-            offset = at < 0 ? 0xffffffffu : (uint32_t)at - (s->slen - s->spos);
+            uint32_t end = current_script(s)->end;
+            offset = end == UINT32_MAX ? end : end - (s->slen - s->spos);
             int n = script_line(s);
             if (n <= 0) {
                 if (n < 0) { printf("nsh: script read failed: %s\n", errstr(n)); s->status = 2; }

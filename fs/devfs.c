@@ -95,7 +95,8 @@ static int d_write(struct file *f, const void *buf, uint32_t n)
         for (uint32_t left = n; left;) {
             uint32_t off = f->pos % LCD_FRAME, run = LCD_FRAME - off;
             if (run > left) run = left;
-            console_lcd_write(off, p, run);
+            int e = console_lcd_write(off, p, run);
+            if (e) return left == n ? e : (int)(n - left);
             f->pos += run;
             p += run;
             left -= run;

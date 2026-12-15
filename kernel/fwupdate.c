@@ -43,6 +43,38 @@ static int flash(int op, uint32_t addr, void *buf, uint32_t n)
     return vfs_in_fsd(flash_job, &j);
 }
 
+/* Stream the same word-aligned image for preflight and staging. Read only
+ * the bytes from the agreed file size; the last 0-3 bytes are padding. */
+static int image_pass(int fd, uint32_t length, uint8_t *buf, int program, uint32_t *sum)
+{
+    uint32_t crc = ~0u;
+    for (uint32_t off = 0; off < length; off += CHUNK) {
+        uint32_t bytes = length - off < CHUNK ? length - off : CHUNK;
+        uint32_t n = (bytes + 3u) & ~3u;
+        for (uint32_t got = 0; got < bytes;) {
+            int r = vfs_read(fd, buf + got, bytes - got);
+            if (r <= 0) return r ? r : SYS_EIO;
+            got += (uint32_t)r;
+        }
+        if (n > bytes) memset(buf + bytes, 0xff, n - bytes);
+        if (!off) {
+            uint32_t sp, reset;
+            memcpy(&sp, buf, 4);
+            memcpy(&reset, buf + 4, 4);
+            if (!fw_vectors_valid(sp, reset, (length + 3u) & ~3u)) return SYS_ENOEXEC;
+        }
+        crc = lfs_crc(crc, buf, n);
+        if (program) {
+            int e = flash(PROGRAM, FW_IMAGE_ADDR + off, buf, n);
+            if (e) return e;
+        }
+    }
+    int r = vfs_read(fd, buf, 1);
+    if (r) return r < 0 ? r : SYS_EIO;
+    *sum = ~crc;
+    return 0;
+}
+
 static int stage(const char *path, uint8_t *buf)
 {
     struct nn_stat st;
@@ -52,29 +84,21 @@ static int stage(const char *path, uint8_t *buf)
     uint32_t size = (st.size + 3u) & ~3u;
     int fd = vfs_open(path, O_RDONLY);
     if (fd < 0) return fd;
-    /* The record first: until it is written again, nothing is staged. */
-    e = flash(ERASE, FW_RECORD_ADDR, 0, SPIFLASH_SECTOR + ((size + SPIFLASH_SECTOR - 1u) & ~(SPIFLASH_SECTOR - 1u)));
-    uint32_t crc = ~0u;
-    for (uint32_t off = 0; !e && off < size; off += CHUNK) {
-        uint32_t n = size - off < CHUNK ? size - off : CHUNK, got = 0;
-        memset(buf, 0xff, n);                        /* pads the last word */
-        while (got < n && off + got < st.size) {
-            int r = vfs_read(fd, buf + got, n - got);
-            if (r <= 0) { e = r ? r : SYS_EIO; break; }
-            got += (uint32_t)r;
-        }
-        if (e) break;
-        if (!off) {
-            uint32_t sp, reset;
-            memcpy(&sp, buf, 4);
-            memcpy(&reset, buf + 4, 4);
-            if (!fw_vectors_valid(sp, reset, size)) { e = SYS_ENOEXEC; break; }
-        }
-        crc = lfs_crc(crc, buf, n);
-        e = flash(PROGRAM, FW_IMAGE_ADDR + off, buf, n);
+
+    /* Keep the old recovery image on invalid input or a preflight I/O error.
+     * This is still a single slot: once erased it cannot survive interruption
+     * during staging. Only publish a record after the write and verification. */
+    uint32_t crc, copied;
+    e = image_pass(fd, st.size, buf, 0, &crc);
+    if (!e) {
+        int pos = vfs_lseek(fd, 0, SEEK_SET);
+        if (pos) e = pos < 0 ? pos : SYS_EIO;
     }
+    if (!e)
+        e = flash(ERASE, FW_RECORD_ADDR, 0, SPIFLASH_SECTOR + ((size + SPIFLASH_SECTOR - 1u) & ~(SPIFLASH_SECTOR - 1u)));
+    if (!e) e = image_pass(fd, st.size, buf, 1, &copied);
     vfs_close(fd);
-    crc = ~crc;
+    if (!e && copied != crc) e = SYS_EIO;   /* source changed after preflight */
     /* Read it back before saying it is there. */
     uint32_t check = ~0u;
     for (uint32_t off = 0; !e && off < size; off += CHUNK) {

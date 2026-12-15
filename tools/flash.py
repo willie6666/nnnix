@@ -15,6 +15,9 @@ OpenOCD lookup order:
   1. $NNNIX_OPENOCD_ROOT: an extracted Debian openocd package root (usr/bin/openocd, usr/share/openocd)
   2. ../.tools/openocd/root next to this repository (the author's NanoPi setup)
   3. openocd on PATH with its built-in scripts
+
+On Linux, set NNNIX_OPENOCD_NO_SUDO=1 to use the current user's USB device
+permissions instead of sudo. There is no fallback to sudo in that mode.
 """
 import argparse
 import os
@@ -100,7 +103,8 @@ def run_openocd(steps, log=None, timeout=180):
     except OSError:
         pass
     command = openocd_command()
-    if sys.platform.startswith('linux') and os.geteuid() != 0:
+    if (sys.platform.startswith('linux') and os.geteuid() != 0
+            and os.environ.get('NNNIX_OPENOCD_NO_SUDO') != '1'):
         command = ['sudo', '-n'] + command
     command += ['-f', 'interface/nulink.cfg', '-f', 'target/numicro.cfg']
     for step in ['gdb_port disabled; tcl_port disabled; telnet_port disabled', 'init', 'halt', 'wait_halt 1000',

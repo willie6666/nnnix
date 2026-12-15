@@ -22,6 +22,7 @@ struct input_queue {
     struct nn_input_event ev[INPUT_EVENTS];
     uint8_t head, len;
     uint8_t resync;                  /* events were dropped: queue the difference first */
+    uint8_t last_mouse_edge;         /* the last mouse report changed buttons */
     uint16_t lost;                   /* events dropped because the queue was full */
     struct input_told told;
 };
@@ -35,7 +36,7 @@ struct input_state {
 };
 
 /* Queue e. Motion with the same buttons and no wheel joins the newest event
- * when that is such motion too and the sum fits; a knob position replaces
+ * when that is such motion too and the sum fits; never changes an edge's time; a knob position replaces
  * the newest event when that is the same knob's. 0, or -1 when it was
  * dropped: the queue was full, or still is behind since it was (resync). */
 int inputq_put(struct input_queue *q, const struct nn_input_event *e);

@@ -13,6 +13,8 @@
 #include "url.h"
 #include "../user/cmds.h"
 #include "../lib/stdio.h"
+#include "../lib/fmt.h"
+#include "../lib/savefile.h"
 #include "../lib/string.h"
 #include "../lib/sys.h"
 
@@ -39,9 +41,25 @@ struct get {
     uint32_t length, got;
 };
 
+__attribute__((noinline, format(printf, 1, 2)))
+static void report(const char *fmt, ...)
+{
+    char line[128];
+    va_list ap;
+    va_start(ap, fmt);
+    nn_vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    nn_write_all(2, line, strlen(line));
+}
+static void report_header(const char *line)
+{
+    nn_write_all(2, line, strlen(line));
+    nn_write_all(2, "\n", 1);
+}
+
 static int fail(const char *what, int e)
 {
-    printf("wget: %s: %s\n", what, errstr(e));
+    report("wget: %s: %s\n", what, errstr(e));
     return 1;
 }
 
@@ -136,10 +154,10 @@ __attribute__((noinline)) static int send_request(struct get *g)
 __attribute__((noinline)) static int request(struct get *g)
 {
     uint8_t ip[4];
-    if (!g->quiet && dns_parse_ip(g->u.host, ip)) printf("resolving %s\n", g->u.host);
+    if (!g->quiet && dns_parse_ip(g->u.host, ip)) report("resolving %s\n", g->u.host);
     int e = dns_resolve(g->u.host, ip);
-    if (e == SYS_ENOENT) { printf("wget: %s: no such host\n", g->u.host); return 1; }
-    if (e == SYS_EINVAL) { printf("wget: no DNS server (ifconfig eth0 ... dns IP)\n"); return 1; }
+    if (e == SYS_ENOENT) { report("wget: %s: no such host\n", g->u.host); return 1; }
+    if (e == SYS_EINVAL) { report("wget: no DNS server (ifconfig eth0 ... dns IP)\n"); return 1; }
     if (e) return fail(g->u.host, e);
     /* Off the local network without a gateway the W5500 can only time out. */
     struct nn_netcfg c;
@@ -147,13 +165,13 @@ __attribute__((noinline)) static int request(struct get *g)
     int local = 1, gw = c.gw[0] | c.gw[1] | c.gw[2] | c.gw[3];
     for (int i = 0; i < 4; ++i) if ((ip[i] ^ c.ip[i]) & c.mask[i]) local = 0;
     if (!local && !gw) {
-        printf("wget: %u.%u.%u.%u is not on the local network, and no gateway is set (ifconfig eth0 ... gw IP)\n",
+        report("wget: %u.%u.%u.%u is not on the local network, and no gateway is set (ifconfig eth0 ... gw IP)\n",
                ip[0], ip[1], ip[2], ip[3]);
         return 1;
     }
     struct nn_sockaddr a = { .port = g->u.port };
     memcpy(a.ip, ip, 4);
-    if (!g->quiet) printf("connecting to %u.%u.%u.%u:%u\n", ip[0], ip[1], ip[2], ip[3], g->u.port);
+    if (!g->quiet) report("connecting to %u.%u.%u.%u:%u\n", ip[0], ip[1], ip[2], ip[3], g->u.port);
     g->fd = sys_socket(NN_SOCK_TCP);
     if (g->fd < 0) return fail("socket", g->fd);
     if ((e = sys_connect(g->fd, &a))) return fail("connect", e);
@@ -162,7 +180,7 @@ __attribute__((noinline)) static int request(struct get *g)
         sys_sockinfo(g->fd, &i);
         if (i.state == NN_SS_ESTABLISHED) break;
         if (i.state == NN_SS_CLOSED || sys_uptime() - start > CONNECT_MS) {
-            printf("wget: %s: connection refused or timed out\n", g->u.host);
+            report("wget: %s: connection refused or timed out\n", g->u.host);
             return 1;
         }
         if (nn_interrupted()) return 130;
@@ -176,26 +194,28 @@ __attribute__((noinline)) static int request(struct get *g)
     uint32_t status;
     if (strncmp(g->line, "HTTP/", 5) || !sp || !(end = url_number(sp + 1, 10, &status)) || end != sp + 4 ||
         (*end && *end != ' ') || status < 100 || status > 599) {
-        printf("wget: not an HTTP reply\n");
+        report("wget: not an HTTP reply\n");
         return 1;
     }
     g->status = (int)status;
-    if (!g->quiet || g->show) printf("%s\n", g->line);
+    if (!g->quiet || g->show) report_header(g->line);
     g->body = BODY_CLOSE;
     g->redirect = 0;
     for (;;) {
         if ((e = read_line(g)) < 0) return fail("reply", e == -1 ? SYS_EIO : e);
         if (!e) return 0;                              /* the blank line: the body follows */
-        if (g->show) printf("%s\n", g->line);
+        if (g->show) report_header(g->line);
         const char *bad = header_line(g, e);
-        if (bad) { printf("wget: the reply has %s\n", bad); return 1; }
+        if (bad) { report("wget: the reply has %s\n", bad); return 1; }
     }
 }
 
 static int put(struct get *g, const uint8_t *p, uint32_t n)
 {
+    int e = nn_write_all(g->out, p, n);
+    if (e < 0) return e;
     g->got += n;
-    return nn_write_all(g->out, p, n) < 0 ? SYS_EIO : 0;
+    return 0;
 }
 
 /* Data in the buffer: 0, -1 when the server closed, or an error. */
@@ -259,39 +279,40 @@ __attribute__((noinline)) static int run(struct get *g, const char *file)
 {
     for (int hop = 0;; ++hop) {
         int e = url_parse(g->url, &g->u);
-        if (e == -2) { printf("wget: https is not supported\n"); return 1; }
-        if (e) { printf("wget: bad URL: %s\n", g->url); return hop ? 1 : 2; }
+        if (e == -2) { report("wget: https is not supported\n"); return 1; }
+        if (e) { report("wget: bad URL: %s\n", g->url); return hop ? 1 : 2; }
         if ((e = request(g))) return e;
         if (g->redirect) {
             sys_close(g->fd);
             g->fd = -1;
-            if (hop == REDIRECTS || g->redirect < 0) { printf("wget: too many or bad redirects\n"); return 1; }
-            if (!g->quiet) printf("redirected to %s\n", g->url);
+            if (hop == REDIRECTS || g->redirect < 0) { report("wget: too many or bad redirects\n"); return 1; }
+            if (!g->quiet) report("redirected to %s\n", g->url);
             continue;
         }
         break;
     }
-    if (g->status < 200 || g->status >= 300) { printf("wget: the server answered %d\n", g->status); return 1; }
+    if (g->status < 200 || g->status >= 300) { report("wget: the server answered %d\n", g->status); return 1; }
     char name[32];
     if (!file) { default_name(g->url + g->u.path, name, sizeof name); file = name; }
     int to_stdout = !strcmp(file, "-");
-    g->out = to_stdout ? 1 : sys_open(file, O_WRONLY | O_CREAT | O_TRUNC);
+    char temp[NN_PATH_MAX];
+    g->out = to_stdout ? 1 : nn_save_open(file, temp);
     if (g->out < 0) return fail(file, g->out);
     uint32_t start = sys_uptime();
     int e = body(g);
     uint32_t ms = sys_uptime() - start;
     /* The file is saved only once it is closed: the size or the last data may
      * be written then (review R60). */
-    int c = to_stdout ? 0 : sys_close(g->out);
+    int c = to_stdout ? 0 : nn_save_finish(g->out, file, temp, e);
     if (e == SYS_EINTR) return 130;
     if (e) {
-        printf("wget: %s after %u bytes\n", e == BAD_CHUNKS ? "a malformed chunked body" : e == SYS_EIO ?
+        report("wget: %s after %u bytes\n", e == BAD_CHUNKS ? "a malformed chunked body" : e == SYS_EIO ?
                "connection closed early" : errstr(e), g->got);
         return 1;
     }
     if (c < 0) return fail(file, c);
     if (!g->quiet && !to_stdout)
-        printf("saved %s: %u bytes in %u.%01u s\n", file, g->got, ms / 1000u, ms % 1000u / 100u);
+        report("saved %s: %u bytes in %u.%01u s\n", file, g->got, ms / 1000u, ms % 1000u / 100u);
     return 0;
 }
 
@@ -306,7 +327,7 @@ int cmd_wget(int argc, char **argv)
         else if (argv[i][0] != '-' && !url) url = argv[i];
         else url = 0, i = argc;
     }
-    if (!url || strlen(url) >= URL_MAX) { printf("usage: wget [-q] [-S] [-O FILE] URL\n"); return 2; }
+    if (!url || strlen(url) >= URL_MAX) { report("usage: wget [-q] [-S] [-O FILE] URL\n"); return 2; }
     struct get *g = sys_alloc(sizeof *g);
     if (!g) return fail("memory", SYS_ENOMEM);
     memset(g, 0, sizeof *g);

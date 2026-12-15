@@ -75,6 +75,21 @@ int main(void)
     CHECK(inputq_get(&q, &e) && e.value == 1);
     CHECK(inputq_get(&q, &e) && e.value == 1);
     CHECK_EQ_INT(inputq_get(&q, &e), 0);
+    m.value = 0; m.dx = 0; m.dy = 0; m.code = 0; m.ms = 65534;
+    CHECK_EQ_INT(inputq_put(&q, &m), 0);          /* release before timestamp wrap */
+    m.dx = 1; m.ms = 2;
+    CHECK_EQ_INT(inputq_put(&q, &m), 0);
+    m.dx = 2; m.ms = 3;
+    CHECK_EQ_INT(inputq_put(&q, &m), 0);          /* the two motion-only reports still merge */
+    m.code = NN_MOUSE_LEFT; m.ms = 4;
+    CHECK_EQ_INT(inputq_put(&q, &m), 0);
+    m.dx = 3; m.ms = 5;
+    CHECK_EQ_INT(inputq_put(&q, &m), 0);
+    CHECK(inputq_get(&q, &e) && !e.code && e.ms == 65534);
+    CHECK(inputq_get(&q, &e) && !e.code && e.dx == 3 && e.ms == 3);
+    CHECK(inputq_get(&q, &e) && e.code == NN_MOUSE_LEFT && e.ms == 4);
+    CHECK(inputq_get(&q, &e) && e.code == NN_MOUSE_LEFT && e.dx == 3 && e.ms == 5);
+    CHECK_EQ_INT(inputq_get(&q, &e), 0);
     struct nn_input_event k = { NN_INPUT_KEY, 0, 1, 0, 0, 0, 0 };
     for (int i = 0; i < INPUT_EVENTS; ++i) { k.code = (uint8_t)i; CHECK_EQ_INT(inputq_put(&q, &k), 0); }
     CHECK_EQ_INT(inputq_put(&q, &k), -1);                       /* full: dropped, counted */

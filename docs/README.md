@@ -10,7 +10,7 @@ current firmware.
 | Guide | Covers |
 | --- | --- |
 | [User environment](USER_ENV.md) | Shell, scripts, jobs, editor, file transfer, networking, launcher and games |
-| [Firmware and testing](OPERATIONS.md) | Standard vs. compact, APROM and LDROM, safe board setup, host tests vs. board tests |
+| [Firmware and testing](OPERATIONS.md) | Standard vs. Diagnostic, APROM and LDROM, safe board setup, host tests vs. board tests |
 | [SDK](../sdk/README.md) | Build an NXE program and use the nnnix ABI |
 | [File fonts](FONTS.md) | Build and install NNF fonts for SDK programs |
 | [NNV](NNV.md) | Convert images and video, optionally with buzzer audio; format and playback |

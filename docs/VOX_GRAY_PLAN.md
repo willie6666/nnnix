@@ -2,7 +2,8 @@
 
 2026-12-14. grayshow looked very good on the board with the picked gray
 method (docs/GRAYSYNC.md: 95 Hz scan, 10549 µs phases, SPI divider 1,
-3-phase Bayer-offset cycle). This is how to bring it to vox.
+3-phase Bayer-offset cycle). This is how to bring it to vox. Measurements
+below are for that revision; its "compact" build is now called Standard.
 
 ## What stands in the way
 

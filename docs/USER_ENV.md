@@ -427,8 +427,8 @@ stops DHCP.
 
 `service telnetd stop` stops accepting logins; sessions already open continue.
 The diagnostic test service on TCP port 5000 has no run-time stop command.
-It is enabled on standard firmware and disabled by default on compact.
-See [firmware profiles](OPERATIONS.md#standard-and-compact-firmware).
+It is enabled on Diagnostic firmware and disabled by default on Standard.
+See [firmware profiles](OPERATIONS.md#standard-and-diagnostic-firmware).
 
 Socket plan (W5500 buffer per direction): 0 diagnostics (4 KiB, when enabled), 1-3 telnet (2 KiB
 each), 4 HTTP (2 KiB), 5 and 6 for programs such as `nc` and `ntpdate` (2 and
@@ -857,7 +857,7 @@ PBM pictures.
 the world in 3D on the LCD. The server must be in offline mode with
 compression off; `tools/mcserver.sh` runs such a server on a computer
 (docs/MINECRAFT_PLAN.md: Paper 1.8.8, the default terrain, survival mode on Easy).
-Use `make compact` and `make flash-compact` for this client, then
+Use Standard: run `make standard` and `make flash-standard`, then
 [install the Vox NXE](OPERATIONS.md#installing-or-inspecting) separately. Existing worlds
 retain their settings. Use `gamemode survival nnnix` on the server console
 while the player is online if an existing player is still in creative mode.
@@ -962,7 +962,7 @@ Every column the server sends is kept in flash, in `/home/.vox` (about
 6 KiB a column, some 50 at a time, removed when the server unloads them
 and at the next start), and the window is loaded from there as the player
 moves: a short pause every 8 blocks walked or few blocks climbed. Blocks
-broken and placed are written back. Run `make compact` for the built Vox slot and static RAM sizes. The
+broken and placed are written back. Run `make size-standard` for the built Vox slot and static RAM sizes. The
 default task stack is 1,024 B, in addition to the program data and OS overhead. Use Games > Vox or
 `launch vox` to release the shell's memory. The client handles the backpack,
 crafting tables, furnaces and supported container windows, including large
@@ -1072,7 +1072,7 @@ smears from about 20 frames a second; writing a frame takes 4.6 ms, so faster
 writes or a faster controller scan do not help), so slower notes, which move
 fewer pixels a frame, keep glides readable.
 
-Slide's XIP slot and RAM requirements are reported by `make size`.
+Slide's XIP slot and RAM requirements are reported by `make size-standard` or `make size-diagnostic`.
 The game uses about 4.1 KiB of heap while a song plays. Backing tracks are
 not played yet.
 
@@ -1120,9 +1120,10 @@ in LDROM and CONFIG0 must select it at power-on. From a Linux test peer
 with a dedicated adapter, one command updates the firmware:
 
 ```
-sudo python3 tools/nnupdate.py --iface eth1 build/nnnix.bin
+sudo python3 tools/nnupdate.py --iface eth1 build/compact/nnnix.bin
 ```
 
+The example installs Standard; use `build/nnnix.bin` to install Diagnostic.
 On a trusted LAN, use `--host BOARD_IP` instead of `--iface eth1`; the LAN
 form does not need root. It uploads the image to `/home/nnnix.bin` and runs
 `fwupdate` on the board:

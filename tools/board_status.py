@@ -91,7 +91,12 @@ def snapshot(wait, command):
 def main():
     global BUILD
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--compact', action='store_true', help='use the image and map from make compact')
+    profile = parser.add_mutually_exclusive_group()
+    profile.add_argument('--standard', '--compact', dest='compact', action='store_true',
+                         help='use the Standard image and map (--compact is the legacy alias)')
+    profile.add_argument('--diagnostic', dest='compact', action='store_false',
+                         help='use the Diagnostic image and map (the default)')
+    parser.set_defaults(compact=False)
     parser.add_argument('--wait', type=int, default=6, help='seconds after reset (default 6)')
     parser.add_argument('--command', help='type one command on the LCD console after boot and show its screen')
     args = parser.parse_args()

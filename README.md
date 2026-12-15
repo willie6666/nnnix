@@ -76,7 +76,7 @@ pid name prio state stack_used stack_size cpu_ms
 - SDK file fonts: `libnnfont.a` reads Unicode glyph pixels from compact NNF
   files; `fontdemo` displays WenQuanYi Bitmap Song 12×12 text on the LCD
   ([API, font conversion and demo](docs/FONTS.md)).
-- `vox`: a Minecraft 1.8 survival client for the **compact firmware**. It joins a server on the computer (offline mode, no compression), draws the blocks around the player in 3D on the LCD, and supports mining, a 36-slot inventory including nine hotbar slots, and keyboard chat ([usage](docs/USER_ENV.md#vox-a-minecraft-18-client), [plan and measurements](docs/MINECRAFT_PLAN.md))
+- `vox`: a Minecraft 1.8 survival client for the **Standard firmware**. It joins a server on the computer (offline mode, no compression), draws the blocks around the player in 3D on the LCD, and supports mining, a 36-slot inventory including nine hotbar slots, and keyboard chat ([usage](docs/USER_ENV.md#vox-a-minecraft-18-client), [plan and measurements](docs/MINECRAFT_PLAN.md))
 - LCD grayscale experiments: `graydemo` compares three-phase patterns,
   `graycal` adjusts intermediate shades, and `lcdpwm` tests global pixel
   switching ([measurements, controls and visual limitations](docs/GRAYSCALE.md)).
@@ -100,7 +100,7 @@ pid name prio state stack_used stack_size cpu_ms
 - `ed` line editor; `date` with the on-chip RTC on the 32.768 kHz crystal, `/etc/tz`, `ntpdate`
 - Loadable programs (`sdk/`, [sdk/README.md](sdk/README.md)): NXE files built position-independent
   (`-fropi -frwpi`: code PC-relative, data through r9). The loader keeps their code in the APROM above the
-  firmware (the size is reported by `make size`, `kernel/xip.c`), written once and found again by its CRC after a reboot, checked
+  firmware (the size is reported by `make size-standard` or `make size-diagnostic`; see `kernel/xip.c`), written once and found again by its CRC after a reboot, checked
   against the CRC of what was written each time it is used, oldest
   first giving way to new ones but never while running; with no room left the code goes to RAM. Data and bss
   get RAM per run; the C library is the firmware's own (a function table), so `hello` needs 24 bytes of RAM
@@ -236,11 +236,11 @@ python3 -m venv .venv
 Connect the board's **Nu-Link** USB port. No serial adapter or sudo is needed on macOS.
 
 ```sh
-make -j6 all sdk boot    # kernel, /bin, SDK examples and optional bootloader
+make -j6 standard sdk boot  # Standard kernel, /bin, SDK examples and optional bootloader
 make host-test
-make flash              # APROM only, verify, reset and run
-make status             # reset again, wait six seconds, read log and link/IP through Nu-Link
-python3 tools/board_status.py --command 'echo hello | cat'
+make flash-standard         # APROM only, verify, reset and run
+make status-standard        # reset again, wait six seconds, read log and link/IP through Nu-Link
+python3 tools/board_status.py --standard --command 'echo hello | cat'
 ```
 
 The host suite uses deterministic synthetic Vox fixtures by default. To also
@@ -249,26 +249,20 @@ replay a local capture, use `make host-test VOX_CAPTURE_DIR=build/mc` with both
 account already has Nu-Link USB permissions (e.g. through udev), prefix the
 flash or status command with `NNNIX_OPENOCD_NO_SUDO=1` to use those permissions.
 
-**Vox requires the compact firmware.** Its program slot exceeds the standard kernel’s XIP region.
-`make compact` builds a separate image in
-`build/compact/` with link-time optimization, shows each program's memory
-requirements, and fails if Vox no longer fits. Use
-`make flash-compact` to install it and `make status-compact` to inspect it.
-Both firmware profiles load `mkfile`, `sum`, `sysctl`, `netstat`, `nc`,
-`ntpdate` and `date` from `/bin` on littlefs. When upgrading an existing board,
-[install the tools before flashing](docs/OPERATIONS.md#installing-or-inspecting)
-if `/etc/rc` uses any of them. The compact build omits diagnostic transfer
-benchmarks, raw SPI flash dump, scheduler demo and fault injection commands.
-The launcher, drivers and program ABI stay the same. The compact image also
-disables the TCP port 5000 diagnostics service; tools that use it require
-the standard firmware or a compact image built with diagnostics enabled.
-To build that opt-in image without the Vox size check, run
-`make COMPACT_DIAG=1 build/compact/nnnix.bin`. This updates the same compact
-artifact; include `COMPACT_DIAG=1` again when building or inspecting that
-variant. Re-enabling diagnostics can leave too little XIP space for Vox,
-in which case `make COMPACT_DIAG=1 compact` and `flash-compact` with that
-flag fail the size check. Use `make flash` to install the standard image
-with full diagnostics.
+**Use Standard for daily use and Vox; use Diagnostic for full board tests.**
+`make standard` builds `build/compact/nnnix.bin` with link-time optimization
+and checks that Vox fits in XIP. Install it with `make flash-standard` and
+inspect it with `make status-standard`. Diagnostic builds to `build/nnnix.bin`
+and leaves too little space for Vox. Both profiles use the same drivers,
+launcher and program ABI. They also load `mkfile`, `sum`, `sysctl`, `netstat`,
+`nc`, `ntpdate` and `date` from `/bin` on littlefs. When upgrading an existing
+board, [install the tools before flashing](docs/OPERATIONS.md#installing-or-inspecting)
+if `/etc/rc` uses any of them.
+
+Standard omits diagnostic transfer benchmarks, the raw SPI flash dump,
+scheduler demos and fault injection. It disables TCP diagnostics on port 5000
+by default. Use `make flash-diagnostic` for the full diagnostic feature set.
+See [profile names, legacy commands and the Standard diagnostics opt-in](docs/OPERATIONS.md#standard-and-diagnostic-firmware).
 Firmware flashing leaves the programs on the SPI filesystem intact.
 Update Vox separately with `python3 tools/nncp.py --host BOARD_IP put build/bin/vox.nxe /bin/vox`.
 
@@ -281,9 +275,10 @@ See [Firmware and testing](docs/OPERATIONS.md) for what each command changes.
 
 On a trusted LAN only, put `dhcp` in the board's `/etc/rc` to request a lease at boot.
 If the file is absent, create it once with
-`python3 tools/board_status.py --command 'echo dhcp > /etc/rc'`.
+`python3 tools/board_status.py --standard --command 'echo dhcp > /etc/rc'`.
 This overwrites an existing script. Check with `--command 'cat /etc/rc'` first.
-Run `make status` to see the address, then substitute it for BOARD_IP below.
+Run `make status-standard` (or `make status-diagnostic` for Diagnostic) to
+see the address, then substitute it for BOARD_IP below.
 Telnet, HTTP and diagnostics are unauthenticated. Flashing APROM preserves the
 onboard filesystem, including the boot script and previously installed commands.
 
@@ -300,7 +295,7 @@ python3 tools/mkslide.py -o build/steps.nns examples/steps.tmb
 python3 tools/nncp.py --host BOARD_IP put build/steps.nns /home/steps.nns
 ```
 
-If `make status` reports `W5500 not detected`, the board has not read the chip's
+If the status command reports `W5500 not detected`, the board has not read the chip's
 version over SPI. Check the shared signals and both chip-select pins against the
 [hardware table](#hardware). To isolate a shared-bus problem, disconnect power
 before changing wires and retest with only the W5500 connected. A detected
@@ -312,14 +307,16 @@ the original `198.18.0.2` address, check the boot script and DHCP log.
 Requires `clang`, `ld.lld`, `llvm-objcopy`, Python 3 and an OpenOCD (0.12) with Nu-Link support.
 
 ```sh
-make              # build/nnnix.elf, build/nnnix.bin, and the programs for /bin: build/bin/*.nxe
+make standard     # build/compact/nnnix.bin and the programs for /bin: build/bin/*.nxe
+make diagnostic   # build/nnnix.bin and the same programs for /bin
 make host-test    # unit tests on the build machine
-make size         # section sizes, firmware bytes, XIP room and NXE slot requirements
-make flash        # program APROM through Nu-Link (APROM only; CONFIG and LDROM are never touched)
-make test         # build the SDK examples, flash, on-target tests (needs sudo for a network namespace)
+make size-standard  # section sizes, firmware bytes, XIP room and NXE slot requirements
+make size-diagnostic
+make flash-standard  # program APROM only through Nu-Link; flash-diagnostic selects Diagnostic
+make test         # build the SDK examples, flash Diagnostic and run on-target tests (Linux, sudo for netns)
 make -C sdk       # loadable programs: sdk/build/*.nxe (see sdk/README.md)
 make boot         # LDROM bootloader: build/boot.bin
-sudo python3 tools/nnupdate.py --iface eth1 build/nnnix.bin --bin build/bin   # firmware and /bin over the network
+sudo python3 tools/nnupdate.py --iface eth1 build/compact/nnnix.bin --bin build/bin   # firmware and /bin over the network
 sudo python3 tools/flash.py --ldrom build/boot.bin             # bootloader into LDROM (Nu-Link)
 sudo python3 tools/flash.py --boot ldrom                       # CONFIG0: start in the bootloader
 telnet 198.18.0.2 # log in (from the test network; see below)
@@ -329,12 +326,12 @@ sudo python3 tools/nncp.py --iface eth1 put local.bin /home/local.bin
 sudo python3 tools/nncp.py --iface eth1 get /home/local.bin copy.bin
 ```
 
-`make` uses `-Oz` for the kernel and `-Os` for the bootloader and most NXE code.
+Both profiles use `-Oz` for the kernel and `-Os` for the bootloader and most NXE code.
 Slide and selected Vox objects also use `-Oz` to reduce XIP use.
 Use `make OPT=-Os` to compare; switching `OPT` rebuilds all kernel objects automatically.
-`python3 tools/nnsize.py --group remote,wget,ed` reports a chosen set of program slots.
+`python3 tools/nnsize.py build/compact/nnnix.bin --group remote,wget,ed` reports a chosen set of program slots.
 
-`make test` needs a USB Ethernet adapter cabled straight to the W5500. The test moves it into an isolated
+`make test` flashes Diagnostic and needs a USB Ethernet adapter cabled straight to the W5500. The test moves it into an isolated
 network namespace (198.18.0.1/30; nnnix is 198.18.0.2) and moves it back afterwards. The adapter must have
 no IPv4 address and must not carry the default route. The default is `eth1`; pass `--iface` to
 `tools/nntest.py` to change it.

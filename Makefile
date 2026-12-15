@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # nnnix build. Targets:
-#   make            build build/nnnix.elf and build/nnnix.bin, and the programs
-#                   for /bin (build/bin/*.nxe, sources in bin/)
-#   make flash      program APROM through Nu-Link (tools/flash.py)
-#   make compact    build a second firmware with extra XIP space for apps
-#   make status     reset and show boot log and network status through Nu-Link
-#   make test       flash + on-target tests (tools/nntest.py, needs sudo for the test netns)
+#   make standard   Standard firmware (more XIP for apps) and /bin programs
+#   make diagnostic Diagnostic firmware (full on-target diagnostics) and /bin programs
+#   make flash-standard / flash-diagnostic    program APROM through Nu-Link
+#   make status-standard / status-diagnostic  reset and read boot/network status
+#   make size-standard / size-diagnostic      section sizes and firmware/NXE XIP capacity
+#   make test       flash Diagnostic firmware + on-target tests (needs sudo for the test netns)
 #   make host-test  unit tests that run on the build machine
-#   make size       section sizes and firmware/NXE XIP capacity
+# Legacy: bare make and all still build Diagnostic. compact still builds
+# Standard; flash/status/size and their existing compact variants still work.
 
 include tools/toolchain.mk
 
@@ -78,6 +79,19 @@ build/nnnix.elf build/compact/nnnix.elf: arch/nuc140/link.ld
 
 build/nnnix.bin build/compact/nnnix.bin: %.bin: %.elf
 	$(OBJCOPY) -O binary $< $@
+
+# Public profile names. Keep the legacy goals and artifact paths stable.
+.PHONY: standard diagnostic flash-standard flash-diagnostic status-standard status-diagnostic size-standard size-diagnostic
+standard: compact
+diagnostic: all
+flash-standard: flash-compact
+flash-diagnostic: flash
+status-standard: status-compact
+status-diagnostic: status
+size-standard: build/compact/nnnix.bin programs
+	$(SIZE) -A build/compact/nnnix.elf
+	$(PYTHON) tools/nnsize.py --group remote,wget --group play,wget $<
+size-diagnostic: size
 
 .PHONY: compact flash-compact status-compact
 compact: build/compact/nnnix.bin programs

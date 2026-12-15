@@ -6,12 +6,15 @@ Vox is a protocol 47 client. A Java server runs the world, and the board
 renders the view in grayscale. For current behavior, see
 [controls and limits](USER_ENV.md#vox-a-minecraft-18-client). The planning
 notes and earlier measurements below describe their respective revisions.
+Their old profile names, "standard" and "compact", correspond to today's
+Diagnostic and Standard, respectively.
 
-Use `make compact` to build and check the current XIP budget. For comparison,
+Use `make standard` to build Vox and check that its slot fits, or
+`make size-standard` to report the current XIP budget. For comparison,
 the 2026-12-14 run used 105,136 B of firmware and fit its 22,016 B Vox slot
 into 25,600 B of XIP, with 3,584 B left. Data and BSS were 5,176 B, plus a
 1,024 B task stack. These measurements describe that build, not the current one.
-`make flash-compact` installs the firmware. Install the new NXE separately
+`make flash-standard` installs Standard firmware. Install the new NXE separately
 using `python3 tools/nncp.py --host BOARD_IP put build/bin/vox.nxe /bin/vox`.
 
 Window 0 uses a 36-entry array of five-byte stacks. A streaming NBT
@@ -158,8 +161,8 @@ Notes from a second opinion (ChatGPT, 2026-12-14) taken into the plan:
   no division inside the ray loop.
 - PrismarineJS `minecraft-data` (`data/pc/1.8/protocol.json`) is a
   machine-readable protocol 47 definition to check packet fields against.
-- Its "24 KiB for NXE programs" predates the launcher; `make size` now
-  says 17 KiB.
+- Its "24 KiB for NXE programs" predates the launcher; at this stage,
+  `make size` reported 17 KiB.
 
 ### Phase 1: protocol on the Mac first (Python, then C) (done 2026-12-14)
 
@@ -392,9 +395,9 @@ and round up to 512-byte pages. The figures assume Vox runs alone.
   Column writes batch at least 64 bytes except for the final write. Ray
   traversal retains the original corner ordering. Five fixed views have
   byte-level reference hashes in `make host-test`.
-- `make size` and `make compact` report the current figures. Only the compact
-  firmware drops the diagnostic benchmarks, scheduler demo, raw flash dump and
-  fault tests. See [build instructions](../README.md) for flashing either profile.
+- `make size-diagnostic` and `make size-standard` report the current figures.
+  Only Standard drops the diagnostic benchmarks, scheduler demo, raw flash dump
+  and fault tests. See [build instructions](../README.md) for flashing either profile.
 
 With a trusted local, uncompressed join capture from `tools/mcprobe.py`, an idle
 board, and the chosen `/bin/vox` installed, run this from the Mac.

@@ -3,51 +3,55 @@
 Run commands from the repository root. See the [build requirements and wiring](../README.md#building-and-running)
 and the [user guide](USER_ENV.md) for using the board after it boots.
 
-## Standard and compact firmware
+<a name="standard-and-compact-firmware"></a>
 
-| Image | Build | Flash through Nu-Link | Inspect (resets the board) |
-| --- | --- | --- | --- |
-| Standard | `make all` | `make flash` | `make status` |
-| Compact | `make compact` | `make flash-compact` | `make status-compact` |
+## Standard and Diagnostic firmware
 
-`make all` builds the standard image at `build/nnnix.bin` and the NXE
-programs at `build/bin/`. `make compact` builds `build/compact/nnnix.bin`
-with link-time optimization, builds the same NXEs, and checks that the Vox
-slot fits above the firmware in APROM. It does not install anything.
-`make size` reports the standard budget; `make compact` reports the compact
-budget. Slot sizes include alignment and headers, and fitting the slot
-does not guarantee enough free RAM at run time. Use the launcher or
-`launch vox` to free the shell's RAM.
+| Profile | Purpose | Image | Build | Flash through Nu-Link | Inspect (resets the board) | Size report |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Standard** | Daily use, including Vox | `build/compact/nnnix.bin` | `make standard` | `make flash-standard` | `make status-standard` | `make size-standard` |
+| **Diagnostic** | Full board tests and debugging | `build/nnnix.bin` | `make diagnostic` | `make flash-diagnostic` | `make status-diagnostic` | `make size-diagnostic` |
 
-To check that the standard build still reserves enough APROM for Slide,
-run `python3 tools/nnsize.py --require slide build/nnnix.bin` after
-`make all`. The compact build automatically checks the Vox slot.
+These are new names for the existing builds. Older docs called today's
+Standard **compact** and today's Diagnostic **standard**. Artifact paths
+and build identifiers such as the `-compact` suffix have not changed.
+`make compact`, `make flash-compact` and `make status-compact` still select
+Standard. Bare `make`, `make all`, `make flash`, `make status`, `make size`
+and `make test` still select Diagnostic. Prefer the explicit names so it's
+clear which profile you are using.
 
-Both profiles load `mkfile`, `sum`, `sysctl`, `netstat`, `nc`, `ntpdate`
-and `date` from `/bin`. The compact profile omits diagnostic transfer
-benchmarks, the raw SPI flash dump, scheduler demos and fault-injection
-commands. The SDK ABI is the same.
+Both builds produce the same NXEs in `build/bin/` and load `mkfile`,
+`sum`, `sysctl`, `netstat`, `nc`, `ntpdate` and `date` from `/bin`.
+The SDK ABI is the same. Standard uses link-time optimization and omits
+diagnostic transfer benchmarks, the raw SPI flash dump, scheduler demos
+and fault-injection commands. Its larger XIP region fits Vox, and
+`make standard` checks the Vox slot. Slot sizes include alignment and
+headers. A slot that fits does not guarantee enough run-time RAM: use the
+launcher or `launch vox` to free the shell's RAM. To check that Slide still
+fits on Diagnostic, run `make diagnostic` and then
+`python3 tools/nnsize.py --require slide build/nnnix.bin`.
 
-The compact profile does not listen on TCP port 5000 by default. Telnet,
-HTTP file transfer and network firmware updates do not need that listener.
-Use standard firmware for the full board suite. To build compact with
-TCP diagnostics but without enforcing the Vox size check:
+Diagnostic listens on TCP port 5000. Standard does not listen there by
+default; Telnet, HTTP file transfer and network firmware updates don't
+need that listener. Use Diagnostic for the full board suite. To build
+Standard with TCP diagnostics but without enforcing the Vox size check:
 
 ```sh
 make COMPACT_DIAG=1 build/compact/nnnix.bin
 ```
 
-This replaces the same compact artifact. Pass `COMPACT_DIAG=1` again to
-`make status-compact` when inspecting a board running that variant. Running
-`make compact` without the flag restores the default build. With the flag,
-`make compact` and `make flash-compact` still enforce the Vox size check.
+This replaces the same Standard artifact. Pass `COMPACT_DIAG=1` again to
+`make status-standard` when inspecting a board running that variant.
+Running `make standard` without the flag restores the default build.
+`make COMPACT_DIAG=1 standard` and `make COMPACT_DIAG=1 flash-standard`
+still enforce the Vox size check.
 
 ## Installing or inspecting
 
-When upgrading from a standard image that had those seven commands built in,
+When upgrading from an older image that had those seven commands built in,
 install the new programs while the old firmware is still running, before
 flashing and rebooting. In particular, `/etc/rc` may use `sysctl` or `ntpdate`
-on its first boot. Build with `make all`, then run:
+on its first boot. Build with `make standard` (or `make diagnostic`), then run:
 
 ```sh
 python3 tools/nnupdate.py --host BOARD_IP --bin build/bin
@@ -59,12 +63,15 @@ in the same invocation for this migration: a combined update installs
 first boot. Boot and recovery commands such as `cat`, `dmesg`,
 `ifconfig`, `service`, `mkfs` and `fwupdate` remain available without `/bin`.
 
-- `make flash` and `make flash-compact` program APROM over Nu-Link, verify,
+- `make flash-standard` and `make flash-diagnostic` program APROM over Nu-Link, verify,
   reset and run. They do not program CONFIG0, LDROM or the SPI filesystem.
   Cancel an unwanted staged firmware update with `fwupdate -c` before
   flashing if the bootloader is enabled.
-- `make status` and `make status-compact` reset the board and use addresses
-  from the matching local build. They are not live, non-disruptive queries.
+- `make status-standard` and `make status-diagnostic` reset the board and use
+  addresses from the matching local build. They are not live, non-disruptive
+  queries. When calling `tools/board_status.py` directly, pass `--standard`
+  or `--diagnostic`. The script defaults to Diagnostic, and its old
+  `--compact` option still selects Standard.
 - On Linux with Nu-Link access already granted, prefix the Nu-Link command
   with `NNNIX_OPENOCD_NO_SUDO=1`. This makes OpenOCD use the current user's
   permissions, without a fallback to sudo. It does not grant USB access
@@ -91,7 +98,7 @@ that directory must contain both nonempty `capture.bin` and
 `capture.events`. Host tests do not establish physical LCD response,
 audio timing, peripheral behavior or power-loss recovery on a real board.
 
-`make test` is the Linux on-target suite. It flashes the **standard** image
+`make test` is the Linux on-target suite. It flashes the **Diagnostic** image
 and runs checks that can reset the board, modify test files and intentionally
 trigger faults. Connect Nu-Link and the kernel serial log (by default
 `/dev/ttyUSB0`). Cable a spare Ethernet adapter directly to the W5500.
@@ -99,6 +106,6 @@ The suite temporarily moves the adapter into a private network namespace,
 so the adapter must have no IPv4 address and must not carry the default
 route. The default interface is `eth1`; use
 `sudo python3 tools/nntest.py --flash build/nnnix.bin --iface ADAPTER` after
-building `make all sdk` to choose another adapter.
+building with `make diagnostic sdk` to choose another adapter.
 Do not run it on a board or interface in use. Record the image or revision
 and the checks actually run when reporting a partial board smoke test.

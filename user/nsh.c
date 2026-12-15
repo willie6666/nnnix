@@ -184,20 +184,9 @@ static const struct command commands[] = {
     { "df", cmd_df },
     { "mkfs", cmd_mkfs },
     { "fwupdate", cmd_fwupdate },
-#ifndef NNNIX_COMPACT                  /* compact: programs in /bin (Makefile's MOVED) */
-    { "mkfile", cmd_mkfile },
-    { "sum", cmd_sum },
-    { "date", cmd_date },
-#endif
     { "ifconfig", cmd_ifconfig },
     { "dhcp", cmd_dhcp },
     { "service", cmd_service },
-#ifndef NNNIX_COMPACT
-    { "sysctl", cmd_sysctl },
-    { "netstat", cmd_netstat },
-    { "nc", cmd_nc },
-    { "ntpdate", cmd_ntpdate },
-#endif
     { "test", cmd_test },
     { "[", cmd_test },
     { "true", cmd_true },

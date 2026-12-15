@@ -23,11 +23,10 @@ To check that the standard build still reserves enough APROM for Slide,
 run `python3 tools/nnsize.py --require slide build/nnnix.bin` after
 `make all`. The compact build automatically checks the Vox slot.
 
-The compact profile omits diagnostic transfer benchmarks, the raw SPI
-flash dump, scheduler demos and fault-injection commands. Install
-`mkfile`, `sum`, `sysctl`, `netstat`, `nc`, `ntpdate` and `date`
-in `/bin` if needed; they are not built into the compact shell.
-The SDK ABI is the same.
+Both profiles load `mkfile`, `sum`, `sysctl`, `netstat`, `nc`, `ntpdate`
+and `date` from `/bin`. The compact profile omits diagnostic transfer
+benchmarks, the raw SPI flash dump, scheduler demos and fault-injection
+commands. The SDK ABI is the same.
 
 The compact profile does not listen on TCP port 5000 by default. Telnet,
 HTTP file transfer and network firmware updates do not need that listener.
@@ -44,6 +43,21 @@ This replaces the same compact artifact. Pass `COMPACT_DIAG=1` again to
 `make compact` and `make flash-compact` still enforce the Vox size check.
 
 ## Installing or inspecting
+
+When upgrading from a standard image that had those seven commands built in,
+install the new programs while the old firmware is still running, before
+flashing and rebooting. In particular, `/etc/rc` may use `sysctl` or `ntpdate`
+on its first boot. Build with `make all`, then run:
+
+```sh
+python3 tools/nnupdate.py --host BOARD_IP --bin build/bin
+```
+
+This command alone does not flash or reboot. Do not pass the firmware image
+in the same invocation for this migration: a combined update installs
+`--bin` after the reboot. On a fresh littlefs, install the programs after
+first boot. Boot and recovery commands such as `cat`, `dmesg`,
+`ifconfig`, `service`, `mkfs` and `fwupdate` remain available without `/bin`.
 
 - `make flash` and `make flash-compact` program APROM over Nu-Link, verify,
   reset and run. They do not program CONFIG0, LDROM or the SPI filesystem.

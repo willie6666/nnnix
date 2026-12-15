@@ -527,7 +527,7 @@ everything is undone (the log says why, `status` shows it). If a step of the
 undo fails, the record stays with what failed: `status` shows it, `off` tries
 again, and `on` refuses to start until it has.
 
-`host`, `wget`, `ping` and the built-in `ntpdate` share the resolver in
+`host`, `wget`, `ping` and `ntpdate` share the resolver in
 `lib/dns.c`. They ask the DNS server of the network
 settings (`ifconfig ... dns IP`, or the one DHCP gave) for an A record, over
 UDP, three tries of 2 s; a CNAME in the answer is followed. A dotted address
@@ -747,12 +747,15 @@ use per stack size, also of tasks that have ended.
 
 Commands that are not built in are loaded from `/bin/NAME` (or from a path
 that contains `/`, such as `/usb/tool.nxe`); `help` lists both. `play`, `ed`
-and the text tools (`wc`, `head`, `tail`, `grep`, `hexdump`) are such programs,
-built with the firmware (`make`) and installed with it:
+and the text tools (`wc`, `head`, `tail`, `grep`, `hexdump`) are such programs.
+So are `mkfile`, `sum`, `sysctl`, `netstat`, `nc`, `ntpdate` and `date`
+on both firmware profiles. Build them with `make`, then install them
+separately. On an existing board, do this before flashing if the startup
+script uses any of the moved commands:
 
 ```
-sudo python3 tools/nnupdate.py --iface eth1 build/nnnix.bin --bin build/bin
-sudo python3 tools/nnupdate.py --iface eth1 --bin build/bin      # the programs only
+python3 tools/nnupdate.py --host BOARD_IP --bin build/bin
+sudo python3 tools/nnupdate.py --iface eth1 --bin build/bin  # isolated test adapter
 ```
 
 Other programs are NXE files built with the SDK on the NanoPi and uploaded

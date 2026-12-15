@@ -96,6 +96,37 @@ class ShellTests(unittest.TestCase):
                              '--lcd-fail-write', allow_stderr=True)
         self.assertIn('status=1', out)
 
+    def test_moved_commands_dispatch_from_bin(self):
+        moved = ('mkfile', 'sum', 'sysctl', 'netstat', 'nc', 'ntpdate', 'date')
+        (self.root / 'bin').mkdir()
+        for name in moved:
+            self.file(f'bin/{name}', '')
+        opts = ('--children', '--trace-exec', '--fs-root', str(self.root))
+
+        # Bare help shows the files as programs, not in the built-in table.
+        out = self.run_shell('help', *opts)
+        builtins, programs = out.split('programs in /bin:')
+        for name in moved:
+            self.assertNotRegex(builtins, rf'(?<![\w-]){name}(?![\w-])')
+            self.assertRegex(programs, rf'(?<![\w-]){name}(?![\w-])')
+
+        out = self.run_shell('\n'.join(f'{name} "two words" 123' for name in moved) +
+                             '\n/bin/date "argument"\necho status=$?', *opts)
+        for name in moved:
+            self.assertIn(f'exec: </bin/{name}> <{name}> <two words> <123>', out)
+        self.assertIn('exec: </bin/date> </bin/date> <argument>', out)
+        self.assertIn('status=0', out)
+
+    def test_missing_moved_command_has_no_builtin_fallback(self):
+        dest = self.file('preserve', 'keep this')
+        out = self.run_shell(f'date > {dest}\necho status=$?\necho still-running',
+                             '--children', '--trace-exec')
+        self.assertIn('nsh: date: command not found', out)
+        self.assertIn('status=127', out)
+        self.assertIn('still-running', out)
+        self.assertNotIn('exec:', out)
+        self.assertEqual(dest.read_text(), 'keep this')
+
     def test_exit_after_interrupt(self):
         out = self.run_shell('\x03\nexit\necho BAD')
         self.assertNotIn('BAD', out)
@@ -564,17 +595,33 @@ class ShellTests(unittest.TestCase):
         self.assertIn('alive', out)
 
     def test_file_command_cancellation_stops_script(self):
-        for command in ('cp', 'mv', 'sum'):
+        for command in ('cp', 'mv'):
             with self.subTest(command=command):
                 data = self.file('data', b'a' * 1024)
                 target = self.file('copy', b'original destination')
-                args = str(data) if command == 'sum' else f'{data} {target}'
-                out, status = self.script(f'{command} {args}\necho BAD\n', '--interrupt-read')
+                out, status = self.script(f'{command} {data} {target}\necho BAD\n', '--interrupt-read')
                 self.assertEqual(status, 130, out)
                 self.assertNotIn('BAD', out)
                 self.assertTrue(data.exists())   # mv must retain an incompletely copied source
                 self.assertEqual(target.read_bytes(), b'original destination')
                 self.assertFalse(list(self.root.glob('.nn*')))
+
+    def test_external_sum_cancellation_stops_script(self):
+        (self.root / 'bin').mkdir()
+        self.file('bin/sum', '')
+        data = self.file('data', b'a' * 1024)
+        opts = ('--children', '--native-sum', '--trace-exec', '--fs-root', str(self.root))
+        out, status = self.script(f'sum {data}\necho resumed', *opts)
+        self.assertEqual(status, 0, out)
+        self.assertIn(f'7c5597b9 1024 {data}', out)
+        self.assertIn('resumed', out)
+
+        out, status = self.script(f'sum {data}\necho BAD\n', *opts, '--interrupt-read')
+        self.assertIn('exec: </bin/sum>', out)
+        self.assertEqual(status, 130, out)
+        self.assertNotIn('BAD', out)
+        self.assertNotIn('7c5597b9', out)
+        self.assertEqual(data.read_bytes(), b'a' * 1024)
 
 
 if __name__ == '__main__':

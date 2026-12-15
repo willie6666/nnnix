@@ -85,8 +85,9 @@ pid name prio state stack_used stack_size cpu_ms
 - File systems: VFS with `/` (littlefs on the SPI flash), `/usb` (CH376S FAT drive), `/dev`, `/proc`; per-task file descriptors and working directory; littlefs and CH376S work runs in the `fsd` task
 - Network: interrupt-driven W5500, socket layer with self re-arming listeners, telnet server with three sessions
 - Shell `nsh`: built in `help echo printf ps free uptime dmesg uname sleep clear reboot exit ls cat cp mv rm mkdir rmdir
-  touch pwd cd df mkfile sum date ifconfig dhcp service netstat nc ntpdate test [ true false inc`, and from `/bin` the programs
-  `wc head tail grep hexdump ed play wget host ping snake tetris flappy remote` (`bin/`); redirection `< > >>`, using only system calls
+  touch pwd cd df ifconfig dhcp service test [ true false inc`. Loadable programs in `/bin` include
+  `mkfile sum sysctl netstat nc ntpdate date wc head tail grep hexdump ed play wget host ping snake tetris flappy remote`.
+  Both support shell redirection `< > >>`.
 - M5 shell: quotes/escapes, per-session variables (`set`, `unset`, `env`, `$NAME`, `${NAME}`, `$?`),
   `sh`/`source` scripts and optional `/etc/rc` at boot; streaming `wc head tail grep hexdump`
 - Script control flow: `if`/`elif`/`else`, `while`, `break`/`continue`, string/integer/file
@@ -99,7 +100,7 @@ pid name prio state stack_used stack_size cpu_ms
 - `ed` line editor; `date` with the on-chip RTC on the 32.768 kHz crystal, `/etc/tz`, `ntpdate`
 - Loadable programs (`sdk/`, [sdk/README.md](sdk/README.md)): NXE files built position-independent
   (`-fropi -frwpi`: code PC-relative, data through r9). The loader keeps their code in the APROM above the
-  firmware (24 KiB, `kernel/xip.c`), written once and found again by its CRC after a reboot, checked
+  firmware (the size is reported by `make size`, `kernel/xip.c`), written once and found again by its CRC after a reboot, checked
   against the CRC of what was written each time it is used, oldest
   first giving way to new ones but never while running; with no room left the code goes to RAM. Data and bss
   get RAM per run; the C library is the firmware's own (a function table), so `hello` needs 24 bytes of RAM
@@ -239,7 +240,7 @@ make -j6 all sdk boot    # kernel, /bin, SDK examples and optional bootloader
 make host-test
 make flash              # APROM only, verify, reset and run
 make status             # reset again, wait six seconds, read log and link/IP through Nu-Link
-python3 tools/board_status.py --command 'echo hello | wc'
+python3 tools/board_status.py --command 'echo hello | cat'
 ```
 
 The host suite uses deterministic synthetic Vox fixtures by default. To also
@@ -253,10 +254,11 @@ flash or status command with `NNNIX_OPENOCD_NO_SUDO=1` to use those permissions.
 `build/compact/` with link-time optimization, shows each program's memory
 requirements, and fails if Vox no longer fits. Use
 `make flash-compact` to install it and `make status-compact` to inspect it.
-The compact build omits the diagnostic transfer benchmarks, raw SPI flash dump,
-scheduler demo and fault injection commands, and moves the shell commands
-`mkfile`, `sum`, `sysctl`, `netstat`, `nc`, `ntpdate` and `date` into programs in
-`/bin` (the same sources; install them with `nncp.py put` like any program).
+Both firmware profiles load `mkfile`, `sum`, `sysctl`, `netstat`, `nc`,
+`ntpdate` and `date` from `/bin` on littlefs. When upgrading an existing board,
+[install the tools before flashing](docs/OPERATIONS.md#installing-or-inspecting)
+if `/etc/rc` uses any of them. The compact build omits diagnostic transfer
+benchmarks, raw SPI flash dump, scheduler demo and fault injection commands.
 The launcher, drivers and program ABI stay the same. The compact image also
 disables the TCP port 5000 diagnostics service; tools that use it require
 the standard firmware or a compact image built with diagnostics enabled.

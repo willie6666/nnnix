@@ -451,6 +451,7 @@ def telnet_tests(ns, report):
         if ' diag ' not in t1.cmd('ps'):
             break
         time.sleep(0.2)
+    # Measure from the idle shell, not from the stack of a helper NXE.
     free_before = t1.cmd('free')
     m = re.search(r'free (\d+) B', free_before)
     free_bytes = int(m[1]) if m else 0
@@ -1050,18 +1051,42 @@ def review_tests(ns, serial, report, iface):
         stop.set(); server.join()
 
 
-def install_programs(ns, report):
-    """The programs for /bin (build/bin, `make programs`): play, ed, grep... are
-    programs, not built-in commands; later sections use them."""
-    files = sorted(f for f in (REPO / 'build/bin').glob('*.nxe') if f.stem != 'lcd')
+# Commands invoked by this suite, including the former shell built-ins.
+TEST_PROGRAMS = ('date', 'ed', 'flappy', 'grep', 'head', 'hexdump', 'host',
+                 'mkfile', 'nc', 'netstat', 'ntpdate', 'ping', 'play', 'remote',
+                 'snake', 'sum', 'sysctl', 'tail', 'tetris', 'wc', 'wget')
+TEST_SDK_PROGRAMS = ('audioshare', 'hello', 'keys', 'memtest', 'primes',
+                     'readzero', 'relocs', 'spawn', 'upper')
+
+
+def program_files():
+    """Check all local test inputs before a flash or network setup."""
+    required = [REPO / folder / f'{name}.nxe'
+                for folder, names in (('build/bin', TEST_PROGRAMS), ('sdk/build', TEST_SDK_PROGRAMS))
+                for name in names]
+    missing = [str(f.relative_to(REPO)) for f in required if not f.is_file() or not f.stat().st_size]
+    if missing:
+        raise RuntimeError('missing or empty NXEs: ' + ', '.join(missing) + '; run make all sdk')
+    return sorted(f for f in (REPO / 'build/bin').glob('*.nxe') if f.stem != 'lcd' and f.is_file())
+
+
+def install_programs(ns, report, files):
+    """Upload /bin before any test tries to run a loadable command."""
     t = Telnet(ns)
-    t.read_until(Telnet.PROMPT)
-    t.cmd('mkdir /bin')
-    t.cmd('rm /bin/lcd')
-    t.send('exit\r\n'); t.wait_closed(); t.close()
-    statuses = [ns.call(http_request, 'PUT', f'/bin/{f.stem}', f.read_bytes())[0] for f in files]
-    report.add('programs installed', len(files) >= 7 and all(s in (201, 204) for s in statuses),
-               ' '.join(f.stem for f in files))
+    try:
+        t.read_until(Telnet.PROMPT)
+        t.cmd('mkdir /bin')
+        t.cmd('rm /bin/lcd')
+        t.send('exit\r\n')
+        t.wait_closed()
+    finally:
+        t.close()
+    for f in files:
+        path = f'/bin/{f.stem}'
+        status, _ = ns.call(http_request, 'PUT', path, f.read_bytes())
+        if status not in (201, 204):
+            raise RuntimeError(f'PUT {path}: HTTP {status}')
+    report.add('programs installed', True, ' '.join(f.stem for f in files))
 
 
 NXE = struct.Struct('<IHHIIIIHHIII')
@@ -1132,7 +1157,7 @@ def xip_tests(ns, serial, report):
     base = (REPO / 'sdk/build/relocs.nxe').read_bytes()
     tags = [f'{int(time.time()) % 100000000 + i:08d}'[-8:] for i in range(3)]
     copies = {tag: retag(base, tag) for tag in tags}
-    statuses = [ns.call(http_request, 'PUT', f'/bin/r{i}', data)[0] for i, data in enumerate(copies.values())]
+    statuses = []
     t = Telnet(ns)
     t.read_until(Telnet.PROMPT)
     mark = len(serial.lines)
@@ -1140,7 +1165,15 @@ def xip_tests(ns, serial, report):
     try:
         size, written, slots = xip_area(t)
         pages = size // 512
-        report.add('xip area', size >= 24 * 1024 and written >= 0, f'{size} B of APROM ({pages} pages) for programs')
+        # The three sleepers need a page apiece; the relocation sample
+        # needs one header plus its text. The actual size varies by profile.
+        room_ok = (3 <= pages <= 256 and size % 512 == 0 and written >= 0
+                   and size >= NXE.unpack_from(base)[3] + 32)
+        report.add('xip area', room_ok, f'{size} B of APROM ({pages} pages) for programs')
+        if not room_ok:
+            return
+        statuses.extend(ns.call(http_request, 'PUT', f'/bin/r{i}', data)[0]
+                        for i, data in enumerate(copies.values()))
         crc0 = nxe_text_crc(copies[tags[0]])
         idle_httpd(t)
         before = t.cmd('free')
@@ -1210,8 +1243,9 @@ def xip_tests(ns, serial, report):
         fault = serial.wait_for(r'HardFault|PANIC|panic', 1, mark)
         report.add('xip without faults', fault is None, serial.lines[fault] if fault is not None else '')
     finally:
-        for name in ['r0', 'r1', 'r2', 'xfill'] + [f'xs{i}' for i in range(len(sleepers))]:
-            t.cmd(f'rm /bin/{name}')
+        if statuses:
+            for name in ['r0', 'r1', 'r2', 'xfill'] + [f'xs{i}' for i in range(len(sleepers))]:
+                t.cmd(f'rm /bin/{name}')
         t.send('exit\r\n'); t.wait_closed(); t.close()
     report.add('xip uploads', all(s in (201, 204) for s in statuses), str(statuses))
 
@@ -2452,6 +2486,11 @@ def main():
         raise SystemExit('internet sharing is on (tools/nnshare.py), and it serves DHCP and DNS on the test '
                          'network too: sudo python3 tools/nnshare.py off first')
 
+    try:
+        files = program_files()
+    except (OSError, RuntimeError) as exc:
+        parser.error(str(exc))
+
     report = Report()
     log = REPO / 'build/nntest-serial.log'
     log.parent.mkdir(parents=True, exist_ok=True)
@@ -2508,10 +2547,10 @@ def main():
                 report.add('scheduler demo (D)', False, demo.strip())
 
             try:
-                install_programs(ns, report)
-            except (OSError, TimeoutError, ConnectionError) as exc:
-                traceback.print_exc()
-                report.add('programs installed', False, repr(exc))
+                install_programs(ns, report, files)
+            except (OSError, RuntimeError, http.client.HTTPException) as exc:
+                report.add('programs installed', False, str(exc))
+                return 1                              # later results would depend on absent or stale NXEs
             try:
                 console_tests(ns, report)
             except (OSError, TimeoutError, ConnectionError) as exc:

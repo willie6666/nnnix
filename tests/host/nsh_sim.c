@@ -25,7 +25,8 @@ static const char *lcd_frames;
 static FILE *lcd_file;
 static int lcd_busy, lcd_fail_write, lcd_fail_seek, lcd_short_write;
 static int launch_result = SYS_ENOSYS;
-static int model_children, child_status, next_pid = 10;
+static int model_children, child_status, trace_exec, next_pid = 10;
+static int native_sum, sum_pid, sum_status;
 static FILE *redirected;
 
 static void drop(int fd)
@@ -49,10 +50,22 @@ static void drop(int fd)
     fclose(f);
 }
 
+/* Mount only the paths the tests model; never resolve a target program or
+ * help topic out of the host's /bin or /usr. */
+static const char *host_path(const char *path, char *mapped, size_t size)
+{
+    if (!strcmp(path, "/bin") || !strncmp(path, "/bin/", sizeof "/bin/" - 1) ||
+        !strncmp(path, "/usr/share/help/", sizeof "/usr/share/help/" - 1)) {
+        if (!fs_root || snprintf(mapped, size, "%s%s", fs_root, path) >= (int)size) return NULL;
+        return mapped;
+    }
+    return path;
+}
+
 intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
 {
     switch (n) {
-    /* Only model descriptor use and exit status, not execution of child code. */
+    /* Model descriptors and exit status, not execution of ARM machine code. */
     case SYS_PIPE: {
         if (!model_children) return SYS_ENOSYS;
         int *pipe = (int *)a, count = 0;
@@ -70,6 +83,18 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         int loader = (int)host_syscall(SYS_OPEN, (intptr_t)req->path, O_RDONLY, 0);
         if (loader < 0) return loader;
         drop(loader);
+        if (trace_exec) {
+            printf("exec: <%s>", req->path);
+            for (int i = 0; i < req->argc; ++i) printf(" <%s>", req->argv[i]);
+            printf("\n");
+        }
+        if (native_sum && !strcmp(req->path, "/bin/sum")) {
+            /* Run the shared C body synchronously for its IO/interrupt
+             * regression. No NXE loader, separate task, or fd inheritance. */
+            if (req->fd_in != -1 || req->fd_out != -1) abort();
+            sum_status = cmd_sum(req->argc, req->argv);
+            return sum_pid = ++next_pid;
+        }
         if (req->fd_out >= 0) {
             redirected = fds[req->fd_out];
             if (!redirected) abort();
@@ -79,7 +104,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     }
     case SYS_WAIT:
         if (!model_children) return SYS_ENOSYS;
-        *(int *)b = child_status;
+        *(int *)b = a == sum_pid ? sum_status : child_status;
         return a;
     case SYS_LAUNCH: {
         const struct nn_exec *req = (const struct nn_exec *)a;
@@ -110,12 +135,9 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     }
     case SYS_OPEN: {
         char mapped[1024];
-        const char *path = (const char *)a;
-        if (!strcmp(path, "/bin") || !strncmp(path, "/usr/share/help/", sizeof "/usr/share/help/" - 1)) {
-            if (!fs_root) return SYS_ENOENT;
-            if (snprintf(mapped, sizeof mapped, "%s%s", fs_root, path) >= (int)sizeof mapped) return SYS_ENAMETOOLONG;
-            a = (intptr_t)mapped;
-        }
+        const char *path = host_path((const char *)a, mapped, sizeof mapped);
+        if (!path) return SYS_ENOENT;
+        a = (intptr_t)path;
         if (boot_path && !strcmp((const char *)a, "/etc/rc")) a = (intptr_t)boot_path;
         if (!strcmp((const char *)a, "/dev/lcd")) {
             if (lcd_busy || lcd_file) return SYS_EBUSY;
@@ -179,8 +201,10 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         if (fseek(fds[a], (long)b, (int)c)) return SYS_EIO;
         return ftell(fds[a]);
     case SYS_STAT: {
+        char mapped[1024];
+        const char *path = host_path((const char *)a, mapped, sizeof mapped);
         struct stat st;
-        if (stat((const char *)a, &st)) return SYS_ENOENT;
+        if (!path || stat(path, &st)) return SYS_ENOENT;
         struct nn_stat *out = (struct nn_stat *)b;
         out->size = (uint32_t)st.st_size;
         out->type = S_ISDIR(st.st_mode) ? NN_TYPE_DIR : S_ISREG(st.st_mode) ? NN_TYPE_FILE : NN_TYPE_DEV;
@@ -220,6 +244,8 @@ int main(int argc, char **argv)
 {
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--children")) model_children = 1;
+        else if (!strcmp(argv[i], "--trace-exec")) trace_exec = 1;
+        else if (!strcmp(argv[i], "--native-sum")) native_sum = 1;
         else if (!strcmp(argv[i], "--child-error")) child_status = 1;
         else if (!strcmp(argv[i], "--launch-ok")) launch_result = 23;
         else if (!strcmp(argv[i], "--launch-oom")) launch_result = SYS_ENOMEM;

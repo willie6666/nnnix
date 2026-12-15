@@ -109,9 +109,8 @@ status: build/nnnix.bin
 # Programs for /bin, built like the SDK's (sdk/Makefile: -fropi -frwpi, run
 # from APROM by kernel/xip.c) from the commands in bin/: bin/main.c calls
 # cmd_NAME. tools/nnupdate.py --bin build/bin installs them.
-# Commands the compact firmware leaves out of nsh, to give the XIP region
-# more room; the same sources as programs in /bin. The full firmware has them
-# built in, and nsh finds a built-in before /bin.
+# Both firmware profiles keep these tools out of nsh to free APROM.
+# Install the NXE files into /bin on littlefs before scripts need them.
 MOVED = mkfile sum sysctl netstat nc ntpdate date
 PROGRAMS = play ed wc head tail grep hexdump wget host snake tetris flappy slide remote ping vox $(MOVED)
 PROG_SRCS_play = bin/play.c
@@ -456,7 +455,8 @@ build/host/test_audio: tests/host/test_audio.c drivers/audioring.h lib/nnv.h | h
 ifeq ($(shell uname -s),Darwin)
 host-test: export TMPDIR := /tmp
 endif
-host-test: $(HOST_TESTS) build/bin/wget.elf $(GAMES:%=build/host/sim_%) build/host/sim_nsh build/host/sim_textutil build/host/sim_vox
+# Also cross-build the seven SPI-installed tools so their NXE links are tested.
+host-test: $(HOST_TESTS) build/bin/wget.elf $(MOVED:%=build/bin/%.nxe) $(GAMES:%=build/host/sim_%) build/host/sim_nsh build/host/sim_textutil build/host/sim_vox
 	@for t in $(filter-out build/host/test_vox_proto build/host/test_vox_world,$(HOST_TESTS)); do echo "== $$t"; (cd tests/host && ../../$$t) || exit 1; done
 	@echo "== build/host/test_vox_proto"; build/host/test_vox_proto $(VOX_CAPTURES)
 	@echo "== build/host/test_vox_world"; build/host/test_vox_world
@@ -481,6 +481,7 @@ host-test: $(HOST_TESTS) build/bin/wget.elf $(GAMES:%=build/host/sim_%) build/ho
 	@echo "== tests/host/test_nnremote.py"; $(PYTHON) tests/host/test_nnremote.py
 	@echo "== tests/host/test_nnshare.py"; $(PYTHON) tests/host/test_nnshare.py
 	@echo "== tests/host/test_nnupdate.py"; $(PYTHON) tests/host/test_nnupdate.py
+	@echo "== tests/host/test_nntest.py"; $(PYTHON) tests/host/test_nntest.py
 
 # Host tests compile and link multiple C sources in one compiler invocation.
 # Track project headers conservatively rather than relying on incomplete lists

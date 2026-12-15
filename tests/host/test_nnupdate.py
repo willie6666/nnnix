@@ -99,6 +99,19 @@ class InstallHelp(unittest.TestCase):
         self.assertIn('/usr/share/help/test.txt: HTTP 500', self.log.getvalue())
         self.assertNotIn('installed in', self.log.getvalue())
 
+    def test_program_uploads_use_the_command_name_without_nxe_suffix(self):
+        bins = self.here / 'bin'
+        bins.mkdir()
+        names = ('date', 'mkfile', 'nc', 'netstat', 'ntpdate', 'sum', 'sysctl')
+        for name in names:
+            (bins / f'{name}.nxe').write_bytes(name.encode('ascii'))
+        with patch.object(nnupdate, 'Telnet') as telnet, patch.object(nnupdate, 'put', return_value=201) as put:
+            self.assertEqual(self.run_cli('--bin', bins), 0)
+            self.assertIn(call('mkdir /bin'), telnet.return_value.cmd.call_args_list)
+            self.assertEqual(put.call_args_list, [
+                call('board.test', f'/bin/{name}', name.encode('ascii')) for name in names
+            ])
+
     def test_combined_order_and_no_implicit_help_install(self):
         img = self.here / 'image.bin'
         img.write_bytes(b'firmware')

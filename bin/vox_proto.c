@@ -110,7 +110,7 @@ static void column(struct vp *p)
     p->sy = 0xff;
 }
 
-/* Window 0 has 45 slots. Stream one item at a time, skipping its uncompressed
+/* Window 0 has 45 slots, a big chest's 90. Stream one item at a time, skipping its uncompressed
  * NBT before starting the next one. field[0..7] is scratch, the rest holds a
  * bounded nesting stack of (tag type, list count) pairs. No recursion. */
 static void inventory(struct vp *p)
@@ -125,7 +125,7 @@ static void inventory(struct vp *p)
             p->bulk_i = 45; p->bulk_n = 46;   /* carried stack */
             goto next;
         }
-        if (f[1] || f[2] > 46) return;
+        if (f[1] || f[2] > 90) return;            /* a big chest's window: 54 + 36 */
         p->cx = f[0] << 8;
         p->bulk_i = p->pid == 0x30 ? 0 : f[2];
         p->bulk_n = p->pid == 0x30 ? f[2] : f[2] + 1;
@@ -233,7 +233,7 @@ static void step(struct vp *p)
         }
         goto ui;
     case 0x06: case 0x09: case 0x2b:                    /* Health, held item, game state */
-    case 0x2d: case 0x2e: case 0x32:                    /* Open/close window, transaction */
+    case 0x2d: case 0x2e: case 0x31: case 0x32:         /* Open/close window, its property, transaction */
         if (!p->step++) {
             want(p, RD_FIELD, p->left < sizeof p->field ? p->left : sizeof p->field);
             return;

@@ -38,7 +38,7 @@ def join(step=False):
     return stream
 
 
-def run(folder, data, steps, block=3 << 4):
+def run(folder, data, steps, block=3 << 4, ack=False):
     with socket.socket() as server:
         server.bind(('127.0.0.1', 0))
         server.settimeout(5)
@@ -69,6 +69,9 @@ def run(folder, data, steps, block=3 << 4):
                         done += 1 + wire[done]
                         if frame[:2] == b'\x07\x01':
                             conn.sendall(packet(0x23, frame[2:10] + varint(block)))
+                        # ACK: accept every click, as the server does.
+                        if ack and frame[:1] == b'\x0e':
+                            conn.sendall(packet(0x32, frame[1:2] + frame[5:7] + b'\x01'))
             output = proc.communicate(timeout=3)[0]
             assert proc.returncode == 0, output
         finally:
@@ -128,7 +131,30 @@ def main():
         frames = run(folder, join(), '600:+d 900:-d 1000:esc')
         xs = [unpack_from('>d', f, 1)[0] for f in frames if f[0] == 6]
         assert xs[0] == 8.5 and min(xs) < 8, xs   # facing +z, right is -x
-    print('test_vox_client: survival, display, swap, use, mining, chat and respawn passed')
+        # A furnace: the coal from its fuel slot to the pack's first row,
+        # window slots 1 and 5 (its own 3, then the pack).
+        def item(i, n):
+            return pack('>HBHB', i, n, 0, 0)
+        empty = b'\xff\xff'
+        oven = packet(0x2d, b'\x03' + string('minecraft:furnace') + string('{"text":"Furnace"}') + b'\x03')
+        oven += packet(0x30, pack('>BH', 3, 39) + item(15, 1) + item(263, 4) + empty * 37)
+        for k, v in enumerate((800, 1600, 100, 200)):
+            oven += packet(0x31, pack('>Bhh', 3, k, v))
+        frames = run(folder, join() + oven, '300:shot 311:shot 322:shot 400:down 450:space 520:down 570:space '
+                     '700:esc 800:esc', ack=True)
+        clicks = [f for f in frames if f[0] == 0x0e]
+        assert [unpack_from('>BhBhB', f, 1) for f in clicks] == [(3, 1, 0, 1, 0), (3, 5, 0, 2, 0)], clicks
+        assert clicks[0][8:13] == pack('>HBH', 263, 4, 0) and clicks[1][8:10] == b'\xff\xff'   # what was in the slot
+        assert b'\x0d\x03' in frames
+        # A big chest: its 54 slots, then the pack (slot 54 on); the rows
+        # scroll to the belt. An apple from its first slot to the belt's.
+        box = packet(0x2d, b'\x02' + string('minecraft:chest') + string('{"text":"Large chest"}') + b'\x36')
+        box += packet(0x30, pack('>BH', 2, 90) + item(260, 5) + empty * 53 + empty * 27 + empty + item(5, 12) + empty * 7)
+        frames = run(folder, join() + box, '300:space 400:up 450:space 500:shot 511:shot 522:shot 700:esc 800:esc', ack=True)
+        clicks = [f for f in frames if f[0] == 0x0e]
+        assert [unpack_from('>BhBhB', f, 1) for f in clicks] == [(2, 0, 0, 1, 0), (2, 81, 0, 2, 0)], clicks
+        assert b'\x0d\x02' in frames
+    print('test_vox_client: survival, display, swap, use, mining, chat, respawn, furnace and chest passed')
 
 
 if __name__ == '__main__':

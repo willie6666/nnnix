@@ -103,16 +103,34 @@ static void put_position(const int32_t b[3])
  * Keep wire byte order so the hand can be sent back without an encoder. */
 struct item { uint8_t hi, lo, n, damage_hi, damage_lo; };
 enum { PLAY, PACK, TYPE };
+enum { TABLE = 1, FURNACE, BOX };        /* the window open: a workbench, a furnace, a chest or another box */
 static struct {
-    struct item slot[55];      /* 46..54: 3x3 workbench */
+    struct item slot[55];      /* 46..54: 3x3 workbench; 46..48: a furnace's input, fuel and result */
     char line[3][32], edit[64];
     uint32_t notice, dug, need;          /* mining since, and how long it takes (~0: not known yet) */
     int32_t block[3];
     uint16_t action, reject;
     uint8_t mode, page, selected, cursor, hp, food, seg, pending, face, len, blocked, window, bar;
+    uint8_t kind, size, top;             /* the window's: its own slots, the first row shown */
+    uint16_t prop[4];                    /* a furnace's: fire left, fire in all, cooked, to cook */
 } ui;
 
+/* The view in four shades: screen pages 1-6 as 64 columns of two pixels,
+ * 2 bits a pixel (see pump()). A chest's items (cursor 64 on) use the same
+ * memory: while a window is open the view is not shown, and it is drawn
+ * again before it is. */
+static union { uint8_t view[6][2][64]; struct item box[54]; } big;
+#define view big.view
+static struct {
+    uint32_t next;
+    uint8_t phase, pages, ui, title;     /* pages: bit i, page i shows the view; ui: a text page; title: the title screen (1 connecting, 2 loading) */
+    uint16_t fps10;
+    const char *host;
+} gray;
+
 static struct item *hand(void) { return &ui.slot[36 + ui.selected]; }
+/* The item at cursor K: window 0's 0..45, a workbench's or furnace's 46.., a box's 64.. */
+static struct item *at(unsigned k) { return k >= 64 ? &big.box[k - 64] : &ui.slot[k]; }
 static unsigned item_id(const struct item *s) { return s->hi * 256u + s->lo; }
 
 /* How long mining the block WORD (id << 4 | meta) takes with the held item
@@ -201,11 +219,25 @@ static void update(int id, const uint8_t *b, unsigned n)
         me.owe |= OWE_SEG;
     } else if (id == 9 && n && b[0] < 9) ui.selected = b[0];
     else if (id == 0x2b && n >= 5 && b[0] == 3) ui.mode = b[1] == 0x3f && b[2] == 0x80;
-    else if (id == 0x2d && n >= 26 && b[1] == 24 && !memcmp(b+2, "minecraft:crafting_table", 24)) {
+    else if (id == 0x2d && n >= 4 && b[1] < 64 && b[0]) {
+        /* Window id, type, title (chat JSON), its own slots. A workbench
+         * and a furnace have their own pages; any other box is rows of 9. */
+        unsigned len = b[1], i = 2 + len, title = i < n ? b[i] : 0;
+        if (title & 128) title = (title & 127) | (i + 1 < n ? b[++i] : 0u) << 7;
+        i += 1 + title;
+        unsigned slots = i < n ? b[i] : 0, kind = len == 24 && !memcmp(b + 2, "minecraft:crafting_table", 24) ? TABLE :
+                         len == 17 && !memcmp(b + 2, "minecraft:furnace", 17) ? FURNACE : slots && slots <= 54 ? BOX : 0;
+        if (!kind) return;
         ui.window = b[0];
+        ui.kind = (uint8_t)kind;
+        ui.size = (uint8_t)(kind == TABLE ? 10 : kind == FURNACE ? 3 : slots);
         ui.page = PACK;
-        ui.cursor = 9;
-        ui.pending = 0;
+        ui.cursor = kind == TABLE ? 9 : kind == FURNACE ? 46 : 64;
+        ui.pending = ui.top = 0;
+        memset(ui.prop, 0, sizeof ui.prop);
+        if (kind == BOX) { gray.pages = 0; memset(big.box, 0, sizeof big.box); }   /* the view leaves the screen first */
+    } else if (id == 0x31 && n >= 5 && b[0] == ui.window && !b[1] && b[2] < 4) {   /* a furnace's fire and progress */
+        ui.prop[b[2]] = (uint16_t)(b[3] * 256u + b[4]);
     } else if (id == 0x2e && n && b[0] == ui.window) {
         ui.window = ui.page = ui.pending = ui.slot[0].n = 0;
         ui.cursor = 9;
@@ -341,11 +373,13 @@ static void on_event(void *ctx, const struct vp_event *e)
     case VP_CHAT: chat(e->text, v[1]); break;
     case VP_ITEM: {
         unsigned k = v[0] & 255, win = (unsigned)v[0] >> 8;
-        if (win) {
-            if (win != ui.window || k > 45) break;
-            if (k) k = k < 10 ? k + 45 : k - 1;
+        if (win) {                                      /* the window's own slots, then the pack's 27 and the belt */
+            if (win != ui.window) break;
+            if (k < ui.size) k = ui.kind == BOX ? k + 64 : ui.kind == FURNACE ? k + 46 : k ? k + 45 : 0;
+            else if ((k -= ui.size) < 36) k += 9;
+            else break;
         } else if (k > 45) break;
-        ui.slot[k] = (struct item){ v[1] >> 8, v[1], v[2], v[3] >> 8, v[3] };
+        *at(k) = (struct item){ v[1] >> 8, v[1], v[2], v[3] >> 8, v[3] };
         break;
     }
     case VP_UI: update(v[0], (const uint8_t *)e->text, v[1]); break;
@@ -546,15 +580,16 @@ static void select_slot(unsigned k)
 static void click(unsigned button, unsigned mode)
 {
     unsigned k = ui.cursor;
-    struct item *a = ui.slot + k, *b = ui.slot + (mode ? 36 + button : 45);
-    if (ui.pending || (mode && (k < 9 || k > 44 || a == b || ui.slot[45].n))) return;
+    struct item *a = at(k), *b = ui.slot + (mode ? 36 + button : 45);
+    if (ui.pending || (mode && (k < 9 || (k > 44 && !ui.window) || a == b || ui.slot[45].n))) return;
     if (!k && (!a->n || b->n)) return;
     if (!a->n && !b->n) return;
     if (k >= 5 && k <= 8 && b->n && (item_id(b) < 298 || item_id(b) > 317 ||
             (item_id(b)-298) % 4 != k-5)) return;
     begin(0x0e);
     put(ui.window);
-    put_be(!ui.window || !k ? k : k >= 46 ? k - 45 : k + 1, 2);
+    /* The window's slot: its own first, then the pack's and the belt. */
+    put_be(!ui.window || !k ? k : k >= 64 ? k - 64 : k >= 46 ? k - 45 - (ui.kind == FURNACE) : k - 9 + ui.size, 2);
     put(button);
     put_be(++ui.action, 2);
     put(mode);
@@ -600,13 +635,25 @@ static void pack_key(unsigned p)
     static const uint8_t top[9] = {7,8,8,3,3,4,4,0,0};
     unsigned k = ui.cursor;
     for (int d = 0; d < 4; ++d) if (p & (1u << d)) {
-        if (ui.window && (k == 0 || k >= 46 || (d == 2 && k < 18))) {
+        if (ui.window && ui.kind == TABLE && (k == 0 || k >= 46 || (d == 2 && k < 18))) {
             if (!k) k = d == 3 ? 17 : 51;
             else if (k < 18) k = 52;
             else if (d == 0) k = k == 46 ? 0 : k-1;
             else if (d == 1) k = (k-46)%3 == 2 ? 0 : k+1;
             else if (d == 2) k = k < 49 ? k+6 : k-3;
             else k = k >= 52 ? 9 : k+3;
+        } else if (ui.window && ui.kind == FURNACE && (k >= 46 || (d == 2 && k < 18))) {
+            /* Input over fuel on the left, the result on the right. */
+            static const uint8_t oven[3][4] = { {46,48,46,47}, {47,48,46,11}, {46,48,46,15} };
+            k = k >= 46 ? oven[k - 46][d] : k < 14 ? 47 : 48;
+        } else if (ui.window && ui.kind == BOX) {
+            /* Rows of 9: the box's, then the pack's three and the belt. */
+            unsigned n = (ui.size + 8u) / 9u, rows = n + 4, i = k >= 64 ? k - 64 : 9 * n + k - 9;
+            unsigned r = i / 9, c = i % 9;
+            if (d < 2) c = (c + (d ? 1 : 8)) % 9;
+            else r = (r + (d == 2 ? rows - 1 : 1)) % rows;
+            i = r * 9 + c;
+            k = i < 9 * n ? 64 + (i < ui.size ? i : ui.size - 1u) : i - 9 * n + 9;
         } else if (k < 9) k = nav[k][d];
         else if (d == 2 && k < 18) k = top[k-9];
         else k = 9 + (k - 9 + (d == 0 ? 35 : d == 1 ? 1 : d == 2 ? 27 : 9)) % 36;
@@ -655,7 +702,7 @@ __attribute__((noinline)) static int controls(unsigned *pressed, unsigned *held)
             } else if (c == '\b') { if (ui.len) --ui.len; }
             else if (c >= ' ' && ui.len < sizeof ui.edit - 1) ui.edit[ui.len++] = c;
         } else if (c == 'e' || c == 'E') ui.page = ui.page == PACK ? PLAY : PACK;
-        else if (ui.page == PACK && (c == 'c' || c == 'C')) ui.cursor = ui.window ? 46 : 1;
+        else if (ui.page == PACK && (c == 'c' || c == 'C')) ui.cursor = ui.window ? (ui.kind == BOX ? 64 : 46) : 1;
         else if (ui.page == PACK && (c == 'r' || c == 'R')) ui.cursor = 0;
         else if (ui.page == PACK && (c == '\n' || c == '\r')) click(0, 0);   /* as Space */
         else if (ui.page != PACK && (c == 't' || c == 'T')) { ui.page = TYPE; ui.len = 0; }
@@ -670,7 +717,9 @@ __attribute__((noinline)) static int controls(unsigned *pressed, unsigned *held)
      * until the carried stack and the ingredient slots are safely empty. */
     if (modal == PACK && ui.page != PACK) {
         unsigned busy = ui.pending || ui.slot[45].n;
-        for (int i = ui.window ? 46 : 1; i <= (ui.window ? 54 : 4); ++i) busy |= ui.slot[i].n;
+        /* A furnace or a box keeps what is in it. */
+        if (!ui.window || ui.kind == TABLE)
+            for (int i = ui.window ? 46 : 1; i <= (ui.window ? 54 : 4); ++i) busy |= ui.slot[i].n;
         if (busy) {
             ui.page = PACK;
             ui.blocked = 1;
@@ -735,7 +784,7 @@ static void cell(unsigned x, unsigned k, unsigned focus)
         {1,1},{3,2},{4,4},{5,4},{17,3},{162,3},{18,5},{50,8},{58,10},
         {260,7},{263,5},{270,9},{274,9},{280,6},{297,11}
     };
-    struct item *s = &ui.slot[k];
+    struct item *s = at(k);
     if (s->n) {
         unsigned id = item_id(s), icon = 0;
         for (unsigned i = 0; i < sizeof icons / sizeof icons[0]; i++)
@@ -758,13 +807,57 @@ static void row(unsigned first, unsigned highlight)
     for (unsigned i = 0; i < 9; ++i) cell(1 + 14*i, first+i, highlight);
 }
 
+/* What is in hand (HAND) or under the cursor, and NOTE at x, white on dark
+ * gray; or why the window cannot close yet. */
+static void info(char *t, unsigned hand, const char *note, int x)
+{
+    struct item *s = hand ? ui.slot + 45 : at(ui.cursor);
+    char id[6];
+    nn_snprintf(t, 36, "%s %s x%u", hand ? "Hand" : "Slot", label(s, id), (unsigned)s->n);
+    if (ui.blocked && hand) strcpy(t, ui.window && ui.kind != TABLE ? "Empty hand first" : "Empty hand and grid first");
+    else game_page_text(rx, x, note, 0);
+    game_page_text(rx, 2, t, 0);
+    shade(0, 128, 255, 2, 1);
+}
+
+/* A furnace's or a box's page i: a line on what is chosen, then its slots
+ * and the player's pack and belt (a big chest's rows scroll). */
+static void box_page(int i, char *t)
+{
+    unsigned k = ui.cursor, n = (ui.size + 8u) / 9u;
+    if (!i) info(t, ui.slot[45].n, ui.kind == FURNACE ? "FURNACE" : "CHEST", ui.kind == FURNACE ? 98 : 106);
+    else if (ui.kind == FURNACE) {
+        if (i > 3) { row(i == 7 ? 36 : 9u * (i - 3), k); return; }
+        if (i != 2) { cell(30, i == 1 ? 46 : 47, k); return; }
+        /* The fire left under the input, the progress as an arrow to the result. */
+        unsigned fire = ui.prop[1] ? ui.prop[0] * 13u / ui.prop[1] : 0, cook = ui.prop[2] * 28u / (ui.prop[3] ? ui.prop[3] : 200u);
+        if (fire > 13) fire = 13;
+        if (cook > 28) cook = 28;
+        rx[78] = 0x7e; rx[79] = 0x3c; rx[80] = 0x18;
+        shade(30, 30 + fire, 0x3c, 3, 2);
+        shade(30 + fire, 43, 0x3c, 1, 2);
+        shade(50, 50 + cook, 0x3c, 3, 2);
+        shade(50 + cook, 78, 0x3c, 1, 2);
+        cell(84, 48, k);
+    } else {
+        unsigned r = (k >= 64 ? k - 64 : 9 * n + k - 9) / 9;
+        if (r < ui.top) ui.top = (uint8_t)r;
+        if (r > ui.top + 6u) ui.top = (uint8_t)(r - 6);
+        r = ui.top + (unsigned)i - 1;
+        if (r >= n) { row(9 + 9 * (r - n), k); return; }
+        for (unsigned c = 0; c < 9 && r * 9 + c < ui.size; ++c) cell(1 + 14 * c, 64 + r * 9 + c, k);
+        if (r == n - 1) shade(0, 128, 0x80, 2, 2);      /* a line under the box's own rows */
+    }
+}
+
 static void pack_page(int i, char *t)
 {
     static const uint8_t figure[2][12] = {
         {0,128,192,190,162,190,190,162,190,192,128,0},
         {0,15,1,127,127,15,15,127,127,1,15,0}
     };
-    if (ui.window && i < 3) {
+    if (ui.window && ui.kind != TABLE) box_page(i, t);
+    else if (ui.window && i < 3) {
         for (int j = 0; j < 3; j++) cell(14*j, 46 + 3*i + j, ui.cursor);
         if (i == 1) { game_page_text(rx, 46, "->", 0); cell(59, 0, ui.cursor); }
         if (i == 0) game_page_text(rx, 50, "3x3 CRAFT", 0);
@@ -784,17 +877,8 @@ static void pack_page(int i, char *t)
             game_page_text(rx, 92, "->", 0);
             cell(108, 0, ui.cursor);
         }
-    } else if (i == 2 || i == 6) {
-        struct item *s = ui.slot + (i == 2 ? 45 : ui.cursor);
-        char id[6];
-        nn_snprintf(t, 36, "%s %s x%u", i == 2 ? "Hand" : "Slot", label(s, id), (unsigned)s->n);
-        game_page_text(rx, 2, t, 0);
-        if (ui.blocked && i == 2) {
-            memset(rx, 0, 128);
-            game_page_text(rx, -1, "Empty hand and grid first", 0);
-        } else game_page_text(rx, 88, i == 2 ? "3 split" : "5 move", 0);
-        shade(0, 128, 255, 2, 1);
-    } else row(i == 7 ? 36 : 9*(i-2), ui.cursor);
+    } else if (i == 2 || i == 6) info(t, i == 2, i == 2 ? "3 split" : "5 move", 88);
+    else row(i == 7 ? 36 : 9*(i-2), ui.cursor);
 }
 
 __attribute__((noinline)) static void panel(int i)
@@ -830,13 +914,6 @@ __attribute__((noinline)) static void panel(int i)
  * The text pages (HUD, belt, menus, the title screen) have gray too: pump()
  * draws them again for each phase (ui_page), so they need no memory of
  * their own. The picture goes out in rx, which is free wherever pump() runs. */
-static uint8_t view[6][2][64];
-static struct {
-    uint32_t next;
-    uint8_t phase, pages, ui, title;     /* pages: bit i, page i shows the view; ui: a text page; title: the title screen (1 connecting, 2 loading) */
-    uint16_t fps10;
-    const char *host;
-} gray;
 
 /* The title screen: a sky with the name, what it is doing, then the ground. */
 static void title(int i)

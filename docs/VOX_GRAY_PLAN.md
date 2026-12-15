@@ -177,3 +177,28 @@ from pump, about 630 B.
 The host simulator's SysTick follows the real clock while a connection is
 open, so pump()'s short busy waits no longer move simulated time ahead of
 the test server.
+
+## Furnace and chest (2026-12-15)
+
+vox now opens furnace and chest windows as well as the crafting table.
+
+- 0x2d picks the kind from the window type: crafting table, furnace, or any
+  other window with 1..54 slots, which is shown as a chest (hoppers,
+  dispensers and the like show as rows of 9 too).
+- A chest's items live in a union with the view buffer (`big.box[54]` over
+  `big.view`), so a 54-slot chest costs no extra RAM; the view pages are
+  marked dirty when a chest opens. Pack slots stay in ui.slot.
+- Furnace: input (slot 46), fuel (47), result (48). 0x31 properties 0..3
+  fill ui.prop: the fire bar is prop0/prop1 over 13 px, the cook arrow
+  prop2/prop3 (200 if unset) over 28 px.
+- Chest page: rows of 9 cells; a big chest scrolls so the cursor row stays
+  on screen, with a gray line between the chest and the pack rows.
+- Clicks send the window's own slot numbers; a furnace click on 46..48
+  sends 0..2, a chest slot sends its index, pack slots follow the window's
+  slots. vox_proto accepts up to 90 window items.
+- Esc/E closes only with an empty hand, as before ("Empty hand first").
+
+Sizes here (clang 18): vox text 25840 -> 27104, data 36, bss 5332. The
+user's toolchain makes vox about 10% smaller, so about 24.5 KB against the
+25600 B XIP slot; `make compact` on the user's machine is the real check.
+Deepest stack is still about 700 B.

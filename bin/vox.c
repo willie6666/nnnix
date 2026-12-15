@@ -550,18 +550,19 @@ __attribute__((noinline)) static void use(unsigned pressed, unsigned held, uint3
         return;
     }
     if (!aim(&h)) { if (ui.dug) dig(1); return; }
+    unsigned face = (h.axis == 1 ? 0u : h.axis == 2 ? 2u : 4u) + (h.step < 0);   /* the side hit, as the server numbers it */
     if ((pressed | held) & DIG) {
         if (ui.dug && memcmp(h.b, ui.block, sizeof ui.block)) dig(1);
         if (!ui.dug) {
             memcpy(ui.block, h.b, sizeof ui.block);
-            ui.face = (h.axis == 1 ? 0u : h.axis == 2 ? 2u : 4u) + (h.step < 0);
+            ui.face = (uint8_t)face;
             dig(0);
             if (ui.mode != 1) ui.dug = now;
         } else if (now - ui.dug >= ui.need) dig(2);
     } else if (pressed & PLACE) {
         begin(8);
         put_position(h.b);
-        put((h.axis == 1 ? 0u : h.axis == 2 ? 2u : 4u) + (h.step < 0));
+        put(face);
         put_item(hand());
         put_be(0x080808, 3);
         send();

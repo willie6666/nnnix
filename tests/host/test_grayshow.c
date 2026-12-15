@@ -61,7 +61,7 @@ static unsigned level_at(const uint8_t *planes, unsigned x, unsigned y)
     return (planes[at] >> bit & 1u) | (planes[NNGRAY_FRAME + at] >> bit & 1u) << 1;
 }
 
-static const uint8_t nngray4_bayer[8][8] = {
+static const uint8_t bayer_ref[8][8] = {
     { 0, 32,  8, 40,  2, 34, 10, 42}, {48, 16, 56, 24, 50, 18, 58, 26},
     {12, 44,  4, 36, 14, 46,  6, 38}, {60, 28, 52, 20, 62, 30, 54, 22},
     { 3, 35, 11, 43,  1, 33,  9, 41}, {51, 19, 59, 27, 49, 17, 57, 25},
@@ -72,7 +72,24 @@ static const uint8_t nngray4_bayer[8][8] = {
  * value * 3 / 64) mod 3; it is dark while the slot is below its level. */
 static int expect_dark(unsigned level, unsigned phase, unsigned x, unsigned y)
 {
-    return (phase + nngray4_bayer[y % 8][x % 8] * 3u / 64u) % 3u < level;
+    return (phase + bayer_ref[y % 8][x % 8] * 3u / 64u) % 3u < level;
+}
+
+static void masks(void)
+{
+    CHECK_EQ_INT(memcmp(nngray4_bayer, bayer_ref, sizeof bayer_ref), 0);
+    for (unsigned phase = 0; phase < NNGRAY4_PHASES; ++phase) {
+        uint8_t dark1[8], dark2[8];
+        nngray4_masks(phase, dark1, dark2);
+        for (unsigned y = 0; y < 8; ++y)
+            for (unsigned x = 0; x < 8; ++x) {
+                CHECK_EQ_INT(dark1[x] >> y & 1u, expect_dark(1, phase, x, y));
+                CHECK_EQ_INT(dark2[x] >> y & 1u, expect_dark(2, phase, x, y));
+            }
+        /* Both old output assignments happened for each column in order. */
+        nngray4_masks(phase, dark1, dark1);
+        CHECK_EQ_INT(memcmp(dark1, dark2, sizeof dark1), 0);
+    }
 }
 
 static void phases(void)
@@ -196,6 +213,7 @@ static void screens(void)
 
 int main(void)
 {
+    masks();
     phases();
     schedule();
     helpers();

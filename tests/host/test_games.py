@@ -5,6 +5,8 @@ build/host/sim_NAME): each starts, plays from a script, ends with quit, and
 draws what it should (run by `make host-test`)."""
 import importlib.util
 import json
+import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -143,6 +145,29 @@ rc, out, _ = run('slide', '63000:space', '65534:+space', '65552:-space', '71500:
                  args=['-q', str(chart)])
 check(rc == 0 and 'slide: Three: score 1, F, 0 of 3 notes' in out,
       f'slide: short blow across timestamp wrap credits only its duration: {out!r}')
+
+# The first 24 short notes fill the ring before play starts. The release
+# arrives before a draw can admit note 25; the held interval still counts.
+dense = Path(chart_dir.name) / 'dense.nns'
+notes = [(i, 1, 0, 0, 0) for i in range(24)] + [(24, 13, 0, 0, 0)]
+dense.write_bytes(b'NNSL' + struct.pack('<BBHIHH', 1, 48, len(notes), 200, 1200, 600)
+                  + b'Dense'.ljust(32, b'\0') + b''.join(struct.pack('<IHhhH', *n) for n in notes))
+rc, out, _ = run('slide', '1000:space', '3400:+space', '3538:-space', '5500:esc', args=['-q', str(dense)])
+check(rc == 0 and 'slide: Dense: score 5600, S, 25 of 25 notes, best combo 25' in out,
+      f'slide: a full note window preserves held credit through release: {out!r}')
+
+# At capacity, a long first note must not block admission after a shorter
+# note ends behind it. Above capacity the extra note gets no retroactive credit.
+for label, notes, expected in (
+    ('Overlap', [(0, 200, 0, 0, 0)] * 23 + [(0, 10, 0, 0, 0), (10, 5, 0, 0, 0)],
+     'score 5600, S, 25 of 25 notes, best combo 25'),
+    ('Overflow', [(0, 200, 0, 0, 0)] * 24 + [(1, 249, 0, 0, 0)],
+     'score 5320, S, 24 of 25 notes, best combo 24'),
+):
+    dense.write_bytes(b'NNSL' + struct.pack('<BBHIHH', 1, 48, len(notes), 300, 1200, 600)
+                      + label.encode().ljust(32, b'\0') + b''.join(struct.pack('<IHhhH', *n) for n in notes))
+    rc, out, _ = run('slide', '1000:space', '3400:+space', '3780:-space', '5600:esc', args=['-q', str(dense)])
+    check(rc == 0 and f'slide: {label}: {expected}' in out, f'slide: {label} at window capacity: {out!r}')
 
 check(dark(shots[500], 0, 0, 128, 12) > 40, 'slide shows the title')
 # Speed 4 (60%): the chart's 60 px/s is 36 px/s, so 540 ms before it starts
@@ -301,27 +326,39 @@ check(on[300][:39] == off[300][:39] and on[300][40:47] != off[300][40:47], 'slid
 _, _, shots = run('slide', '300:shot', '400:pad6', '500:shot', '700:esc', args=['-q', str(songs)])
 check(shots[300][:6] != shots[500][:6], 'slide: keypad 6 in the list shows the knob turned on')
 
-# The stack: programs get 1 KiB, and the kernel's system calls and the
-# context switch run on it too (on the board slide peaked at 640 bytes while
-# playing once its screens stopped being inlined into cmd_slide; at 888 Bad
-# Apple ran into the red zone and reset the board). The frames on the two
-# deepest paths, from clang's -fstack-usage, must stay small.
+# Measure firmware-compiled frames on the deepest application-side paths.
+# Sum tail calls too for a conservative bound; the firmware library's
+# indirect calls, system calls and interrupt/context frames need additional
+# headroom and ultimately a board high-water measurement. The task has 1 KiB
+# including its 128-byte red zone, so cap these paths at half that stack.
 with tempfile.TemporaryDirectory() as d:
     frames = {}
-    for src in ('bin/slide.c', 'bin/game.c'):
-        r = subprocess.run(['clang', '--target=arm-none-eabi', '-mcpu=cortex-m0', '-mthumb', '-Os', '-ffreestanding',
-                            '-fno-builtin', '-ffunction-sections', '-fdata-sections', '-fropi', '-frwpi', '-std=c11',
-                            '-Isdk/include', '-Ilib', '-fstack-usage', '-c', src, '-o', f'{d}/{Path(src).stem}.o'],
+    for src, opt, defs in (('bin/slide.c', '-Oz', []), ('bin/game.c', '-Os', []),
+                           ('bin/main.c', '-Os', ['-DMAIN=cmd_slide']), ('sdk/crt0.c', '-Os', [])):
+        stem = Path(src).stem
+        r = subprocess.run([os.environ.get('CLANG') or 'clang', '--target=arm-none-eabi', '-mcpu=cortex-m0',
+                            '-mthumb', opt, '-ffreestanding', '-fno-builtin', '-ffunction-sections',
+                            '-fdata-sections', '-fropi', '-frwpi', '-std=c11', '-Isdk/include', '-Ilib',
+                            '-fstack-usage', *defs, '-c', src, '-o', f'{d}/{stem}.o'],
                            cwd=ROOT, capture_output=True, text=True)
         check(r.returncode == 0, f'{src} builds with -fstack-usage: {r.stderr[-300:]}')
-        su = Path(d) / f'{Path(src).stem}.su'
+        su = Path(d) / f'{stem}.su'
         for line in su.read_text().splitlines() if su.exists() else []:
-            where, size, _ = line.split('\t')
-            frames[where.rsplit(':', 1)[-1]] = int(size)
-    playing = sum(frames.get(f, 999) for f in ('cmd_slide', 'play', 'game_poll'))
-    listing = sum(frames.get(f, 999) for f in ('cmd_slide', 'choose', 'draw_list'))
-    check(playing <= 400, f'slide: frames while playing {playing} bytes (cmd_slide, play, game_poll)')
-    check(listing <= 400, f'slide: frames while listing {listing} bytes (cmd_slide, choose, draw_list)')
+            where, size, kind = line.split('\t')
+            frames[where.rsplit(':', 1)[-1]] = int(size) if kind == 'static' else 999
+
+    def track(name, *path):
+        total = sum(frames.get(f, 999) for f in ('_start', 'main', 'cmd_slide', *path))
+        check(total <= 512, f'slide: {name} app stack frames total {total} bytes (limit 512)')
+
+    polling = ('play_chart', 'play', 'game_show_until', 'game_wait_until', 'game_poll', 'slide_input')
+    track('input scoring', *polling, 'score_until', 'score_to', 'pitch_at', '__aeabi_idiv')
+    track('input chart read through syscall boundary', *polling, 'score_until', 'peek_start')
+    track('input held keys', *polling, 'game_held')
+    track('LCD write through syscall boundary', 'play_chart', 'play', 'game_show_until')
+    track('note sound through syscall boundary', 'play_chart', 'play', 'sound_set', 'put')
+    track('chart list drawing', 'choose', 'draw_list', 'game_text', 'draw')
+    track('chart list formatting to firmware ABI', 'choose', 'draw_list', 'nn_snprintf')
 
 # Scroll speed: -x 8 (100%) puts the same note at x 52-112; keypad 7 goes
 # one faster and past 10 round to 1; [ slower; the end reports it.
@@ -340,6 +377,12 @@ rc, out, _ = run('slide', '1000:space', '1500:pad7', '1700:pad7', '2000:space', 
 check(', speed 3' in out, f'slide: keypad 7 faster: {out!r}')
 rc, out, _ = run('slide', '500:esc', args=['-x', '11', str(chart)])
 check(rc == 2 and 'usage' in out, f'slide -x 11 is refused: {out!r}')
+
+for bad_args in (('-x',), ('-x8',), ('-x', ''), ('-x', '9999999999999'), ('-w', 'unknown'), ('--',)):
+    rc, out, _ = run('slide', '500:esc', args=bad_args)
+    check(rc == 2 and 'usage' in out, f'slide rejects invalid arguments {bad_args}: {out!r}')
+rc, out, _ = run('slide', '500:esc', args=['-q', '-x', '0008', '-w', 'triangle', str(chart)])
+check(rc == 0 and 'usage' not in out, f'slide accepts decimal flags and waveform names: {out!r}')
 
 print(f'test_games: {checks} checks, {failures} failed')
 sys.exit(1 if failures else 0)

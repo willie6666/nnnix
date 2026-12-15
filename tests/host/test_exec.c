@@ -1,0 +1,112 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "../../kernel/exec.c"
+#include "check.h"
+
+static struct {
+    struct nxe_header h;
+    uint32_t text;
+} fixture;
+static union {
+    struct loaded_image align;
+    uint8_t buf[128];
+} heap;
+static unsigned offset, allocated, locked, closed, probes, fail_alloc;
+
+uint32_t lfs_crc(uint32_t crc, const void *buf, size_t n)
+{
+    const uint8_t *p = buf;
+    while (n--) {
+        crc ^= *p++;
+        for (unsigned bit = 0; bit < 8; ++bit)
+            crc = (crc >> 1) ^ ((0u - (crc & 1u)) & 0xedb88320u);
+    }
+    return crc;
+}
+
+int vfs_open(const char *p, int f) { (void)p; (void)f; offset = 0; return 1; }
+int vfs_close(int fd) { (void)fd; CHECK(!locked); ++closed; return 0; }
+int vfs_lseek(int fd, int32_t off, int whence)
+{
+    (void)fd;
+    offset = whence == SEEK_END ? sizeof fixture : (unsigned)off;
+    return (int)offset;
+}
+int vfs_read(int fd, void *buf, uint32_t n)
+{
+    (void)fd;
+    if (n > sizeof fixture - offset) n = sizeof fixture - offset;
+    memcpy(buf, (uint8_t *)&fixture + offset, n);
+    offset += n;
+    return (int)n;
+}
+
+void xip_lock(void)
+{
+    CHECK(!locked);
+    /* At this point another loader may hold the lock and need all remaining
+     * heap space to grow its image for RAM fallback. This waiter must not
+     * have allocated any of that space. */
+    CHECK(!allocated);
+    locked = 1;
+}
+void xip_unlock(void) { CHECK(locked); locked = 0; }
+void *kmalloc(size_t size)
+{
+    CHECK(locked && !allocated && size <= sizeof heap);
+    if (fail_alloc) return 0;
+    allocated = (unsigned)size;
+    return heap.buf;
+}
+void kfree(void *p) { if (p) { CHECK(p == heap.buf && allocated); allocated = 0; } }
+int kmem_grow(void *p, size_t size)
+{
+    CHECK(locked && p == heap.buf && allocated && size <= sizeof heap);
+    allocated = (unsigned)size;
+    return 0;
+}
+uint32_t xip_base(void) { return 0; }
+const uint8_t *xip_find(uint32_t crc, uint32_t size)
+{
+    (void)crc; (void)size;
+    CHECK(locked && allocated);
+    ++probes;
+    return 0;
+}
+uint32_t xip_begin(uint32_t size) { (void)size; CHECK(locked && allocated); return 0; }
+int xip_write(uint32_t addr, const uint32_t *p, uint32_t n)
+{ (void)addr; (void)p; (void)n; CHECK(0); return -1; }
+int xip_commit(uint32_t addr, uint32_t size, uint32_t crc)
+{ (void)addr; (void)size; (void)crc; CHECK(0); return -1; }
+void xip_register(struct loaded_image *p) { CHECK(locked && allocated && !p->slot); }
+void xip_release(struct loaded_image *p) { kfree(p); }
+int spawn_child(const struct nn_spawn *r, struct loaded_image *p, struct task **paused)
+{
+    (void)paused;
+    CHECK(!locked && allocated && !p->slot && r->stack == DEFAULT_STACK);
+    const uint8_t *sb = (const uint8_t *)(p + 1);
+    CHECK(sb[0] == 0 && sb[3] == 0);
+    CHECK(!memcmp(sb + 4, &fixture.text, sizeof fixture.text));
+    xip_release(p);
+    return 2;
+}
+
+int main(void)
+{
+    fixture.text = 0x12345678;
+    fixture.h = (struct nxe_header){ .magic = NXE_MAGIC, .version = NXE_VERSION,
+        .text = 4, .entry = 1, .bss = 4, .text_crc = ~lfs_crc(~0u, &fixture.text, 4) };
+    fixture.h.data_crc = ~lfs_crc(~0u, &fixture.h, offsetof(struct nxe_header, data_crc));
+    char *argv[] = { "fixture.nxe", 0 };
+    struct nn_exec req = { .path = argv[0], .argv = argv, .argc = 1, .fd_in = -1, .fd_out = -1 };
+    fail_alloc = 1;
+    CHECK_EQ_INT(exec_program(&req), SYS_ENOMEM);
+    CHECK_EQ_INT(probes, 0);
+    CHECK_EQ_INT(closed, 1);
+    CHECK(!locked && !allocated);
+    fail_alloc = 0;
+    CHECK_EQ_INT(exec_program(&req), 2);
+    CHECK_EQ_INT(probes, 1);
+    CHECK_EQ_INT(closed, 2);
+    CHECK(!locked && !allocated);
+    return check_summary("test_exec");
+}

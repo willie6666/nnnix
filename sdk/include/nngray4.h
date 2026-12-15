@@ -71,6 +71,31 @@ static const uint8_t nngray4_phase_masks[NNGRAY4_PHASES][2][8] = {
     { { 0x00, 0x99, 0x00, 0xe7, 0x00, 0x99, 0x00, 0x7f }, { 0xaa, 0xdd, 0xaa, 0xf7, 0xaa, 0xdd, 0xaa, 0x7f } },
 };
 
+/* Kept for SDK source compatibility with clients that use the Bayer cell.
+ * The renderer uses the smaller precomputed phase table above. */
+static const uint8_t nngray4_bayer[8][8] = {
+    { 0, 32,  8, 40,  2, 34, 10, 42}, {48, 16, 56, 24, 50, 18, 58, 26},
+    {12, 44,  4, 36, 14, 46,  6, 38}, {60, 28, 52, 20, 62, 30, 54, 22},
+    { 3, 35, 11, 43,  1, 33,  9, 41}, {51, 19, 59, 27, 49, 17, 57, 25},
+    {15, 47,  7, 39, 13, 45,  5, 37}, {63, 31, 55, 23, 61, 29, 53, 21},
+};
+
+/* For a phase and column x & 7: the rows (bits) dark at level 1 (dark1)
+ * and at level 2 (dark2). Level 3 is always dark, level 0 never. */
+static inline void nngray4_masks(unsigned phase, uint8_t dark1[8], uint8_t dark2[8])
+{
+    for (unsigned x = 0; x < 8; ++x) {
+        uint8_t a = 0, b = 0;
+        for (unsigned y = 0; y < 8; ++y) {
+            unsigned slot = phase + nngray4_bayer[y][x] * NNGRAY4_PHASES / 64u;
+            if (slot >= NNGRAY4_PHASES) slot -= NNGRAY4_PHASES;
+            if (slot < 1) a |= (uint8_t)(1u << y);
+            if (slot < 2) b |= (uint8_t)(1u << y);
+        }
+        dark1[x] = a; dark2[x] = b;
+    }
+}
+
 /* One page (128 bytes) of the 1-bit picture for a phase. */
 static inline void nngray4_page(uint8_t *out, const uint8_t *planes, unsigned page, unsigned phase)
 {

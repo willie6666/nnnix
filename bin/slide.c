@@ -76,6 +76,8 @@ static struct note win[WINDOW];
 static uint32_t judged_slots;
 _Static_assert(WINDOW <= 32, "one bit for each judged note");
 static unsigned win_first, win_n;      /* a ring of the notes on screen, oldest first */
+/* Each argument is below twice WINDOW, so only one wrap is needed. */
+static unsigned ring(unsigned i) { return i < WINDOW ? i : i - WINDOW; }
 static unsigned loaded;               /* notes read from the file */
 static uint8_t stage[8 * NOTE_BYTES];
 static unsigned stage_at, stage_n;
@@ -230,7 +232,7 @@ static int peek_start(int32_t *start)
 static void load_note(void)
 {
     const uint8_t *p = stage + stage_at++ * NOTE_BYTES;
-    unsigned i = (win_first + win_n++) % WINDOW;
+    unsigned i = ring(win_first + win_n++);
     struct note *n = &win[i];
     n->start = le32(p);
     n->len = (uint16_t)le16(p + 4);
@@ -384,7 +386,7 @@ static const char *judge(struct note *n, struct result *r, unsigned *label_ms, u
 
 /* Inputs are consumed between frames as well as at draw time. Credit the
  * state that was actually held in each interval, not the final sample for
- * the entire frame. No device calls are made from the scoring callback. */
+ * the entire frame. */
 static struct {
     struct result *result;
     const char *label;
@@ -405,7 +407,7 @@ SCREEN static void score_to(int32_t t)
 {
     if (t <= live.t) return;
     for (unsigned i = 0; i < win_n; ++i) {
-        unsigned j = (win_first + i) % WINDOW, bit = 1u << j;
+        unsigned j = ring(win_first + i), bit = 1u << j;
         struct note *n = &win[j];
         int32_t s = (int32_t)n->start, e = s + n->len;
         if ((judged_slots & bit) || s >= t) continue;
@@ -422,13 +424,55 @@ SCREEN static void score_to(int32_t t)
     live.t = t;
 }
 
+/* A full window is not necessarily full of active notes: a long note
+ * can outlive shorter ones behind it. Discard the first judged note,
+ * preserving the order of all remaining notes. */
+static int free_slot(int32_t t)
+{
+    if (!judged_slots) {
+        int32_t end = INT32_MAX;
+        for (unsigned i = 0; i < WINDOW; ++i) {
+            int32_t e = (int32_t)(win[i].start + win[i].len);
+            if (e < end) end = e;
+        }
+        if (end > t) return 0;
+        /* With more than WINDOW simultaneous notes the excess ones only
+         * start scoring when a slot frees up. Never evict an active note. */
+        score_to(end);
+        if (!judged_slots) return 0;
+    }
+    unsigned slot = win_first;
+    while (!(judged_slots >> slot & 1u)) slot = ring(slot + 1);
+    judged_slots &= ~(1u << slot);
+    while (slot != win_first) {
+        unsigned prev = ring(slot + WINDOW - 1);
+        win[slot] = win[prev];
+        slot = prev;
+    }
+    win_first = ring(win_first + 1);
+    --win_n;
+    return 1;
+}
+
+/* Admit notes along the same timeline used for timestamped input and
+ * drawing, without consuming held time before freeing an available slot. */
+SCREEN static void score_until(int32_t t)
+{
+    int32_t next;
+    while (peek_start(&next) && next <= t + chart.ahead) {
+        if (win_n == WINDOW && (next > t + (int32_t)FRAME_MS || !free_slot(t))) break;
+        load_note();
+    }
+    score_to(t);
+}
+
 static void slide_input(const struct nn_input_event *e, unsigned action, uint32_t now)
 {
     int edge = (action & BLOW) || (e->type == NN_INPUT_MOUSE && e->code != live.buttons);
     if (!edge && !(action & (GAME_UP | GAME_DOWN)) &&
         !(e->type == NN_INPUT_MOUSE && e->dy) && !(e->type == NN_INPUT_KNOB && knob_on)) return;
     uint32_t at = now - (uint16_t)(now - e->ms);       /* latest matching 16-bit tick */
-    score_to((int32_t)(at - live.epoch));
+    score_until((int32_t)(at - live.epoch));
     if (e->type == NN_INPUT_MOUSE) {
         live.buttons = e->code;
         if (!(knob_on && game_knob() >= 0)) live.pitch -= e->dy * sens;
@@ -473,33 +517,21 @@ SCREEN static void play(struct result *r)
         if (knob_keys(pressed)) knob_until = now + 1000u;
         game_mouse_dy();               /* moves already applied by the watcher */
 
-        /* Notes that came into view, then what this frame played of each. */
-        int32_t next;
-        while (peek_start(&next) && next <= t + chart.ahead) {
-            if (win_n == WINDOW) {
-                /* On dense charts, sacrifice the already-scored trail rather
-                 * than let it prevent an imminent note from scoring. */
-                if (!(judged_slots >> win_first & 1u) || next > t + (int32_t)FRAME_MS) break;
-                win_first = (win_first + 1) % WINDOW;
-                --win_n;
-            }
-            load_note();
-        }
-        score_to(t);
+        score_until(t);
         int step = held & GAME_UP ? 64 : held & GAME_DOWN ? -64 : 0;
         if (step && (int32_t)(now - live.repeat_at) >= 0) live.repeat_at += KEY_REPEAT;
         else step = 0;
         cursor_step(step);
         sound_set(live.pitch >> 2, live.blowing);
         while (win_n && (judged_slots >> win_first & 1u) && (int32_t)(win[win_first].start + win[win_first].len) < t - chart.behind) {
-            win_first = (win_first + 1) % WINDOW;
+            win_first = ring(win_first + 1);
             win_n--;
         }
 
         game_clear();
         for (int oct = -1; oct <= 1; ++oct)                      /* the Cs, dotted */
             for (int x = 0; x < GAME_W; x += 8) game_pixel(x, ypix(oct * 192), 1);
-        for (unsigned i = 0; i < win_n; ++i) draw_note(&win[(win_first + i) % WINDOW], t);
+        for (unsigned i = 0; i < win_n; ++i) draw_note(&win[ring(win_first + i)], t);
         draw_cursor(live.pitch, live.blowing);
         game_fill(0, 0, GAME_W, Y_TOP - 1, 0);
         game_number(0, 0, r->score);
@@ -822,11 +854,11 @@ static void preview_tick(uint32_t now)
     }
     while (win_n < WINDOW && peek_start(&next) && next <= t) load_note();
     while (win_n && (int32_t)(win[win_first].start + win[win_first].len) <= t) {
-        win_first = (win_first + 1) % WINDOW;
+        win_first = ring(win_first + 1);
         win_n--;
     }
     for (unsigned i = 0; i < win_n; ++i) {
-        const struct note *n = &win[(win_first + i) % WINDOW];
+        const struct note *n = &win[ring(win_first + i)];
         if ((int32_t)n->start <= t) { sound_set(pitch_at(n, (int)(t - (int32_t)n->start)), 1); return; }
     }
     sound_set(0, 0);
@@ -941,12 +973,13 @@ SCREEN static int choose(unsigned *selected_entry)
 static int number(const char *s, int lo, int hi, int *out)
 {
     int v = 0;
-    if (!s || !*s) return 1;
+    if (!*s) return 1;
     for (; *s; ++s) {
-        if (*s < '0' || *s > '9' || v > 1000) return 1;
+        if (*s < '0' || *s > '9') return 1;
         v = v * 10 + (*s - '0');
+        if (v > hi) return 1;
     }
-    if (v < lo || v > hi) return 1;
+    if (v < lo) return 1;
     *out = v;
     return 0;
 }
@@ -957,25 +990,40 @@ SCREEN static void report(const struct result *r)
            r->stopped ? "stopped" : grade(r), r->hits, chart.count, r->best_combo, volume, speed);
 }
 
+SCREEN static void play_chart(struct result *r, int from_list)
+{
+    do {
+        play(r);
+        report(r);
+        if (read_error) { printf("slide: the chart could not be read to its end\n"); break; }
+    } while (results(r, from_list));
+}
+
 int cmd_slide(int argc, char **argv)
 {
     const char *arg = 0;
     int bad = 0;
     for (int i = 1; i < argc && !bad; ++i) {
-        if (!strcmp(argv[i], "-q")) sound = 0;
-        else if (!strcmp(argv[i], "-s")) bad = number(i + 1 < argc ? argv[++i] : 0, 1, 64, &sens);
-        else if (!strcmp(argv[i], "-o")) bad = number(i + 1 < argc ? argv[++i] : 0, 0, 2, &octave);
-        else if (!strcmp(argv[i], "-v")) bad = number(i + 1 < argc ? argv[++i] : 0, 0, 10, &volume);
-        else if (!strcmp(argv[i], "-x")) bad = number(i + 1 < argc ? argv[++i] : 0, 1, 10, &speed);
-        else if (!strcmp(argv[i], "-k")) knob_on = 1;
-        else if (!strcmp(argv[i], "-r")) knob_reverse = 1;
-        else if (!strcmp(argv[i], "-w") && i + 1 < argc) {
-            ++i;
+        const char *opt = argv[i];
+        if (opt[0] != '-' && !arg) { arg = opt; continue; }
+        if (opt[0] != '-' || !opt[1] || opt[2]) { bad = 1; break; }
+        switch (opt[1]) {
+        case 'q': sound = 0; continue;
+        case 'k': knob_on = 1; continue;
+        case 'r': knob_reverse = 1; continue;
+        }
+        if (++i == argc) { bad = 1; break; }
+        switch (opt[1]) {
+        case 's': bad = number(argv[i], 1, 64, &sens); break;
+        case 'o': bad = number(argv[i], 0, 2, &octave); break;
+        case 'v': bad = number(argv[i], 0, 10, &volume); break;
+        case 'x': bad = number(argv[i], 1, 10, &speed); break;
+        case 'w':
             bad = number(argv[i], 0, NN_WAVES - 1, &wave);
             for (int w = 0; w < NN_WAVES && bad; ++w) if (!strcmp(argv[i], wave_names[w])) { wave = w; bad = 0; }
+            break;
+        default: bad = 1; break;
         }
-        else if (argv[i][0] != '-' && !arg) arg = argv[i];
-        else bad = 1;
     }
     if (bad) {
         printf("usage: slide [-q] [-k] [-r] [-v VOLUME 0-10] [-x SPEED 1-10]\n"
@@ -986,24 +1034,16 @@ int cmd_slide(int argc, char **argv)
     struct nn_stat st;
     int is_dir = !arg || (sys_stat(arg, &st) == 0 && st.type == NN_TYPE_DIR);
     struct result r;
-    if (!is_dir) {
-        if (open_chart(arg, 0)) return 1;
-        if (game_open("slide")) { close_chart(); return 1; }
-        game_pad_map(6, GAME_KNOB);
-        sound_start();
-        int again = title_screen();
-        while (again) {
-            play(&r);
-            report(&r);
-            if (read_error) { printf("slide: the chart could not be read to its end\n"); break; }
-            again = results(&r, 0);
-        }
-    } else {
+    if (is_dir) {
         if (arg) nn_snprintf(dir, sizeof dir, "%s", arg);
         else if (sys_getcwd(dir, sizeof dir) <= 0) strcpy(dir, "/");
-        if (game_open("slide")) return 1;                 /* the devices first: the list takes what is left */
-        game_pad_map(6, GAME_KNOB);
-        sound_start();
+    } else if (open_chart(arg, 0)) return 1;
+    if (game_open("slide")) { close_chart(); return 1; }
+    game_pad_map(6, GAME_KNOB);
+    sound_start();
+    if (!is_dir) {
+        if (title_screen()) play_chart(&r, 0);
+    } else {
         if (load_list()) {
             if (list) sys_free(list);
             sound_stop();
@@ -1012,13 +1052,7 @@ int cmd_slide(int argc, char **argv)
         }
         unsigned selected = ~0u;                         /* none yet: the top of the list */
         while (choose(&selected)) {
-            int again = 1;
-            while (again) {
-                play(&r);
-                report(&r);
-                if (read_error) { printf("slide: the chart could not be read to its end\n"); break; }
-                again = results(&r, 1);
-            }
+            play_chart(&r, 1);
             close_chart();
         }
         if (skipped) printf("slide: %u files in %s were not charts\n", skipped, dir);

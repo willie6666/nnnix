@@ -62,7 +62,6 @@ static int wait_ready(uint32_t timeout_ms)
 }
 
 static uint32_t jedec_id;
-static uint32_t read_jedec_id(void);
 
 void spiflash_init(void)
 {
@@ -76,16 +75,15 @@ void spiflash_init(void)
     SPI_CNTRL(SPI2_BASE) = BIT(2) | (8u << 3);  /* master, mode 0, 8 bits */
     SPI_DIVIDER(SPI2_BASE) = DIVIDER;
     SPI_SSR(SPI2_BASE) = 0;
-    cs(0);
-    simple(CMD_RELEASE_POWER_DOWN);
-    delay_us(5);
-    /* Soldered board flash: probe before fsd starts, not from menu or stats. */
-    jedec_id = read_jedec_id();
+    (void)spiflash_probe_size();
 }
 
 static uint32_t read_jedec_id(void)
 {
     timed_out = 0;
+    cs(0);
+    simple(CMD_RELEASE_POWER_DOWN);
+    delay_us(5);
     cs(1);
     xfer(CMD_JEDEC_ID);
     uint32_t id = (uint32_t)xfer(0) << 16;
@@ -102,6 +100,14 @@ uint32_t spiflash_size(void)
     uint32_t id = jedec_id, cap = id & 0xffu;
     if (id == 0 || id == 0xffffffu || cap < 0x10u || cap > 0x18u) return 0;
     return 1u << cap;                           /* Winbond: 0x15 = 2 MiB, 0x17 = 8 MiB */
+}
+
+uint32_t spiflash_probe_size(void)
+{
+    uint32_t size = spiflash_size();
+    if (size) return size;
+    jedec_id = read_jedec_id();
+    return spiflash_size();
 }
 
 /* Reads move 32 bits per SPI transfer (the length field 0 means 32; the

@@ -19,6 +19,10 @@ budget. Slot sizes include alignment and headers, and fitting the slot
 does not guarantee enough free RAM at run time. Use the launcher or
 `launch vox` to free the shell's RAM.
 
+To check that the standard build still reserves enough APROM for Slide,
+run `python3 tools/nnsize.py --require slide build/nnnix.bin` after
+`make all`. The compact build automatically checks the Vox slot.
+
 The compact profile omits diagnostic transfer benchmarks, the raw SPI
 flash dump, scheduler demos and fault-injection commands. Install
 `mkfile`, `sum`, `sysctl`, `netstat`, `nc`, `ntpdate` and `date`

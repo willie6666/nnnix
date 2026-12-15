@@ -27,7 +27,7 @@
  * 192-byte frame under everything, the usage message included. */
 
 enum { BODY_CLOSE, BODY_LENGTH, BODY_CHUNKED };
-#define BAD_CHUNKS 1                     /* body(): a chunked body not as it should be */
+enum { BAD_CHUNKS = 1, EARLY_CLOSE };      /* body(): framing errors, distinct from syscall errors */
 
 struct get {
     char url[URL_MAX];                   /* the current URL; a redirect replaces it */
@@ -230,20 +230,19 @@ static int fill(struct get *g)
 
 /* The next chunk's size, after the CRLF that ends the previous chunk's data
  * (first: none). After the last chunk (size 0), its trailer is read too.
- * 0, BAD_CHUNKS, or a negative error (SYS_EIO for a body cut short). */
+ * 0, BAD_CHUNKS, EARLY_CLOSE, or a negative syscall error. */
 static int chunk(struct get *g, int first, uint32_t *size)
 {
     int c;
-    if (!first && (c = read_line(g))) return c == -1 ? SYS_EIO : c < 0 ? c : BAD_CHUNKS;
-    if ((c = read_line(g)) < 0) return c == -1 ? SYS_EIO : c;
+    if (!first && (c = read_line(g))) return c == -1 ? EARLY_CLOSE : c < 0 ? c : BAD_CHUNKS;
+    if ((c = read_line(g)) < 0) return c == -1 ? EARLY_CLOSE : c;
     const char *end = c < LINE_MAX ? url_number(g->line, 16, size) : 0;
     if (!end || (*(end = url_skip_blanks(end)) && *end != ';')) return BAD_CHUNKS;   /* SIZE [;extensions] */
-    while (!*size && (c = read_line(g))) if (c < 0) return c == -1 ? SYS_EIO : c;   /* the trailer */
+    while (!*size && (c = read_line(g))) if (c < 0) return c == -1 ? EARLY_CLOSE : c;   /* the trailer */
     return 0;
 }
 
-/* The body to g->out: 0, BAD_CHUNKS, or a negative error (SYS_EIO also for a
- * body cut short). */
+/* The body to g->out: 0, BAD_CHUNKS, EARLY_CLOSE, or a negative syscall error. */
 __attribute__((noinline)) static int body(struct get *g)
 {
     int c, chunks = 0;
@@ -254,7 +253,7 @@ __attribute__((noinline)) static int body(struct get *g)
             if (!left) return 0;
         }
         if (g->body == BODY_LENGTH && g->got >= g->length) return 0;
-        if ((c = fill(g)) < 0) return c != -1 ? c : g->body == BODY_CLOSE ? 0 : SYS_EIO;
+        if ((c = fill(g)) < 0) return c != -1 ? c : g->body == BODY_CLOSE ? 0 : EARLY_CLOSE;
         uint32_t n = g->have - g->at;
         if (g->body == BODY_LENGTH && n > g->length - g->got) n = g->length - g->got;
         if (g->body == BODY_CHUNKED && n > left) n = left;
@@ -306,7 +305,7 @@ __attribute__((noinline)) static int run(struct get *g, const char *file)
     int c = to_stdout ? 0 : nn_save_finish(g->out, file, temp, e);
     if (e == SYS_EINTR) return 130;
     if (e) {
-        report("wget: %s after %u bytes\n", e == BAD_CHUNKS ? "a malformed chunked body" : e == SYS_EIO ?
+        report("wget: %s after %u bytes\n", e == BAD_CHUNKS ? "a malformed chunked body" : e == EARLY_CLOSE ?
                "connection closed early" : errstr(e), g->got);
         return 1;
     }

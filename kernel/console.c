@@ -104,14 +104,17 @@ static uint32_t glyph(char c, int i)
     return i < 3 ? (font3x5[ch] >> (5 * i)) & 0x1fu : 0;
 }
 
+/* In 3x5 mode each group of three LCD pages spans four 6-pixel rows. */
+static int page_row(int p) { return small ? p + p / 3 : p; }
+
 /* The pixel columns x_hi down to x_lo of page p, which shows rows r0 = the
  * first that reaches into it, with text a, and r0 + 1 with text b (0: blank). */
-static int paint_rows(int p, int x_lo, int x_hi, const char *a, const char *b)
+static int paint_rows(int p, int r0, int x_lo, int x_hi, const char *a, const char *b)
 {
     const struct shape *s = &shapes[small];
-    int r0 = 8 * p / s->h, top0 = r0 * s->h - 8 * p, top1 = top0 + s->h;
+    int shift = 8 * p - r0 * s->h, top1 = s->h - shift;
     int cx = view ? -1 : vt.x, cy = vt.y, under = 1 << (s->h - 1);
-    if (top1 >= 8) b = 0;
+    if (!small) b = 0;
     if (run_begin(p, x_hi)) return -1;
     int col = x_hi / s->w, i = x_hi % s->w;
     for (int x = x_hi; x >= x_lo; --x) {
@@ -119,7 +122,7 @@ static int paint_rows(int p, int x_lo, int x_hi, const char *a, const char *b)
         if (col < s->cols) {
             if (a) {
                 uint32_t g = glyph(a[col], i) | (col == cx && r0 == cy ? (uint32_t)under : 0);
-                bits |= top0 >= 0 ? g << top0 : g >> -top0;
+                bits |= g >> shift;
             }
             if (b) bits |= (glyph(b[col], i) | (col == cx && r0 + 1 == cy ? (uint32_t)under : 0)) << top1;
         }
@@ -136,8 +139,8 @@ static int paint_rows(int p, int x_lo, int x_hi, const char *a, const char *b)
 static int paint(int p, int x_lo, int x_hi)
 {
     const struct shape *s = &shapes[small];
-    int r0 = 8 * p / s->h;
-    return paint_rows(p, x_lo, x_hi, r0 < s->rows ? vt.grid[r0] : 0, r0 + 1 < s->rows ? vt.grid[r0 + 1] : 0);
+    int r0 = page_row(p);
+    return paint_rows(p, r0, x_lo, x_hi, r0 < s->rows ? vt.grid[r0] : 0, r0 + 1 < s->rows ? vt.grid[r0 + 1] : 0);
 }
 
 /* Scrolled terminal, visited bottom first: walk the history just once,
@@ -175,9 +178,9 @@ static void paint_all(void)
     scrollback_iter(&hist, &v.iter);
     v.lines = v.iter.left;
     for (int p = 7; p >= 0; --p) {
-        int r0 = 8 * p / shapes[small].h;
+        int r0 = page_row(p);
         const char *b = view_row(&v, r0 + 1), *a = view_row(&v, r0);
-        if (paint_rows(p, 0, 127, a, b)) break;
+        if (paint_rows(p, r0, 0, 127, a, b)) break;
     }
 }
 
@@ -263,6 +266,8 @@ static void text(const char *s, size_t n)
 struct gray { uint8_t planes[2 * LCD_FRAME], page[128]; volatile uint8_t stop; };
 static struct gray *volatile gray;
 static volatile uint8_t gray_dirty;  /* draw the picture again */
+enum { GRAY_OK, GRAY_REPAINT, GRAY_MONO };
+static volatile uint8_t gray_fallback;
 
 static uint32_t micros(void)
 {
@@ -307,7 +312,7 @@ static void gray_main(void *arg)
     int e = lcd_set_mode(NN_LCD_FAST);
     if (!e) lcd_fast_spi();
     mutex_unlock(&lcd_lock);
-    if (e) goto done;
+    if (e) goto restore;
     uint32_t next = micros() + 2u * GRAY_US;
     unsigned phase = 0;
     while (!g->stop && !graphics) {
@@ -319,16 +324,18 @@ static void gray_main(void *arg)
             mutex_unlock(&lcd_lock);
         }
         until(next - GRAY_LEAD_US);
-        if (gray_page(g, 0, phase)) break;
+        if ((e = gray_page(g, 0, phase))) break;
         uint32_t at = until(next);
         if ((int32_t)(at - next) > (int32_t)GRAY_LATE_US) next = at;
-        for (unsigned p = 1; p < 8; ++p) if (gray_page(g, p, phase)) goto done;
+        for (unsigned p = 1; p < 8; ++p) if ((e = gray_page(g, p, phase))) goto restore;
         next += GRAY_US;
         phase = phase == 2u ? 0 : phase + 1u;
     }
-done:
+restore:
     mutex_lock(&lcd_lock);
     lcd_clear();
+    /* Publish the fallback before releasing ownership of the display. */
+    if (e) gray_fallback = GRAY_REPAINT;
     mutex_unlock(&lcd_lock);
     gray = 0;
     kfree(g);
@@ -339,16 +346,17 @@ done:
 static int gray_show(void)
 {
     gray_dirty = 1;                    /* the new worker can preempt task_spawn */
-    if (!gray) {
-        struct gray *g = kmalloc_high(sizeof *g);
-        if (!g) return 0;
-        g->stop = 0;
-        gray = g;
-        if (!task_spawn("gray", gray_main, g, 768, 1, TASK_DETACHED)) {
-            gray = 0;
-            kfree(g);
-            return 0;
-        }
+    if (gray) return 1;                /* the worker publishes failures before clearing gray */
+    if (gray_fallback) return 0;
+
+    struct gray *g = kmalloc_high(sizeof *g);
+    if (!g) return 0;
+    g->stop = 0;
+    gray = g;
+    if (!task_spawn("gray", gray_main, g, 768, 1, TASK_DETACHED)) {
+        gray = 0;
+        kfree(g);
+        return 0;
     }
     return 1;
 }
@@ -360,6 +368,7 @@ static void gray_stop(void)
     if (gray) gray->stop = 1;
     irq_restore(s);
     while (gray) task_sleep(2);
+    gray_fallback = GRAY_OK;          /* retry gray at the next launcher activation */
 }
 
 int console_lcd_claim(void)
@@ -615,10 +624,16 @@ static void show_menu(void)
     if (!graphics) {
         if (booting) menu_boot(0, p, jiffies);
         else menu_render(menu, 0, p, 0, 0);
-        lcd_bytes(0, p, LCD_FRAME);
+        if (!lcd_set_mode(0) && !lcd_bytes(0, p, LCD_FRAME) && gray_fallback)
+            gray_fallback = GRAY_MONO;
     }
     mutex_unlock(&lcd_lock);
     kfree(p);
+}
+
+static int menu_redraw_due(void)
+{
+    return gray_fallback == GRAY_REPAINT || (int32_t)(jiffies - menu->refresh) >= 0;
 }
 
 void console_poll(int ready)
@@ -702,7 +717,7 @@ void console_poll(int ready)
         }
         menu->refresh = jiffies;
     }
-    if ((int32_t)(jiffies - menu->refresh) >= 0) show_menu();
+    if (menu_redraw_due()) show_menu();
 }
 
 int console_mode(int m)

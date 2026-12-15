@@ -971,6 +971,11 @@ or copy them to the USB drive and play `slide /usb/ode.nns`. A chart is
 difficulty and year (format version 2; version 1 files, without the last
 three, still play). Charts and recordings belong to their authors: keep
 converted files out of this repository. The format is in `tools/mkslide.py`.
+Slide can score at most 24 simultaneously active notes. If more than 24
+overlap, excess notes only start earning credit when an earlier note ends;
+they do not receive credit for the time before admission. A crowded display
+may also show upcoming notes late even when the active notes fit.
+
 Workshop charts are the same JSON `.tmb`, in
 `steamapps/workshop/content/1059990/ID/`; their folders are numbers, so name
 the output: `mkslide.py -o badapple.nns .../3515924663`.
@@ -1021,9 +1026,9 @@ smears from about 20 frames a second; writing a frame takes 4.6 ms, so faster
 writes or a faster controller scan do not help), so slower notes, which move
 fewer pixels a frame, keep glides readable.
 
-The game holds 24 notes at once (the most on screen in any converted chart
-is 18), takes 12.5 KiB of APROM and 2 KiB of RAM plus its stack (about
-4.1 KiB of heap in all while a song plays). Backing tracks are not played yet.
+Slide's XIP slot and RAM requirements are reported by `make size`.
+The game uses about 4.1 KiB of heap while a song plays. Backing tracks are
+not played yet.
 
 ### Tones: /dev/tone and `tone`
 

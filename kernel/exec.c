@@ -166,9 +166,15 @@ static int load_program(const struct nn_exec *req, struct task **paused)
     f.pos = ~0u;
     if (e) { vfs_close(f.fd); return e; }
     uint32_t ram = h.data + h.bss, bytes = sizeof(struct loaded_image) + ram;
-    struct loaded_image *block = kmalloc(bytes);
-    if (!block) { vfs_close(f.fd); return SYS_ENOMEM; }   /* no APROM writes on data/BSS OOM */
+    /* Waiting loaders must not reserve RAM needed by the active loader's
+     * fallback. Still reserve data/BSS before APROM might be changed. */
     xip_lock();
+    struct loaded_image *block = kmalloc(bytes);
+    if (!block) {
+        xip_unlock();
+        vfs_close(f.fd);
+        return SYS_ENOMEM;
+    }
     const uint8_t *text = text_in_aprom(&f, &h, &e);
     if (!e && !text && kmem_grow(block, bytes + h.text)) {
         /* Preserve the RAM fallback even if the first allocation sat before

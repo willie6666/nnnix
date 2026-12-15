@@ -31,7 +31,12 @@ static inline int nn_normalize(const char *path, char *out)
     return 0;
 }
 
-static inline int nn_under_usb(const char *p) { return !strncmp(p, "/usb", 4) && (!p[4] || p[4] == '/'); }
+static inline int nn_under_mount(const char *path, const char *mount, unsigned len)
+{
+    return !strncmp(path, mount, len) && (!path[len] || path[len] == '/');
+}
+
+static inline int nn_under_usb(const char *p) { return nn_under_mount(p, "/usb", 4); }
 
 /* Start a replacement in the destination directory on littlefs. USB FAT has
  * no rename operation; retain its direct-write semantics. A staging failure
@@ -39,24 +44,33 @@ static inline int nn_under_usb(const char *p) { return !strncmp(p, "/usb", 4) &&
 static inline int nn_save_open(const char *path, char temp[NN_PATH_MAX])
 {
     temp[0] = 0;
+    if (!*path) return SYS_ENOENT;
     if (nn_normalize(path, temp)) return SYS_ENAMETOOLONG;
-    int direct = nn_under_usb(temp) || !strncmp(temp, "/dev/", 5) || !strncmp(temp, "/proc/", 6);
-    temp[0] = 0;
-    if (direct) return sys_open(path, O_WRONLY | O_CREAT | O_TRUNC);
+    int direct = nn_under_usb(temp) || nn_under_mount(temp, "/dev", 4) || nn_under_mount(temp, "/proc", 5);
+    if (direct) {
+        temp[0] = 0;
+        return sys_open(path, O_WRONLY | O_CREAT | O_TRUNC);
+    }
     unsigned dir = 0;
-    for (unsigned i = 0; path[i]; ++i) if (path[i] == '/') dir = i + 1;
+    for (unsigned i = 0; temp[i]; ++i) if (temp[i] == '/') dir = i + 1;
     static const char hex[] = "0123456789abcdef";
-    if (dir + sizeof ".nn000000" > NN_PATH_MAX) {
-        /* A deep existing path can fit even when the temporary suffix does
-         * not. The littlefs root is on the same volume. */
-        temp[0] = '/'; dir = 1;
-    } else memcpy(temp, path, dir);
-    memcpy(temp + dir, ".nn", 3);
+    char name[] = ".nn000000";
     unsigned pid = (unsigned)sys_getpid();
-    for (unsigned i = 0; i < 4; ++i) temp[dir + 3 + i] = hex[(pid >> (12 - 4*i)) & 15];
-    temp[dir + 9] = 0;
+    for (unsigned i = 7; i > 3; pid >>= 4) name[--i] = hex[pid & 15];
+    int skip = -1;
+    if (dir + sizeof name > NN_PATH_MAX) {
+        /* The littlefs root is on the same volume, and the destination is
+         * necessarily in a different directory. */
+        temp[0] = '/'; dir = 1;
+    } else {
+        const char *dest = temp + dir;
+        /* A destination that does not exist yet must not be staged in place. */
+        if (!strncmp(dest, name, 8) && dest[8] && !dest[9]) skip = (unsigned char)dest[8];
+    }
+    memcpy(temp + dir, name, sizeof name);
     for (unsigned i = 0; i < 16; ++i) {
-        temp[dir + 7] = '0'; temp[dir + 8] = hex[i];
+        if (hex[i] == skip) continue;
+        temp[dir + 8] = hex[i];
         int fd = sys_open(temp, O_WRONLY | O_CREAT | O_EXCL);
         if (fd != SYS_EEXIST) return fd;
     }

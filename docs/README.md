@@ -25,7 +25,7 @@ For specific tasks: [run a program without keeping the shell](USER_ENV.md#runnin
 | Topic | Notes |
 | --- | --- |
 | System milestones, hardware constraints and implementation choices | [Development plan](PLAN.md) |
-| Open findings from the follow-up review | [Review of 614d1b9](REVIEW-614d1b9.md) |
+| Follow-up review, fixes and verification | [Review of 614d1b9](REVIEW-614d1b9.md) |
 | Vox protocol, rendering, RAM and XIP tradeoffs | [Minecraft plan](MINECRAFT_PLAN.md), [grayscale and texture work](VOX_GRAY_PLAN.md) |
 | LCD grayscale and scan synchronization | [Grayscale experiments](GRAYSCALE.md), [graysync](GRAYSYNC.md) |
 

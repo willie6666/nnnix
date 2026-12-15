@@ -92,7 +92,7 @@ static uint32_t fs_bytes(uint32_t size) { return size < FW_FS_END ? size : FW_FS
 int rootfs_mount(struct mount *m)
 {
     (void)m;
-    uint32_t size = spiflash_size();
+    uint32_t size = spiflash_probe_size();
     if (!size) { kprintf("rootfs: no SPI flash\n"); return SYS_ENODEV; }
     cfg.block_count = fs_bytes(size) / SPIFLASH_SECTOR;
     int e = lfs_mount(&lfs, &cfg);
@@ -124,7 +124,7 @@ int rootfs_format(struct mount *m)
     /* Only to recover a flash that did not mount, or to move an old file
      * system out of the update area while no file is open on it. */
     if (mounted && !(legacy && !lfs.mlist)) return SYS_EBUSY;
-    uint32_t size = spiflash_size();
+    uint32_t size = spiflash_probe_size();
     if (!size) return SYS_ENODEV;
     if (mounted) { lfs_unmount(&lfs); mounted = 0; legacy = 0; }
     cfg.block_count = fs_bytes(size) / SPIFLASH_SECTOR;

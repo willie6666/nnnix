@@ -11,7 +11,8 @@ static volatile uint32_t *timer_reg(uint32_t address);
 volatile uint32_t jiffies;
 static volatile uint32_t timer;
 static jmp_buf exited;
-static struct task worker;
+static struct task worker, loader;
+static int frame_live, stack_live, load_starts;
 static struct menu launcher;
 static int bad_page, bad_mode, bad_mono, starts, restores, mono_frames;
 static int drawn, pages;
@@ -61,16 +62,44 @@ static volatile uint32_t *timer_reg(uint32_t address)
     } else timer -= 4000;
     return &timer;
 }
-void *kmalloc(size_t n) { return malloc(n); }
+static void *mono_buffer;
+void *kmalloc(size_t n)
+{
+    CHECK(n == LCD_FRAME && !frame_live);
+    frame_live = 1;
+    return mono_buffer = malloc(n);
+}
 void *kmalloc_high(size_t n) { return malloc(n); }
-void kfree(void *p) { free(p); }
+void kfree(void *p)
+{
+    if (p == mono_buffer) { frame_live = 0; mono_buffer = 0; }
+    free(p);
+}
 void task_sleep(uint32_t ms) { jiffies += ms; }
-void task_exit(int status) { CHECK_EQ_INT(status, 0); longjmp(exited, 1); }
+void task_exit(int status) { CHECK_EQ_INT(status, 0); worker.state = TASK_ZOMBIE; longjmp(exited, 1); }
+static void run_worker(void);
+int task_join(struct task *t, uint32_t *cpu_ms)
+{
+    CHECK(stack_live && t == &worker && !cpu_ms);
+    if (worker.state != TASK_ZOMBIE) run_worker();
+    CHECK(!gray && worker.state == TASK_ZOMBIE);
+    stack_live = 0;
+    return 0;
+}
+void menu_worker(void *arg) { (void)arg; abort(); }
 struct task *task_spawn(const char *name, void (*entry)(void *), void *arg,
                         uint32_t stack_bytes, uint8_t prio, int flags)
 {
-    (void)name; (void)stack_bytes; (void)prio; (void)flags;
+    (void)name; (void)stack_bytes; (void)prio;
+    CHECK(!flags && !frame_live && !stack_live);
+    if (entry == menu_worker) {
+        CHECK(!gray && arg == &launcher);
+        ++load_starts;
+        return &loader;
+    }
     CHECK(entry == gray_main && arg == gray);
+    stack_live = 1;
+    worker.state = TASK_READY;
     ++starts;
     return &worker;
 }
@@ -151,6 +180,14 @@ int main(void)
     CHECK_EQ_INT(gray_fallback, GRAY_OK);  /* deliberate handoff is not a failure */
     CHECK_EQ_INT(restores, 4);
     CHECK_EQ_INT(drawn, 11);
+    show_menu();
+    CHECK(gray && stack_live);
+    launcher.busy = MENU_LOAD;
+    int before = mono_frames;
+    menu_start();
+    CHECK(launcher.worker == &loader && load_starts == 1);
+    CHECK(!gray && !stack_live && !frame_live);
+    CHECK_EQ_INT(mono_frames, before + 1);
     test_page_rows();
     return check_summary("test_console_gray");
 }

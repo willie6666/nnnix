@@ -265,6 +265,7 @@ static void text(const char *s, size_t n)
 #define GRAY_LATE_US 500u            /* later than this: restart the schedule */
 struct gray { uint8_t planes[2 * LCD_FRAME], page[128]; volatile uint8_t stop; };
 static struct gray *volatile gray;
+static struct task *gray_task;          /* kd owns the join */
 static volatile uint8_t gray_dirty;  /* draw the picture again */
 enum { GRAY_OK, GRAY_REPAINT, GRAY_MONO };
 static volatile uint8_t gray_fallback;
@@ -342,18 +343,28 @@ restore:
     task_exit(0);
 }
 
+static void gray_join(void)
+{
+    if (gray_task) {
+        task_join(gray_task, 0);
+        gray_task = 0;
+    }
+}
+
 /* kd: show the launcher in gray (a redraw if it already is); 0 if it cannot. */
 static int gray_show(void)
 {
     gray_dirty = 1;                    /* the new worker can preempt task_spawn */
     if (gray) return 1;                /* the worker publishes failures before clearing gray */
+    gray_join();                     /* a failed worker can stop on its own */
     if (gray_fallback) return 0;
 
     struct gray *g = kmalloc_high(sizeof *g);
     if (!g) return 0;
     g->stop = 0;
     gray = g;
-    if (!task_spawn("gray", gray_main, g, 768, 1, TASK_DETACHED)) {
+    gray_task = task_spawn("gray", gray_main, g, 768, 1, 0);
+    if (!gray_task) {
         gray = 0;
         kfree(g);
         return 0;
@@ -361,13 +372,13 @@ static int gray_show(void)
     return 1;
 }
 
-/* Stop the gray launcher and wait until it has let the LCD go. */
+/* Stop gray and reclaim its task stack as well as its display planes. */
 static void gray_stop(void)
 {
     uint32_t s = irq_save();          /* gray_main can independently exit on graphics */
     if (gray) gray->stop = 1;
     irq_restore(s);
-    while (gray) task_sleep(2);
+    gray_join();
     gray_fallback = GRAY_OK;          /* retry gray at the next launcher activation */
 }
 
@@ -631,6 +642,15 @@ static void show_menu(void)
     kfree(p);
 }
 
+/* Finish painting and release the temporary frame before loading NXE. */
+static void menu_start(void)
+{
+    gray_stop();
+    show_menu();
+    menu->worker = task_spawn("open", menu_worker, menu, NSH_STACK, 5, 0);
+    if (!menu->worker) { menu->busy = 0; menu->error = SYS_ENOMEM; }
+}
+
 static int menu_redraw_due(void)
 {
     return gray_fallback == GRAY_REPAINT || (int32_t)(jiffies - menu->refresh) >= 0;
@@ -711,9 +731,8 @@ void console_poll(int ready)
         if (action == MENU_SHELL) { hide_menu(); start_shell(); return; }
         if (action == MENU_FONT) console_text_size(!small);
         if (menu->busy) {
-            gray_stop();                  /* its RAM back before a program loads */
-            menu->worker = task_spawn("open", menu_worker, menu, NSH_STACK, 5, 0);
-            if (!menu->worker) { menu->busy = 0; menu->error = SYS_ENOMEM; }
+            menu_start();
+            if (menu->worker) return;
         }
         menu->refresh = jiffies;
     }

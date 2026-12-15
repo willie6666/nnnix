@@ -1,0 +1,6 @@
+nsh quick reference
+
+Use single quotes for literal text and double quotes for variable expansion. An unquoted # at the start of a word begins a comment.
+Use a pipe to pass output, > to replace a file, >> to append, and & to run a job in the background. Use jobs and wait to manage jobs.
+Scripts support if/then/elif/else/fi, while/do/done, break and continue.
+See help sh, help test and help launch.

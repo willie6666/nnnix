@@ -1,0 +1,3 @@
+dmesg
+
+Print the kernel log ring. Useful after a driver or filesystem error.

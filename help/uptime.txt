@@ -1,0 +1,3 @@
+uptime
+
+Show how long the board has been running since boot.

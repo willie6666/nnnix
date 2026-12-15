@@ -1,0 +1,3 @@
+rm FILE...
+
+Remove the named files. This is not a recursive directory removal; use rmdir for an empty directory.

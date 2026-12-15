@@ -1,0 +1,4 @@
+sh FILE [ARG...]
+
+Run a script in the current shell. Arguments are available as $0, $1, ..., $# and "$@".
+The script shares shell variables and the current directory with its caller.

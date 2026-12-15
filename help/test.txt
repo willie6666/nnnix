@@ -1,0 +1,4 @@
+test EXPR | [ EXPR ]
+
+Return status 0 if true. Use -n/-z for strings, =/!= for string comparisons, -eq/-ne/-lt/-le/-gt/-ge for integers, and -e/-f/-d/-s for files.
+Prefix an expression with ! to negate it. [ requires a closing ] as a separate argument.

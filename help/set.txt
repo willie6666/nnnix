@@ -1,0 +1,3 @@
+set NAME VALUE
+
+Set a shell variable. Quote VALUE if it contains spaces and expand it later as "$NAME".

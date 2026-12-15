@@ -1,0 +1,4 @@
+mv SOURCE DEST
+
+Move or rename a file. If DEST is a directory, use SOURCE's basename inside it.
+For a move between filesystems, the source is removed only after the copy succeeds.

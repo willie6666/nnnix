@@ -1,0 +1,4 @@
+mkfs /
+
+Format the root littlefs on the external SPI flash when it did not mount. Formatting destroys existing files.
+Use only when you intend to erase the unmounted filesystem.

@@ -1,0 +1,3 @@
+grep [-nv] [--] TEXT [FILE...]
+
+Search for literal TEXT. -n shows line numbers; -v selects lines that do not match. Use -- before a pattern starting with -.

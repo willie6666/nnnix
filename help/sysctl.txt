@@ -1,0 +1,3 @@
+sysctl [-h | NAME=VALUE...]
+
+Show or change running settings. Use -h to describe them, and put persistent settings in /etc/rc.

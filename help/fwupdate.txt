@@ -1,0 +1,4 @@
+fwupdate [-n] FILE | fwupdate -c
+
+Run without a file to inspect update status. With FILE, stage a compatible APROM image for the LDROM bootloader.
+-n stages without restarting. -c cancels a staged update. The LDROM bootloader must already be installed and selected.

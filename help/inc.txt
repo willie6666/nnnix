@@ -1,0 +1,3 @@
+inc NAME [AMOUNT]
+
+Add an integer to the named shell variable. The default amount is 1.

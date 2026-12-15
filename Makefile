@@ -480,6 +480,7 @@ host-test: $(HOST_TESTS) build/bin/wget.elf $(GAMES:%=build/host/sim_%) build/ho
 	@echo "== tests/host/test_nnscreen.py"; $(PYTHON) tests/host/test_nnscreen.py
 	@echo "== tests/host/test_nnremote.py"; $(PYTHON) tests/host/test_nnremote.py
 	@echo "== tests/host/test_nnshare.py"; $(PYTHON) tests/host/test_nnshare.py
+	@echo "== tests/host/test_nnupdate.py"; $(PYTHON) tests/host/test_nnupdate.py
 
 # Host tests compile and link multiple C sources in one compiler invocation.
 # Track project headers conservatively rather than relying on incomplete lists

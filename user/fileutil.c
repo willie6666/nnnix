@@ -80,7 +80,7 @@ static int parse_size(const char *s, uint32_t *v)
     return *s ? -1 : 0;
 }
 
-static int copy_fd(int in, int out)
+int nn_copy_fd(int in, int out)
 {
     char buf[CHUNK];
     int n;
@@ -123,12 +123,12 @@ int cmd_ls(int argc, char **argv)
 
 int cmd_cat(int argc, char **argv)
 {
-    if (argc == 1) { int e = copy_fd(0, 1); return e == SYS_EINTR ? 130 : e < 0; }
+    if (argc == 1) { int e = nn_copy_fd(0, 1); return e == SYS_EINTR ? 130 : e < 0; }
     int rc = 0;
     for (int i = 1; i < argc; ++i) {
         int fd = sys_open(argv[i], O_RDONLY);
         if (fd < 0) { rc = fail("cat", argv[i], fd); continue; }
-        int e = copy_fd(fd, 1);
+        int e = nn_copy_fd(fd, 1);
         sys_close(fd);
         if (e == SYS_EINTR) return 130;
         if (e < 0) rc = fail("cat", argv[i], e);
@@ -182,7 +182,7 @@ static int copy_file(const char *cmd, const char *src, const char *dst)
     char temp[NN_PATH_MAX];
     int out = nn_save_open(to, temp);
     if (out < 0) { sys_close(in); return fail(cmd, to, out); }
-    e = copy_fd(in, out);
+    e = nn_copy_fd(in, out);
     sys_close(in);
     int c = nn_save_finish(out, to, temp, e);
     if (e == SYS_EINTR) return 130;

@@ -1,0 +1,3 @@
+sum FILE...
+
+Print a file's CRC-32 checksum. Useful for checking a transferred file.

@@ -1,0 +1,3 @@
+kill ID...
+
+Stop a background job by job number or a task by PID. Use jobs or ps to find the number.

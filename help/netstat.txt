@@ -1,0 +1,3 @@
+netstat
+
+Show the W5500 sockets and their current states.

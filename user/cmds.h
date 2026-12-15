@@ -6,6 +6,7 @@
  * The first two are also what the programs in bin/ get from sdk/crt0.c. */
 const char *errstr(int e);
 int nn_interrupted(void);            /* Ctrl-C typed while this command ran */
+int nn_copy_fd(int in, int out);      /* stream until EOF; caller owns both descriptors */
 int cmd_ls(int argc, char **argv);
 int cmd_cat(int argc, char **argv);
 int cmd_cp(int argc, char **argv);

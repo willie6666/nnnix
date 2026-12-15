@@ -50,9 +50,6 @@ __attribute__((noinline)) static struct script_args *current_script(struct shell
 struct command {
     const char *name;
     int (*run)(int argc, char **argv);
-#ifndef NNNIX_COMPACT
-    const char *help;
-#endif
 };
 
 static int cmd_help(int argc, char **argv);
@@ -164,82 +161,120 @@ static int cmd_reboot(int argc, char **argv)
     return 1;
 }
 
-#ifdef NNNIX_COMPACT
-#define COMMAND(name, fn, help) { name, fn }
-#else
-#define COMMAND(name, fn, help) { name, fn, help }
-#endif
 static const struct command commands[] = {
-    COMMAND("help", cmd_help, "list commands"),
-    COMMAND("echo", cmd_echo, "print arguments"),
-    COMMAND("printf", cmd_printf, "FORMAT [ARG...]; escapes, %b, %B numeric byte"),
-    COMMAND("ps", cmd_ps, "list tasks"),
-    COMMAND("free", cmd_free, "kernel heap usage; -l the lowest free, -r also start it again"),
-    COMMAND("uptime", cmd_uptime, "time since boot"),
-    COMMAND("dmesg", cmd_dmesg, "kernel log"),
-    COMMAND("uname", cmd_uname, "system name and version"),
-    COMMAND("sleep", cmd_sleep, "sleep SECONDS"),
-    COMMAND("ls", cmd_ls, "list directory"),
-    COMMAND("cat", cmd_cat, "print files"),
-    COMMAND("cp", cmd_cp, "copy a file"),
-    COMMAND("mv", cmd_mv, "move or rename"),
-    COMMAND("rm", cmd_rm, "remove files"),
-    COMMAND("mkdir", cmd_mkdir, "make directories"),
-    COMMAND("rmdir", cmd_rmdir, "remove empty dirs"),
-    COMMAND("touch", cmd_touch, "create empty files"),
-    COMMAND("pwd", cmd_pwd, "working directory"),
-    COMMAND("cd", cmd_cd, "change directory"),
-    COMMAND("df", cmd_df, "file system space"),
-    COMMAND("mkfs", cmd_mkfs, "format / if it did not mount"),
-    COMMAND("fwupdate", cmd_fwupdate, "install firmware: [-n] FILE, -c"),
+    { "help", cmd_help },
+    { "echo", cmd_echo },
+    { "printf", cmd_printf },
+    { "ps", cmd_ps },
+    { "free", cmd_free },
+    { "uptime", cmd_uptime },
+    { "dmesg", cmd_dmesg },
+    { "uname", cmd_uname },
+    { "sleep", cmd_sleep },
+    { "ls", cmd_ls },
+    { "cat", cmd_cat },
+    { "cp", cmd_cp },
+    { "mv", cmd_mv },
+    { "rm", cmd_rm },
+    { "mkdir", cmd_mkdir },
+    { "rmdir", cmd_rmdir },
+    { "touch", cmd_touch },
+    { "pwd", cmd_pwd },
+    { "cd", cmd_cd },
+    { "df", cmd_df },
+    { "mkfs", cmd_mkfs },
+    { "fwupdate", cmd_fwupdate },
 #ifndef NNNIX_COMPACT                  /* compact: programs in /bin (Makefile's MOVED) */
-    COMMAND("mkfile", cmd_mkfile, "NAME SIZE test file"),
-    COMMAND("sum", cmd_sum, "CRC-32 of files"),
+    { "mkfile", cmd_mkfile },
+    { "sum", cmd_sum },
+    { "date", cmd_date },
 #endif
+    { "ifconfig", cmd_ifconfig },
+    { "dhcp", cmd_dhcp },
+    { "service", cmd_service },
 #ifndef NNNIX_COMPACT
-    COMMAND("date", cmd_date, "show or set the clock"),
+    { "sysctl", cmd_sysctl },
+    { "netstat", cmd_netstat },
+    { "nc", cmd_nc },
+    { "ntpdate", cmd_ntpdate },
 #endif
-    COMMAND("ifconfig", cmd_ifconfig, "network address"),
-    COMMAND("dhcp", cmd_dhcp, "get an address by DHCP"),
-    COMMAND("service", cmd_service, "start/stop telnetd, httpd"),
-#ifndef NNNIX_COMPACT
-    COMMAND("sysctl", cmd_sysctl, "settings: console, idle logout..."),
-    COMMAND("netstat", cmd_netstat, "network sockets"),
-    COMMAND("nc", cmd_nc, "TCP/UDP client or server"),
-    COMMAND("ntpdate", cmd_ntpdate, "set the clock from NTP"),
-#endif
-    COMMAND("test", cmd_test, "test strings, integers or files"),
-    COMMAND("[", cmd_test, "test EXPR (closing ] required)"),
-    COMMAND("true", cmd_true, "return success"),
-    COMMAND("false", cmd_false, "return failure"),
-    COMMAND("inc", 0, "inc NAME [AMOUNT]: add an integer (default 1)"),
-    COMMAND("sh", 0, "run a script in this shell"),
-    COMMAND("source", 0, "run a script in this shell"),
-    COMMAND("shift", 0, "shift [N]: remove leading script arguments"),
-    COMMAND("set", 0, "set NAME VALUE"),
-    COMMAND("unset", 0, "remove a variable"),
-    COMMAND("env", 0, "list shell variables"),
-    COMMAND("jobs", 0, "list background jobs"),
-    COMMAND("kill", 0, "kill %JOB or PID"),
-    COMMAND("wait", 0, "wait for background jobs"),
-    COMMAND("launch", 0, "PROGRAM [ARG...]: no shell"),
-    COMMAND("clear", cmd_clear, "clear the screen"),
-    COMMAND("reboot", cmd_reboot, "restart (-p: as at power-on)"),
-    COMMAND("exit", 0, "leave the shell"),
+    { "test", cmd_test },
+    { "[", cmd_test },
+    { "true", cmd_true },
+    { "false", cmd_false },
+    { "inc", 0 },
+    { "sh", 0 },
+    { "source", 0 },
+    { ".", 0 },
+    { "shift", 0 },
+    { "set", 0 },
+    { "unset", 0 },
+    { "env", 0 },
+    { "jobs", 0 },
+    { "kill", 0 },
+    { "wait", 0 },
+    { "launch", 0 },
+    { "clear", cmd_clear },
+    { "reboot", cmd_reboot },
+    { "exit", 0 },
+    { "logout", 0 },
 };
+
+/* littlefs allows a 31-byte file name, including the .txt suffix. */
+#define HELP_DIR "/usr/share/help/"
+#define HELP_SUFFIX ".txt"
+#define HELP_TOPIC_MAX (NN_NAME_MAX - sizeof HELP_SUFFIX)
+
+__attribute__((noinline)) static int help_topic(const char *topic)
+{
+    char path[sizeof HELP_DIR - 1 + NN_NAME_MAX];
+    _Static_assert(sizeof path <= NN_PATH_MAX, "help path must fit VFS");
+    if (topic[0] == '[' && !topic[1]) topic = "test";
+    else if (topic[0] == '.' && !topic[1]) topic = "source";
+    else if (!strcmp(topic, "logout")) topic = "exit";
+    unsigned n = 0;
+    for (; topic[n]; ++n) {
+        unsigned char c = (unsigned char)topic[n];
+        if (n == HELP_TOPIC_MAX ||
+            !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+              c == '-' || c == '_')) return 2;
+    }
+    if (!n) return 2;
+    memcpy(path, HELP_DIR, sizeof HELP_DIR - 1);
+    memcpy(path + sizeof HELP_DIR - 1, topic, n);
+    memcpy(path + sizeof HELP_DIR - 1 + n, HELP_SUFFIX, sizeof HELP_SUFFIX);
+    int fd = sys_open(path, O_RDONLY);
+    if (fd >= 0) {
+        int e = nn_copy_fd(fd, 1);
+        int close = sys_close(fd);
+        if (!e) e = close;
+        if (e == SYS_EINTR) return 130;
+        if (e < 0) printf("help: %s\n", errstr(e));
+        return e < 0;
+    }
+    /* Enough recovery guidance when littlefs is empty or won't mount. */
+    if (!strcmp(topic, "help")) return printf("usage: help [TOPIC]\n") < 0;
+    if (!strcmp(topic, "mkfs")) return printf("mkfs /: format flash only if it could not mount.\n") < 0;
+    if (!strcmp(topic, "fwupdate")) return printf("fwupdate [FILE | -n FILE | -c]: status, install, stage or cancel.\n") < 0;
+    printf("help: no help available for %s\n", topic);
+    return 1;
+}
 
 static int cmd_help(int argc, char **argv)
 {
-    (void)argc; (void)argv;
+    if (argc != 1) {
+        if (argc == 2) {
+            int e = help_topic(argv[1]);
+            if (e != 2) return e;
+        }
+        printf("usage: help [TOPIC]\n");
+        return 2;
+    }
     for (unsigned i = 0; i < sizeof commands / sizeof commands[0]; ++i)
-#ifdef NNNIX_COMPACT
         printf("%-10s%s", commands[i].name, i % 3 == 2 ? "\n" : "");
-    printf("\n");
-#else
-        printf("  %-8s %s\n", commands[i].name, commands[i].help);
-#endif
+    printf("\nUse help TOPIC for details.\n");
     printf("scripts: if/then/elif/else/fi, while/do/done, break/continue\n");
-    int fd = sys_open("/bin", O_RDONLY);             /* and the programs: each NAME is /bin/NAME */
+    int fd = sys_open("/bin", O_RDONLY | O_DIRECTORY);
     if (fd < 0) return 0;
     struct nn_dirent d;
     unsigned col = 0;

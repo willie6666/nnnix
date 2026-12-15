@@ -1,0 +1,3 @@
+ps
+
+List tasks with PID, priority, state, stack high-water mark and CPU time.

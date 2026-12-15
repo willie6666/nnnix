@@ -1,0 +1,3 @@
+remote [-v] IP PORT
+
+Connect to tools/nnremote.py running in a GNOME desktop session on the computer.

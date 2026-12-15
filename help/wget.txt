@@ -1,0 +1,3 @@
+wget [-q] [-S] [-O FILE] URL
+
+Download over HTTP. -q reduces messages, -S shows response headers, and -O sets the output filename (- means standard output).

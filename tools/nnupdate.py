@@ -4,16 +4,19 @@
 and restart through its LDROM bootloader, wait until it is back, show the result.
 With --bin, also (or only) install the programs for /bin (build/bin/*.nxe:
 `play`, `ed`, `grep`... are programs, not part of the firmware).
+With --help-dir, also (or only) install text topics in /usr/share/help.
 
   sudo python3 tools/nnupdate.py --iface eth1 build/nnnix.bin --bin build/bin
+  python3 tools/nnupdate.py --host BOARD_IP --help-dir help
 
-Needs the bootloader in LDROM (tools/flash.py --ldrom build/boot.bin). The
+Updating the image needs the bootloader in LDROM (tools/flash.py --ldrom build/boot.bin). The
 board keeps running the old firmware if anything before the restart fails.
 """
 import argparse
 import http.client
 import os
 from pathlib import Path
+import re
 import sys
 import time
 
@@ -69,6 +72,38 @@ def install_programs(ns, host, folder):
     print(f'installed in /bin: {" ".join(f.stem for f in files)}')
 
 
+HELP_DIR = '/usr/share/help'
+HELP_NAME = re.compile(r'[a-z0-9_-]{1,27}\.txt')
+
+
+def read_help(folder):
+    files = sorted(f for f in folder.glob('*.txt') if f.is_file())
+    if not files:
+        raise RuntimeError(f'no help topics (*.txt) in {folder}')
+    for f in files:
+        if not HELP_NAME.fullmatch(f.name):
+            raise RuntimeError(f'invalid help topic filename: {f.name!r}')
+    return [(f.name, f.read_bytes()) for f in files]
+
+
+def install_help(ns, host, files):
+    t = Telnet(ns, host=host)
+    try:
+        t.read_until(Telnet.PROMPT)
+        for path in ('/usr', '/usr/share', HELP_DIR):
+            t.cmd(f'mkdir {path}')        # existing directories are OK
+        t.send('exit\r\n')
+        t.wait_closed()
+    finally:
+        t.close()
+    for name, data in files:
+        path = f'{HELP_DIR}/{name}'
+        status = ns.call(put, host, path, data)
+        if status not in (201, 204):
+            raise RuntimeError(f'{path}: HTTP {status}')
+    print(f'installed in {HELP_DIR}: {" ".join(name for name, _ in files)}')
+
+
 def update(ns, host, data):
     print(f'uploading {len(data)} bytes')
     deadline = time.monotonic() + 20                 # the board may still be starting
@@ -117,24 +152,30 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('image', type=Path, nargs='?')
     parser.add_argument('--bin', type=Path, metavar='DIR', help='install DIR/*.nxe in /bin (after the update)')
+    parser.add_argument('--help-dir', type=Path, metavar='DIR',
+                        help='install DIR/*.txt in /usr/share/help (after the update)')
     parser.add_argument('--host', default='198.18.0.2')
     parser.add_argument('--iface', help='temporarily use this unused adapter (requires root)')
     args = parser.parse_args()
-    if not args.image and not args.bin:
-        parser.error('nothing to do: give an image, --bin DIR, or both')
-    data = args.image.read_bytes() if args.image else None
-    if data is not None and not 8 <= len(data) <= 128 * 1024:
-        parser.error('not an APROM image (8 bytes to 128 KiB)')
+    if not (args.image or args.bin or args.help_dir):
+        parser.error('nothing to do: give an image, --bin DIR, or --help-dir DIR')
     if args.iface and args.host != '198.18.0.2':
         parser.error('--iface uses the isolated 198.18.0.0/30 test network')
     if args.iface and os.geteuid() != 0:
         parser.error('--iface requires root for the temporary network namespace')
     try:
+        data = args.image.read_bytes() if args.image else None
+        if data is not None and not 8 <= len(data) <= 128 * 1024:
+            parser.error('not an APROM image (8 bytes to 128 KiB)')
+        help_files = read_help(args.help_dir) if args.help_dir else None
+
         def run(ns):
             if data is not None:
                 update(ns, args.host, data)
             if args.bin:
                 install_programs(ns, args.host, args.bin)
+            if help_files is not None:
+                install_help(ns, args.host, help_files)
         if args.iface:
             with Namespace(args.iface) as ns:
                 run(ns)

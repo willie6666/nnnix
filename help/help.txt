@@ -1,0 +1,4 @@
+help [TOPIC]
+
+Without a topic, list built-in commands and installed /bin programs.
+Try help cp, help test, or help shell. Topics are plain files in /usr/share/help.

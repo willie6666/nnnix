@@ -1,0 +1,3 @@
+dhcp [-t SECONDS]
+
+Ask for an IPv4 lease by DHCP. The default wait is 20 seconds.

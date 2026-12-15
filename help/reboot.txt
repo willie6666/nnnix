@@ -1,0 +1,3 @@
+reboot [-p]
+
+Restart APROM. -p performs a chip reset, starting wherever CONFIG0 points.

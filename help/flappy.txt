@@ -1,0 +1,3 @@
+flappy
+
+Play Flappy on the LCD. Space or keypad 5 flaps; Esc or keypad 1 quits.

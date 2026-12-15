@@ -1,0 +1,3 @@
+date [-u | +%s | -s 'YYYY-MM-DD HH:MM[:SS]']
+
+Show or set the real-time clock. -u shows UTC; +%s shows Unix seconds. /etc/tz controls the local offset.

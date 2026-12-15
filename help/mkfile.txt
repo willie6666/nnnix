@@ -1,0 +1,3 @@
+mkfile NAME SIZE[k]
+
+Create a test file with the specified size in bytes. Add k to use KiB.

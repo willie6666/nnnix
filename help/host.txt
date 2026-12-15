@@ -1,0 +1,3 @@
+host NAME
+
+Look up an IPv4 address using DNS.

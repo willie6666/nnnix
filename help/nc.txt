@@ -1,0 +1,3 @@
+nc [-u] HOST PORT | nc [-u] -l PORT
+
+Connect to or listen for one TCP connection. -u uses UDP. Data goes through standard input and output.

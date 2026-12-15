@@ -1,0 +1,5 @@
+slide [OPTIONS] [FILE.nns | DIR]
+
+Play a Slide chart or browse charts in a directory. With no argument, browse the current directory.
+Use the knob or up/down for pitch, and Space or the action key to blow. Esc stops the song or goes back.
+-k starts with the knob on; -r reverses it. -q mutes sound, -v sets volume (0-10), and -x sets scroll speed (1-10).

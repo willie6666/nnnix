@@ -36,6 +36,66 @@ class ShellTests(unittest.TestCase):
         out = self.run_shell(f'sh {path}\necho result=$?', *options, allow_stderr=allow_stderr)
         return out, int(re.search(r'result=(\d+)', out)[1])
 
+    def test_help_lists_real_commands_and_programs(self):
+        folder = self.root / 'bin'
+        folder.mkdir()
+        self.file('bin/loaded-one', '')
+        (folder / 'not-a-program').mkdir()
+        out = self.run_shell('help\necho status=$?', '--fs-root', str(self.root))
+        for command in ('cp', 'mkfs', 'fwupdate', 'loaded-one'):
+            self.assertRegex(out, rf'(?<![\w-]){command}(?![\w-])')
+        self.assertNotIn('not-a-program', out)
+        self.assertIn('Use help TOPIC for details.', out)
+        self.assertIn('status=0', out)
+
+    def test_help_streams_files_and_resolves_aliases(self):
+        folder = self.root / 'usr/share/help'
+        folder.mkdir(parents=True)
+        topic = 'a_9-' + 'x' * 23       # 27 chars, plus .txt = littlefs's 31-byte limit
+        contents = ''.join(f'help line {i:03d}\n' for i in range(160))
+        self.file(f'usr/share/help/{topic}.txt', contents)
+        self.file('usr/share/help/test.txt', 'Bracket command documentation\n')
+        self.file('usr/share/help/source.txt', 'Source command documentation\n')
+        self.file('usr/share/help/exit.txt', 'Exit command documentation\n')
+        dest = self.root / 'help-output'
+        out = self.run_shell(f'help {topic} > {dest}\necho status=$?\nhelp [\nhelp .\nhelp logout',
+                             '--fs-root', str(self.root))
+        self.assertEqual(dest.read_text(), contents)
+        self.assertIn('status=0', out)
+        self.assertIn('Bracket command documentation', out)
+        self.assertIn('Source command documentation', out)
+        self.assertIn('Exit command documentation', out)
+        self.assertNotIn('help line 000', out)
+
+    def test_help_fallback_without_docs_or_bin(self):
+        out = self.run_shell('help\nhelp cp\necho missing=$?\nhelp mkfs\nhelp fwupdate\nhelp help')
+        self.assertIn('Use help TOPIC for details.', out)
+        self.assertIn('help: no help available for cp', out)
+        self.assertIn('missing=1', out)
+        self.assertIn('mkfs /: format flash only if it could not mount.', out)
+        self.assertIn('fwupdate [FILE | -n FILE | -c]', out)
+        self.assertIn('usage: help [TOPIC]', out)
+        self.assertNotIn('programs in /bin:', out)
+
+    def test_help_rejects_path_or_invalid_topic(self):
+        folder = self.root / 'usr/share/help'
+        folder.mkdir(parents=True)
+        self.file('usr/share/secret.txt', 'UNRELATED FILE\n')
+        for topic in ('../secret', '..', '/secret', 'cp.txt', 'CP', '"two words"', '""', 'x' * 28, 'cp mv'):
+            with self.subTest(topic=topic):
+                out = self.run_shell(f'help {topic}\necho status=$?', '--fs-root', str(self.root))
+                self.assertIn('status=2', out)
+                self.assertIn('usage: help [TOPIC]', out)
+                self.assertNotIn('UNRELATED FILE', out)
+
+    def test_help_reports_stream_error(self):
+        folder = self.root / 'usr/share/help'
+        folder.mkdir(parents=True)
+        self.file('usr/share/help/cp.txt', 'Copy one file\n')
+        out = self.run_shell('help cp > /dev/lcd\necho status=$?', '--fs-root', str(self.root),
+                             '--lcd-fail-write', allow_stderr=True)
+        self.assertIn('status=1', out)
+
     def test_exit_after_interrupt(self):
         out = self.run_shell('\x03\nexit\necho BAD')
         self.assertNotIn('BAD', out)

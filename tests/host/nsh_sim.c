@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Run the actual shell/parser/control flow against host files and a virtual
  * clock. No MCU drivers or extra command tasks are needed for these tests. */
+#define _POSIX_C_SOURCE 200809L
+#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,6 +15,8 @@
 static union { long double align; unsigned char bytes[2048]; } heap[64];
 static unsigned char used[64];
 static FILE *fds[8];
+static DIR *dirs[8];
+static const char *fs_root;
 static uint32_t now, interrupt_at;
 static int fail_seek, fail_rewind, fail_close, no_buffer, interrupt_read;
 static int read_interrupted;
@@ -26,6 +30,7 @@ static FILE *redirected;
 
 static void drop(int fd)
 {
+    if (dirs[fd]) { closedir(dirs[fd]); dirs[fd] = NULL; return; }
     FILE *f = fds[fd];
     fds[fd] = 0;
     if (!f || f == stdin || f == stdout || f == stderr) return;
@@ -51,7 +56,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     case SYS_PIPE: {
         if (!model_children) return SYS_ENOSYS;
         int *pipe = (int *)a, count = 0;
-        for (int i = 3; i < 8 && count < 2; ++i) if (!fds[i]) pipe[count++] = i;
+        for (int i = 3; i < 8 && count < 2; ++i) if (!fds[i] && !dirs[i]) pipe[count++] = i;
         if (count != 2) return SYS_EMFILE;
         fds[pipe[0]] = fds[pipe[1]] = tmpfile();
         if (!fds[pipe[0]]) abort();
@@ -103,25 +108,34 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         if (strncmp(name ? name + 1 : src, ".nn", 3)) return SYS_EXDEV;
         return rename(src, (const char *)b) ? SYS_EIO : 0;
     }
-    case SYS_OPEN:
+    case SYS_OPEN: {
+        char mapped[1024];
+        const char *path = (const char *)a;
+        if (!strcmp(path, "/bin") || !strncmp(path, "/usr/share/help/", sizeof "/usr/share/help/" - 1)) {
+            if (!fs_root) return SYS_ENOENT;
+            if (snprintf(mapped, sizeof mapped, "%s%s", fs_root, path) >= (int)sizeof mapped) return SYS_ENAMETOOLONG;
+            a = (intptr_t)mapped;
+        }
         if (boot_path && !strcmp((const char *)a, "/etc/rc")) a = (intptr_t)boot_path;
         if (!strcmp((const char *)a, "/dev/lcd")) {
             if (lcd_busy || lcd_file) return SYS_EBUSY;
-            for (int i = 3; i < 8; ++i) if (!fds[i]) {
+            for (int i = 3; i < 8; ++i) if (!fds[i] && !dirs[i]) {
                 lcd_file = fds[i] = tmpfile();
                 return lcd_file ? i : SYS_EIO;
             }
             return SYS_EMFILE;
         }
-        for (int i = 3; i < 8; ++i) if (!fds[i]) {
+        for (int i = 3; i < 8; ++i) if (!fds[i] && !dirs[i]) {
             if (!strcmp((const char *)a, "/dev/tty")) { fds[i] = stdin; return i; }
+            if (b & O_DIRECTORY) { dirs[i] = opendir((const char *)a); return dirs[i] ? i : SYS_ENOENT; }
             if (b & O_EXCL && access((const char *)a, F_OK) == 0) return SYS_EEXIST;
             fds[i] = fopen((const char *)a, (b & O_WRONLY) ? (b & O_APPEND ? "ab" : "wb") : "rb");
             return fds[i] ? i : SYS_ENOENT;
         }
         return SYS_EMFILE;
+    }
     case SYS_CLOSE:
-        if (a < 0 || a >= 8 || !fds[a]) return SYS_EBADF;
+        if (a < 0 || a >= 8 || (!fds[a] && !dirs[a])) return SYS_EBADF;
         if (a < 3 && fds[a] == (a == 0 ? stdin : a == 1 ? stdout : stderr)) return SYS_EBADF;
         if (fds[a] == redirected) {
             redirected = 0;
@@ -149,7 +163,8 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
             interrupt_at = now ? now : 1;
             if (!now) now = 1;
         }
-        return (intptr_t)fread((void *)b, 1, (size_t)c, fds[a]);
+        size_t got = fread((void *)b, 1, (size_t)c, fds[a]);
+        return got ? (intptr_t)got : ferror(fds[a]) ? SYS_EIO : 0;
     case SYS_WRITE:
         if (a < 0 || a >= 8 || !fds[a]) return SYS_EBADF;
         if (fds[a] == lcd_file) {
@@ -177,7 +192,22 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         if (interrupt_at && now >= interrupt_at) { interrupt_at = 0; return 1; }
         return 0;
     case SYS_UNAME: strcpy((char *)a, "nnnix host simulation"); return 0;
-    case SYS_PS: case SYS_READDIR: return 0;
+    case SYS_PS: return 0;
+    case SYS_READDIR: {
+        if (a < 0 || a >= 8 || !dirs[a]) return SYS_EBADF;
+        struct dirent *entry;
+        while ((entry = readdir(dirs[a]))) {
+            struct stat st;
+            size_t n = strlen(entry->d_name);
+            if (n >= NN_NAME_MAX || fstatat(dirfd(dirs[a]), entry->d_name, &st, 0)) continue;
+            struct nn_dirent *d = (struct nn_dirent *)b;
+            memcpy(d->name, entry->d_name, n + 1);
+            d->size = (uint32_t)st.st_size;
+            d->type = S_ISREG(st.st_mode) ? NN_TYPE_FILE : NN_TYPE_DIR;
+            return 1;
+        }
+        return 0;
+    }
     default: return SYS_ENOSYS;
     }
 }
@@ -195,6 +225,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--launch-oom")) launch_result = SYS_ENOMEM;
         else if (!strcmp(argv[i], "--launch-busy")) launch_result = SYS_EBUSY;
         else if (!strcmp(argv[i], "--boot") && i + 1 < argc) boot_path = argv[++i];
+        else if (!strcmp(argv[i], "--fs-root") && i + 1 < argc) fs_root = argv[++i];
         else if (!strcmp(argv[i], "--fail-seek")) fail_seek = 1;
         else if (!strcmp(argv[i], "--fail-rewind")) fail_rewind = 1;
         else if (!strcmp(argv[i], "--fail-close")) fail_close = 1;
@@ -213,6 +244,6 @@ int main(int argc, char **argv)
         if (!nsh_boot_done()) return 1;
     } else nsh_main();
     for (unsigned i = 0; i < 64; ++i) if (used[i]) { fprintf(stderr, "allocation leaked\n"); return 1; }
-    for (int i = 3; i < 8; ++i) if (fds[i]) { fprintf(stderr, "file descriptor leaked\n"); return 1; }
+    for (int i = 3; i < 8; ++i) if (fds[i] || dirs[i]) { fprintf(stderr, "file descriptor leaked\n"); return 1; }
     return 0;
 }

@@ -1,0 +1,3 @@
+sleep SECONDS
+
+Wait a number of seconds. Ctrl-C interrupts a foreground sleep.

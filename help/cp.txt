@@ -1,0 +1,4 @@
+cp SOURCE DEST
+
+Copy a regular file. If DEST is an existing directory, use SOURCE's basename inside it.
+On littlefs, replace the destination only after a successful copy. USB FAT uses direct writes.

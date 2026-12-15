@@ -1,0 +1,3 @@
+shift [N]
+
+Drop the first N script arguments. The default is one.

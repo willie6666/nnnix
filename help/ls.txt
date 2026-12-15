@@ -1,0 +1,3 @@
+ls [PATH...]
+
+List a directory or show information about the named files. Defaults to the current directory.

@@ -1,0 +1,3 @@
+touch FILE...
+
+Create a missing file without truncating a file that already exists.

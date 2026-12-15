@@ -1,0 +1,4 @@
+launch PROGRAM [ARG...]
+
+Start an NXE program and leave the calling shell after it loads. This frees the shell RAM for the program.
+Use a program name from /bin or a full path, such as /usb/GAME.NXE.

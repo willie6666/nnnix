@@ -1,0 +1,3 @@
+wait
+
+Wait for the current shell's background jobs to finish.

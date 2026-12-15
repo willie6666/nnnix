@@ -1,0 +1,3 @@
+head [-n COUNT] [FILE...]
+
+Print the first COUNT lines (10 by default). Defaults to standard input.

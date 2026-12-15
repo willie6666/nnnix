@@ -1,0 +1,3 @@
+echo [ARG...]
+
+Print the arguments separated by spaces, followed by a newline. Use printf when you need exact formatting.

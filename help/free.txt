@@ -1,0 +1,3 @@
+free [-l | -r]
+
+Show free heap, largest free block and task-stack use. -l shows the lowest free heap recorded; -r starts that measurement again.

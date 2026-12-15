@@ -1,0 +1,3 @@
+tetris
+
+Play Tetris on the LCD. Use the keyboard arrows or keypad 2/4/6/8. Space or keypad 5 acts; Esc or keypad 1 quits.

@@ -1,0 +1,3 @@
+ifconfig [eth0 ADDRESS/PREFIX [gw GATEWAY] [dns SERVER]]
+
+Show the interface or set a static IPv4 address. Setting an address turns off DHCP.

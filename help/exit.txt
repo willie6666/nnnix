@@ -1,0 +1,3 @@
+exit
+
+Leave the current script or shell. From a script, exit returns to the caller.

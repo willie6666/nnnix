@@ -1,0 +1,3 @@
+cd [DIRECTORY]
+
+Change the shell directory. With no argument, go to /.

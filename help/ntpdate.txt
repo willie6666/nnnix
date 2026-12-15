@@ -1,0 +1,3 @@
+ntpdate HOST
+
+Set the RTC from an NTP server given by IPv4 address or DNS name.

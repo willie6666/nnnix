@@ -1,0 +1,3 @@
+source FILE [ARG...]
+
+Same as sh FILE: run a script in the current shell. A single dot is also accepted.

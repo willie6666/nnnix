@@ -1,0 +1,3 @@
+unset NAME
+
+Remove a shell variable.

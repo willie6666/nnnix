@@ -1,0 +1,3 @@
+play [-l] [-w] [-s] [-v] [FILE]
+
+Play NNV media from a file or standard input. -l loops a file; it cannot loop a stream.

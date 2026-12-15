@@ -1,0 +1,3 @@
+wc [FILE...]
+
+Print newline, whitespace-separated word, and byte counts. Defaults to standard input.

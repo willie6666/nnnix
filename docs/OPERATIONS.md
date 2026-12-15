@@ -60,6 +60,11 @@ This replaces the same compact artifact. Pass `COMPACT_DIAG=1` again to
   Both commands use HTTP; `nnupdate.py` uses Telnet to check the board and
   run update commands. Pass an image to `nnupdate.py` only for an intended
   firmware update on a board with the LDROM bootloader enabled. See [Firmware updates](USER_ENV.md#firmware-updates).
+- Install or refresh optional command help with
+  `python3 tools/nnupdate.py --host BOARD_IP --help-dir help`.
+  This can run alone or with `--bin build/bin`. It stores the text in
+  `/usr/share/help` on littlefs and does not stage firmware or reboot.
+  See [Command help](USER_ENV.md#command-help).
 - Keep Telnet, HTTP and TCP diagnostics on a trusted LAN. They do not
   authenticate clients.
 

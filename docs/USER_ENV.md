@@ -5,6 +5,29 @@ built into the firmware; the larger ones (`play`, `ed`, `wc`, `head`, `tail`,
 `grep`, `hexdump`, `wget`, `host`) are programs in `/bin` (see "Loadable
 programs"). Scripts are text files on littlefs or the USB drive.
 
+## Command help
+
+At the prompt, `help` lists the built-ins and programs installed in
+`/bin`. `help cp`, `help test` (or `help '['`), and `help shell` show
+individual topics. Use `help mkfs` or `help fwupdate` to see brief
+recovery guidance even if the filesystem did not mount.
+
+Detailed help is optional. On the computer, install the repository's
+[help files](../help/) to littlefs on the external SPI flash:
+
+```sh
+python3 tools/nnupdate.py --host BOARD_IP --help-dir help
+```
+
+The installer uses the normal Telnet and HTTP services on a trusted LAN,
+not the TCP diagnostics listener or LDROM. It can be combined with
+`--bin build/bin`. Flashing APROM does not install, remove or update help
+files; rerun the command when you change firmware versions. To add a
+topic, put a plain text file such as `cp.txt` in `/usr/share/help`. Names
+before `.txt` may use lowercase ASCII letters, digits, underscore and
+hyphen, up to 27 characters. The shell streams these files as text; it
+never runs them as scripts.
+
 ## Quoting and variables
 
 ```

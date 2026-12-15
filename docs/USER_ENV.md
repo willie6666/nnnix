@@ -867,7 +867,10 @@ to enter the server's IPv4 address and TCP port on the LCD. Vox defaults to port
 `25565` and player name `nnnix`. For a server you use often, put
 `IP [PORT [NAME]]` on the first line of `/etc/vox` to prefill the screen.
 Edits in the connection screen do not change that file. Vox only connects
-after you confirm both fields.
+after you confirm both fields. If it cannot open the connection, the screen
+shows the error and keeps the entered address and port so you can retry or
+edit them. If it asks you to check the address and port, confirm that the
+server is listening there and reachable from the board.
 
 | Action | Keyboard | Board keypad |
 | --- | --- | --- |

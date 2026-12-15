@@ -125,9 +125,8 @@ static union { uint8_t view[6][2][64]; struct item box[54]; } *big;
 #define view (big->view)
 static struct {
     uint32_t next;
-    uint8_t phase, pages, ui, title;     /* pages: bit i, page i shows the view; ui: a text page; title: the title screen (1 connecting, 2 loading) */
+    uint8_t phase, pages, ui, title;     /* pages: bit i, page i shows the view; ui: a text page; title: the loading screen */
     uint16_t fps10;
-    const char *host;
 } gray;
 
 __attribute__((noinline)) static struct item *hand(void) { return &ui.slot[36 + ui.selected]; }
@@ -924,13 +923,10 @@ static void title(int i)
     char t[32];
     memset(rx, 0, 128);
     if (i == 1) game_page_text(rx, -1, "vox", 1);
-    if (i == 4) game_page_text(rx, -1, gray.title == 1 ? "connecting to" : me.placed ? "loading the world" : "joining", 0);
+    if (i == 4) game_page_text(rx, -1, me.placed ? "loading the world" : "joining", 0);
     if (i == 5) {
-        if (gray.title == 1) game_page_text(rx, -1, gray.host, 0);
-        else {
-            nn_snprintf(t, sizeof t, "%u columns, %u KiB", (unsigned)me.columns, (unsigned)(me.bytes >> 10));
-            game_page_text(rx, -1, t, 0);
-        }
+        nn_snprintf(t, sizeof t, "%u columns, %u KiB", (unsigned)me.columns, (unsigned)(me.bytes >> 10));
+        game_page_text(rx, -1, t, 0);
     }
     if (i < 3) shade(0, 128, 255, 1, 0);
     for (unsigned x = 0; x < 128 && i >= 6; ++x) {      /* grass with an uneven edge, dirt with stones */
@@ -1021,10 +1017,10 @@ static void pump_for(uint32_t ms)
     } while ((gray.pages | gray.ui) && (int32_t)(end - sys_uptime()) > 0);
 }
 
-/* The title screen, with WHAT (1 connecting, 2 loading) on it. */
-static void screen(unsigned what)
+/* Show the game loading screen. */
+static void screen(void)
 {
-    gray.title = (uint8_t)what;
+    gray.title = 1;
     gray.ui = 0xff;
     gray.pages = 0;
     pump();
@@ -1113,7 +1109,7 @@ static void play(void)
         }
         if (ui.dug && !me.ground) dig(1);
         if (ui.hp && !ui.page && (!me.placed || !me.ground)) {
-            screen(2);
+            screen();
             continue;
         }
         use(pressed, held, now);
@@ -1199,42 +1195,49 @@ static void server_form(const char *ip, const char *port, int field, char digit,
 /* Show the address before opening a socket. Keyboard edits text; the
  * board's nine-key pad can also build either field one character at a time. */
 __attribute__((noinline))
-static int server_edit(char ip[17], char port[7], struct nn_sockaddr *addr)
+static int server_edit(char ip[17], char port[7], struct nn_sockaddr *addr, const char *error)
 {
-    const char *error = 0, digits[] = "0123456789.";
-    int field = 0, pick = 0, redraw = 1;
+    const char digits[] = "0123456789.";
+    int field = 0, pick = 0;
     game_pad_map(5, GAME_BAG);                          /* only the board key can advance */
     game_typing(1);
+    server_form(ip, port, field, digits[pick], error);
     for (;;) {
-        if (redraw) server_form(ip, port, field, digits[pick], error);
+        sys_sleep(20);
         unsigned keys = game_pressed();
-        char typed[32];
-        int n = game_typed(typed, sizeof typed), submit = 0;
+        char typed[33];
+        int n = 1 + game_typed(typed + 1, sizeof typed - 1);
         if (keys & GAME_QUIT) return 1;
-        if (keys & GAME_UP) pick = pick ? pick - 1 : field ? 9 : 10;
-        if (keys & GAME_DOWN) pick = pick == (field ? 9 : 10) ? 0 : pick + 1;
-        for (int i = -1; i < n; ++i) {
-            int c = i >= 0 ? typed[i] : keys & GAME_LEFT ? '\b' : keys & GAME_RIGHT ? digits[pick] :
-                    keys & GAME_FASTER ? '\t' : keys & GAME_BAG ? field ? '\n' : '\t' : 0;
+        if (!keys && n == 1) continue;
+        if (keys & GAME_UP) --pick;
+        if (keys & GAME_DOWN) ++pick;
+        int max = 10 - field;
+        if (pick < 0) pick = max;
+        else if (pick > max) pick = 0;
+        typed[0] = keys & GAME_LEFT ? '\b' : keys & GAME_RIGHT ? digits[pick] :
+                   keys & GAME_FASTER ? '\t' : keys & GAME_BAG ? field ? '\n' : '\t' : 0;
+        error = 0;
+        for (int i = 0; i < n; ++i) {
+            int c = typed[i];
+            if (c == 27) return 1;
+            if (c == '\n') {
+                if (parse_ip(ip, addr->ip)) { field = 0; error = "INVALID IPv4"; }
+                else if (!(addr->port = (uint16_t)parse_port(port))) { field = 1; error = "PORT: 1-65535"; }
+                else return 0;
+                pick = 0;
+                break;
+            }
+            if (c == '\t') { field ^= 1; pick = 0; continue; }
+            if (!c) continue;
             char *s = field ? port : ip;
             unsigned len = (unsigned)strlen(s);
-            if (c == 27) return 1;
-            if (c == '\n') { submit = 1; break; }
-            if (c == '\t') { field ^= 1; pick = 0; }
-            else if (c == '\b' && len) s[len - 1] = 0;
-            else if (((c >= '0' && c <= '9') || (!field && c == '.')) && len < (field ? 6u : 16u)) {
+            if (c == '\b' && len) s[len - 1] = 0;
+            else if (((c >= '0' && c <= '9') || (!field && c == '.')) && len <= (field ? 5u : 15u)) {
                 s[len] = (char)c;
                 s[len + 1] = 0;
             }
         }
-        if (submit) {
-            if (parse_ip(ip, addr->ip)) { field = 0; error = "INVALID IPv4"; }
-            else if (!(addr->port = (uint16_t)parse_port(port))) { field = 1; error = "PORT: 1-65535"; }
-            else return 0;
-            pick = 0;
-        } else if (n || keys) error = 0;
-        redraw = n || keys;
-        sys_sleep(20);
+        server_form(ip, port, field, digits[pick], error);
     }
 }
 
@@ -1259,20 +1262,44 @@ static int config(char *buf, unsigned size, char **word)
     return n;
 }
 
-static int connect(const struct nn_sockaddr *a)
+static const char no_ram[] = "not enough RAM for the view";
+
+static const char *connect(const struct nn_sockaddr *a)
 {
     sock = sys_socket(NN_SOCK_TCP);
-    if (sock < 0 || sys_connect(sock, a)) return -1;
-    struct nn_sockinfo i;
-    for (uint32_t start = sys_uptime(); sys_uptime() - start < 5000;) {
-        if (sys_sockinfo(sock, &i)) return -1;
-        if (i.state == NN_SS_ESTABLISHED) return 0;
-        if (i.state == NN_SS_CLOSED) return -1;
-        pump_for(20);
-        char key;
-        if (game_typed(&key, 1) && (key == 27 || key == 'q')) return -1;
+    if (sock < 0) return sock == SYS_ENOMEM ? no_ram : "No TCP socket";
+    if (!sys_connect(sock, a)) {
+        struct nn_sockinfo i;
+        uint32_t start = sys_uptime();
+        do {
+            if (sys_sockinfo(sock, &i) || i.state == NN_SS_CLOSED || i.state == NN_SS_CLOSE_WAIT) goto closed;
+            if (i.state == NN_SS_ESTABLISHED) return 0;
+            sys_sleep(20);
+            char key;
+            if ((game_pressed() & GAME_QUIT) || (game_typed(&key, 1) && (key == 27 || key == 'q')))
+                return "Cancelled";
+        } while (sys_uptime() - start < 5000);
+        return "TCP timed out";
     }
-    return -1;
+closed:;
+    struct nn_netcfg net;
+    return !sys_netcfg(&net, NN_NET_GET) && !(net.link & 1) ? "No Ethernet link" : "Check server IP/port";
+}
+
+static const char *dial(const struct nn_sockaddr *addr)
+{
+    server_page(3, "Connecting...", 0);
+    const char *error = connect(addr);
+    if (!error) {
+        vs_init();
+        /* A chest can populate the workspace during the very first feed. */
+        big = sys_alloc(sizeof *big);
+        if (big) return 0;
+        error = no_ram;
+    }
+    if (sock >= 0) sys_close(sock);
+    sock = -1;
+    return error;
 }
 
 int cmd_vox(int argc, char **argv)
@@ -1299,16 +1326,17 @@ int cmd_vox(int argc, char **argv)
     host[0] = 0;
     if (ip_ok) strcpy(host, word[0]);
     if (game_open("vox")) return 1;
-    if (edit) {
-        char port[7];
-        nn_snprintf(port, sizeof port, "%u", addr.port ? addr.port : 25565u);
-        int cancelled = server_edit(host, port, &addr);
-        game_typing(0);
-        game_pad_map(5, GAME_A);
-        if (cancelled) { game_close(); return 0; }
+    uint32_t began;
+    char port[7];
+    nn_snprintf(port, sizeof port, "%u", addr.port ? addr.port : 25565u);
+    for (;;) {
+        if (edit && server_edit(host, port, &addr, me.end)) { game_close(); return 0; }
+        began = sys_uptime();
+        me.end = dial(&addr);
+        if (!me.end || !edit) break;
     }
-    nn_snprintf(host, sizeof host, "%u.%u.%u.%u", addr.ip[0], addr.ip[1], addr.ip[2], addr.ip[3]);
-    uint32_t began = sys_uptime();
+    game_typing(0);
+    game_pad_map(5, GAME_A);
     game_pad_map(1, PLACE);
     game_pad_map(7, GAME_BAG);
     game_pad_map(9, GAME_NEXT);
@@ -1320,17 +1348,11 @@ int cmd_vox(int argc, char **argv)
     me.owe |= OWE_SEG;
     me.knob = -1;
     me.step[1] = -1;                                    /* no block asked about yet */
-    sys_lcdmode(NN_LCD_FAST);                           /* the panel scans at 95 Hz; SPI at 12.5 MHz */
-    nngray4_divider(NNGRAY4_DIV);
-    gray.host = host;
-    screen(1);
-    vs_init();
-    if (connect(&addr)) me.end = "could not connect";
-    /* This large workspace is not needed by the loader, server form,
-     * connection screen or filesystem sweep. Get it before parsing any packets
-     * because opening a chest can immediately populate it inside vp_feed. */
-    else if (!(big = sys_alloc(sizeof *big))) me.end = "not enough RAM for the view";
-    else {
+    if (!me.end) {
+        nn_snprintf(host, sizeof host, "%u.%u.%u.%u", addr.ip[0], addr.ip[1], addr.ip[2], addr.ip[3]);
+        sys_lcdmode(NN_LCD_FAST);
+        nngray4_divider(NNGRAY4_DIV);
+        screen();
         memset(big, 0, sizeof *big);
         vp_init(&vp, &sink);
         begin(0x00);                                    /* Handshake: protocol 47, then login */

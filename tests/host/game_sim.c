@@ -174,6 +174,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         real_start = real_us();
         return sock < 0 ? SYS_EIO : FD_SOCK;
     case SYS_CONNECT: {
+        if (getenv("NNNIX_SIM_TCP_STALL")) return 0;
         const struct nn_sockaddr *na = (const struct nn_sockaddr *)b;
         struct sockaddr_in sa = { .sin_family = AF_INET, .sin_port = htons(na->port) };
         memcpy(&sa.sin_addr, na->ip, 4);
@@ -185,6 +186,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         char c;
         if (a != FD_SOCK) return SYS_EBADF;
         memset(i, 0, sizeof *i);
+        if (getenv("NNNIX_SIM_TCP_STALL")) { i->state = NN_SS_SYNSENT; return 0; }
         ioctl(sock, FIONREAD, &avail);
         /* A byte can arrive between FIONREAD and MSG_PEEK. Only zero is EOF. */
         i->state = avail || recv(sock, &c, 1, MSG_PEEK | MSG_DONTWAIT) != 0 ? NN_SS_ESTABLISHED : NN_SS_CLOSE_WAIT;
@@ -192,6 +194,11 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         i->tx_free = 2048;
         return 0;
     }
+    case SYS_NETCFG:
+        if (b != NN_NET_GET) return SYS_EINVAL;
+        memset((void *)a, 0, sizeof(struct nn_netcfg));
+        ((struct nn_netcfg *)a)->link = getenv("NNNIX_SIM_LINK_DOWN") ? 0 : 1;
+        return 0;
     case SYS_DUP2: return b;
     case SYS_OPEN: {
         if (!strcmp((const char *)a, "/dev/seg")) return 17;

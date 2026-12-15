@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Exercise the complete Vox UI and protocol over an isolated loopback socket."""
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -156,6 +157,51 @@ def server_form(folder):
         no_connect('', ['127.0.0.1', port], 2)
 
 
+def expect_status(folder, when, text):
+    # The menu status is centered on LCD page 3; verify its rendered glyphs.
+    table = (ROOT / 'drivers/font3x5.c').read_text()
+    glyphs = [int(x, 16) for x in re.findall(r'0x[0-9a-f]+', table.split('{', 1)[1])]
+    assert len(glyphs) == 96
+    rows = (folder / f'{when:06}.pbm').read_text().splitlines()[2:]
+    left = (129 - 4*len(text)) // 2
+    for y in range(5):
+        line = ''.join(str(glyphs[ord(c)-32] >> (x*5+y) & 1) for c in text for x in range(4))
+        assert rows[25+y] == '0'*left + line + '0'*(128-left-len(line)), (text, rows[25+y])
+
+
+def retry_connection(folder):
+    conf = folder / 'vox.conf'
+    sim = [str(ROOT / 'build/host/sim_vox'), '-o', str(folder)]
+    # Bound without listening: a deterministic quick TCP failure on loopback.
+    with socket.socket() as closed:
+        closed.bind(('127.0.0.1', 0))
+        bad_port = str(closed.getsockname()[1])
+        conf.write_text(f'127.0.0.1 {bad_port} willow\n')
+
+        def repair(port):
+            edits = ['tab', *(['bs'] * len(bad_port)), *str(port), 'enter']
+            steps = '100:shot 200:enter 320:shot ' + ' '.join(f'{440 + 80*i}:{k}' for i, k in enumerate(edits))
+            return steps + ' 2200:esc', [], 'willow'
+
+        assert run(folder, join(), '', setup=repair)
+        expect_status(folder, 320, 'Check server IP/port')
+        original = (folder / '000100.pbm').read_text().splitlines()
+        retried = (folder / '000320.pbm').read_text().splitlines()
+        assert original[10:26] == retried[10:26]   # IP and port untouched
+
+        def fail(env_key, steps):
+            got = subprocess.run([*sim, *steps.split()], env=dict(os.environ, **{env_key: '1'}),
+                                 capture_output=True, timeout=8)
+            assert got.returncode == 0, (got.stdout, got.stderr)
+
+        fail('NNNIX_SIM_LINK_DOWN', '200:enter 320:shot 400:pad1')
+        expect_status(folder, 320, 'No Ethernet link')
+        fail('NNNIX_SIM_TCP_STALL', '200:enter 5400:shot 5550:esc')
+        expect_status(folder, 5400, 'TCP timed out')
+        fail('NNNIX_SIM_TCP_STALL', '200:enter 350:pad1 460:shot 550:esc')
+        expect_status(folder, 460, 'Cancelled')
+
+
 def workspace_oom(folder):
     sim = [str(ROOT / 'build/host/sim_vox'), '-o', str(folder)]
     env = dict(os.environ, NNNIX_SIM_NO_ALLOC='1')
@@ -181,8 +227,24 @@ def workspace_oom(folder):
                 if proc.poll() is None:
                     proc.kill()
 
+        (folder / 'vox.conf').write_text(f'127.0.0.1 {server.getsockname()[1]}\n')
+        with subprocess.Popen([*sim, '200:enter', '350:shot', '450:esc'], env=env, stdout=subprocess.PIPE) as proc:
+            try:
+                conn, _ = server.accept()
+                with conn:
+                    conn.settimeout(3)
+                    assert conn.recv(1) == b''
+                out, _ = proc.communicate(timeout=3)
+                assert proc.returncode == 0, out
+                expect_status(folder, 350, 'not enough RAM for the view')
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+
 
 def main():
+    with tempfile.TemporaryDirectory() as path:
+        retry_connection(Path(path))
     with tempfile.TemporaryDirectory() as path:
         workspace_oom(Path(path))
     with tempfile.TemporaryDirectory() as path:
@@ -255,7 +317,7 @@ def main():
         clicks = [f for f in frames if f[0] == 0x0e]
         assert [unpack_from('>BhBhB', f, 1) for f in clicks] == [(2, 0, 0, 1, 0), (2, 81, 0, 2, 0)], clicks
         assert b'\x0d\x02' in frames
-    print('test_vox_client: workspace OOM, server form, survival, display, swap, use, mining, chat, respawn, furnace and chest passed')
+    print('test_vox_client: connection failures and retry, workspace OOM, server form, survival, display, swap, use, mining, chat, respawn, furnace and chest passed')
 
 
 if __name__ == '__main__':

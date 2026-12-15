@@ -24,9 +24,11 @@ static uint32_t switch_seq, switches;
 static struct task *idle;
 static void end_preempted(struct task *t);
 
-static struct task *cur(void) { return (struct task *)sched_current; }
+/* Out of line to save space; task_self() and the sched_block() pair read
+ * sched_current directly so the calls do not grow every task's stack. */
+__attribute__((noinline)) static struct task *cur(void) { return (struct task *)sched_current; }
 int sched_running(void) { return running; }
-struct task *task_self(void) { return running ? cur() : 0; }
+struct task *task_self(void) { return running ? (struct task *)sched_current : 0; }
 uint32_t sched_switches(void) { return switches; }
 
 /* ---- wait queues (interrupts disabled) ---- */
@@ -68,7 +70,7 @@ void sched_wake(struct task *t, int result)
 
 int sched_block(struct waitq *q, uint32_t timeout_ms, uint32_t primask)
 {
-    struct task *t = cur();
+    struct task *t = (struct task *)sched_current;
     if (!running || in_interrupt() || primask) panic("sched_block outside a task");
     t->wait_result = 0;
     t->wake_at = 0;
@@ -85,7 +87,7 @@ int sched_block(struct waitq *q, uint32_t timeout_ms, uint32_t primask)
 
 int sched_block_interruptible(struct waitq *q, uint32_t timeout_ms, uint32_t primask)
 {
-    struct task *t = cur();
+    struct task *t = (struct task *)sched_current;
     if (t->killed) { irq_restore(primask); return -EINTR_TASK; }
     t->interruptible = 1;
     int r = sched_block(q, timeout_ms, primask);
@@ -187,7 +189,7 @@ static struct task *find(uint16_t pid);
 
 /* Interrupts off. PIDs wrap after 65535: skip 0 ("none") and any PID still in
  * the table, zombies included, so wait, kill and heap ownership stay unique. */
-static uint16_t new_pid(void)
+__attribute__((noinline)) static uint16_t new_pid(void)
 {
     uint16_t pid;
     do pid = next_pid++; while (!pid || find(pid));

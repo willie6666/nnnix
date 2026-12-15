@@ -33,7 +33,7 @@ static struct {
 
 struct reply { uint8_t type, yiaddr[4], server[4], mask[4], router[4], dns[4]; uint32_t lease; };
 
-static int due(uint32_t at) { return (int32_t)(jiffies - at) >= 0; }
+__attribute__((noinline)) static int due(uint32_t at) { return (int32_t)(jiffies - at) >= 0; }
 static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 
 static void put(const void *p, uint16_t n) { (void)w5500_write(SN, p, n); }
@@ -101,7 +101,7 @@ static int skip(uint16_t n)
     return 0;
 }
 
-static int parse(struct reply *r)
+__attribute__((noinline)) static int parse(struct reply *r)
 {
     uint8_t b[8];
     if (get(b, 8) || b[0] != 2 || b[1] != 1 || b[2] != 6 || be32(b + 4) != d.xid) return -1;

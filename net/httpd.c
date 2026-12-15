@@ -75,7 +75,7 @@ static int response(int status, uint32_t length)
     return net_send(HTTP_SOCKET, header, (uint32_t)n);
 }
 
-static int file_error(int e)
+__attribute__((noinline)) static int file_error(int e)
 {
     if (e == SYS_ENOENT) return 404;
     if (e == SYS_ENOSPC || e == SYS_ENOMEM) return 507;

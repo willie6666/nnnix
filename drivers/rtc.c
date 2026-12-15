@@ -24,7 +24,7 @@ void rtc_init(void)
 int rtc_running(void) { return state == RUNNING; }
 
 static unsigned bcd(uint32_t v) { return (v >> 4) * 10u + (v & 15u); }
-static uint32_t to_bcd(unsigned v) { return (uint32_t)((v / 10u) << 4 | v % 10u); }
+__attribute__((noinline)) static uint32_t to_bcd(unsigned v) { return (uint32_t)((v / 10u) << 4 | v % 10u); }
 
 static uint32_t rtc_read(void)
 {

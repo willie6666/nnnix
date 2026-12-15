@@ -41,7 +41,7 @@ struct shell {
 static volatile int boot_done;
 int nsh_boot_done(void) { return boot_done; }
 
-static struct script_args *current_script(struct shell *s) { return s->args[s->depth - 1]; }
+__attribute__((noinline)) static struct script_args *current_script(struct shell *s) { return s->args[s->depth - 1]; }
 
 struct command {
     const char *name;

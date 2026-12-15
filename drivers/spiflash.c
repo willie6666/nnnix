@@ -9,7 +9,7 @@
 enum { CMD_WRITE_ENABLE = 0x06, CMD_READ_STATUS = 0x05, CMD_READ = 0x03, CMD_PAGE_PROGRAM = 0x02,
        CMD_SECTOR_ERASE = 0x20, CMD_JEDEC_ID = 0x9f, CMD_RELEASE_POWER_DOWN = 0xab };
 
-static void cs(int active)
+__attribute__((noinline)) static void cs(int active)
 {
     if (active) GPIO_DOUT(PORTD) &= ~BIT(0);
     else GPIO_DOUT(PORTD) |= BIT(0);

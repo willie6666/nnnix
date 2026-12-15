@@ -29,7 +29,7 @@ static struct block *free_list;
 static uint32_t total, free_now, lowest;     /* bytes free now, and the least since a reset */
 
 /* Under the lock. */
-static void taken(uint32_t n) { free_now -= n; if (free_now < lowest) lowest = free_now; }
+__attribute__((noinline)) static void taken(uint32_t n) { free_now -= n; if (free_now < lowest) lowest = free_now; }
 static char *heap_base, *heap_limit;
 
 void kmem_init(void *start, void *end)

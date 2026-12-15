@@ -72,7 +72,7 @@ static uint8_t *octet(struct menu *m)
            i < 12 ? m->edit.gw+(i-8) : m->edit.dns+(i-12);
 }
 
-static unsigned wrap(unsigned i, int dir, unsigned n)
+__attribute__((noinline)) static unsigned wrap(unsigned i, int dir, unsigned n)
 {
     return dir < 0 ? (i ? i-1 : n-1) : (i+1 == n ? 0 : i+1);
 }
@@ -310,7 +310,7 @@ static const uint16_t icons[][9] = {
 };
 
 /* Tiles on light gray, the selected one black with a white icon. */
-static void home(struct canvas *c, const struct menu *m)
+__attribute__((noinline)) static void home(struct canvas *c, const struct menu *m)
 {
     for (int i = 0; i < 6; i++) {
         int x = 21+43*(i%3), y = 12+22*(i/3), on = i == m->tile;
@@ -358,7 +358,7 @@ static void footer(struct canvas *c, const char *s)
 }
 
 /* An arrow, black with a white inside, its tip at the pointer. */
-static void pointer(struct canvas *c, const struct menu *m)
+__attribute__((noinline)) static void pointer(struct canvas *c, const struct menu *m)
 {
     static const uint8_t edge[9] = { 0x01, 0x03, 0x05, 0x09, 0x11, 0x21, 0x79, 0x05, 0x03 };
     static const uint8_t fill[9] = { 0, 0, 0x02, 0x06, 0x0e, 0x1e, 0x06, 0x02, 0 };
@@ -382,7 +382,7 @@ static const char *device(unsigned i)
     return (i ? modules.ch376 : modules.w5500) ? "SPI OK" : "No reply";
 }
 
-static void pinout(struct canvas *c, unsigned r)
+__attribute__((noinline)) static void pinout(struct canvas *c, unsigned r)
 {
     char status[24];
     if (r < 2) {
@@ -413,7 +413,7 @@ static void pinout(struct canvas *c, unsigned r)
     footer(c, "EXPECTED PINS  4/6 NEXT  1 BACK");
 }
 
-static void network(struct canvas *c, const struct menu *m, const struct nn_netcfg *n)
+__attribute__((noinline)) static void network(struct canvas *c, const struct menu *m, const struct nn_netcfg *n)
 {
     char s[24];
     int r = m->row;

@@ -28,7 +28,7 @@ static uint8_t icmp_in_use;           /* ICMP cannot be demultiplexed between ha
 static uint8_t in_use;               /* bit per program socket */
 static uint16_t next_port;
 
-static int killed(void) { return task_self()->killed; }
+__attribute__((noinline)) static int killed(void) { return task_self()->killed; }
 
 static uint16_t ephemeral(void)
 {

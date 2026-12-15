@@ -68,7 +68,7 @@ int nn_parse_time(const char *s, uint32_t *out)
     return 0;
 }
 
-static char *two(char *p, unsigned v) { p[0] = (char)('0' + v / 10u); p[1] = (char)('0' + v % 10u); return p + 2; }
+__attribute__((noinline)) static char *two(char *p, unsigned v) { p[0] = (char)('0' + v / 10u); p[1] = (char)('0' + v % 10u); return p + 2; }
 
 void nn_format_time(uint32_t t, char *buf)
 {

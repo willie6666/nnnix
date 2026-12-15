@@ -8,7 +8,7 @@ void ledit_init(struct ledit *e, char *buf, uint16_t cap,
     if (cap) buf[0] = 0;
 }
 
-static void echo(struct ledit *e, const char *s, size_t n) { if (e->out) e->out(e->ctx, s, n); }
+__attribute__((noinline)) static void echo(struct ledit *e, const char *s, size_t n) { if (e->out) e->out(e->ctx, s, n); }
 
 int ledit_feed(struct ledit *e, uint8_t c)
 {

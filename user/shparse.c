@@ -7,7 +7,7 @@ int sh_name_char(char c, int first)
         || (!first && c >= '0' && c <= '9');
 }
 
-static int blank(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
+__attribute__((noinline)) static int blank(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
 static int special(char c) { return c == '<' || c == '>' || c == '|' || c == '&' || c == ';'; }
 
 /* One command, up to the end of the line or a control operator (| & ;),

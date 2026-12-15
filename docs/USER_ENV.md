@@ -974,6 +974,22 @@ chests. The host integration suite covers furnaces and large chests. Entity
 rendering is still out of scope. Item metadata is read, and nested NBT tags
 are skipped; the server keeps the full stack.
 
+### picker: select a file or folder
+
+```sh
+picker                         # select a file or folder, starting here
+picker -f -e .txt /home        # select a text file
+picker -d /usb                 # select a folder
+```
+
+Left-click a row or press 5 to open it. **This folder** selects the current
+folder when the mode allows it. Right-click goes up, or cancels at the root;
+1 or Esc cancels anywhere. The wheel scrolls only if a scrollbar is visible.
+
+A selection prints its absolute path without opening or changing the file.
+Cancelling prints nothing. Programs can use the
+[SDK pipe protocol](../sdk/README.md#choosing-a-file-or-folder).
+
 ### slide: a melody game for a slide instrument
 
 `slide` opens its menu of folders and songs; `slide DIR` lists the charts in
@@ -1052,15 +1068,15 @@ drive taken out) shows "Not here".
 | remove from the menu (5 again to confirm; the files stay) | 4 | Left | |
 | leave | 1 | Esc, q | right-click |
 
-The last row, **Add folder/song**, opens the separate `/bin/slidepick`
-program at `/`. It shows folders first, then `.nns` files. Move the mouse
+The last row, **Add folder/song**, opens the general-purpose `/bin/picker`
+at `/` with a `.nns` filter. It shows folders first, then matching files. Move the mouse
 pointer to a row, then left-click or press 5 to open a folder, add a file,
 or choose **This folder**. Choose `..`, press 4, or right-click to go up.
 At the root, right-click cancels; 1 or Esc cancels anywhere. The wheel
 moves the viewport only if there is a scrollbar.
 Slide saves the chosen path to `/etc/slide`; the picker itself does not edit
-that file. Running `slidepick` on its own prints the chosen path to standard
-output, or prints nothing if you cancel.
+that file. To use the picker from another program, see the
+[SDK example](../sdk/README.md#choosing-a-file-or-folder).
 
 The song list:
 
@@ -1102,7 +1118,7 @@ writes or a faster controller scan do not help), so slower notes, which move
 fewer pixels a frame, keep glides readable.
 
 Use Standard for Slide. `make size-standard` reports the combined XIP
-footprint of `slide` and `slidepick` while the picker is open.
+footprint of `slide` and `picker` while the picker is open.
 The game uses about 4.1 KiB of heap while a song plays. Backing tracks are
 not played yet.
 

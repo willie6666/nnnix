@@ -372,7 +372,7 @@ static void sound_stop(void)
     snd = -1;
 }
 
-#include "slide_ui.h"
+#include "list_ui.h"
 
 /* --- a song --------------------------------------------------------------- */
 
@@ -1123,7 +1123,7 @@ static const char *source_name(char *p, unsigned kind)
     return base;
 }
 
-/* /bin/slidepick chooses a path, not a configuration change. Release all
+/* /bin/picker chooses a path, not a configuration change. Release all
  * display/input/audio ownership while the child runs. The selected path and
  * NUL are at most NN_PATH_MAX bytes, less than the kernel pipe capacity. */
 SCREEN static int pick_path(void)
@@ -1135,15 +1135,16 @@ SCREEN static int pick_path(void)
     gray_off();
     sound_stop();
     game_close();
-    char *argv[] = { "slidepick", "-0", 0 };
-    struct nn_exec req = { "/bin/slidepick", argv, 2, -1, pipe[1] };
+    char *argv[] = { "picker", "-0", "-e", ".nns", "/", 0 };
+    struct nn_exec req = { "/bin/picker", argv, 5, -1, pipe[1] };
     int pid = sys_exec(&req);
     sys_close(pipe[1]);
     e = pid < 0 ? pid : sys_wait(pid, &status, NN_FOREVER);
     if (e >= 0 && !status) {
         int size = sys_read(pipe[0], dir, sizeof dir);
-        e = size < 0 ? size : size && dir[0] == '/' && dir[size - 1] == 0 ? 1 : 0;
-    } else if (e >= 0) e = status == 2 ? SYS_EIO : 0;
+        e = size < 0 ? size : size > 0 && dir[0] == '/' && dir[size - 1] == 0 &&
+            strlen(dir) == (size_t)size - 1 && !strchr(dir, '\r') && !strchr(dir, '\n') ? 1 : SYS_EIO;
+    } else if (e >= 0) e = status == 1 ? 0 : SYS_EIO;
     sys_close(pipe[0]);
     if (game_open("slide")) { list_error = SYS_EIO; return SYS_EIO; }
     game_pad_map(6, GAME_KNOB);
@@ -1233,7 +1234,7 @@ SCREEN static int sources(void)
             if (i == n) { menu_row((int)r, sel == n, ICON_ADD, "Add folder/song", 0); continue; }
             unsigned k = kinds[i];
             const char *label = source_name(source(i, name), k);
-            menu_row((int)r, sel == i, k == NN_TYPE_DIR ? ICON_FOLDER : k ? ICON_SONG : ICON_GONE, fit(cut, label, 14, 0),
+            menu_row((int)r, sel == i, k == NN_TYPE_DIR ? ICON_FOLDER : k ? ICON_FILE : ICON_GONE, fit(cut, label, 14, 0),
                      confirm && sel == i ? "Remove?" : k == NN_TYPE_DIR ? "Folder" : k ? "Song" : "Not here");
         }
         menu_scroll(top, n + 1, 4, 12, 44);

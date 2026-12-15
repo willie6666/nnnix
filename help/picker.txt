@@ -1,0 +1,7 @@
+picker [-0] [-f|-d] [-e .EXT] [DIR]
+
+Choose files (-f), folders (-d), or either (default). Start at DIR or the current directory. -e filters file names by case-insensitive suffix. Folders are still shown for navigation.
+
+Left-click or press 5 to open a folder or select a file. This folder selects the current folder when allowed. Right-click goes up (cancels at /); Esc or 1 cancels.
+
+Prints the absolute path (newline, or NUL with -0). Cancel prints nothing.

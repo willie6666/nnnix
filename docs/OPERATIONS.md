@@ -29,7 +29,9 @@ Slide and its separate picker while both programs are loaded.
 `make standard` checks both cases. Slot sizes include alignment and headers.
 A slot that fits does not guarantee enough run-time RAM: start from the
 launcher or use `launch PROGRAM` to free the shell's RAM. The
-`size-standard` target reports the combined Slide and picker XIP footprint.
+`size-standard` target reports the combined Slide and picker XIP footprint. When updating an older
+installation manually, install `/bin/picker` before replacing `/bin/slide`;
+the old `/bin/slidepick` is no longer used and can be removed.
 
 Diagnostic listens on TCP port 5000. Standard does not listen there by
 default; Telnet, HTTP file transfer and network firmware updates don't

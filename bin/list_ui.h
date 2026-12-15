@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-#ifndef NNNIX_SLIDE_UI_H
-#define NNNIX_SLIDE_UI_H
+#ifndef NNNIX_LIST_UI_H
+#define NNNIX_LIST_UI_H
 #include "game.h"
 #include "../lib/fmt.h"
 #include "../lib/string.h"
@@ -181,10 +181,10 @@ static void menu_footer(const char *hint)
 }
 
 /* 7x6 icons, a row a byte, bit 6 the left column. */
-enum { ICON_FOLDER, ICON_SONG, ICON_ADD, ICON_UP, ICON_HERE, ICON_GONE };
+enum { ICON_FOLDER, ICON_FILE, ICON_ADD, ICON_UP, ICON_HERE, ICON_GONE };
 static const uint8_t icons[][6] = {
     { 0x70, 0x7f, 0x41, 0x41, 0x41, 0x7f },
-    { 0x18, 0x14, 0x12, 0x10, 0x70, 0x70 },
+    { 0x3c, 0x32, 0x22, 0x22, 0x22, 0x3e },
     { 0x00, 0x08, 0x08, 0x3e, 0x08, 0x08 },
     { 0x08, 0x1c, 0x2a, 0x08, 0x08, 0x08 },
     { 0x01, 0x02, 0x44, 0x28, 0x10, 0x00 },

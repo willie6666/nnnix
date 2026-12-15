@@ -1,5 +1,0 @@
-slidepick
-
-Choose a folder or .nns chart from /. Move the pointer and left-click a row, or use 2/8 and 5. This folder selects the current folder. Use .., 4, or right-click to go up. At the root, right-click cancels; Esc or 1 cancels anywhere. The wheel scrolls only when a scrollbar is shown.
-
-The selected path is printed on standard output; cancelling prints nothing. Slide uses the picker for Add folder/song and saves the result in /etc/slide.

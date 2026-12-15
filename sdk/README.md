@@ -33,6 +33,29 @@ so stdout/stderr go to the UART kernel log. Use `malloc` after entry for large
 buffers: initial data/bss and the stack must fit during loading, while the
 shell still exists. See [standalone execution](../docs/USER_ENV.md#running-without-a-shell).
 
+## Choosing a file or folder
+
+`/bin/picker` is the graphical chooser used by Slide and available to any
+SDK program. See the [pickdemo example](examples/pickdemo.c) for a standalone
+caller. It requests a file of any type: `pickdemo /home`.
+
+To use it from an application, close your LCD and input descriptors before
+starting the picker so it can claim them. Start it with `sys_exec`, pass
+`-0` to get a NUL-terminated absolute path, and connect its stdout to the
+write end of a pipe. Close your copy of the write end, then use `sys_wait`.
+Only read a selection on exit status 0; status 1 means cancel, and status 2
+means the picker failed. A killed child can also return another nonzero status.
+The result (including NUL) fits in `NN_PATH_MAX` bytes, smaller than the pipe,
+so waiting before reading cannot block a normal picker. Reopen the UI devices
+after the child exits. The caller decides what to do with the returned path.
+
+Use `-f` for files only, `-d` for folders only, or neither for both. An
+optional `-e .ext` filters files by case-insensitive suffix without hiding
+folders used for navigation. The final positional directory defaults to the
+caller's working directory. The caller and picker have separate NXE images:
+check their combined XIP usage and release large temporary buffers before
+starting the picker.
+
 ## Writing a program
 
 ```c

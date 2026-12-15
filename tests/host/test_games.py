@@ -306,7 +306,7 @@ board = Path(chart_dir.name) / 'board'
 (board / 'music').mkdir(parents=True)
 for name in ('alpha', 'beta'):
     (board / 'music' / f'{name}.nns').write_bytes((songs / f'{name}.nns').read_bytes())
-(board / '.hidden').mkdir()
+(board / 'music' / 'aardvark.txt').write_text('Not a chart')
 conf = Path(chart_dir.name) / 'slide.conf'
 os.environ.update(NNNIX_SIM_ROOT=str(board), NNNIX_SIM_SLIDE_CONF=str(conf))
 
@@ -353,22 +353,54 @@ for name in ('A', 'B', 'C', 'D', 'E', 'F'):
     (pickerboard / name).mkdir()
 os.environ['NNNIX_SIM_ROOT'] = str(pickerboard)
 before = conf.read_bytes()
-rc, out, shots = run('slidepick', '200:shot', '300:wheel=-3', '400:shot', '520:enter')
+rc, out, shots = run('picker', '200:shot', '300:wheel=-3', '400:shot', '520:enter', args=['/'])
 check(rc == 0 and out.startswith('/\n') and chosen(shots[200], 0) and
       not any(chosen(shots[400], r) for r in range(4)),
       f'picker: wheel moves viewport; keyboard still confirms the original row: {out!r}')
 check(dark(shots[400], 126, 12, 128, 56) > 0, 'picker: overflow shows a scrollbar')
-rc, out, shots = run('slidepick', '200:wheel=-3', '300:shot', '400:dy=-48', '500:shot',
-                     '600:mouse', '750:mouse')
+rc, out, shots = run('picker', '200:wheel=-3', '300:shot', '400:dy=-48', '500:shot',
+                     '600:mouse', '750:mouse', args=['/'])
 check(rc == 0 and out.startswith('/C\n'), f'picker: click opens scrolled row, then adds its folder: {out!r}')
 check(dark(shots[500], 64, 20, 65, 23) == 3 and chosen(shots[500], 0),
       'picker: motion draws the cursor and highlights the visible row before the click')
-rc, out, _ = run('slidepick', '100:wheel=-3', '200:dx=127', '300:dx=127', '420:mouse',
-                 '550:dy=-127', '670:mouse', '800:esc')
-check(rc == 0 and out.startswith('sim: ended'), f'picker: clicks on scrollbar and header do not activate: {out!r}')
-rc, out, _ = run('slidepick', '200:down', '300:enter', '420:mouse2', '550:mouse2')
-check(rc == 0 and out.startswith('sim: ended'), f'picker: right-click goes up, then cancels at root: {out!r}')
+rc, out, _ = run('picker', '100:wheel=-3', '200:dx=127', '300:dx=127', '420:mouse',
+                 '550:dy=-127', '670:mouse', '800:esc', args=['/'])
+check(rc == 1 and out.startswith('sim: ended'), f'picker: clicks on scrollbar and header do not activate: {out!r}')
+rc, out, _ = run('picker', '200:down', '300:enter', '420:mouse2', '550:mouse2', args=['/'])
+check(rc == 1 and out.startswith('sim: ended'), f'picker: right-click goes up, then cancels at root: {out!r}')
 check(conf.read_bytes() == before, 'standalone picker never writes /etc/slide')
+# Byte-exact interface for reuse from another program with stdout piped.
+# The pseudo firmware's cwd is not the test process cwd.
+(pickerboard / 'files' / 'sub').mkdir(parents=True)
+for file in ('a.log', 'b.NNS', 'c.txt'):
+    (pickerboard / 'files' / file).touch()
+
+def pick_cmd(*steps, args=(), **settings):
+    env = dict(os.environ, NNNIX_SIM_CWD='/files', NNNIX_SIM_NO_TRAILER='1', **settings)
+    return subprocess.run([BUILD / 'sim_picker', *steps, '--', *args], env=env, capture_output=True, timeout=5)
+
+
+go_down_3 = ['100:down', '200:down', '300:down', '420:enter']
+r = pick_cmd(*go_down_3)
+check((r.returncode, r.stdout, r.stderr) == (0, b'/files/a.log\n', b''),
+      f'picker default accepts arbitrary files from cwd: {r}')
+r = pick_cmd('100:down', '200:down', '350:enter', args=['-0', '-f', '-e', '.nNs', './sub/../'])
+check((r.returncode, r.stdout, r.stderr) == (0, b'/files/b.NNS\0', b''),
+      f'picker files-only case-insensitive suffix and normalized starting dir: {r}')
+r = pick_cmd(*go_down_3, '560:enter', args=['-d', '/files'])
+check((r.returncode, r.stdout, r.stderr) == (0, b'/files/sub\n', b''),
+      f'picker directory-only hides files but navigates folders: {r}')
+r = pick_cmd('150:enter', args=['-0', '-d', '/'])
+check((r.returncode, r.stdout, r.stderr) == (0, b'/\0', b''), f'picker may select the filesystem root: {r}')
+r = pick_cmd('150:esc', args=['-0', '/'])
+check((r.returncode, r.stdout, r.stderr) == (1, b'', b''), f'picker cancel has no result: {r}')
+for bad in (('-0', '-f', '-d'), ('-0', '-e', 'nns'), ('-0', '/missing'), ('-0', '/files/c.txt')):
+    r = pick_cmd(args=bad)
+    check(r.returncode == 2 and r.stdout == b'' and r.stderr, f'picker error cannot contaminate result: {r}')
+r = pick_cmd(args=['-0'], NNNIX_SIM_NO_ALLOC='1')
+check(r.returncode == 2 and r.stdout == b'' and b'cannot open input/display' in r.stderr,
+      f'picker input/display failure cannot contaminate result: {r}')
+
 os.environ['NNNIX_SIM_ROOT'] = str(board)
 os.environ['NNNIX_SIM_NO_PICKER'] = '1'
 rc, out, shots = run('slide', '300:down', '400:down', '500:enter', '800:shot', '900:esc')
@@ -471,7 +503,7 @@ check('slide: Song 0:' in out and [v for _, v in tones_of(sound, 'volume')] == [
 # including its 128-byte red zone, so cap these paths at half that stack.
 with tempfile.TemporaryDirectory() as d:
     frames = {}
-    for src, opt, defs in (('bin/slide.c', '-Oz', []), ('bin/slidepick.c', '-Oz', []), ('bin/game.c', '-Os', ['-DSLIDE_FRAME_HEAP']),
+    for src, opt, defs in (('bin/slide.c', '-Oz', []), ('bin/picker.c', '-Oz', []), ('bin/game.c', '-Os', ['-DSLIDE_FRAME_HEAP']),
                            ('bin/main.c', '-Os', ['-DMAIN=cmd_slide']), ('sdk/crt0.c', '-Os', [])):
         stem = Path(src).stem
         r = subprocess.run([os.environ.get('CLANG') or 'clang', '--target=arm-none-eabi', '-mcpu=cortex-m0',
@@ -501,8 +533,8 @@ with tempfile.TemporaryDirectory() as d:
     track('source menu drawing', 'sources', 'menu_row', 'game_big', 'draw')
     track('source menu gray LCD write', 'sources', 'gray_show', 'game_write_page')
     track('folder picker handoff', 'sources', 'pick_path')
-    track('folder picker listing', 'picker', 'picks_load', entry='cmd_slidepick')
-    track('folder picker drawing', 'picker', 'menu_row', 'game_big', 'draw', entry='cmd_slidepick')
+    track('folder picker listing', 'browse', 'picks_load', entry='cmd_picker')
+    track('folder picker drawing', 'browse', 'menu_row', 'game_big', 'draw', entry='cmd_picker')
 
 # Scroll speed: -x 8 (100%) puts the same note at x 52-112; keypad 7 goes
 # one faster and past 10 round to 1; [ slower; the end reports it.

@@ -46,16 +46,22 @@ void game_watch(void (*fn)(const struct nn_input_event *, unsigned, uint32_t)) {
 #define WATCH(e, a) ((void)0)
 #endif
 
+/* The generic picker uses NULL to keep diagnostics off its stdout pipe. */
+#ifdef SLIDE_FRAME_HEAP
+#define GAME_OPEN_REPORT(...) do { if (name) printf(__VA_ARGS__); } while (0)
+#else
+#define GAME_OPEN_REPORT printf
+#endif
 int game_open(const char *name)
 {
-    if (__nn_lib->version < 2) { printf("%s: the firmware is too old (no fonts)\n", name); return 1; }
+    if (__nn_lib->version < 2) { GAME_OPEN_REPORT("%s: the firmware is too old (no fonts)\n", name); return 1; }
     in = sys_open("/dev/input", O_RDONLY | O_NONBLOCK);
-    if (in < 0) { printf("%s: /dev/input: %s\n", name, errstr(in)); return 1; }
+    if (in < 0) { GAME_OPEN_REPORT("%s: /dev/input: %s\n", name, errstr(in)); return 1; }
     lcd = sys_open("/dev/lcd", O_WRONLY);
-    if (lcd < 0) { printf("%s: /dev/lcd: %s\n", name, errstr(lcd)); sys_close(in); return 1; }
+    if (lcd < 0) { GAME_OPEN_REPORT("%s: /dev/lcd: %s\n", name, errstr(lcd)); sys_close(in); return 1; }
 #ifdef SLIDE_FRAME_HEAP
     if (!(fb = sys_alloc(GAME_FB_SIZE))) {
-        printf("%s: no memory for the display\n", name);
+        GAME_OPEN_REPORT("%s: no memory for the display\n", name);
         sys_close(lcd);
         sys_close(in);
         return 1;
@@ -70,6 +76,8 @@ int game_open(const char *name)
     knob = -1;
     return 0;
 }
+
+#undef GAME_OPEN_REPORT
 
 void game_close(void)
 {

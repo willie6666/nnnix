@@ -79,16 +79,16 @@ for i in range(e_shnum):                                   # every section: a fa
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
     (work / 'slide.nxe').write_bytes(nxe)
-    (work / 'slidepick.nxe').write_bytes(nxe)
+    (work / 'picker.nxe').write_bytes(nxe)
     rom = work / 'firmware.bin'
     slot = (32 + f[3] + 511) // 512 * 512
     nnsize = Path(mknxe.__file__).with_name('nnsize.py')
     args = [sys.executable, str(nnsize), '--programs', str(work), str(rom)]
     rom.write_bytes(bytes(128 * 1024 - 2 * slot))
-    r = subprocess.run(args + ['--require-group', 'slide,slidepick'], capture_output=True)
+    r = subprocess.run(args + ['--require-group', 'slide,picker'], capture_output=True)
     check(r.returncode == 0, 'a required group can exactly fill XIP')
     rom.write_bytes(bytes(128 * 1024 - slot))
-    r = subprocess.run(args + ['--require-group', 'slide,slidepick'], capture_output=True)
+    r = subprocess.run(args + ['--require-group', 'slide,picker'], capture_output=True)
     check(r.returncode != 0 and b'more bytes of XIP' in r.stderr,
           'a required group that only fits individually fails')
 

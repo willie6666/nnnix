@@ -71,8 +71,9 @@ static const char *dir = ".";
 static int sock = -1;                 /* a real TCP connection; while open, time is real too */
 
 #ifdef SIM_SLIDE_PARENT
-extern int cmd_slidepick(int, char **);
-static int lcd_open, input_open, picker_active;
+extern int cmd_picker(int, char **);
+static int lcd_open, input_open, picker_active, picker_argc;
+static char *picker_argv[13];
 static uint8_t result_pipe[128];
 static unsigned pipe_used;
 #endif
@@ -319,8 +320,13 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         ((struct nn_stat *)b)->size = (uint32_t)st.st_size;
         return 0;
     }
-    case SYS_GETCWD:
-        return getcwd((char *)a, (size_t)b) ? (intptr_t)strlen((char *)a) : SYS_EINVAL;
+    case SYS_GETCWD: {
+        const char *cwd = getenv("NNNIX_SIM_CWD");
+        if (!cwd) return getcwd((char *)a, (size_t)b) ? (intptr_t)strlen((char *)a) : SYS_EINVAL;
+        if (strlen(cwd) + 1 > (size_t)b) return SYS_ENAMETOOLONG;
+        strcpy((char *)a, cwd);
+        return (intptr_t)strlen(cwd);
+    }
     case SYS_LCDMODE: return 0;
     case SYS_ALLOC: return getenv("NNNIX_SIM_NO_ALLOC") ? 0 : (intptr_t)malloc((size_t)a);
     case SYS_FREE: free((void *)a); return 0;
@@ -333,16 +339,19 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     }
     case SYS_EXEC: {
         const struct nn_exec *ex = (const struct nn_exec *)a;
-        if (strcmp(ex->path, "/bin/slidepick") || ex->fd_out != 32) return SYS_ENOENT;
+        if (strcmp(ex->path, "/bin/picker") || ex->fd_out != 32) return SYS_ENOENT;
         if (getenv("NNNIX_SIM_NO_PICKER")) return SYS_ENOENT;
         if (lcd_open || input_open || tone) return SYS_EBUSY;
+        if (ex->argc < 1 || ex->argc > 12) return SYS_EINVAL;
+        picker_argc = ex->argc;
+        for (int i = 0; i < picker_argc; ++i) picker_argv[i] = ex->argv[i];
+        picker_argv[picker_argc] = 0;
         return 42;
     }
     case SYS_WAIT: {
         if (a != 42) return SYS_ECHILD;
-        char *argv[] = { "slidepick", "-0", 0 };
         picker_active = 1;
-        *(int *)b = cmd_slidepick(2, argv);
+        *(int *)b = cmd_picker(picker_argc, picker_argv);
         picker_active = 0;
         return 0;
     }
@@ -420,7 +429,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
             fprintf(audio_log, "%u %d\n", (unsigned)now, (int)c);
             return c;
         }
-        fwrite((const void *)b, 1, (size_t)c, stdout);
+        fwrite((const void *)b, 1, (size_t)c, a == 2 ? stderr : stdout);
         return c;
     case SYS_READ: {
 #ifdef SIM_SLIDE_PARENT
@@ -552,6 +561,6 @@ int main(int argc, char **argv)
     for (i = game_args; i < argc && n < 31; ++i) args[n++] = argv[i];
     args[n] = 0;
     int rc = GAME(n, args);
-    printf("sim: ended at %u ms\n", (unsigned)now);
+    if (!getenv("NNNIX_SIM_NO_TRAILER")) printf("sim: ended at %u ms\n", (unsigned)now);
     return rc;
 }

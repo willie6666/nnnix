@@ -55,7 +55,9 @@ static struct {
     uint32_t gray_late;                  /* gray phases that came too late, so the cycle started again */
 } me;
 
-static void put(unsigned b) { tx[txn++] = (uint8_t)b; }
+/* Out of line: inlined, each of the many calls loads tx's and txn's -frwpi
+ * addresses again, about 280 bytes in all. hand() and at() likewise. */
+__attribute__((noinline)) static void put(unsigned b) { tx[txn++] = (uint8_t)b; }
 
 static void put_varint(uint32_t v)
 {
@@ -128,9 +130,9 @@ static struct {
     const char *host;
 } gray;
 
-static struct item *hand(void) { return &ui.slot[36 + ui.selected]; }
+__attribute__((noinline)) static struct item *hand(void) { return &ui.slot[36 + ui.selected]; }
 /* The item at cursor K: window 0's 0..45, a workbench's or furnace's 46.., a box's 64.. */
-static struct item *at(unsigned k) { return k >= 64 ? &big.box[k - 64] : &ui.slot[k]; }
+__attribute__((noinline)) static struct item *at(unsigned k) { return k >= 64 ? &big.box[k - 64] : &ui.slot[k]; }
 static unsigned item_id(const struct item *s) { return s->hi * 256u + s->lo; }
 
 /* How long mining the block WORD (id << 4 | meta) takes with the held item

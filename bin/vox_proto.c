@@ -66,7 +66,9 @@ static void event(struct vp *p, uint8_t type, int32_t a, int32_t b, int32_t c, i
     p->sink->event(p->sink->ctx, &e);
 }
 
-static void want(struct vp *p, uint8_t read, uint32_t n)
+/* want() and step() out of line: inlined into vp_feed they cost about 360
+ * bytes more (spills of its big frame); the stack stays the same. */
+__attribute__((noinline)) static void want(struct vp *p, uint8_t read, uint32_t n)
 {
     p->read = read;
     p->need = n;
@@ -197,7 +199,7 @@ skip:
 /* The packet's next step, after its last read completed. */
 _Static_assert(sizeof(((struct vp *)0)->field) >= 33 && VP_NAME_MAX < 33 &&
                VP_BULK_MAX * 10 <= sizeof(((struct vp *)0)->field), "field must fit position, name and byte counter");
-static void step(struct vp *p)
+__attribute__((noinline)) static void step(struct vp *p)
 {
     const uint8_t *f = p->field;
     int32_t v = (int32_t)p->v;

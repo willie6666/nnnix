@@ -102,6 +102,10 @@ static FILE *fopen_in_dir(const char *name)
  * files without touching the Mac's own; other paths are the Mac's. */
 static const char *host_path(const char *p, char *buf, size_t size)
 {
+    if (!strcmp(p, "/etc/vox")) {
+        snprintf(buf, size, "%s/vox.conf", dir); /* isolated simulator fixture */
+        return buf;
+    }
     if (strncmp(p, "/home/", 6) && strcmp(p, "/home")) return p;
     snprintf(buf, size, "%s/home", dir);
     mkdir(buf, 0755);
@@ -378,6 +382,8 @@ static int add_dy(uint32_t at, int type, int code, int down, int is_shot, int dy
     if (type == NN_INPUT_KEY && code == NN_KEY_ENTER) ch = '\n';
     if (type == NN_INPUT_KEY && code == NN_KEY_ESC) ch = 27;
     if (type == NN_INPUT_KEY && code == NN_KEY_BACKSPACE) ch = '\b';
+    if (type == NN_INPUT_KEY && code == NN_KEY_TAB) ch = '\t';
+    if (type == NN_INPUT_KEY && code == 0x37) ch = '.';
     steps[i] = (struct step){ at, (uint8_t)type, (uint8_t)code, (uint8_t)down, (uint8_t)is_shot, (int8_t)dy, ch, 0, 0 };
     return 0;
 }
@@ -390,7 +396,7 @@ static int key(const char *name, int *type, int *code)
         { "up", NN_KEY_UP }, { "down", NN_KEY_DOWN }, { "left", NN_KEY_LEFT }, { "right", NN_KEY_RIGHT },
         { "space", NN_KEY_SPACE }, { "enter", NN_KEY_ENTER }, { "esc", NN_KEY_ESC },
         { "minus", 0x2d }, { "equal", 0x2e }, { "bs", NN_KEY_BACKSPACE }, { "tab", NN_KEY_TAB }, { "pgdn", 0x4e },
-        { "f2", NN_KEY_F1 + 1 },
+        { "f2", NN_KEY_F1 + 1 }, { "dot", 0x37 },
     };
     if (name[0] && !name[1] && ((name[0] >= 'a' && name[0] <= 'z') || (name[0] >= '0' && name[0] <= '9'))) {
         *type = NN_INPUT_KEY;

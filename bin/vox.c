@@ -3,7 +3,7 @@
  * without compression (docs/MINECRAFT_PLAN.md). It walks, jumps, breaks and
  * places blocks, and shows the world in 3D on the LCD in four shades of gray.
  *
- *   vox [-a SECONDS] [IP [PORT [NAME]]]   no IP: /etc/vox's first line, "IP [PORT [NAME]]"
+ *   vox [-a SECONDS] [IP [PORT [NAME]]]   no args: edit IP and port
  *
  * -a: autopilot, to test without hands: walks, turns, jumps, breaks and
  * places by itself for SECONDS, looking a little down. Each run ends with a
@@ -1166,6 +1166,78 @@ static int parse_ip(const char *s, uint8_t ip[4])
     return 0;
 }
 
+static unsigned parse_port(const char *s)
+{
+    unsigned port = 0;
+    for (unsigned i = 0; i < 5 && *s >= '0' && *s <= '9'; ++i)
+        port = port * 10u + (unsigned)(*s++ - '0');
+    return !*s && port <= 65535u ? port : 0;
+}
+
+static void server_page(int i, const char *left, const char *right)
+{
+    memset(rx, 0, sizeof rx);
+    game_page_text(rx, right ? 0 : -1, left, !i);
+    if (right) game_page_text(rx, 36, right, 0);
+    game_write_page(i, rx);
+}
+
+static void server_form(const char *ip, const char *port, int field, char digit, const char *error)
+{
+    char choice[] = "2/8 PICK [ ]  6 ADD  4 DEL";
+    choice[10] = digit;
+    server_page(0, "VOX SERVER", 0);
+    server_page(1, field ? " IPv4" : ">IPv4", ip);
+    server_page(2, field ? ">PORT" : " PORT", port);
+    server_page(3, error ? error : "", 0);
+    server_page(4, "TAB FIELD  ENTER CONNECT", 0);
+    server_page(5, choice, 0);
+    server_page(6, "7 FIELD  5 NEXT/CONNECT", 0);
+    server_page(7, "ESC/1 BACK", 0);
+}
+
+/* Show the address before opening a socket. Keyboard edits text; the
+ * board's nine-key pad can also build either field one character at a time. */
+__attribute__((noinline))
+static int server_edit(char ip[17], char port[7], struct nn_sockaddr *addr)
+{
+    const char *error = 0, digits[] = "0123456789.";
+    int field = 0, pick = 0, redraw = 1;
+    game_pad_map(5, GAME_BAG);                          /* only the board key can advance */
+    game_typing(1);
+    for (;;) {
+        if (redraw) server_form(ip, port, field, digits[pick], error);
+        unsigned keys = game_pressed();
+        char typed[32];
+        int n = game_typed(typed, sizeof typed), submit = 0;
+        if (keys & GAME_QUIT) return 1;
+        if (keys & GAME_UP) pick = pick ? pick - 1 : field ? 9 : 10;
+        if (keys & GAME_DOWN) pick = pick == (field ? 9 : 10) ? 0 : pick + 1;
+        for (int i = -1; i < n; ++i) {
+            int c = i >= 0 ? typed[i] : keys & GAME_LEFT ? '\b' : keys & GAME_RIGHT ? digits[pick] :
+                    keys & GAME_FASTER ? '\t' : keys & GAME_BAG ? field ? '\n' : '\t' : 0;
+            char *s = field ? port : ip;
+            unsigned len = (unsigned)strlen(s);
+            if (c == 27) return 1;
+            if (c == '\n') { submit = 1; break; }
+            if (c == '\t') { field ^= 1; pick = 0; }
+            else if (c == '\b' && len) s[len - 1] = 0;
+            else if (((c >= '0' && c <= '9') || (!field && c == '.')) && len < (field ? 6u : 16u)) {
+                s[len] = (char)c;
+                s[len + 1] = 0;
+            }
+        }
+        if (submit) {
+            if (parse_ip(ip, addr->ip)) { field = 0; error = "INVALID IPv4"; }
+            else if (!(addr->port = (uint16_t)parse_port(port))) { field = 1; error = "PORT: 1-65535"; }
+            else return 0;
+            pick = 0;
+        } else if (n || keys) error = 0;
+        redraw = n || keys;
+        sys_sleep(20);
+    }
+}
+
 /* /etc/vox's first line split into words, in place. */
 static int config(char *buf, unsigned size, char **word)
 {
@@ -1175,12 +1247,14 @@ static int config(char *buf, unsigned size, char **word)
     sys_close(fd);
     if (len < 0) return 0;
     buf[len] = 0;
-    for (char *p = buf; *p && *p != '\n' && n < 3;) {
-        while (*p == ' ') *p++ = 0;
-        if (!*p || *p == '\n') break;
+    for (char *p = buf; *p && *p != '\r' && *p != '\n';) {
+        if (*p == ' ' || *p == '\t') { ++p; continue; }
+        if (n == 3) return 4;
         word[n++] = p;
-        while (*p && *p != ' ' && *p != '\n') ++p;
-        if (*p == '\n') *p = 0;
+        while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') ++p;
+        if (!*p) break;
+        if (*p == '\r' || *p == '\n') { *p = 0; break; }
+        *p++ = 0;
     }
     return n;
 }
@@ -1203,27 +1277,37 @@ static int connect(const struct nn_sockaddr *a)
 
 int cmd_vox(int argc, char **argv)
 {
-    char *buf = (char *)rx, *word[3] = { 0, "25565", "nnnix" }, host[16], name[VP_NAME_MAX + 1];
-    if (argc > 2 && !strcmp(argv[1], "-a")) {
+    char *word[3] = { 0, "25565", "nnnix" }, host[17], name[VP_NAME_MAX + 1];
+    int automatic = argc > 2 && !strcmp(argv[1], "-a");
+    if (automatic) {
         for (const char *s = argv[2]; *s >= '0' && *s <= '9' && me.auto_ms < 3600000u; ++s)
             me.auto_ms = me.auto_ms * 10u + (unsigned)(*s - '0') * 1000u;
         argc -= 2;
         argv += 2;
     }
-    int n = argc > 1 ? argc - 1 : config(buf, sizeof rx, word);
+    int edit = argc == 1 && !automatic;
+    int n = argc > 1 ? argc - 1 : config((char *)rx, sizeof rx, word);
     if (argc > 1)
         for (int i = 0; i < n && i < 3; ++i) word[i] = argv[i + 1];
-    struct nn_sockaddr addr = { .port = 0 };
-    unsigned port = 0;
-    for (const char *s = word[1]; *s >= '0' && *s <= '9' && port < 65536u; ++s) port = port * 10u + (unsigned)(*s - '0');
-    if (!n || n > 3 || parse_ip(word[0], addr.ip) || !port || port > 65535u || strlen(word[2]) > VP_NAME_MAX) {
-        printf("usage: vox [-a SECONDS] [IP [PORT [NAME]]]   (no IP: /etc/vox has \"IP [PORT [NAME]]\")\n");
+    struct nn_sockaddr addr = { .port = (uint16_t)parse_port(word[1]) };
+    int ip_ok = n && !parse_ip(word[0], addr.ip), name_ok = strlen(word[2]) <= VP_NAME_MAX;
+    if (!edit && (!ip_ok || !addr.port || !name_ok || n > 3)) {
+        printf("usage: vox [-a SECONDS] [IP [PORT [NAME]]]\n");
         return 2;
     }
-    addr.port = (uint16_t)port;
-    nn_snprintf(host, sizeof host, "%u.%u.%u.%u", addr.ip[0], addr.ip[1], addr.ip[2], addr.ip[3]);
-    strcpy(name, word[2]);                              /* out of rx, where the packets are made */
+    strcpy(name, name_ok ? word[2] : "nnnix");            /* out of rx, where the packets are made */
+    host[0] = 0;
+    if (ip_ok) strcpy(host, word[0]);
     if (game_open("vox")) return 1;
+    if (edit) {
+        char port[7];
+        nn_snprintf(port, sizeof port, "%u", addr.port ? addr.port : 25565u);
+        int cancelled = server_edit(host, port, &addr);
+        game_typing(0);
+        game_pad_map(5, GAME_A);
+        if (cancelled) { game_close(); return 0; }
+    }
+    nn_snprintf(host, sizeof host, "%u.%u.%u.%u", addr.ip[0], addr.ip[1], addr.ip[2], addr.ip[3]);
     uint32_t began = sys_uptime();
     game_pad_map(1, PLACE);
     game_pad_map(7, GAME_BAG);
@@ -1247,7 +1331,7 @@ int cmd_vox(int argc, char **argv)
         begin(0x00);                                    /* Handshake: protocol 47, then login */
         put_varint(47);
         put_string(host);
-        put_be(port, 2);
+        put_be(addr.port, 2);
         put(2);
         send();
         begin(0x00);                                    /* Login Start */

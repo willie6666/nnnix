@@ -25,7 +25,7 @@ enum { HOME, GAMES, APPS, SHELL, NETWORK, DEVICES, SYSTEM,
  * no mouse or keyboard attached, VR1 setting the pitch (keypad 6 toggles). */
 static uint8_t slide_knob = 1;
 static const char *const tiles[] = { "Games", "Apps", "Console", "Network", "Devices", "System" };
-/* Games: five rows, four shown at a time. Vox reads its server from /etc/vox. */
+/* Games: five rows, four shown at a time. Vox opens its own server screen. */
 static const char *const games[] = { "/bin/slide", "/bin/snake", "/bin/tetris", "/bin/flappy", "/bin/vox" };
 static const char *const devices[] = { "W5500", "CH376S", "CH9350", "Onboard" };
 static const char *const dhcp[] = { "Static", "Seeking", "Request", "Bound", "Renew", "Failed" };

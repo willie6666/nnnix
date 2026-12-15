@@ -38,13 +38,16 @@ def join(step=False):
     return stream
 
 
-def run(folder, data, steps, block=3 << 4, ack=False):
+def run(folder, data, steps, block=3 << 4, ack=False, setup=None):
     with socket.socket() as server:
         server.bind(('127.0.0.1', 0))
         server.settimeout(5)
         server.listen(1)
-        args = [str(ROOT / 'build/host/sim_vox'), '-o', str(folder), *steps.split(),
-                '--', '127.0.0.1', str(server.getsockname()[1]), 'vox']
+        port = server.getsockname()[1]
+        game_args = ['127.0.0.1', str(port), 'vox']
+        if setup:
+            steps, game_args, name = setup(port)
+        args = [str(ROOT / 'build/host/sim_vox'), '-o', str(folder), *steps.split(), '--', *game_args]
         proc = subprocess.Popen(args, stdout=subprocess.PIPE)
         try:
             conn, _ = server.accept()
@@ -82,10 +85,79 @@ def run(folder, data, steps, block=3 << 4, ack=False):
     frames = []
     while buf.i < len(wire):
         frames.append(bytes(buf.take(buf.varint())))
+    if setup:
+        assert frames[:2] == [b'\0' + varint(47) + string('127.0.0.1') + pack('>HB', port, 2),
+                              b'\0' + string(name)], frames[:2]
     return frames[2:]   # handshake and login
 
 
+def server_form(folder):
+    conf = folder / 'vox.conf'
+    sim = [str(ROOT / 'build/host/sim_vox'), '-o', str(folder)]
+
+    def keys(at, values):
+        return ' '.join(f'{at + 80*i}:{k}' for i, k in enumerate(values))
+
+    def keyboard(port):
+        # No config. Attempt an invalid IPv4, then fix the last octet.
+        # Tab to the port, replace its default, and confirm.
+        steps = keys(100, ['1', '2', '7', 'dot', '0', 'dot', '0', 'dot', '9', '9', '9', 'enter',
+                           'bs', 'bs', 'bs', '1', 'tab', *(['bs'] * 5), *str(port), 'enter'])
+        return steps + ' 4000:esc', [], 'nnnix'
+
+    assert run(folder, join(), '', setup=keyboard)
+
+    def pad(port):
+        # Load the IP and a nearly-correct port; use only the NUC140 pad
+        # through confirmation, then quit after joining.
+        p = str(port)
+        conf.write_text(f'127.0.0.1 {p[:-1]}{(int(p[-1]) + 1) % 10} willow\n')
+        steps = keys(100, ['pad5', 'pad4', *(['pad8'] * int(p[-1])), 'pad6', 'pad5'])
+        return steps + ' 1800:esc', [], 'willow'
+
+    assert run(folder, join(), '', setup=pad)
+
+    def automatic(port):
+        conf.write_text(f'127.0.0.1\t{port} willow\r\n')
+        return '', ['-a', '1'], 'willow'
+
+    assert run(folder, join(), '', setup=automatic)
+
+    def no_connect(steps, args, rc=0):
+        result = subprocess.run([*sim, *steps.split(), '--', *args], capture_output=True, timeout=3)
+        assert result.returncode == rc, (result.stdout, result.stderr)
+
+    # A prefill never connects unless the user confirms. Invalid ports,
+    # including an overlong number whose prefix is valid, stay in the form.
+    with socket.socket() as server:
+        server.bind(('127.0.0.1', 0))
+        server.listen()
+        server.setblocking(False)
+        p = server.getsockname()[1]
+        before = f'127.0.0.1 {p} willow\n'
+        conf.write_text(before)
+        no_connect('100:shot 130:pad1', [])
+        rest = keys(160, [*(['bs'] * len(str(p))), '0', 'enter', 'bs',
+                          '6', '5', '5', '3', '6', 'enter', *(['bs'] * 5), '1', '2', '3', '4', '5', '6', 'enter'])
+        no_connect('100:tab ' + rest + ' 2600:shot 2700:esc', [])
+        try:
+            server.accept()[0].close()
+        except BlockingIOError:
+            pass
+        else:
+            raise AssertionError('socket opened before a valid confirmation')
+        assert conf.read_text() == before
+        assert (folder / '000100.pbm').read_bytes() != (folder / '002600.pbm').read_bytes()
+
+    conf.unlink()
+    no_connect('', ['-a', '1'], 2)
+    for port in ('0', '65536', '12xyz'):
+        no_connect('', ['127.0.0.1', port], 2)
+
+
 def main():
+    with tempfile.TemporaryDirectory() as path:
+        server_form(Path(path))
     with tempfile.TemporaryDirectory() as path:
         folder = Path(path)
         # Acknowledge the hotbar swap before the player closes the pack.
@@ -154,7 +226,7 @@ def main():
         clicks = [f for f in frames if f[0] == 0x0e]
         assert [unpack_from('>BhBhB', f, 1) for f in clicks] == [(2, 0, 0, 1, 0), (2, 81, 0, 2, 0)], clicks
         assert b'\x0d\x02' in frames
-    print('test_vox_client: survival, display, swap, use, mining, chat, respawn, furnace and chest passed')
+    print('test_vox_client: server form, survival, display, swap, use, mining, chat, respawn, furnace and chest passed')
 
 
 if __name__ == '__main__':

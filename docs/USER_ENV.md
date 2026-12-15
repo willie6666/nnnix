@@ -641,7 +641,7 @@ and down. The pointer hides when a key is pressed.
 
 | Tile | Actions |
 | --- | --- |
-| Games | Launch Slide with the charts in `/home`, Snake, Tetris, Flappy or Vox (the list scrolls to its fifth row; Vox needs `/etc/vox`, see below). Slide starts at volume 7 (keypad 3/9 change it) with VR1 setting the pitch (keypad 6 toggles it). Use 1 to leave a game or go back through Slide's screens. SW_INT stops the running game. |
+| Games | Launch Slide with the charts in `/home`, Snake, Tetris, Flappy or Vox (the list scrolls to its fifth row; Vox opens a server connection screen). Slide starts at volume 7 (keypad 3/9 change it) with VR1 setting the pitch (keypad 6 toggles it). Use 1 to leave a game or go back through Slide's screens. SW_INT stops the running game. |
 | Apps | USB video lists the first four `.nnv` files at the root of `/usb`. Press 5 to play, SW_INT to stop. Slide USB opens the chart picker in `/usb`. Stopwatch uses 5 to start/pause and 9 to reset. Key tester highlights the last key pressed, including 1, so use SW_INT to go back. |
 | Console | Open `nsh`. Enter on a keyboard is a shortcut to Console. Type `exit` or press SW_INT at an empty prompt to return. |
 | Network | Select IP and use 4/6 for addresses, MAC and lease details. DHCP requests a lease. Set static IP edits the IP, mask, gateway and DNS. Services toggles Telnet and HTTP. Only enable them on a trusted LAN. |
@@ -862,12 +862,32 @@ Use `make compact` and `make flash-compact` for this client, then
 retain their settings. Use `gamemode survival nnnix` on the server console
 while the player is online if an existing player is still in creative mode.
 
+Open **Games > Vox** in the launcher, or run `launch vox` from the shell,
+to enter the server's IPv4 address and TCP port on the LCD. Vox defaults to port
+`25565` and player name `nnnix`. For a server you use often, put
+`IP [PORT [NAME]]` on the first line of `/etc/vox` to prefill the screen.
+Edits in the connection screen do not change that file. Vox only connects
+after you confirm both fields.
+
+| Action | Keyboard | Board keypad |
+| --- | --- | --- |
+| Enter a character | Type digits or dots | 2/8 select a character, 6 adds it |
+| Delete the last character | Backspace | 4 |
+| Switch IP/port field | Tab | 7 |
+| Connect | Enter | 5 advances from IP to port, then connects |
+| Cancel | Esc | 1 |
+
+From a shell you can also specify the server directly and skip the screen:
+
+```sh
+vox 192.168.2.224
+vox 192.168.2.224 25566
+vox 192.168.2.224 25566 nnnix
+vox -a 30 192.168.2.224   # run the autopilot for 30 seconds
 ```
-echo 192.168.2.224 25565 nnnix > /etc/vox   server IP, port (default 25565), player name (default nnnix)
-vox                                           join the server in /etc/vox (also Games > Vox in the launcher)
-vox 192.168.2.224                             or name it
-vox -a 30 192.168.2.224                       autopilot for 30 s: walks, turns, jumps, breaks and places by itself
-```
+
+`vox -a SECONDS` without an address uses `/etc/vox` directly, without showing
+the editor.
 
 | | keypad | keyboard |
 | --- | --- | --- |

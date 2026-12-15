@@ -422,8 +422,9 @@ with survival packets before budgeting all of it for inventory or chat.
 - `vox HOST [NAME]`: connect, log in, answer Keep Alive, follow the
   server's Player Position And Look (0x08) and send position (0x04/0x06).
   The LCD shows text: position, columns received, KiB/s, free heap.
-- Launch from the launcher (Games or Apps) with the server address from
-  `/etc/vox` (one line), so no keyboard is needed.
+- Open **Games > Vox** and use the board keypad or a keyboard to set the
+  server address. An optional `/etc/vox` line supplies the defaults.
+  See [the current connection controls](USER_ENV.md#vox-a-minecraft-18-client).
 - Measure join time, throughput, RAM peak, code size.
 - **Gate:** if the code budget is clearly exceeded at this point, decide
   before going on: shrink the firmware (a build option that leaves out

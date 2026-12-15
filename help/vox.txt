@@ -1,4 +1,4 @@
 vox [-a SECONDS] [IP [PORT [NAME]]]
 
-Minecraft 1.8 client. Without an explicit server, read IP, port and name from /etc/vox.
+Minecraft 1.8 client. Without arguments, enter the server IP and port on the LCD. Optional defaults: /etc/vox.
 Use launch vox to free the shell RAM. The full game fits in the compact firmware's XIP space.

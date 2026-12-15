@@ -2,15 +2,15 @@
 
 ## Survival client on the NU-LB_002
 
-Updated 2026-12-14. The board runs the existing protocol 47 client with
-its own 1-bit renderer. The Java server on the Mac runs the world. See
-[controls and limits](USER_ENV.md#vox-a-minecraft-18-client).
-The original planning notes and measurements follow below.
+Vox is a protocol 47 client. A Java server runs the world, and the board
+renders the view in grayscale. For current behavior, see
+[controls and limits](USER_ENV.md#vox-a-minecraft-18-client). The planning
+notes and earlier measurements below describe their respective revisions.
 
-Use `make compact` to build and check space. The compact firmware is
-105,136 B: six rarely used shell commands are programs in /bin there. Its
-25,600 B XIP region holds the 22,016 B Vox slot (text 21,640 B) with 3,584 B
-to spare. Data and BSS total 5,176 B, plus a 1,024 B task stack.
+Use `make compact` to build and check the current XIP budget. For comparison,
+the 2026-12-14 run used 105,136 B of firmware and fit its 22,016 B Vox slot
+into 25,600 B of XIP, with 3,584 B left. Data and BSS were 5,176 B, plus a
+1,024 B task stack. These measurements describe that build, not the current one.
 `make flash-compact` installs the firmware. Install the new NXE separately
 using `python3 tools/nncp.py --host BOARD_IP put build/bin/vox.nxe /bin/vox`.
 
@@ -36,10 +36,10 @@ replies occur after the protocol callbacks return.
 
 `make host-test` includes a loopback server exercising the actual simulator,
 including a tagged item crossing packet feeds, a fractional health value,
-a rejected transaction, keyboard editing and a respawn request. The
-[earlier replay procedure](#memory-budget-after-phase-7) also works on this build.
+a rejected transaction, keyboard editing and a respawn request. Optional replay of a local capture is described in
+[the testing guide](OPERATIONS.md#tests-without-or-with-a-board).
 
-## 1. What the board can give the client
+## 1. What the board could give the client in the original plan
 
 | Resource | Available to one program | Consequence |
 | --- | --- | --- |

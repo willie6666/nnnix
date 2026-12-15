@@ -4,7 +4,8 @@
 128 KiB flash) on the NU-LB_002 board.
 
 Goals: three consoles (telnet, LCD + USB keyboard, serial), preemptive multitasking, file systems on SPI
-flash and a USB drive, and later stand-alone loadable programs. The full plan is in [docs/PLAN.md](docs/PLAN.md).
+flash and a USB drive, and stand-alone loadable programs. See the
+[documentation index](docs/README.md) for user guides, design notes and archived tests.
 
 ## Status
 
@@ -134,7 +135,9 @@ pid name prio state stack_used stack_size cpu_ms
 - Crash records: HardFaults and panics are saved in `.noinit` and reported after the reboot; the boot log shows the reset cause
 - Drivers: CH376S (USB drive, FAT), W5500 (hardware TCP/IP), CH9350 (USB keyboard/mouse, interrupt-driven receive)
 
-The current `-Oz` image (106476 bytes, CRC-32 `526aefad`) passed 149 selected board checks:
+### Historical regression coverage
+
+The 2026-10-20 `-Oz` image (106476 bytes, CRC-32 `526aefad`) passed 149 selected board checks:
 37 standalone-launch checks, 95 existing regressions and 17 additional lifecycle,
 argument and network-cancellation checks. See the
 [second source audit](docs/AUDIT_2026-10-20_ROUND2.md) and
@@ -181,7 +184,7 @@ remain results from their respective earlier runs.
 | Code size / static RAM including crash records / main stack / heap | 104.0 KiB / 2880 B / 512 B / 12992 B |
 | APROM for program code / writing a new program / RAM `hello` needs besides its stack | 24 KiB / 20 ms per 512 B page / 24 B |
 
-Host tests: 104714 checks pass (including 80243 date conversions, file-font parsing/rendering, standalone handoff, Cortex-M0 division,
+A historical host run passed 104714 checks (including 80243 date conversions, file-font parsing/rendering, standalone handoff, Cortex-M0 division,
 scheduler rollover, malformed DHCP replies, CH376S/W5500 fault handling, littlefs on a RAM flash, usbfs against a CH376S model, the NNV decoder against the encoder, the sound ring's ADPCM blocks, the APROM slots on a simulated flash, the console's scrollback, URL resolution against RFC 3986's examples, SPI1 with a stuck controller, `mknxe` on damaged ELF files, `/dev/input`'s events, terminal cancellation, ICMP sockets, binary printf and network commands), plus 60 shell integration cases
 and 6 remote-server tests, plus 5 BDF-to-NNF conversion tests. Fault models verify that a failed nested-script rewind
 preserves the parent and USB handles stay invalid after 126 reconnects,
@@ -272,6 +275,7 @@ The optional command uses the default LCD console, types one line (up to 63 byte
 through its RAM input queue, then shows the visible text one second later.
 Use `--wait 22` to see the end of an unsuccessful boot-time DHCP attempt.
 The Linux network namespace tests (`make test`) and `nnshare.py` need a Linux host.
+See [Firmware and testing](docs/OPERATIONS.md) for what each command changes.
 
 On a trusted LAN only, put `dhcp` in the board's `/etc/rc` to request a lease at boot.
 If the file is absent, create it once with
@@ -324,7 +328,7 @@ sudo python3 tools/nncp.py --iface eth1 get /home/local.bin copy.bin
 ```
 
 `make` uses `-Oz` for the kernel and `-Os` for the bootloader and most NXE code.
-Vox uses `-Oz` for the main loop, protocol, storage and its copy of the game helpers.
+Slide and selected Vox objects also use `-Oz` to reduce XIP use.
 Use `make OPT=-Os` to compare; switching `OPT` rebuilds all kernel objects automatically.
 `python3 tools/nnsize.py --group remote,wget,ed` reports a chosen set of program slots.
 
@@ -357,7 +361,7 @@ boot/          LDROM bootloader: installs staged firmware images, then starts AP
 tools/         flash.py (APROM, LDROM, CONFIG0), console.py, nntest.py, nncp.py (HTTP file transfer),
                nnupdate.py (firmware update), mknxe.py (ELF to NXE), nnshare.py (internet for the board)
 sdk/           loadable program SDK: crt0, nnnix.h, linker script, Makefile, examples
-docs/          development plan
+docs/          user guides, design notes and dated validation evidence
 ```
 
 ## License

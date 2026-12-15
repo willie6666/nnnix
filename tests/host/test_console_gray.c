@@ -21,7 +21,8 @@ static unsigned cursor_pos[48];
 
 int menu_mouse(struct menu *m, int buttons, int dx, int dy, int wheel)
 {
-    (void)buttons; (void)wheel;
+    (void)buttons;
+    if (wheel) { m->first = wheel < 0; return 0; }
     m->pointer = 1;
     m->px = (uint16_t)(m->px + dx);
     m->py = (uint16_t)(m->py + dy);
@@ -245,5 +246,11 @@ int main(void)
     for (int i = 0; i < 48; ++i) CHECK_EQ_INT(cursor_pos[i], i < 24 ? 0x202 : 0x406);
     CHECK(gray_dirty);                       /* hover change remains pending for next cycle */
     CHECK_EQ_INT(gray_fallback, GRAY_OK);
+    gray_dirty = 0;
+    launcher.refresh = jiffies + 1000;
+    console_mouse(0, 0, 0, -1);       /* scrolling also works without a gray task */
+    CHECK(gray_dirty && menu_redraw_due());
+    CHECK_EQ_INT(launcher.first, 1);
+    CHECK_EQ_INT(tap, 0);
     return check_summary("test_console_gray");
 }

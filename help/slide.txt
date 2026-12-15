@@ -1,5 +1,6 @@
 slide [OPTIONS] [FILE.nns | DIR]
 
-Play a Slide chart or browse charts in a directory. With no argument, browse the current directory.
+Play a chart or browse charts in a directory. With no argument, open the saved sources in /etc/slide. Add folder/song opens the separate slidepick browser.
+
 Move the mouse vertically or use Up/Down for pitch. Turn the enabled knob to take over. Space or the action key blows. Esc stops the song or goes back.
 -k starts with the knob on; -r reverses it. -q mutes sound, -v sets volume (0-10), and -x sets scroll speed (1-10).

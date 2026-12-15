@@ -5,7 +5,9 @@ another exception, never a huge allocation), and a real program converted to an
 NXE whose data_crc covers its header (run by `make host-test`, after the
 programs are built: argv[1] is an ELF file to start from)."""
 import struct
+import subprocess
 import sys
+import tempfile
 import zlib
 from pathlib import Path
 
@@ -72,6 +74,23 @@ for i in range(e_shnum):                                   # every section: a fa
     if flags & mknxe.SHF_ALLOC and struct.unpack_from('<I', elf, at + 20)[0]:     # empty ones are left out
         struct.pack_into('<I', bad, at + 12, 0x0fff0000 if not flags & mknxe.SHF_WRITE else 0x1fff0000)
         refused(bad, f'section {i} far away')
+
+# Model a nearly full APROM: each identical NXE fits alone, but two do not.
+with tempfile.TemporaryDirectory() as tmp:
+    work = Path(tmp)
+    (work / 'slide.nxe').write_bytes(nxe)
+    (work / 'slidepick.nxe').write_bytes(nxe)
+    rom = work / 'firmware.bin'
+    slot = (32 + f[3] + 511) // 512 * 512
+    nnsize = Path(mknxe.__file__).with_name('nnsize.py')
+    args = [sys.executable, str(nnsize), '--programs', str(work), str(rom)]
+    rom.write_bytes(bytes(128 * 1024 - 2 * slot))
+    r = subprocess.run(args + ['--require-group', 'slide,slidepick'], capture_output=True)
+    check(r.returncode == 0, 'a required group can exactly fill XIP')
+    rom.write_bytes(bytes(128 * 1024 - slot))
+    r = subprocess.run(args + ['--require-group', 'slide,slidepick'], capture_output=True)
+    check(r.returncode != 0 and b'more bytes of XIP' in r.stderr,
+          'a required group that only fits individually fails')
 
 print(f'test_mknxe: {checks} checks, {failures} failed')
 sys.exit(1 if failures else 0)

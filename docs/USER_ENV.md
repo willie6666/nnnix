@@ -636,8 +636,9 @@ Where there is no room for it (the menu is busy, or the heap is short), it falls
 back to one bit. A USB keyboard works too: the arrows move, **Space** opens,
 **Esc** or **Backspace** goes back, and **Enter** still opens the console. A
 USB mouse shows a pointer: what it is over is selected, the left button opens,
-the right button or a click on the top bar goes back, and the wheel moves up
-and down. The pointer hides when a key is pressed.
+the right button or a click on the top bar goes back. The wheel scrolls the
+visible list only when it has a scrollbar; it does not move the selection or
+change a setting. The pointer hides when a key is pressed.
 
 | Tile | Actions |
 | --- | --- |
@@ -1049,13 +1050,17 @@ drive taken out) shows "Not here".
 | choose | 2 / 8 | Up / Down | move |
 | open the folder or song | 5 | Enter, Space | click |
 | remove from the menu (5 again to confirm; the files stay) | 4 | Left | |
-| leave | 1 | Esc, q | |
+| leave | 1 | Esc, q | right-click |
 
-The last row, Add folder/song, opens a picker at `/`: folders first, then
-`.nns` files. 5 on a folder goes into it, 5 on a file adds it, and This
-folder adds the folder you are in. `..` or 4 goes up, 1 cancels. What was
-added is saved to `/etc/slide` at once, and it can also be edited by hand
-(`nncp.py put` a file of paths there).
+The last row, **Add folder/song**, opens the separate `/bin/slidepick`
+program at `/`. It shows folders first, then `.nns` files. Move the mouse
+pointer to a row, then left-click or press 5 to open a folder, add a file,
+or choose **This folder**. Choose `..`, press 4, or right-click to go up.
+At the root, right-click cancels; 1 or Esc cancels anywhere. The wheel
+moves the viewport only if there is a scrollbar.
+Slide saves the chosen path to `/etc/slide`; the picker itself does not edit
+that file. Running `slidepick` on its own prints the chosen path to standard
+output, or prints nothing if you cancel.
 
 The song list:
 
@@ -1067,10 +1072,10 @@ The song list:
 | order: title, level, length, notes | 4 | Left / Right | |
 | knob on / off | 6 | F2 | |
 | play | 5 | Enter, Space | click |
-| volume | 3 / 9 | - / = | wheel |
+| volume | 3 / 9 | - / = | |
 | sound (wave) | | Tab | |
 | search titles and file names | | type; Backspace | |
-| clear the search, then leave | 1 | Esc | |
+| clear the search, then leave | 1 | Esc | right-click |
 
 Rows show the title and level, the chosen one inverted; below it, its artist,
 level, length and notes. After 0.4 s on a chart the buzzer plays its melody
@@ -1096,8 +1101,8 @@ smears from about 20 frames a second; writing a frame takes 4.6 ms, so faster
 writes or a faster controller scan do not help), so slower notes, which move
 fewer pixels a frame, keep glides readable.
 
-Slide's XIP slot and RAM requirements are reported by `make size-standard` or `make size-diagnostic`;
-since its menu and picker it fits Standard's XIP region only.
+Use Standard for Slide. `make size-standard` reports the combined XIP
+footprint of `slide` and `slidepick` while the picker is open.
 The game uses about 4.1 KiB of heap while a song plays. Backing tracks are
 not played yet.
 

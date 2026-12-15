@@ -24,13 +24,12 @@ Both builds produce the same NXEs in `build/bin/` and load `mkfile`,
 `sum`, `sysctl`, `netstat`, `nc`, `ntpdate` and `date` from `/bin`.
 The SDK ABI is the same. Standard uses link-time optimization and omits
 diagnostic transfer benchmarks, the raw SPI flash dump, scheduler demos
-and fault-injection commands. Its larger XIP region fits Vox, and
-`make standard` checks the Vox slot. Slot sizes include alignment and
-headers. A slot that fits does not guarantee enough run-time RAM: use the
-launcher or `launch vox` to free the shell's RAM. Slide, with its gray menu
-and folder picker, also needs Standard's XIP region: its slot (about 20 KiB)
-is larger than Diagnostic's 16 KiB. To check it, run `make compact` and then
-`python3 tools/nnsize.py --require slide build/compact/nnnix.bin`.
+and fault-injection commands. Its larger XIP region fits Vox. It also fits
+Slide and its separate picker while both programs are loaded.
+`make standard` checks both cases. Slot sizes include alignment and headers.
+A slot that fits does not guarantee enough run-time RAM: start from the
+launcher or use `launch PROGRAM` to free the shell's RAM. The
+`size-standard` target reports the combined Slide and picker XIP footprint.
 
 Diagnostic listens on TCP port 5000. Standard does not listen there by
 default; Telnet, HTTP file transfer and network firmware updates don't

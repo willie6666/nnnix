@@ -13,6 +13,8 @@ def main():
     parser.add_argument('image', nargs='?', type=Path, default=Path('build/nnnix.bin'))
     parser.add_argument('--programs', type=Path, default=Path('build/bin'))
     parser.add_argument('--group', action='append', default=[], help='comma-separated NXE names sharing XIP')
+    parser.add_argument('--require-group', action='append', default=[], metavar='NAME,NAME',
+                        help='fail if listed NXEs cannot share XIP')
     parser.add_argument('--require', action='append', default=[], metavar='NAME',
                         help='fail if this NXE is missing or cannot fit in XIP')
     args = parser.parse_args()
@@ -46,13 +48,15 @@ def main():
         print(f'  {name:<10} {span:6} B {"fits" if span <= room else "exceeds XIP"}'
               f'  text {text:5}  data+bss {ram:4}  stack {stack:4}  XIP left {room-span:6} B')
     print(f'All {len(slots)} programs: {sum(slots.values())} B')
-    for group in args.group:
+    for group in args.group + args.require_group:
         names = set(group.split(','))
         missing = names - slots.keys()
         if missing:
             parser.error('unknown NXE: ' + ', '.join(sorted(missing)))
         needed = sum(slots[name] for name in names)
         print(f'Group {group}: {needed} B, {"fits" if needed <= room else "exceeds XIP"}')
+        if group in args.require_group and needed > room:
+            parser.error(f'{group} needs {needed - room} more bytes of XIP')
     print('XIP capacity only; runtime RAM and device ownership also limit concurrency.')
     for name in args.require:
         if name not in slots:

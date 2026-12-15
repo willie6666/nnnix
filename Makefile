@@ -90,12 +90,12 @@ status-standard: status-compact
 status-diagnostic: status
 size-standard: build/compact/nnnix.bin programs
 	$(SIZE) -A build/compact/nnnix.elf
-	$(PYTHON) tools/nnsize.py --group remote,wget --group play,wget $<
+	$(PYTHON) tools/nnsize.py --group remote,wget --group play,wget --group slide,slidepick $<
 size-diagnostic: size
 
 .PHONY: compact flash-compact status-compact
 compact: build/compact/nnnix.bin programs
-	$(PYTHON) tools/nnsize.py --require vox $<
+	$(PYTHON) tools/nnsize.py --require vox --require-group slide,slidepick $<
 flash-compact: build/compact/nnnix.bin compact
 	$(PYTHON) tools/flash.py $<
 status-compact: build/compact/nnnix.bin
@@ -126,7 +126,7 @@ status: build/nnnix.bin
 # Both firmware profiles keep these tools out of nsh to free APROM.
 # Install the NXE files into /bin on littlefs before scripts need them.
 MOVED = mkfile sum sysctl netstat nc ntpdate date
-PROGRAMS = play ed wc head tail grep hexdump wget host snake tetris flappy slide remote ping vox $(MOVED)
+PROGRAMS = play ed wc head tail grep hexdump wget host snake tetris flappy slide slidepick remote ping vox $(MOVED)
 PROG_SRCS_play = bin/play.c
 PROG_SRCS_remote = bin/remote.c
 PROG_SRCS_ed = bin/ed.c bin/edcore.c
@@ -148,16 +148,23 @@ PROG_SRCS_date = user/netutil.c lib/time.c lib/dns.c
 PROG_SRCS_snake = bin/snake.c bin/game.c
 PROG_SRCS_tetris = bin/tetris.c bin/game.c
 PROG_SRCS_flappy = bin/flappy.c bin/game.c
-PROG_SRCS_slide = bin/slide.c bin/game.c
+PROG_SRCS_slide = bin/slide.c
+PROG_SRCS_slidepick = bin/slidepick.c
 PROG_SRCS_vox = bin/vox.c bin/vox_proto.c bin/vox_world.c bin/vox_store.c bin/vox_render.c
 PROG_CFLAGS = --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin \
               -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib
 PROG_LDFLAGS = -nostdlib -fuse-ld=lld -Wl,-T,sdk/nxe.ld,--emit-relocs,--gc-sections
 
 programs: $(PROGRAMS:%=build/bin/%.nxe)
+# The two programs can be resident together, but only the LCD owner
+# needs a framebuffer. Both link the same game code with an on-demand buffer.
+build/bin/slide.elf build/bin/slidepick.elf: build/prog/slide_game.o
+build/prog/slide_game.o: bin/game.c Makefile
+	@mkdir -p $(@D)
+	$(CLANG) $(PROG_CFLAGS) -DSLIDE_FRAME_HEAP -MMD -MP -c $< -o $@
 # Keep Slide within the standard firmware's XIP budget.
-build/prog/slide.o: PROG_CFLAGS += -Oz
-build/prog/slide.o: Makefile
+build/prog/slide.o build/prog/slidepick.o: PROG_CFLAGS += -Oz
+build/prog/slide.o build/prog/slidepick.o: Makefile
 # Save XIP pages on the client. Keep the renderer at -Os and leave the
 # shared game.o flags alone for the other games.
 VOX_SMALL = build/prog/vox.o build/prog/vox_proto.o build/prog/vox_store.o build/prog/vox_world.o
@@ -357,10 +364,11 @@ build/host/test_scrollback: tests/host/test_scrollback.c kernel/scrollback.c
 build/host/test_url: tests/host/test_url.c bin/url.c lib/string.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
-GAMES = snake tetris flappy slide
+GAMES = snake tetris flappy slide slidepick
+build/host/sim_slide: bin/slidepick.c
 build/host/sim_%: tests/host/game_sim.c bin/%.c bin/game.c lib/fmt.c drivers/font3x5.c drivers/font5x7.c sdk/include/nngray4.h
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -D_DEFAULT_SOURCE -DNNNIX_HOST -DGAME=cmd_$* -iquote sdk/include -iquote lib -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -D_DEFAULT_SOURCE -DNNNIX_HOST -DGAME=cmd_$* $(if $(filter slide,$*),-DSIM_SLIDE_PARENT) $(if $(filter slide slidepick,$*),-DSLIDE_FRAME_HEAP) -iquote sdk/include -iquote lib -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 # vox in the simulator, with a real connection: build/host/sim_vox -o DIR STEPS -- IP PORT NAME
 build/host/sim_vox: tests/host/game_sim.c bin/vox.c bin/vox_proto.c bin/vox_world.c bin/vox_store.c bin/vox_render.c bin/game.c lib/fmt.c drivers/font3x5.c drivers/font5x7.c sdk/include/nngray4.h
 	@mkdir -p $(dir $@)

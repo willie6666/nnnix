@@ -34,6 +34,11 @@ struct nn_input_event;
 void game_watch(void (*fn)(const struct nn_input_event *, unsigned, uint32_t));
 /* The mouse's up-down motion since the last call (> 0: down). */
 int game_mouse_dy(void);
+/* While a menu owns the mouse, wheel ticks and mouse button edges are separate
+ * from volume/confirm actions. Enabling or disabling discards old ticks. */
+void game_menu_mouse(int on);
+int game_menu_wheel(void);
+int game_menu_click(void);         /* NN_MOUSE_LEFT / NN_MOUSE_RIGHT edges */
 /* Its left-right motion since the last call (> 0: right), and the buttons
  * held now (NN_MOUSE_*). */
 int game_mouse_dx(void);

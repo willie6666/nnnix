@@ -11,7 +11,12 @@
 
 extern const struct nn_lib *__nn_lib;    /* sdk/crt0.c: the fonts are the firmware's */
 
-static uint8_t fb[GAME_W * GAME_H / 8];
+#define GAME_FB_SIZE (GAME_W * GAME_H / 8)
+#ifdef SLIDE_FRAME_HEAP
+static uint8_t *fb;                    /* released while Slide waits for its picker */
+#else
+static uint8_t fb[GAME_FB_SIZE];
+#endif
 static int in = -1, lcd = -1;
 static unsigned pressed;
 /* The keys down, each its own: one action has several keys (arrows and
@@ -20,6 +25,9 @@ static uint8_t keys_down[32];
 static uint16_t pad_down;
 static uint8_t mouse_buttons;
 static int mouse_dx, mouse_dy;        /* motion since game_mouse_dx()/dy() were last called */
+#ifndef VOX_INPUT
+static int menu_mouse, menu_wheel, menu_click;
+#endif
 static int any;                       /* some key or keypad key was pressed (game_over) */
 static int typing;
 static int knob = -1;
@@ -45,6 +53,14 @@ int game_open(const char *name)
     if (in < 0) { printf("%s: /dev/input: %s\n", name, errstr(in)); return 1; }
     lcd = sys_open("/dev/lcd", O_WRONLY);
     if (lcd < 0) { printf("%s: /dev/lcd: %s\n", name, errstr(lcd)); sys_close(in); return 1; }
+#ifdef SLIDE_FRAME_HEAP
+    if (!(fb = sys_alloc(GAME_FB_SIZE))) {
+        printf("%s: no memory for the display\n", name);
+        sys_close(lcd);
+        sys_close(in);
+        return 1;
+    }
+#endif
     seed = sys_uptime() * 2654435761u + 1u;
     pressed = 0;
     memset(keys_down, 0, sizeof keys_down);
@@ -57,6 +73,11 @@ int game_open(const char *name)
 
 void game_close(void)
 {
+#ifdef SLIDE_FRAME_HEAP
+    if (!fb) return;
+    sys_free(fb);
+    fb = 0;
+#endif
     sys_close(lcd);
     sys_close(in);
 }
@@ -153,6 +174,11 @@ void game_poll(void)
 #ifdef VOX_INPUT
                 if ((int8_t)e->value) pressed |= (int8_t)e->value > 0 ? GAME_PREV : GAME_NEXT;
 #else
+                if (menu_mouse) {
+                    menu_wheel += (int8_t)e->value;
+                    menu_click |= down & (NN_MOUSE_LEFT | NN_MOUSE_RIGHT);
+                    continue;
+                }
                 if ((int8_t)e->value) pressed |= (int8_t)e->value > 0 ? GAME_LOUDER : GAME_QUIETER;   /* the wheel */
 #endif
                 if (down) { any = 1; pressed |= GAME_A; }
@@ -208,6 +234,17 @@ int game_mouse_dy(void)
     return dy;
 }
 
+#ifndef VOX_INPUT
+void game_menu_mouse(int on)
+{
+    menu_mouse = on;
+    menu_wheel = menu_click = 0;
+}
+
+int game_menu_wheel(void) { int n = menu_wheel; menu_wheel = 0; return n; }
+int game_menu_click(void) { int n = menu_click; menu_click = 0; return n; }
+#endif
+
 void game_write_page(int i, const uint8_t page[GAME_W])
 {
     sys_lseek(lcd, i * GAME_W, SEEK_SET);
@@ -232,7 +269,7 @@ void game_page_text(uint8_t page[GAME_W], int x, const char *s, int big)
 
 void game_show_until(uint32_t at)
 {
-    sys_write(lcd, fb, sizeof fb);
+    sys_write(lcd, fb, GAME_FB_SIZE);
     game_wait_until(at);
 }
 
@@ -246,7 +283,7 @@ void game_wait_until(uint32_t at)
     }
 }
 
-void game_clear(void) { memset(fb, 0, sizeof fb); }
+void game_clear(void) { memset(fb, 0, GAME_FB_SIZE); }
 
 uint8_t *game_fb(void) { return fb; }
 

@@ -70,6 +70,25 @@ static size_t lcd_pos;
 static const char *dir = ".";
 static int sock = -1;                 /* a real TCP connection; while open, time is real too */
 
+#ifdef SIM_SLIDE_PARENT
+extern int cmd_slidepick(int, char **);
+static int lcd_open, input_open, picker_active;
+static uint8_t result_pipe[128];
+static unsigned pipe_used;
+#endif
+
+int nn_write_all(int fd, const void *buf, size_t n)
+{
+    const uint8_t *p = buf;
+    for (size_t left = n; left;) {
+        int w = sys_write(fd, p, left);
+        if (w <= 0) return w < 0 ? w : SYS_EIO;
+        p += w;
+        left -= (size_t)w;
+    }
+    return (int)n;
+}
+
 static void shot(uint32_t at)
 {
     char path[512];
@@ -217,8 +236,20 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     case SYS_OPEN: {
         if (!strcmp((const char *)a, "/dev/seg")) return 17;
         char path[512];
-        if (!strcmp((const char *)a, "/dev/input")) return FD_INPUT;
-        if (!strcmp((const char *)a, "/dev/lcd")) { lcd_pos = 0; return FD_LCD; }
+        if (!strcmp((const char *)a, "/dev/input")) {
+#ifdef SIM_SLIDE_PARENT
+            if (input_open) return SYS_EBUSY;
+            input_open = 1;
+#endif
+            return FD_INPUT;
+        }
+        if (!strcmp((const char *)a, "/dev/lcd")) {
+#ifdef SIM_SLIDE_PARENT
+            if (lcd_open) return SYS_EBUSY;
+            lcd_open = 1;
+#endif
+            lcd_pos = 0; return FD_LCD;
+        }
         if (!strcmp((const char *)a, "/dev/audio")) {
             if (audio) return SYS_EBUSY;
             snprintf(path, sizeof path, "%s/audio.u8", dir);
@@ -293,7 +324,34 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     case SYS_LCDMODE: return 0;
     case SYS_ALLOC: return getenv("NNNIX_SIM_NO_ALLOC") ? 0 : (intptr_t)malloc((size_t)a);
     case SYS_FREE: free((void *)a); return 0;
+#ifdef SIM_SLIDE_PARENT
+    case SYS_PIPE: {
+        int *p = (int *)a;
+        p[0] = 31; p[1] = 32;
+        pipe_used = 0;
+        return 0;
+    }
+    case SYS_EXEC: {
+        const struct nn_exec *ex = (const struct nn_exec *)a;
+        if (strcmp(ex->path, "/bin/slidepick") || ex->fd_out != 32) return SYS_ENOENT;
+        if (getenv("NNNIX_SIM_NO_PICKER")) return SYS_ENOENT;
+        if (lcd_open || input_open || tone) return SYS_EBUSY;
+        return 42;
+    }
+    case SYS_WAIT: {
+        if (a != 42) return SYS_ECHILD;
+        char *argv[] = { "slidepick", "-0", 0 };
+        picker_active = 1;
+        *(int *)b = cmd_slidepick(2, argv);
+        picker_active = 0;
+        return 0;
+    }
+#endif
     case SYS_CLOSE:
+#ifdef SIM_SLIDE_PARENT
+        if (a == FD_LCD) lcd_open = 0;
+        if (a == FD_INPUT) input_open = 0;
+#endif
         if (file_of(a)) { fclose(files[a - FD_FILE]); files[a - FD_FILE] = 0; }
         if (a == FD_DIR && dirp) { closedir(dirp); dirp = 0; }
         if (a == FD_AUDIO && audio) { fclose(audio); fclose(audio_log); audio = audio_log = 0; }
@@ -305,6 +363,14 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         if (!file_of(a) || fseek(file_of(a), (long)b, (int)c)) return SYS_EINVAL;
         return (intptr_t)ftell(file_of(a));
     case SYS_WRITE:
+#ifdef SIM_SLIDE_PARENT
+        if (a == 1 && picker_active) {
+            if ((size_t)c > sizeof result_pipe - pipe_used) return SYS_EIO;
+            memcpy(result_pipe + pipe_used, (void *)b, (size_t)c);
+            pipe_used += (unsigned)c;
+            return c;
+        }
+#endif
         if (a == 0 && c == 1) {
             char path[512];
             snprintf(path, sizeof path, "%s/led.bin", dir);
@@ -357,6 +423,15 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         fwrite((const void *)b, 1, (size_t)c, stdout);
         return c;
     case SYS_READ: {
+#ifdef SIM_SLIDE_PARENT
+        if (a == 31) {
+            size_t n = (size_t)c < pipe_used ? (size_t)c : pipe_used;
+            memcpy((void *)b, result_pipe, n);
+            memmove(result_pipe, result_pipe + n, pipe_used - n);
+            pipe_used -= (unsigned)n;
+            return (intptr_t)n;
+        }
+#endif
         if (file_of(a)) return (intptr_t)fread((void *)b, 1, (size_t)c, file_of(a));
         if (a == FD_SOCK) {                  /* what came is kept in DIR/net.bin */
             static FILE *net;
@@ -378,7 +453,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
             if (s->type == NN_INPUT_MOUSE) {
                 static uint8_t buttons;
                 if (s->code) buttons = s->down ? (uint8_t)(buttons | s->code) : (uint8_t)(buttons & ~s->code);
-                e[got++] = (struct nn_input_event){ NN_INPUT_MOUSE, buttons, 0, 0, s->dx, s->dy, (uint16_t)s->at };
+                e[got++] = (struct nn_input_event){ NN_INPUT_MOUSE, buttons, s->code ? 0 : s->down, 0, s->dx, s->dy, (uint16_t)s->at };
                 continue;
             }
             e[got++] = (struct nn_input_event){ s->type, s->code, s->down, s->down ? s->ch : 0, 0, 0, (uint16_t)s->at };
@@ -451,6 +526,10 @@ int main(int argc, char **argv)
             ok = v >= 0 && v <= 4095 && !add(at, NN_INPUT_KNOB, 0, 0, 0);
             if (ok) for (int j = nsteps - 1; j >= 0; --j)
                 if (steps[j].at == at && steps[j].type == NN_INPUT_KNOB && !steps[j].knob) { steps[j].knob = (uint16_t)v; break; }
+        }
+        else if (ok && !strncmp(name, "wheel=", 6)) {
+            long wheel = strtol(name + 6, 0, 10);
+            ok = wheel >= -127 && wheel <= 127 && !add(at, NN_INPUT_MOUSE, 0, (int)wheel, 0);
         }
         else if (ok && !strncmp(name, "dx=", 3)) {
             long dx = strtol(name + 3, 0, 10);

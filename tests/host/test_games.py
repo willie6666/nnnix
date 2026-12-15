@@ -345,6 +345,41 @@ check(chosen(shots[4100], 1) and not empty_row(shots[4100], 2), 'slide picker: T
 check(shots[4500] != shots[4100] and chosen(shots[4900], 1), 'slide menu: a folder opens its song list, Esc comes back')
 check(conf.read_text() == '/home\n/music\n', f'slide menu: the file keeps what was added, not what was removed: {conf.read_text()!r}')
 
+# The standalone program emits only the chosen path, and never edits Slide's
+# config. Wheel scrolling changes the viewport but not keyboard selection.
+pickerboard = Path(chart_dir.name) / 'picker'
+pickerboard.mkdir()
+for name in ('A', 'B', 'C', 'D', 'E', 'F'):
+    (pickerboard / name).mkdir()
+os.environ['NNNIX_SIM_ROOT'] = str(pickerboard)
+before = conf.read_bytes()
+rc, out, shots = run('slidepick', '200:shot', '300:wheel=-3', '400:shot', '520:enter')
+check(rc == 0 and out.startswith('/\n') and chosen(shots[200], 0) and
+      not any(chosen(shots[400], r) for r in range(4)),
+      f'picker: wheel moves viewport; keyboard still confirms the original row: {out!r}')
+check(dark(shots[400], 126, 12, 128, 56) > 0, 'picker: overflow shows a scrollbar')
+rc, out, shots = run('slidepick', '200:wheel=-3', '300:shot', '400:dy=-48', '500:shot',
+                     '600:mouse', '750:mouse')
+check(rc == 0 and out.startswith('/C\n'), f'picker: click opens scrolled row, then adds its folder: {out!r}')
+check(dark(shots[500], 64, 20, 65, 23) == 3 and chosen(shots[500], 0),
+      'picker: motion draws the cursor and highlights the visible row before the click')
+rc, out, _ = run('slidepick', '100:wheel=-3', '200:dx=127', '300:dx=127', '420:mouse',
+                 '550:dy=-127', '670:mouse', '800:esc')
+check(rc == 0 and out.startswith('sim: ended'), f'picker: clicks on scrollbar and header do not activate: {out!r}')
+rc, out, _ = run('slidepick', '200:down', '300:enter', '420:mouse2', '550:mouse2')
+check(rc == 0 and out.startswith('sim: ended'), f'picker: right-click goes up, then cancels at root: {out!r}')
+check(conf.read_bytes() == before, 'standalone picker never writes /etc/slide')
+os.environ['NNNIX_SIM_ROOT'] = str(board)
+os.environ['NNNIX_SIM_NO_PICKER'] = '1'
+rc, out, shots = run('slide', '300:down', '400:down', '500:enter', '800:shot', '900:esc')
+check(rc == 0 and chosen(shots[800], 2) and conf.read_bytes() == before,
+      f'slide: missing picker returns to the original menu/config: {out!r}')
+os.environ.pop('NNNIX_SIM_NO_PICKER')
+sound = {}
+rc, out, _ = run('slide', '250:wheel=-5', '450:pad3', '650:esc', audio=sound)
+check(rc == 0 and [v for _, v in tones_of(sound, 'volume')] == [0, 12],
+      f'slide sources: wheel does not select or turn up volume, keypad 3 still does: {out!r}, {sound}')
+
 # A file written by hand: junk lines, a trailing slash, CR LF; a song opens
 # straight into its title screen.
 conf.write_text('junk\r\n/music/\r\n\n/music/beta.nns\n/' + 'x' * 70 + '\n')
@@ -416,6 +451,19 @@ check(on[300][:39] == off[300][:39] and on[300][40:47] != off[300][40:47], 'slid
 _, _, shots = run('slide', '300:shot', '400:pad6', '500:shot', '700:esc', args=['-q', str(songs)])
 check(shots[300][:6] != shots[500][:6], 'slide: keypad 6 in the list shows the knob turned on')
 
+many = Path(chart_dir.name) / 'many'
+many.mkdir()
+base_chart = mkslide.load_chart(chart_dir.name)
+for i in range(8):
+    (many / f'song{i}.nns').write_bytes(mkslide.convert({**base_chart, 'title': f'Song {i}'})[0])
+sound = {}
+rc, out, shots = run('slide', '300:shot', '440:wheel=-4', '600:shot', '700:pad3',
+                     '800:enter', '1000:esc', '1850:esc', '2250:esc', args=[str(many)], audio=sound)
+check(dark(shots[600], 126, 7, 128, 49) > 0 and shots[300][7:49] != shots[600][7:49],
+      'slide songs: wheel moves the visible list and thumb')
+check('slide: Song 0:' in out and [v for _, v in tones_of(sound, 'volume')] == [0, 12],
+      f'slide songs: wheel does not move selection or adjust volume: {out!r}, {sound}')
+
 # Measure firmware-compiled frames on the deepest application-side paths.
 # Sum tail calls too for a conservative bound; the firmware library's
 # indirect calls, system calls and interrupt/context frames need additional
@@ -423,7 +471,7 @@ check(shots[300][:6] != shots[500][:6], 'slide: keypad 6 in the list shows the k
 # including its 128-byte red zone, so cap these paths at half that stack.
 with tempfile.TemporaryDirectory() as d:
     frames = {}
-    for src, opt, defs in (('bin/slide.c', '-Oz', []), ('bin/game.c', '-Os', []),
+    for src, opt, defs in (('bin/slide.c', '-Oz', []), ('bin/slidepick.c', '-Oz', []), ('bin/game.c', '-Os', ['-DSLIDE_FRAME_HEAP']),
                            ('bin/main.c', '-Os', ['-DMAIN=cmd_slide']), ('sdk/crt0.c', '-Os', [])):
         stem = Path(src).stem
         r = subprocess.run([os.environ.get('CLANG') or 'clang', '--target=arm-none-eabi', '-mcpu=cortex-m0',
@@ -437,8 +485,8 @@ with tempfile.TemporaryDirectory() as d:
             where, size, kind = line.split('\t')
             frames[where.rsplit(':', 1)[-1]] = int(size) if kind == 'static' else 999
 
-    def track(name, *path):
-        total = sum(frames.get(f, 999) for f in ('_start', 'main', 'cmd_slide', *path))
+    def track(name, *path, entry='cmd_slide'):
+        total = sum(frames.get(f, 999) for f in ('_start', 'main', entry, *path))
         check(total <= 512, f'slide: {name} app stack frames total {total} bytes (limit 512)')
 
     polling = ('play_chart', 'play', 'game_show_until', 'game_wait_until', 'game_poll', 'slide_input')
@@ -452,9 +500,9 @@ with tempfile.TemporaryDirectory() as d:
     track('chart list gray LCD write', 'choose', 'gray_show', 'compose')
     track('source menu drawing', 'sources', 'menu_row', 'game_big', 'draw')
     track('source menu gray LCD write', 'sources', 'gray_show', 'game_write_page')
-    track('folder picker listing', 'sources', 'picker', 'picks_load')
-    track('folder picker adding', 'sources', 'picker', 'conf_add', 'source')
-    track('folder picker drawing', 'sources', 'picker', 'menu_row', 'game_big', 'draw')
+    track('folder picker handoff', 'sources', 'pick_path')
+    track('folder picker listing', 'picker', 'picks_load', entry='cmd_slidepick')
+    track('folder picker drawing', 'picker', 'menu_row', 'game_big', 'draw', entry='cmd_slidepick')
 
 # Scroll speed: -x 8 (100%) puts the same note at x 52-112; keypad 7 goes
 # one faster and past 10 round to 1; [ slower; the end reports it.

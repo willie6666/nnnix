@@ -613,10 +613,19 @@ void console_button(int key)
 /* kd only: a mouse report while the launcher is up moves its pointer. */
 void console_mouse(int buttons, int dx, int dy, int wheel)
 {
-    if (!gray || !menu) return;          /* only the gray launcher has a pointer */
+    if (!menu || graphics) return;
+    if (!gray) {
+        if (!wheel) return;             /* monochrome fallback has no pointer */
+        buttons = dx = dy = 0;
+    }
     mutex_lock(&lcd_lock);
     unsigned old = menu->tile | ((unsigned)menu->row << 8);
+    unsigned first = menu->first;
     int k = menu_mouse(menu, buttons, dx, dy, wheel);
+    if (first != menu->first) {
+        menu->refresh = jiffies;       /* also refresh a monochrome fallback */
+        gray_dirty = 1;
+    }
     if (old != (menu->tile | ((unsigned)menu->row << 8))) gray_dirty = 1;
     mutex_unlock(&lcd_lock);
     if (k) tap = (uint8_t)k;

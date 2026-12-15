@@ -87,6 +87,39 @@ static void test_cursor(void)
     }
 }
 
+static void test_wheel(void)
+{
+    m = (struct menu){ .page = GAMES, .px = 200, .py = 60 };
+    screen("Slide");
+    CHECK_EQ_INT(menu_mouse(&m, 0, 0, 0, -1), 0);
+    CHECK_EQ_INT(m.first, 1);
+    CHECK_EQ_INT(m.row, 0);       /* a hidden selection stays selected */
+    CHECK_EQ_INT(m.pointer, 0);   /* a wheel-only report does not show the cursor */
+    screen("Vox");
+    CHECK_EQ_INT(menu_mouse(&m, 0, 0, 0, -24), 0);
+    CHECK_EQ_INT(m.first, 1);
+    CHECK_EQ_INT(menu_key(&m, 5), MENU_IDLE);
+    CHECK_EQ_INT(m.first, 0);     /* reveal before keyboard confirmation */
+    CHECK_EQ_INT(menu_mouse(&m, 0, 0, 0, -1), 0);
+    CHECK_EQ_INT(menu_mouse(&m, 1, 0, 0, 0), 5);
+    CHECK_EQ_INT(m.row, 1);       /* click first visible row: Snake, not Slide */
+    CHECK_EQ_INT(menu_key(&m, 5), MENU_LOAD);
+    CHECK(!strcmp(menu_program(&m), "/bin/snake"));
+    CHECK_EQ_INT(menu_mouse(&m, 0, 0, 0, 1), 0);
+    CHECK_EQ_INT(m.first, 0);
+    CHECK_EQ_INT(m.row, 1);
+    CHECK_EQ_INT(menu_mouse(&m, 0, 0, 0, 9), 0);
+    CHECK_EQ_INT(m.first, 0);
+    const unsigned pages[] = {HOME, APPS, STATIC_IP, SERVICES, VIDEO, TIMER, KEYS};
+    for (unsigned i = 0; i < sizeof pages / sizeof pages[0]; ++i) {
+        m = (struct menu){ .page = pages[i], .row = 1, .field = 1, .count = 4, .px = 200, .py = 60 };
+        struct menu before = m;
+        CHECK_EQ_INT(menu_mouse(&m, 0, 0, 0, 1), 0);
+        CHECK_EQ_INT(menu_mouse(&m, 0, 0, 0, -1), 0);
+        CHECK(!memcmp(&m, &before, sizeof m));  /* no scrollbar, nothing changes */
+    }
+}
+
 int main(void)
 {
     net_config(&config, NN_NET_SET);
@@ -205,8 +238,8 @@ int main(void)
     m.pointer = 0;
     menu_render(&m, 0, bytes+1, 0, 0);
     CHECK(memcmp(shown, bytes+1, LCD_FRAME));
-    CHECK_EQ_INT(menu_mouse(&m, 0, 0, 0, 1), 2);
-    CHECK_EQ_INT(menu_mouse(&m, 0, 0, 0, -1), 8);
+    CHECK_EQ_INT(menu_mouse(&m, 0, 0, 0, 1), 0);
+    CHECK_EQ_INT(menu_mouse(&m, 0, 0, 0, -1), 0);
     CHECK_EQ_INT(menu_mouse(&m, 2, 0, 0, 0), 1);   /* right button: back */
     CHECK_EQ_INT(menu_mouse(&m, 0, 0, 0, 0), 0);
     CHECK_EQ_INT(menu_mouse(&m, 1, 0, 0, 0), 5);   /* left button: open */
@@ -219,5 +252,6 @@ int main(void)
     CHECK_EQ_INT(m.px, 511);
     CHECK_EQ_INT(m.py, 255);
     test_cursor();
+    test_wheel();
     return check_summary("test_menu");
 }

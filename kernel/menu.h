@@ -10,6 +10,7 @@ struct menu {
     struct task *worker;
     uint32_t refresh;
     uint8_t page, tile, row, field, busy, count, running, last_key;
+    uint8_t first;                       /* first visible Games row (of five) */
     uint8_t pointer, buttons;            /* the mouse pointer is shown; its buttons held */
     uint16_t px, py;                     /* pointer position in quarter pixels */
     int error;
@@ -22,7 +23,7 @@ struct menu {
 
 int menu_key(struct menu *m, int key);   /* kd, debounced press, returns MENU_* */
 /* A mouse report: moves the pointer, selects what it is over, and returns the
- * key a click or the wheel stands for (5 open, 1 back, 2/8 move), or 0. */
+ * key a click stands for (5 open, 1 back), or 0. Wheel only scrolls. */
 int menu_mouse(struct menu *m, int buttons, int dx, int dy, int wheel);
 int menu_finish_load(const struct menu *m); /* kd, after joining a successful load */
 void menu_worker(void *arg);             /* short-lived file scan / NXE launcher */

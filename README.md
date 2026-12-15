@@ -289,7 +289,9 @@ python3 tools/nnupdate.py --host BOARD_IP --bin build/bin
 python3 tools/nncp.py --host BOARD_IP put sdk/build/hello.nxe /bin/hello
 ```
 
-For a short original practice chart in **Games → Slide**, install the example once.
+The program upload installs both `/bin/slide` and `/bin/slidepick` (the
+**Add folder/song** browser). To try a short original practice chart in
+**Games → Slide**, install the example once.
 
 ```sh
 python3 tools/mkslide.py -o build/steps.nns examples/steps.tmb

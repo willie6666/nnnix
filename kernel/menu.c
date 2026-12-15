@@ -125,7 +125,7 @@ int menu_key(struct menu *m, int k)
         if (k == 5) {
             if (m->tile+1 == SHELL) return MENU_SHELL;
             m->page = m->tile+1;
-            m->row = 0;
+            m->row = m->first = 0;
         }
         break;
     case VIDEO:
@@ -171,10 +171,18 @@ int menu_key(struct menu *m, int k)
         break;
     case ABOUT: break;
     default:
-        if (dir) m->row = wrap(r, dir, entries(m->page));
+        if (dir) {
+            m->row = wrap(r, dir, entries(m->page));
+            if (m->row == 0) m->first = 0;
+            if (m->row == 4) m->first = 1;
+        }
         if (k != 5) break;
         m->field = 0;
-        if (m->page == GAMES) return MENU_LOAD;
+        if (m->page == GAMES) {
+            if (r >= m->first && r < m->first + 4u) return MENU_LOAD;
+            m->first = r == 4;         /* keyboard confirm first brings a hidden selection back */
+            break;
+        }
         if (m->page == APPS) {
             if (r == 0) { m->page = VIDEO; m->count = 0; return MENU_SCAN; }
             m->page = r == 1 ? TIMER : KEYS;
@@ -202,7 +210,7 @@ static void hover(struct menu *m)
     if (y < 12 || y >= 56) return;
     if (m->page == HOME) { m->tile = (uint8_t)(x / 43 + 3 * (y >= 34)); return; }
     if (m->page > SYSTEM || m->page == SHELL) return;
-    int first = m->row > 3 ? m->row - 3 : 0;
+    int first = m->page == GAMES ? m->first : 0;
     if ((unsigned)(first + i) < entries(m->page)) m->row = (uint8_t)(first + i);
 }
 
@@ -212,8 +220,12 @@ int menu_mouse(struct menu *m, int b, int dx, int dy, int wheel)
     m->px = (uint16_t)(x < 0 ? 0 : x > 511 ? 511 : x);
     m->py = (uint16_t)(y < 0 ? 0 : y > 255 ? 255 : y);
     m->buttons = (uint8_t)b;
+    if (wheel && !pressed) {
+        if (dx || dy) m->pointer = 1;
+        if (m->page == GAMES && !m->busy && !m->error) m->first = wheel < 0;
+        return 0;
+    }
     m->pointer = 1;
-    if (wheel) return wheel > 0 ? 2 : 8;
     if (pressed & 2) return 1;
     if (!m->busy && !m->error) hover(m);
     return pressed & 1 ? (m->py < 48 ? 1 : 5) : 0;
@@ -531,7 +543,7 @@ size_t menu_render(const struct menu *m, uint8_t *pixels, uint8_t *hi, char *tex
             { ".nns", "Arcade", "Blocks", "Arcade", "MC 1.8" },
             { ".nnv", "Timer", "1-9" }
         };
-        int i = m->page == APPS, first = r > 3 ? (int)r - 3 : 0;
+        int i = m->page == APPS, first = i ? 0 : m->first;
         header(c, tiles[m->tile], "QUICK START");
         for (int j = 0; j < 4 - i; j++) row(c, j, first + j == (int)r, list[i][first + j], info[i][first + j]);
         if (!i) {                     /* five games, four rows: a scroll bar */

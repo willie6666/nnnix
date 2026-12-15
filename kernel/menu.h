@@ -10,6 +10,8 @@ struct menu {
     struct task *worker;
     uint32_t refresh;
     uint8_t page, tile, row, field, busy, count, running, last_key;
+    uint8_t pointer, buttons;            /* the mouse pointer is shown; its buttons held */
+    uint16_t px, py;                     /* pointer position in quarter pixels */
     int error;
     union {
         struct nn_netcfg edit;
@@ -19,7 +21,13 @@ struct menu {
 };
 
 int menu_key(struct menu *m, int key);   /* kd, debounced press, returns MENU_* */
+/* A mouse report: moves the pointer, selects what it is over, and returns the
+ * key a click or the wheel stands for (5 open, 1 back, 2/8 move), or 0. */
+int menu_mouse(struct menu *m, int buttons, int dx, int dy, int wheel);
 void menu_worker(void *arg);             /* short-lived file scan / NXE launcher */
-void menu_boot(uint8_t *pixels, unsigned ms);
-size_t menu_render(const struct menu *m, uint8_t *pixels, char *text, size_t size);
+/* Pictures in the LCD's layout, four shades in two planes: lo holds bit 0 of
+ * each level, hi bit 1 (as nngray4.h). hi alone is a one-bit picture, dark
+ * for the two darker shades. */
+void menu_boot(uint8_t *lo, uint8_t *hi, unsigned ms);
+size_t menu_render(const struct menu *m, uint8_t *lo, uint8_t *hi, char *text, size_t size);
 #endif

@@ -100,6 +100,7 @@ static void event(const struct ch9350_event *ev)
         mouse_reports++;
         struct nn_input_event e = { NN_INPUT_MOUSE, ev->data[0], ev->data[3], 0, (int8_t)ev->data[1], (int8_t)ev->data[2], now_ms() };
         if (claim) { deliver(&e, 1); claim->buttons = ev->data[0]; }
+        else console_mouse(ev->data[0], (int8_t)ev->data[1], (int8_t)ev->data[2], (int8_t)ev->data[3]);
         break;
     }
     case CH9350_REMOVED: {

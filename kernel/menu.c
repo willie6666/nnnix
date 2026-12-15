@@ -180,14 +180,46 @@ int menu_key(struct menu *m, int k)
     return MENU_IDLE;
 }
 
+/* The item under the pointer becomes the selected one. */
+static void hover(struct menu *m)
+{
+    int x = m->px / 4, y = m->py / 4, i = (y - 12) / 11;
+    if (y < 12 || y >= 56) return;
+    if (m->page == HOME) { m->tile = (uint8_t)(x / 43 + 3 * (y >= 34)); return; }
+    if (m->page < GAMES || m->page > SYSTEM || m->page == SHELL) return;
+    int first = m->row > 3 ? m->row - 3 : 0;
+    if (first + i < (m->page == GAMES ? 5 : 4)) m->row = (uint8_t)(first + i);
+}
+
+int menu_mouse(struct menu *m, int b, int dx, int dy, int wheel)
+{
+    int x = m->px + dx, y = m->py + dy, pressed = b & ~m->buttons;
+    m->px = (uint16_t)(x < 0 ? 0 : x > 511 ? 511 : x);
+    m->py = (uint16_t)(y < 0 ? 0 : y > 255 ? 255 : y);
+    m->buttons = (uint8_t)b;
+    m->pointer = 1;
+    if (wheel) return wheel > 0 ? 2 : 8;
+    if (pressed & 2) return 1;
+    if (!m->busy && !m->error) hover(m);
+    return pressed & 1 ? (m->py < 48 ? 1 : 5) : 0;
+}
+
 /* Draw the same layout into the LCD's native pages and the diagnostic
- * transcript. Inverting a rounded rectangle after drawing its contents
- * gives the selected item white type and a white icon. */
-struct canvas { uint8_t *p; char *text; size_t left; };
+ * transcript. Shapes and type are painted in a shade (ink): 0 white, 1 light
+ * gray, 2 dark gray, 3 black; INVERT flips what is under them. The selected
+ * item is a black shape with white type on it. */
+enum { WHITE, LIGHT, DARK, BLACK, INVERT };
+struct canvas { uint8_t *plane[2]; char *text; size_t left; uint8_t ink; };
 
 static void dot(struct canvas *c, unsigned x, unsigned y)
 {
-    if (c->p && x < 128 && y < 64) c->p[128*(y/8)+x] ^= 1u << (y%8);
+    if (x >= 128 || y >= 64) return;
+    unsigned i = 128*(y/8)+x, ink = c->ink;
+    uint8_t b = (uint8_t)(1u << (y%8));
+    for (int k = 0; k < 2; k++) {
+        uint8_t *p = c->plane[k];
+        if (p) p[i] = ink == INVERT ? p[i] ^ b : ink >> k & 1 ? p[i] | b : p[i] & ~b;
+    }
 }
 
 static void box(struct canvas *c, int x, int y, int w, int h, int radius)
@@ -241,19 +273,28 @@ static void large(struct canvas *c, int x, int y, const char *s, int scale)
                 if (font5x7[*s-32][i] & (1<<j)) box(c, x+i*scale, y+j*scale, scale, scale, 0);
 }
 
-void menu_boot(uint8_t *p, unsigned ms)
+static void clear(struct canvas *c)
 {
-    struct canvas c = { p, 0, 0 };
-    memset(p, 0, LCD_FRAME);
+    for (int k = 0; k < 2; k++) if (c->plane[k]) memset(c->plane[k], 0, LCD_FRAME);
+}
+
+void menu_boot(uint8_t *p, uint8_t *hi, unsigned ms)
+{
+    struct canvas c = { { p, hi }, 0, 0, BLACK };
+    clear(&c);
     const char *name = "nnnix";
     for (int i = 0; i < 5; i++) {
         int t = (int)ms/35 - 3*i;
         if (t < 0) continue;
         char s[2] = { name[i], 0 };
+        c.ink = t < 3 ? LIGHT : t < 5 ? DARK : BLACK;      /* letters darken as they fall */
         large(&c, 20+i*18, 15 + (t < 5 ? (5-t)*(5-t) : t < 7 ? -2 : 0), s, 3);
     }
-    for (unsigned i = 0; i < 15; i++)
-        box(&c, 20+i*6, 43, 4, ms >= i*65 ? 3 : 1, 0);
+    for (unsigned i = 0; i < 15; i++) {
+        c.ink = ms >= i*65 ? BLACK : LIGHT;
+        box(&c, 20+i*6, 43, 4, 3, 0);
+    }
+    c.ink = DARK;
     if (ms > 1000) box(&c, 20+((ms/100)%15)*6, 43, 4, 3, 0);
     label(&c, 38, 54, 1, "NUC140  /  M0");
 }
@@ -268,39 +309,64 @@ static const uint16_t icons[][9] = {
     {0x0e00,0x3ffe,0x0e00,0x0038,0x3ffe,0x0038,0x0380,0x3ffe,0x0380}
 };
 
+/* Tiles on light gray, the selected one black with a white icon. */
 static void home(struct canvas *c, const struct menu *m)
 {
     for (int i = 0; i < 6; i++) {
-        int x = 21+43*(i%3), y = 12+22*(i/3);
+        int x = 21+43*(i%3), y = 12+22*(i/3), on = i == m->tile;
+        c->ink = on ? BLACK : LIGHT;
+        box(c, x-21, y, 42, 21, 3);
+        c->ink = on ? WHITE : BLACK;
         for (int j = 0; j < 9; j++) for (int a = 0; a < 15; a++)
             if (icons[i][j] & (1u << a)) dot(c, x+7-a, y+1+j);
         label(c, x, y+12, 2, tiles[i]);
-        if (i == m->tile) box(c, x-21, y, 42, 21, 3);
     }
 }
 
+/* White type on a dark gray bar. */
 static void header(struct canvas *c, const char *title, const char *right)
 {
+    c->ink = DARK;
+    box(c, 0, 0, 128, 11, 1);
+    c->ink = WHITE;
     label(c, 3, 2, 0, title);
     label(c, 126-4*(int)strlen(right), 3, 1, right);
-    box(c, 0, 0, 128, 11, 1);
 }
 
+/* A name in black and its value in dark gray; selected, both white on black. */
 static void row(struct canvas *c, int i, int selected, const char *name, const char *value)
 {
     int y = 12+i*11;
-    label(c, 9, y+2, 0, name);
-    if (value) label(c, 124-6*(int)strlen(value), y+2, 0, value);
+    c->ink = BLACK;
     if (selected) {
-        box(c, 3, y+3, 2, 5, 0);
         box(c, 0, y, 128, 11, 2);
+        c->ink = WHITE;
+        box(c, 3, y+3, 2, 5, 0);
     }
+    label(c, 9, y+2, 0, name);
+    if (!selected) c->ink = DARK;
+    if (value) label(c, 124-6*(int)strlen(value), y+2, 0, value);
 }
 
+/* Black hints on a light gray band. */
 static void footer(struct canvas *c, const char *s)
 {
-    box(c, 0, 56, 128, 1, 0);
+    c->ink = LIGHT;
+    box(c, 0, 56, 128, 8, 0);
+    c->ink = BLACK;
     label(c, 64-2*(int)strlen(s), 58, 1, s);
+}
+
+/* An arrow, black with a white inside, its tip at the pointer. */
+static void pointer(struct canvas *c, const struct menu *m)
+{
+    static const uint8_t edge[9] = { 0x01, 0x03, 0x05, 0x09, 0x11, 0x21, 0x79, 0x05, 0x03 };
+    static const uint8_t fill[9] = { 0, 0, 0x02, 0x06, 0x0e, 0x1e, 0x06, 0x02, 0 };
+    for (int j = 0; j < 9; j++)
+        for (int a = 0; a < 7; a++) {
+            c->ink = edge[j] >> a & 1 ? BLACK : WHITE;
+            if ((edge[j] | fill[j]) >> a & 1) dot(c, m->px/4 + a, m->py/4 + j);
+        }
 }
 
 static void addr(char *s, const uint8_t *a, int padded)
@@ -399,15 +465,16 @@ static void network(struct canvas *c, const struct menu *m, const struct nn_netc
             addr(s, a[i], edit);
             row(c, i, 0, names[i], s);
         }
+        c->ink = INVERT;
         if (edit) box(c, 33+(m->field%4)*24, 12+(m->field/4)*11, 19, 11, 1);
         footer(c, edit ? "4/6 MOVE 2/8 +/- 5 OK 1 CANCEL" : "4/6 PAGE     1 BACK");
     }
 }
 
-size_t menu_render(const struct menu *m, uint8_t *pixels, char *text, size_t size)
+size_t menu_render(const struct menu *m, uint8_t *pixels, uint8_t *hi, char *text, size_t size)
 {
-    struct canvas canvas = { pixels, text, size }, *c = &canvas;
-    if (pixels) memset(pixels, 0, LCD_FRAME);
+    struct canvas canvas = { { pixels, hi }, text, size, BLACK }, *c = &canvas;
+    clear(c);
     struct nn_netcfg n;
     net_config(&n, NN_NET_GET);
     char s[24];
@@ -449,6 +516,12 @@ size_t menu_render(const struct menu *m, uint8_t *pixels, char *text, size_t siz
         int i = m->page == APPS, first = r > 3 ? (int)r - 3 : 0;
         header(c, tiles[m->tile], "QUICK START");
         for (int j = 0; j < 4; j++) row(c, j, first + j == (int)r, list[i][first + j], info[i][first + j]);
+        if (!i) {                     /* five games, four rows: a scroll bar */
+            c->ink = LIGHT;
+            box(c, 126, 12, 2, 44, 0);
+            c->ink = DARK;
+            box(c, 126, 12 + 9*first, 2, 35, 0);
+        }
         break;
     }
     case VIDEO:
@@ -461,18 +534,21 @@ size_t menu_render(const struct menu *m, uint8_t *pixels, char *text, size_t siz
         uint32_t t = (m->timer.elapsed + (m->running ? jiffies - m->timer.start : 0))/100;
         header(c, "Stopwatch", m->running ? "RUNNING" : "PAUSED");
         nn_snprintf(s, sizeof s, "%02u:%02u.%u", (unsigned)(t/600%100), (unsigned)(t/10%60), (unsigned)(t%10));
+        c->ink = BLACK;
         large(c, 3, 21, s, 3);
-        if (!pixels) label(c, 0, 0, 0, s);
+        if (!hi) label(c, 0, 0, 0, s);
         hint = "5 START/STOP  9 RESET  1 BACK";
         break;
     }
     case KEYS:
         header(c, "Key tester", "PA0-5");
         for (int i = 0; i < 9; i++) {
-            int x = 35+i%3*27, y = 15+i/3*14;
+            int x = 35+i%3*27, y = 15+i/3*14, on = i+1 == m->last_key;
             s[0] = '1'+i; s[1] = 0;
+            c->ink = on ? BLACK : LIGHT;
+            box(c, x-7, y-2, 19, 11, 2);
+            c->ink = on ? WHITE : BLACK;
             label(c, x, y, 0, s);
-            if (i+1 == m->last_key) box(c, x-7, y-2, 19, 11, 2);
         }
         hint = "1-9 TEST       SW_INT BACK";
         break;
@@ -509,5 +585,6 @@ size_t menu_render(const struct menu *m, uint8_t *pixels, char *text, size_t siz
     }
     footer(c, hint);
 done:
+    if (m->pointer) pointer(c, m);
     return size-c->left;
 }

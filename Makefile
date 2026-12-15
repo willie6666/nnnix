@@ -96,7 +96,7 @@ status: build/nnnix.bin
 # Commands the compact firmware leaves out of nsh, to give the XIP region
 # more room; the same sources as programs in /bin. The full firmware has them
 # built in, and nsh finds a built-in before /bin.
-MOVED = mkfile sum sysctl netstat nc ntpdate
+MOVED = mkfile sum sysctl netstat nc ntpdate date
 PROGRAMS = play ed wc head tail grep hexdump wget host snake tetris flappy slide remote ping vox $(MOVED)
 PROG_SRCS_play = bin/play.c
 PROG_SRCS_remote = bin/remote.c
@@ -115,6 +115,7 @@ PROG_SRCS_sysctl = user/sysctl.c
 PROG_SRCS_netstat = user/netutil.c lib/time.c lib/dns.c
 PROG_SRCS_nc = user/netutil.c lib/time.c lib/dns.c
 PROG_SRCS_ntpdate = user/netutil.c lib/time.c lib/dns.c
+PROG_SRCS_date = user/netutil.c lib/time.c lib/dns.c
 PROG_SRCS_snake = bin/snake.c bin/game.c
 PROG_SRCS_tetris = bin/tetris.c bin/game.c
 PROG_SRCS_flappy = bin/flappy.c bin/game.c

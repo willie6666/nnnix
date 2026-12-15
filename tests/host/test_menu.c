@@ -31,11 +31,11 @@ static uint8_t bytes[LCD_FRAME+2];
 static void screen(const char *want)
 {
     char out[256];
-    size_t len = menu_render(&m, 0, out, sizeof out - 1);
+    size_t len = menu_render(&m, 0, 0, out, sizeof out - 1);
     out[len] = 0;
     CHECK(strstr(out, want));
-    CHECK_EQ_INT(menu_render(&m, 0, out, 2), 2);
-    menu_render(&m, bytes+1, 0, 0);
+    CHECK_EQ_INT(menu_render(&m, 0, 0, out, 2), 2);
+    menu_render(&m, 0, bytes+1, 0, 0);
     CHECK_EQ_INT(bytes[0], 123);
     CHECK_EQ_INT(bytes[LCD_FRAME+1], 123);
 }
@@ -53,9 +53,9 @@ int main(void)
     last_op = 0;
     bytes[0] = bytes[LCD_FRAME+1] = 123;
     uint8_t initial[LCD_FRAME];
-    menu_boot(initial, 0);
+    menu_boot(0, initial, 0);
     for (unsigned t = 100; t < 2000; t += 100) {
-        menu_boot(bytes+1, t);
+        menu_boot(0, bytes+1, t);
         CHECK(memcmp(initial, bytes+1, LCD_FRAME));
     }
     screen("192.168.2.214");
@@ -130,5 +130,33 @@ int main(void)
     CHECK_EQ_INT(m.last_key, 1);
     menu_key(&m, 10);
     screen("USB video");
+    /* The mouse: the pointer selects what it is over, clicks and the wheel
+     * stand for keys. */
+    memset(&m, 0, sizeof m);
+    m.px = 256; m.py = 128;           /* the middle, in quarter pixels */
+    CHECK_EQ_INT(menu_mouse(&m, 0, 0, 0, 0), 0);
+    CHECK_EQ_INT(m.pointer, 1);
+    CHECK_EQ_INT(m.tile, 1);
+    menu_mouse(&m, 0, 144, 32, 0);    /* (100, 40): the lower right tile */
+    CHECK_EQ_INT(m.tile, 5);
+    uint8_t shown[LCD_FRAME];
+    menu_render(&m, 0, bytes+1, 0, 0);
+    memcpy(shown, bytes+1, LCD_FRAME);
+    m.pointer = 0;
+    menu_render(&m, 0, bytes+1, 0, 0);
+    CHECK(memcmp(shown, bytes+1, LCD_FRAME));
+    CHECK_EQ_INT(menu_mouse(&m, 0, 0, 0, 1), 2);
+    CHECK_EQ_INT(menu_mouse(&m, 0, 0, 0, -1), 8);
+    CHECK_EQ_INT(menu_mouse(&m, 2, 0, 0, 0), 1);   /* right button: back */
+    CHECK_EQ_INT(menu_mouse(&m, 0, 0, 0, 0), 0);
+    CHECK_EQ_INT(menu_mouse(&m, 1, 0, 0, 0), 5);   /* left button: open */
+    CHECK_EQ_INT(menu_mouse(&m, 1, 0, 0, 0), 0);   /* held, no repeat */
+    menu_mouse(&m, 0, -1000, -1000, 0);
+    CHECK_EQ_INT(m.px, 0);
+    CHECK_EQ_INT(m.py, 0);
+    CHECK_EQ_INT(menu_mouse(&m, 1, 0, 0, 0), 1);   /* on the header: back */
+    menu_mouse(&m, 0, 2000, 2000, 0);
+    CHECK_EQ_INT(m.px, 511);
+    CHECK_EQ_INT(m.py, 255);
     return check_summary("test_menu");
 }

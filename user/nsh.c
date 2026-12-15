@@ -192,7 +192,9 @@ static const struct command commands[] = {
     COMMAND("mkfile", cmd_mkfile, "NAME SIZE test file"),
     COMMAND("sum", cmd_sum, "CRC-32 of files"),
 #endif
+#ifndef NNNIX_COMPACT
     COMMAND("date", cmd_date, "show or set the clock"),
+#endif
     COMMAND("ifconfig", cmd_ifconfig, "network address"),
     COMMAND("dhcp", cmd_dhcp, "get an address by DHCP"),
     COMMAND("service", cmd_service, "start/stop telnetd, httpd"),

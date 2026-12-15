@@ -6,6 +6,7 @@
 static struct task self = { .pid = 17 };
 static int calls, pixel_mode, failed, locked;
 struct task *task_self(void) { return &self; }
+void task_sleep(uint32_t ms) { (void)ms; }
 void mutex_lock(struct mutex *m) { (void)m; CHECK(!locked); locked = 1; }
 void mutex_unlock(struct mutex *m) { (void)m; CHECK(locked); locked = 0; }
 int lcd_set_mode(unsigned value) { CHECK(locked); ++calls; pixel_mode = (int)value; return failed ? -1 : 0; }

@@ -604,6 +604,16 @@ mode displays a 3×2 grid. The board keypad works without USB input. Use **2/8**
 for up/down, **4/6** for left/right, **5** to open or select, and **1** to go back.
 A held keypad button counts once. The IP at the top follows the current interface.
 
+The launcher is drawn in four shades of gray, the same way as
+[nngray4.h](GRAYSCALE.md) (95 Hz scan, three phases), by a short-lived kernel
+task that stops when a program, the console or `/dev/lcd` takes the screen.
+Where there is no room for it (the menu is busy, or the heap is short), it falls
+back to one bit. A USB keyboard works too: the arrows move, **Space** opens,
+**Esc** or **Backspace** goes back, and **Enter** still opens the console. A
+USB mouse shows a pointer: what it is over is selected, the left button opens,
+the right button or a click on the top bar goes back, and the wheel moves up
+and down. The pointer hides when a key is pressed.
+
 | Tile | Actions |
 | --- | --- |
 | Games | Launch Slide with the charts in `/home`, Snake, Tetris, Flappy or Vox (the list scrolls to its fifth row; Vox needs `/etc/vox`, see below). Slide starts at volume 7 (keypad 3/9 change it) with VR1 setting the pitch (keypad 6 toggles it). Use 1 to leave a game or go back through Slide's screens. SW_INT stops the running game. |

@@ -66,7 +66,7 @@ pid name prio state stack_used stack_size cpu_ms
 - Synchronisation: wait queues, mutexes, semaphores (can be given from interrupts); SPI bus lock and CH376S device lock
 - System calls: entered with `svc`; the kernel function runs in the caller's own task context, so it may block; user-side interface in `lib/sys.h`
 - Terminals: canonical line editing (backspace, Ctrl-U, Ctrl-C, Ctrl-D, arrow keys ignored) over a byte backend
-- [LCD launcher](docs/USER_ENV.md#lcd-launcher) with an animated boot logo, six icon tiles, games, USB video, network settings and module diagnostics. Use the board keypad to move (2/8/4/6), select (5) or go back (1).
+- [LCD launcher](docs/USER_ENV.md#lcd-launcher) in four shades of gray, with an animated boot logo, six icon tiles, games, USB video, network settings and module diagnostics. Use the board keypad to move (2/8/4/6), select (5) or go back (1); or a USB keyboard (arrows, Space to open, Esc or Backspace to go back); or a USB mouse (a pointer selects what it is over, left click opens, right click or a click on the top bar goes back, the wheel moves).
 - Console tty0: onboard 128x64 LCD as a text terminal plus the USB keyboard (Shift, Caps Lock, Ctrl, arrows, auto-repeat); select Console or press Enter to start a shell. Logout releases its RAM and restores the launcher. Two text sizes, 21x8 (5x7 font) and 32x10 (3x5 font): Ctrl+- and Ctrl+=; a scrollback: PageUp/PageDown, Shift+Up/Down ([docs/USER_ENV.md](docs/USER_ENV.md#the-lcd-console))
 - Run-time settings (`sysctl`): console off/ask/on, idle logout, telnet session limit, telnetd/httpd on or off,
   watchdog timeout (a hardware watchdog resets the board if the kernel daemon stops running)
@@ -245,7 +245,7 @@ python3 tools/board_status.py --command 'echo hello | wc'
 `make flash-compact` to install it and `make status-compact` to inspect it.
 The compact build omits the diagnostic transfer benchmarks, raw SPI flash dump,
 scheduler demo and fault injection commands, and moves the shell commands
-`mkfile`, `sum`, `sysctl`, `netstat`, `nc` and `ntpdate` into programs in
+`mkfile`, `sum`, `sysctl`, `netstat`, `nc`, `ntpdate` and `date` into programs in
 `/bin` (the same sources; install them with `nncp.py put` like any program).
 The launcher, drivers and program ABI stay the same. Run `make flash` to restore the full diagnostics.
 Firmware flashing leaves the programs on the SPI filesystem intact.

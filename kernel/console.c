@@ -10,6 +10,7 @@
 #include "menu.h"
 #include "scrollback.h"
 #include "../arch/nuc140/arch.h"
+#include "../arch/nuc140/regs.h"
 #include "../drivers/font3x5.h"
 #include "../drivers/font5x7.h"
 #include "../drivers/kbd.h"
@@ -21,7 +22,7 @@
 
 static struct task *shell_task;
 static struct menu *menu;
-static uint8_t button;
+static uint8_t button, tap;           /* a key from the keypad; one a mouse click stands for */
 static uint8_t booting = 1;
 
 static struct vt vt;
@@ -204,6 +205,115 @@ static void text(const char *s, size_t n)
     mutex_unlock(&lcd_lock);
 }
 
+/* ---- The launcher in four shades ----
+ * The way nngray4.h shows them (the user's pick, docs/GRAYSYNC.md): the
+ * controller scanning at 95 Hz, SPI3 at 12.5 MHz, one picture every
+ * 10549 us in a 3-phase cycle, each pixel's phases offset by an 8x8 Bayer
+ * cell. A task above kd sends the phases while the launcher is up (2.2 KiB
+ * for the two planes and a page, freed when it stops); the launcher's picture
+ * is drawn again between two cycles whenever kd marks it dirty. It stops for
+ * a program's display, a shell, or a launch, and lcd_clear() puts back the
+ * kernel's SPI speed and scan. */
+#define GRAY_US      10549u
+#define GRAY_LEAD_US 600u            /* page 0 goes out this long before a phase */
+#define GRAY_LATE_US 500u            /* later than this: restart the schedule */
+struct gray { uint8_t planes[2 * LCD_FRAME], page[128]; volatile uint8_t stop; };
+static struct gray *volatile gray;
+static volatile uint8_t gray_dirty;  /* draw the picture again */
+
+static uint32_t micros(void)
+{
+    uint32_t j, t;
+    do { j = jiffies; t = SYST_CVR; } while (j != jiffies);
+    return j * 1000u + (TICKS_PER_MS - 1u - t) * 1000u / TICKS_PER_MS;
+}
+
+static uint32_t until(uint32_t at)
+{
+    for (;;) {
+        uint32_t now = micros();
+        int32_t left = (int32_t)(at - now);
+        if (left <= 0) return now;
+        if (left > 1500) task_sleep((uint32_t)(left - 500) / 1000u);
+    }
+}
+
+/* Page p of the picture for a phase: level 1 dark in one phase of three,
+ * level 2 in two, the rows of each column taking turns by Bayer group. */
+static void gray_page(struct gray *g, unsigned p, unsigned phase)
+{
+    static const uint8_t group[3][8] = { { 0x55, 0x22, 0x55, 0x08, 0x55, 0x22, 0x55, 0x80 },
+                                         { 0x00, 0x99, 0x00, 0xe7, 0x00, 0x99, 0x00, 0x7f },
+                                         { 0xaa, 0x44, 0xaa, 0x10, 0xaa, 0x44, 0xaa, 0x00 } };
+    const uint8_t *lo = g->planes + p * 128u, *hi = lo + LCD_FRAME;
+    const uint8_t *d1 = group[(3u - phase) % 3u], *d2 = group[(5u - phase) % 3u];
+    for (unsigned x = 0; x < 128; ++x) {
+        uint8_t l = lo[x], h = hi[x];
+        g->page[x] = (uint8_t)((l & h) | (l & ~h & d1[x & 7u]) | (h & ~l & ~d2[x & 7u]));
+    }
+    mutex_lock(&lcd_lock);
+    lcd_bytes(p * 128u, g->page, 128);
+    mutex_unlock(&lcd_lock);
+}
+
+static void gray_main(void *arg)
+{
+    struct gray *g = arg;
+    mutex_lock(&lcd_lock);
+    lcd_set_mode(NN_LCD_FAST);
+    lcd_fast_spi();
+    mutex_unlock(&lcd_lock);
+    uint32_t next = micros() + 2u * GRAY_US;
+    unsigned phase = 0;
+    while (!g->stop && !graphics) {
+        if (!phase && gray_dirty) {
+            gray_dirty = 0;
+            mutex_lock(&lcd_lock);
+            if (booting) menu_boot(g->planes, g->planes + LCD_FRAME, jiffies);
+            else if (menu) menu_render(menu, g->planes, g->planes + LCD_FRAME, 0, 0);
+            mutex_unlock(&lcd_lock);
+        }
+        until(next - GRAY_LEAD_US);
+        gray_page(g, 0, phase);
+        uint32_t at = until(next);
+        if ((int32_t)(at - next) > (int32_t)GRAY_LATE_US) next = at;
+        for (unsigned p = 1; p < 8; ++p) gray_page(g, p, phase);
+        next += GRAY_US;
+        phase = phase == 2u ? 0 : phase + 1u;
+    }
+    mutex_lock(&lcd_lock);
+    lcd_clear();
+    mutex_unlock(&lcd_lock);
+    gray = 0;
+    kfree(g);
+    task_exit(0);
+}
+
+/* kd: show the launcher in gray (a redraw if it already is); 0 if it cannot. */
+static int gray_show(void)
+{
+    if (!gray) {
+        struct gray *g = kmalloc_high(sizeof *g);
+        if (!g) return 0;
+        g->stop = 0;
+        gray = g;
+        if (!task_spawn("gray", gray_main, g, 768, 1, TASK_DETACHED)) {
+            gray = 0;
+            kfree(g);
+            return 0;
+        }
+    }
+    gray_dirty = 1;
+    return 1;
+}
+
+/* Stop the gray launcher and wait until it has let the LCD go. */
+static void gray_stop(void)
+{
+    if (gray) gray->stop = 1;
+    while (gray) task_sleep(2);
+}
+
 int console_lcd_claim(void)
 {
     uint32_t s = irq_save();
@@ -211,6 +321,7 @@ int console_lcd_claim(void)
     graphics = 1;
     if (!busy) graphics_owner = task_self()->pid;
     irq_restore(s);
+    while (gray) task_sleep(2);          /* it stops when it sees graphics */
     return busy ? SYS_EBUSY : 0;
 }
 
@@ -338,7 +449,7 @@ size_t console_snapshot(char *buf, size_t size)
     size_t n = 0;
     mutex_lock(&lcd_lock);
     if (menu && !graphics) {
-        n = menu_render(menu, 0, buf, size);
+        n = menu_render(menu, 0, 0, buf, size);
         mutex_unlock(&lcd_lock);
         return n;
     }
@@ -356,7 +467,7 @@ size_t console_snapshot(char *buf, size_t size)
 void console_frame(uint8_t out[1024])
 {
     mutex_lock(&lcd_lock);
-    if (menu && !graphics) menu_render(menu, out, 0, 0);
+    if (menu && !graphics) menu_render(menu, 0, out, 0, 0);
     else {
         frame = out;
         paint_all();
@@ -424,8 +535,20 @@ void console_button(int key)
     } else if (menu && !menu->busy && !launch_active()) button = key;
 }
 
+/* kd only: a mouse report while the launcher is up moves its pointer. */
+void console_mouse(int buttons, int dx, int dy, int wheel)
+{
+    if (!gray || !menu) return;          /* only the gray launcher has a pointer */
+    mutex_lock(&lcd_lock);
+    int k = menu_mouse(menu, buttons, dx, dy, wheel);
+    mutex_unlock(&lcd_lock);
+    if (k) tap = (uint8_t)k;
+    gray_dirty = 1;
+}
+
 static void hide_menu(void)
 {
+    gray_stop();
     mutex_lock(&lcd_lock);
     kfree(menu);
     menu = 0;
@@ -435,15 +558,14 @@ static void hide_menu(void)
 /* A temporary frame costs no RAM while a game or shell is running. */
 static void show_menu(void)
 {
+    if (!booting) menu->refresh = jiffies + (menu->running ? 100 : 1000);
+    if (graphics || ((booting || !menu->busy) && gray_show())) return;
     uint8_t *p = kmalloc(LCD_FRAME);
     if (!p) return;
     mutex_lock(&lcd_lock);
     if (!graphics) {
-        if (booting) menu_boot(p, jiffies);
-        else {
-            menu_render(menu, p, 0, 0);
-            menu->refresh = jiffies + (menu->running ? 100 : 1000);
-        }
+        if (booting) menu_boot(0, p, jiffies);
+        else menu_render(menu, 0, p, 0, 0);
         lcd_bytes(0, p, LCD_FRAME);
     }
     mutex_unlock(&lcd_lock);
@@ -465,16 +587,24 @@ void console_poll(int ready)
         mutex_unlock(&lcd_lock);
     }
     if (shell_task) return;
-    int k = button, enter = 0;
-    button = 0;
+    int k = button, enter = 0, mouse = tap;
+    button = tap = 0;
     uint32_t s = irq_save();
     while (tail != head) {
         uint8_t ch = queue[tail++ % INPUT_QUEUE];
         if (ch == '\r' || ch == '\n') enter = 1;
         if (ch >= '1' && ch <= '9') k = ch - '0';
-        if (ch == 27) k = 10;
+        if (ch == ' ') k = 5;
+        if (ch == 27 || ch == 0x7f) k = 10;
+        /* Arrows (ESC [ A-D) move as 2 8 6 4. */
+        if (ch == 27 && head - tail >= 2u && queue[tail % INPUT_QUEUE] == '[') {
+            unsigned a = queue[(tail + 1u) % INPUT_QUEUE] - 'A';
+            if (a < 4u) { k = "\2\10\6\4"[a]; tail += 2u; }
+        }
     }
     irq_restore(s);
+    if (menu && k) menu->pointer = 0;     /* keys hide the pointer */
+    if (!k) k = mouse;
     if (menu && menu->worker) {
         if (menu->worker->state != TASK_ZOMBIE) return;
         int result = task_join(menu->worker, 0);
@@ -487,11 +617,13 @@ void console_poll(int ready)
         k = enter = 0;
     }
     if (launch_active() || graphics) {
+        gray_stop();
         if (menu) menu->refresh = jiffies;
         notice_shown = 0;
         return;
     }
     if (mode != CONSOLE_ASK || enter) {
+        gray_stop();
         if (menu) hide_menu();
         if (mode != CONSOLE_OFF) start_shell();
         else if (!notice_shown) {
@@ -504,7 +636,7 @@ void console_poll(int ready)
     if (!menu) {
         struct menu *m = kmalloc_high(sizeof *m);
         if (!m) return;
-        *m = (struct menu){ .refresh = jiffies };
+        *m = (struct menu){ .refresh = jiffies, .px = 256, .py = 128 };
         menu = m;
     }
     if (k) {
@@ -515,6 +647,7 @@ void console_poll(int ready)
         if (action == MENU_SHELL) { hide_menu(); start_shell(); return; }
         if (action == MENU_FONT) console_text_size(!small);
         if (menu->busy) {
+            gray_stop();                  /* its RAM back before a program loads */
             menu->worker = task_spawn("open", menu_worker, menu, NSH_STACK, 5, 0);
             if (!menu->worker) { menu->busy = 0; menu->error = SYS_ENOMEM; }
         }

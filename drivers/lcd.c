@@ -65,6 +65,8 @@ void lcd_init(void)
     lcd_clear();
 }
 
+void lcd_fast_spi(void) { SPI_DIVIDER(SPI3_BASE) = 1u; }
+
 void lcd_clear(void)
 {
     SPI_DIVIDER(SPI3_BASE) = DIVIDER;               /* a gray program may have left it faster (nngray4.h) */

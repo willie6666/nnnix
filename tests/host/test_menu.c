@@ -47,6 +47,33 @@ static int press(const char *keys)
     return action;
 }
 
+/* Compare the page compositor with the original row-major arrow for every
+ * sub-page shift and for right/bottom clipping. */
+static void test_cursor(void)
+{
+    static const uint8_t edge[] = {1, 3, 5, 9, 17, 33, 121, 5, 3};
+    static const uint8_t fill[] = {0, 0, 2, 6, 14, 30, 6, 2, 0};
+    static const unsigned positions[] = {0, 63, 121, 127, 128};
+    uint8_t actual[LCD_FRAME], want[LCD_FRAME];
+    for (unsigned n = 0; n < sizeof positions / sizeof positions[0]; ++n) {
+        unsigned x = positions[n];
+        for (unsigned y = 0; y < 64; ++y) {
+            memset(actual, 0xaa, sizeof actual);
+            memset(want, 0xaa, sizeof want);
+            for (unsigned j = 0; j < sizeof edge && y + j < 64; ++j) {
+                unsigned row = y + j, b = 1u << (row & 7u);
+                for (unsigned i = 0; i < 7 && x + i < 128; ++i) {
+                    uint8_t *v = want + (row / 8) * 128 + x + i;
+                    if (edge[j] >> i & 1u) *v |= b;
+                    if (fill[j] >> i & 1u) *v &= ~b;
+                }
+            }
+            for (unsigned p = 0; p < 8; ++p) menu_cursor(actual + p * 128, p, x | (y << 8));
+            CHECK(!memcmp(actual, want, sizeof actual));
+        }
+    }
+}
+
 int main(void)
 {
     net_config(&config, NN_NET_SET);
@@ -158,5 +185,6 @@ int main(void)
     menu_mouse(&m, 0, 2000, 2000, 0);
     CHECK_EQ_INT(m.px, 511);
     CHECK_EQ_INT(m.py, 255);
+    test_cursor();
     return check_summary("test_menu");
 }

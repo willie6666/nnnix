@@ -365,16 +365,19 @@ static void footer(struct canvas *c, const char *s)
     label(c, 64-2*(int)strlen(s), 58, 1, s);
 }
 
-/* An arrow, black with a white inside, its tip at the pointer. */
-__attribute__((noinline)) static void pointer(struct canvas *c, const struct menu *m)
+/* Apply the black/white cursor after a gray page is composited. Keeping
+ * it out of the gray planes means normal motion need not repaint the menu. */
+void menu_cursor(uint8_t *page, unsigned p, unsigned pos)
 {
-    static const uint8_t edge[9] = { 0x01, 0x03, 0x05, 0x09, 0x11, 0x21, 0x79, 0x05, 0x03 };
-    static const uint8_t fill[9] = { 0, 0, 0x02, 0x06, 0x0e, 0x1e, 0x06, 0x02, 0 };
-    for (int j = 0; j < 9; j++)
-        for (int a = 0; a < 7; a++) {
-            c->ink = edge[j] >> a & 1 ? BLACK : WHITE;
-            if ((edge[j] | fill[j]) >> a & 1) dot(c, m->px/4 + a, m->py/4 + j);
-        }
+    static const uint16_t edge[] = { 0x1ff, 0x102, 0x084, 0x048, 0x050, 0x060, 0x040 };
+    static const uint8_t fill[] = { 0, 0xfc, 0x78, 0x30, 0x20, 0, 0 };
+    unsigned x = pos & 255u, y = pos >> 8, at = p * 8u;
+    if (y >= at + 8u || y + 8u < at) return;
+    for (unsigned i = 0; i < sizeof fill && x + i < 128u; ++i) {
+        unsigned black = (unsigned)edge[i] << (y & 7u), white = (unsigned)fill[i] << (y & 7u);
+        unsigned shift = at - (y & ~7u);
+        page[x + i] = (uint8_t)((page[x + i] & ~(white >> shift)) | (black >> shift));
+    }
 }
 
 static void addr(char *s, const uint8_t *a, int padded)
@@ -593,6 +596,7 @@ size_t menu_render(const struct menu *m, uint8_t *pixels, uint8_t *hi, char *tex
     }
     footer(c, hint);
 done:
-    if (m->pointer) pointer(c, m);
+    if (!pixels && hi && m->pointer)
+        for (unsigned p = 0; p < 8; ++p) menu_cursor(hi + p * 128u, p, menu_cursor_pos(m));
     return size-c->left;
 }

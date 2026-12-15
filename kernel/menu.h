@@ -30,5 +30,11 @@ void menu_worker(void *arg);             /* short-lived file scan / NXE launcher
  * each level, hi bit 1 (as nngray4.h). hi alone is a one-bit picture, dark
  * for the two darker shades. */
 void menu_boot(uint8_t *lo, uint8_t *hi, unsigned ms);
+/* Packed cursor position (x + 256*y), or x = 128 when hidden. */
+static inline unsigned menu_cursor_pos(const struct menu *m)
+{
+    return m && m->pointer ? (m->px >> 2) | ((unsigned)(m->py >> 2) << 8) : 128u;
+}
+void menu_cursor(uint8_t *page, unsigned p, unsigned pos);
 size_t menu_render(const struct menu *m, uint8_t *lo, uint8_t *hi, char *text, size_t size);
 #endif

@@ -15,7 +15,30 @@ static struct task worker, loader;
 static int frame_live, stack_live, load_starts;
 static struct menu launcher;
 static int bad_page, bad_mode, bad_mono, starts, restores, mono_frames;
-static int drawn, pages;
+static int drawn, pages, move_test;
+static uint32_t phase_ms;
+static unsigned cursor_pos[48];
+
+int menu_mouse(struct menu *m, int buttons, int dx, int dy, int wheel)
+{
+    (void)buttons; (void)wheel;
+    m->pointer = 1;
+    m->px = (uint16_t)(m->px + dx);
+    m->py = (uint16_t)(m->py + dy);
+    m->tile = m->px >= 120;
+    return 0;
+}
+
+void menu_cursor(uint8_t *page, unsigned p, unsigned pos)
+{
+    (void)page;
+    if (move_test) {
+        CHECK_EQ_INT(p, pages % 8);
+        CHECK((unsigned)pages < sizeof cursor_pos / sizeof cursor_pos[0]);
+        if ((unsigned)pages < sizeof cursor_pos / sizeof cursor_pos[0]) cursor_pos[pages] = pos;
+    }
+}
+
 
 const uint16_t font3x5[96] = { ['A' - 32] = 0x45a1, ['B' - 32] = 0x2c56 };
 const uint8_t font5x7[96][5] = { ['A' - 32] = { 1, 2, 4, 8, 16 }, ['B' - 32] = { 0x3f, 4, 4, 8, 0x30 } };
@@ -124,6 +147,21 @@ int lcd_bytes(uint32_t off, const uint8_t *p, uint32_t n)
     }
     CHECK_EQ_INT(n, 128);
     ++pages;
+    if (move_test) {
+        if (off == 0) {
+            if (phase_ms) CHECK(jiffies - phase_ms >= 10 && jiffies - phase_ms <= 11);
+            phase_ms = jiffies;
+        }
+        if (pages == 4 || pages == 12) {       /* two moves within the same tile */
+            console_mouse(4, 8, 4, 0);
+            CHECK(!gray_dirty);
+        }
+        if (pages == 28) {
+            console_mouse(4, 104, 0, 0);       /* changes selection */
+            CHECK(gray_dirty);
+        }
+        if (pages == 48) gray->stop = 1;
+    }
     return (int)(off / 128) == bad_page ? -1 : 0;
 }
 void menu_boot(uint8_t *lo, uint8_t *hi, unsigned ms)
@@ -194,5 +232,18 @@ int main(void)
     CHECK(!gray && !stack_live && !frame_live);
     CHECK_EQ_INT(mono_frames, before + 1);
     test_page_rows();
+    launcher = (struct menu){ .px = 8, .py = 8, .pointer = 1 };
+    bad_page = -1;
+    int renders = drawn;
+    pages = 0;
+    move_test = 1;
+    show_menu();
+    run_worker();
+    gray_join();
+    CHECK_EQ_INT(pages, 48);
+    CHECK_EQ_INT(drawn, renders + 1);          /* no full redraw for cursor-only motion */
+    for (int i = 0; i < 48; ++i) CHECK_EQ_INT(cursor_pos[i], i < 24 ? 0x202 : 0x406);
+    CHECK(gray_dirty);                       /* hover change remains pending for next cycle */
+    CHECK_EQ_INT(gray_fallback, GRAY_OK);
     return check_summary("test_console_gray");
 }

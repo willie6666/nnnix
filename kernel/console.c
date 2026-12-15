@@ -289,7 +289,7 @@ static uint32_t until(uint32_t at)
 
 /* Page p of the picture for a phase: level 1 dark in one phase of three,
  * level 2 in two, the rows of each column taking turns by Bayer group. */
-static int gray_page(struct gray *g, unsigned p, unsigned phase)
+static int gray_page(struct gray *g, unsigned p, unsigned phase, unsigned cursor)
 {
     static const uint8_t group[3][8] = { { 0x55, 0x22, 0x55, 0x08, 0x55, 0x22, 0x55, 0x80 },
                                          { 0xaa, 0x44, 0xaa, 0x10, 0xaa, 0x44, 0xaa, 0x00 },
@@ -300,6 +300,7 @@ static int gray_page(struct gray *g, unsigned p, unsigned phase)
         uint8_t l = lo[x], h = hi[x];
         g->page[x] = (uint8_t)((l & h) | (l & d1[x & 7u]) | (h & ~d2[x & 7u]));
     }
+    menu_cursor(g->page, p, cursor);
     mutex_lock(&lcd_lock);
     int e = lcd_bytes(p * 128u, g->page, 128);
     mutex_unlock(&lcd_lock);
@@ -315,20 +316,23 @@ static void gray_main(void *arg)
     mutex_unlock(&lcd_lock);
     if (e) goto restore;
     uint32_t next = micros() + 2u * GRAY_US;
-    unsigned phase = 0;
+    unsigned phase = 0, cursor = 128u;
     while (!g->stop && !graphics) {
-        if (!phase && gray_dirty) {
-            gray_dirty = 0;
-            mutex_lock(&lcd_lock);
-            if (booting) menu_boot(g->planes, g->planes + LCD_FRAME, jiffies);
-            else if (menu) menu_render(menu, g->planes, g->planes + LCD_FRAME, 0, 0);
-            mutex_unlock(&lcd_lock);
+        if (!phase) {
+            if (gray_dirty) {
+                gray_dirty = 0;
+                mutex_lock(&lcd_lock);
+                if (booting) menu_boot(g->planes, g->planes + LCD_FRAME, jiffies);
+                else if (menu) menu_render(menu, g->planes, g->planes + LCD_FRAME, 0, 0);
+                mutex_unlock(&lcd_lock);
+            }
+            cursor = menu_cursor_pos(menu);
         }
         until(next - GRAY_LEAD_US);
-        if ((e = gray_page(g, 0, phase))) break;
+        if ((e = gray_page(g, 0, phase, cursor))) break;
         uint32_t at = until(next);
         if ((int32_t)(at - next) > (int32_t)GRAY_LATE_US) next = at;
-        for (unsigned p = 1; p < 8; ++p) if ((e = gray_page(g, p, phase))) goto restore;
+        for (unsigned p = 1; p < 8; ++p) if ((e = gray_page(g, p, phase, cursor))) goto restore;
         next += GRAY_US;
         phase = phase == 2u ? 0 : phase + 1u;
     }
@@ -611,10 +615,11 @@ void console_mouse(int buttons, int dx, int dy, int wheel)
 {
     if (!gray || !menu) return;          /* only the gray launcher has a pointer */
     mutex_lock(&lcd_lock);
+    unsigned old = menu->tile | ((unsigned)menu->row << 8);
     int k = menu_mouse(menu, buttons, dx, dy, wheel);
+    if (old != (menu->tile | ((unsigned)menu->row << 8))) gray_dirty = 1;
     mutex_unlock(&lcd_lock);
     if (k) tap = (uint8_t)k;
-    gray_dirty = 1;
 }
 
 static void hide_menu(void)

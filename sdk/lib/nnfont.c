@@ -10,19 +10,23 @@ static uint32_t le32(const uint8_t *p)
 }
 static int scalar(uint32_t cp) { return cp <= 0x10ffffu && (cp < 0xd800u || cp > 0xdfffu); }
 
-static int read_at(int fd, uint32_t at, void *data, uint32_t n)
+static int read_all(int fd, void *data, uint32_t n)
 {
-    int r = sys_lseek(fd, (int32_t)at, SEEK_SET);
-    if (r < 0) return r;
-    if ((uint32_t)r != at) return SYS_EIO;
     uint8_t *p = data;
     while (n) {
-        r = sys_read(fd, p, n);
+        int r = sys_read(fd, p, n);
         if (r < 0) return r;
         if (!r || (uint32_t)r > n) return SYS_EIO;
         p += r; n -= (uint32_t)r;
     }
     return 0;
+}
+
+static int read_at(int fd, uint32_t at, void *data, uint32_t n)
+{
+    int r = sys_lseek(fd, (int32_t)at, SEEK_SET);
+    if (r < 0) return r;
+    return (uint32_t)r == at ? read_all(fd, data, n) : SYS_EIO;
 }
 
 int nnfont_open(struct nnfont *f, const char *path)
@@ -77,7 +81,7 @@ int nnfont_glyph(const struct nnfont *f, uint32_t cp, uint8_t *bitmap, size_t si
             uint8_t advance;
             e = read_at(f->fd, at, &advance, 1);
             if (e) return e;
-            e = read_at(f->fd, at + 1u, bitmap, f->glyph_bytes);
+            e = read_all(f->fd, bitmap, f->glyph_bytes);
             return e ? e : advance;
         }
     }

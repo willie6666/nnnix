@@ -28,6 +28,10 @@ void game_close(void);
 void game_poll(void);
 unsigned game_pressed(void);
 unsigned game_held(void);
+/* Optional observer (Slide): called after a raw event updates the input
+ * state, with its mapped action and the current poll time for unfolding ms. */
+struct nn_input_event;
+void game_watch(void (*fn)(const struct nn_input_event *, unsigned, uint32_t));
 /* The mouse's up-down motion since the last call (> 0: down). */
 int game_mouse_dy(void);
 /* Its left-right motion since the last call (> 0: right), and the buttons

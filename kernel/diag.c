@@ -1,6 +1,12 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-#include <stdarg.h>
 #include "diag.h"
+
+#if defined(NNNIX_COMPACT) && !defined(NNNIX_COMPACT_DIAG)
+/* Keep the compact profile free of the TCP benchmark listener by default. */
+void diag_poll(void) {}
+#else
+
+#include <stdarg.h>
 #include "kernel.h"
 #include "klog.h"
 #include "kmem.h"
@@ -421,3 +427,5 @@ void diag_poll(void)
         if (!worker) { kprintf("diag: no task slot\n"); w5500_disconnect(SOCK, 500); }
     }
 }
+
+#endif

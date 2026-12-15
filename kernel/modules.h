@@ -15,6 +15,7 @@ struct modules_state {
 };
 extern struct modules_state modules;
 
-void modules_poll(void);              /* call about once per second */
+void modules_poll(void);              /* once per second and when the next transition is due */
+uint32_t modules_next_ms(void);        /* UINT32_MAX when no transition is pending */
 
 #endif

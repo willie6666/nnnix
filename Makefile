@@ -50,15 +50,25 @@ COMPACT_NATIVE = $(filter build/arch/%,$(OBJS)) build/lib/aeabi.o build/lib/stri
                  build/kernel/kd.o build/kernel/klog.o build/kernel/modules.o build/kernel/console.o build/net/netcfg.o
 COMPACT_LTO = $(patsubst build/%,build/compact/%,$(filter-out $(COMPACT_NATIVE),$(OBJS)))
 COMPACT_OBJS = $(COMPACT_NATIVE) $(COMPACT_LTO)
+COMPACT_DIAG ?= 0
+ifneq ($(COMPACT_DIAG),0)
+ifneq ($(COMPACT_DIAG),1)
+$(error COMPACT_DIAG must be 0 or 1)
+endif
+endif
+COMPACT_DEFS = -DNNNIX_COMPACT $(if $(filter 1,$(COMPACT_DIAG)),-DNNNIX_COMPACT_DIAG)
+build/compact/.diag: FORCE
+	@mkdir -p $(@D)
+	@echo '$(COMPACT_DIAG)' | cmp -s - $@ || echo '$(COMPACT_DIAG)' > $@
 build/compact/kernel/main.o: build/.version
 # Compare chains instead of jump tables where that is smaller with clang
 # (menu keys and pages, device switches, shell built-ins); not on hot paths.
 NO_JUMP_TABLES = kernel/menu.o fs/devfs.o user/shtest.o user/shprintf.o user/shflow.o
 $(NO_JUMP_TABLES:%=build/%) $(NO_JUMP_TABLES:%=build/compact/%): private CFLAGS += -fno-jump-tables
 build/compact/third_party/littlefs/lfs.o: private CFLAGS += -w
-$(COMPACT_LTO): build/compact/%.o: %.c build/.kernel-opt Makefile
+$(COMPACT_LTO): build/compact/%.o: %.c build/.kernel-opt build/compact/.diag Makefile
 	@mkdir -p $(@D)
-	$(CLANG) $(CFLAGS) -DNNNIX_COMPACT -flto -MMD -MP -c $< -o $@
+	$(CLANG) $(CFLAGS) $(COMPACT_DEFS) -flto -MMD -MP -c $< -o $@
 
 build/compact/nnnix.elf: $(COMPACT_OBJS)
 build/nnnix.elf: $(OBJS)
@@ -132,6 +142,9 @@ PROG_CFLAGS = --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding 
 PROG_LDFLAGS = -nostdlib -fuse-ld=lld -Wl,-T,sdk/nxe.ld,--emit-relocs,--gc-sections
 
 programs: $(PROGRAMS:%=build/bin/%.nxe)
+# Keep Slide within the standard firmware's XIP budget.
+build/prog/slide.o: PROG_CFLAGS += -Oz
+build/prog/slide.o: Makefile
 # Save XIP pages on the client. Keep the renderer at -Os and leave the
 # shared game.o flags alone for the other games.
 VOX_SMALL = build/prog/vox.o build/prog/vox_proto.o build/prog/vox_store.o build/prog/vox_world.o
@@ -195,25 +208,39 @@ HOST_TESTS = build/host/test_lib build/host/test_aeabi build/host/test_input bui
              build/host/test_url build/host/test_spi build/host/test_ch376 build/host/test_w5500 build/host/test_inputev build/host/test_audio build/host/test_socket build/host/test_dns build/host/test_dhcp build/host/test_wget build/host/test_remote build/host/test_netcmd build/host/test_shprintf build/host/test_modules
 HOST_TESTS += build/host/test_net build/host/test_vfs_path build/host/test_stdio
 HOST_TESTS += build/host/test_nnfont
+HOST_TESTS += build/host/test_audio_driver
 HOST_TESTS += build/host/test_nngray
 HOST_TESTS += build/host/test_lcd build/host/test_lcdmode
 HOST_TESTS += build/host/test_lcdphase build/host/test_graysync build/host/test_grayshow
 HOST_TESTS += build/host/test_grayfreq build/host/test_menu
-HOST_TESTS += build/host/test_vox_proto build/host/test_vox_world
+HOST_TESTS += build/host/test_vox_proto build/host/test_vox_world build/host/test_vox_store
+HOST_TESTS += build/host/test_sync build/host/test_fwupdate build/host/test_httpd
+HOST_TESTS += build/host/test_exec build/host/test_console_gray build/host/test_ed_save build/host/test_spiflash
 
-# vox's protocol reader against tools/mcprobe.py: a made-up stream with the edge
-# cases, and a capture from a real server when tools/mcprobe.py --join left one
-# in build/mc (capture.bin, capture.events).
-VOX_CAPTURES = build/host/vox_synth.bin build/host/vox_synth.events \
-	$(if $(wildcard build/mc/capture.bin build/mc/capture.events),build/mc/capture.bin build/mc/capture.events)
-build/host/vox_synth.bin: tools/mcprobe.py
+# A real replay is opt-in: make host-test VOX_CAPTURE_DIR=build/mc.
+# Verify all output siblings, including after restoring a partial build cache.
+# Phony order-only prerequisites work with older GNU make on macOS, without
+# relinking a host executable simply because its runtime fixture was checked.
+VOX_CAPTURES = build/host/vox_synth.bin build/host/vox_synth.events
+.PHONY: host-vox-fixtures
+host-vox-fixtures:
 	@mkdir -p build/host
-	$(PYTHON) tools/mcprobe.py --synth $@ --events build/host/vox_synth.events
-build/host/vox_synth.events: build/host/vox_synth.bin
+	@set -e; bin=build/host/vox_synth.bin; events=build/host/vox_synth.events; \
+	if test ! -s "$$bin" || test ! -s "$$events" || \
+	   test tools/mcprobe.py -nt "$$bin" || test tools/mcprobe.py -nt "$$events"; then \
+	    tmp=$$(mktemp -d build/host/.vox.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
+	    $(PYTHON) tools/mcprobe.py --synth "$$tmp/vox.bin" --events "$$tmp/vox.events"; \
+	    test -s "$$tmp/vox.bin"; test -s "$$tmp/vox.events"; \
+	    mv "$$tmp/vox.events" "$$events"; mv "$$tmp/vox.bin" "$$bin"; \
+	fi
+
 build/host/test_vox_world: tests/host/test_vox_world.c bin/vox_world.c bin/vox_render.c bin/vox_proto.c
 	@mkdir -p build/host
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined,address -fno-sanitize-recover=undefined $^ -o $@
-build/host/test_vox_proto: tests/host/test_vox_proto.c bin/vox_proto.c bin/vox_proto.h build/host/vox_synth.bin
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined,address -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
+build/host/test_vox_store: tests/host/test_vox_store.c bin/vox_store.c bin/vox_world.c lib/fmt.c
+	@mkdir -p build/host
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined,address -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
+build/host/test_vox_proto: tests/host/test_vox_proto.c bin/vox_proto.c bin/vox_proto.h | host-vox-fixtures
 	@mkdir -p build/host
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined,address -fno-sanitize-recover=undefined $< -o $@
 
@@ -229,6 +256,10 @@ build/host/test_lcdphase: tests/host/test_lcdphase.c sdk/examples/lcdphase.c
 	@mkdir -p build/host
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -iquote sdk/include -iquote lib -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined -fno-sanitize-recover=undefined $< -o $@
 
+build/host/test_audio_driver: tests/host/test_audio_driver.c drivers/audio.c drivers/audio.h drivers/audioring.h
+	@mkdir -p build/host
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $< -o $@
+
 build/host/test_graysync: tests/host/test_graysync.c sdk/examples/graysync.c drivers/font3x5.c
 	@mkdir -p build/host
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -iquote sdk/include -iquote lib -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined,address -fno-sanitize-recover=undefined $< drivers/font3x5.c -o $@
@@ -239,7 +270,7 @@ build/host/test_grayshow: tests/host/test_grayshow.c sdk/examples/grayshow.c sdk
 
 build/host/test_lcd: tests/host/test_lcd.c drivers/lcd.c
 	@mkdir -p build/host
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 
 build/host/test_lcdmode: tests/host/test_lcdmode.c kernel/console.c
 	@mkdir -p build/host
@@ -251,114 +282,124 @@ build/host/test_nngray: tests/host/test_nngray.c sdk/include/nngray.h
 
 build/host/test_nnfont: tests/host/test_nnfont.c sdk/lib/nnfont.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -iquote sdk/include -iquote lib -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -iquote sdk/include -iquote lib -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_stdio: tests/host/test_stdio.c lib/stdio.c lib/fmt.c lib/string.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_net: tests/host/test_net.c net/net.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -ffunction-sections $(HOST_GC) -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -ffunction-sections $(HOST_GC) -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_vfs_path: tests/host/test_vfs_path.c fs/vfs.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_lib: tests/host/test_lib.c lib/fmt.c lib/string.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_aeabi: tests/host/test_aeabi.c lib/aeabi.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_input: tests/host/test_input.c drivers/ch9350.c drivers/hidkey.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST $(filter %.c,$^) -o $@
 build/host/test_kmem: tests/host/test_kmem.c kernel/kmem.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_task: tests/host/test_task.c kernel/task.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined -fno-sanitize-recover=undefined $< -o $@
 build/host/test_launch: tests/host/test_launch.c kernel/launch.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_tty: tests/host/test_tty.c kernel/ledit.c net/telnet.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_tty_io: tests/host/test_tty_io.c kernel/tty.c kernel/ledit.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_console: tests/host/test_console.c kernel/vt.c drivers/kbd.c drivers/hidkey.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_shparse: tests/host/test_shparse.c user/shparse.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/sim_nsh: tests/host/nsh_sim.c user/nsh.c user/fileutil.c user/shparse.c user/shflow.c user/shtest.c user/shprintf.c lib/fmt.c lib/stdio.c lib/string.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/sim_textutil: tests/host/textutil_sim.c bin/textutil.c lib/fmt.c lib/stdio.c lib/string.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_http: tests/host/test_http.c net/http.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
+build/host/test_httpd: tests/host/test_httpd.c net/http.c net/httpd.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
+
 build/host/test_time: tests/host/test_time.c lib/time.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_scrollback: tests/host/test_scrollback.c kernel/scrollback.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_url: tests/host/test_url.c bin/url.c lib/string.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 GAMES = snake tetris flappy slide
 build/host/sim_%: tests/host/game_sim.c bin/%.c bin/game.c lib/fmt.c drivers/font3x5.c drivers/font5x7.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -D_DEFAULT_SOURCE -DNNNIX_HOST -DGAME=cmd_$* -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -D_DEFAULT_SOURCE -DNNNIX_HOST -DGAME=cmd_$* -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 # vox in the simulator, with a real connection: build/host/sim_vox -o DIR STEPS -- IP PORT NAME
 build/host/sim_vox: tests/host/game_sim.c bin/vox.c bin/vox_proto.c bin/vox_world.c bin/vox_store.c bin/vox_render.c bin/game.c lib/fmt.c drivers/font3x5.c drivers/font5x7.c sdk/include/nngray4.h
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -D_DEFAULT_SOURCE -DNNNIX_HOST -DVOX_INPUT -DGAME=cmd_vox -iquote sdk/include -iquote lib -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_inputev: tests/host/test_inputev.c kernel/inputev.c drivers/hidkey.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_socket: tests/host/test_socket.c net/socket.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_dhcp: tests/host/test_dhcp.c net/dhcp.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_dns: tests/host/test_dns.c lib/dns.c lib/string.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_netcmd: tests/host/test_netcmd.c bin/ping.c user/netutil.c lib/dns.c lib/time.c lib/string.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_remote: tests/host/test_remote.c bin/remote.c lib/string.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_shprintf: tests/host/test_shprintf.c user/shprintf.c user/shtest.c lib/stdio.c lib/fmt.c lib/string.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
-build/host/test_wget: tests/host/test_wget.c bin/wget.c bin/url.c lib/dns.c lib/string.c
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
+build/host/test_wget: tests/host/test_wget.c bin/wget.c bin/url.c lib/dns.c lib/string.c lib/savefile.h
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_spi: tests/host/test_spi.c drivers/spi.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
+build/host/test_spiflash: tests/host/test_spiflash.c drivers/spiflash.c drivers/spiflash.h
+	@mkdir -p $(dir $@)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $< -o $@
 build/host/test_ch376: tests/host/test_ch376.c drivers/ch376.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_w5500: tests/host/test_w5500.c drivers/w5500.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined -fno-sanitize-recover=undefined $< -o $@
 build/host/test_xip: tests/host/test_xip.c kernel/xip.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_ed: tests/host/test_ed.c bin/edcore.c lib/fmt.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
+build/host/test_ed_save: tests/host/test_ed_save.c bin/ed.c bin/edcore.c lib/fmt.c lib/string.c lib/stdio.c fs/vfs.c fs/rootfs.c fs/lfs_port.c third_party/littlefs/lfs.c lib/savefile.h
+	@mkdir -p $(dir $@)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -Wno-unused-function -g -DNNNIX_HOST $(LFS_HOST) -fno-builtin -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_boot: tests/host/test_boot.c boot/update.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 LFS_HOST = -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs
 build/host/test_rootfs: tests/host/test_rootfs.c fs/rootfs.c fs/lfs_port.c third_party/littlefs/lfs.c
 	@mkdir -p $(dir $@)
@@ -369,18 +410,45 @@ build/host/test_rootfs: tests/host/test_rootfs.c fs/rootfs.c fs/lfs_port.c third
 	$(HOSTCC) -fsanitize=undefined $@.t.o $@.r.o $@.p.o $@.l.o -o $@
 build/host/test_usbfs: tests/host/test_usbfs.c fs/usbfs.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
+build/host/test_sync: tests/host/test_sync.c kernel/sync.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
+build/host/test_fwupdate: tests/host/test_fwupdate.c kernel/fwupdate.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined -fno-sanitize-recover=undefined $< -o $@
+
+build/host/test_exec: tests/host/test_exec.c kernel/exec.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined -fno-sanitize-recover=undefined $< -o $@
+build/host/test_console_gray: tests/host/test_console_gray.c kernel/console.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined -fno-sanitize-recover=undefined $< -o $@
+
 build/host/test_modules: tests/host/test_modules.c kernel/modules.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $^ -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 NNV_DEMOS = pattern bounce mixed tone
-build/host/nnv_%.nnv: tools/mknnv.py
-	@mkdir -p $(dir $@)
-	$(PYTHON) tools/mknnv.py demo $* $@ --raw build/host/nnv_$*.raw
-build/host/test_nnv: tests/host/test_nnv.c lib/nnv.h $(NNV_DEMOS:%=build/host/nnv_%.nnv)
+.PHONY: host-nnv-fixtures
+host-nnv-fixtures:
+	@mkdir -p build/host
+	@set -e; for demo in $(NNV_DEMOS); do \
+	    base=build/host/nnv_$$demo; files="nnv raw"; \
+	    if test "$$demo" = tone; then files="$$files pcm"; fi; \
+	    ready=1; for ext in $$files; do \
+	        if test ! -s "$$base.$$ext" || test tools/mknnv.py -nt "$$base.$$ext"; then ready=0; fi; \
+	    done; \
+	    if test "$$ready" = 1; then continue; fi; \
+	    tmp=$$(mktemp -d build/host/.nnv.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
+	    $(PYTHON) tools/mknnv.py demo "$$demo" "$$tmp/ref.nnv" --raw "$$tmp/ref.raw"; \
+	    for ext in $$files; do test -s "$$tmp/ref.$$ext"; done; \
+	    for ext in $$files; do mv "$$tmp/ref.$$ext" "$$base.$$ext"; done; \
+	    rmdir "$$tmp"; trap - EXIT; \
+	done
+build/host/test_nnv: tests/host/test_nnv.c lib/nnv.h | host-nnv-fixtures
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $< -o $@
-build/host/test_audio: tests/host/test_audio.c drivers/audioring.h lib/nnv.h build/host/nnv_tone.nnv
+build/host/test_audio: tests/host/test_audio.c drivers/audioring.h lib/nnv.h | host-nnv-fixtures
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $< -o $@
 # The shell and slide simulator pass temporary file names through NN_PATH_MAX
@@ -391,17 +459,34 @@ endif
 host-test: $(HOST_TESTS) build/bin/wget.elf $(GAMES:%=build/host/sim_%) build/host/sim_nsh build/host/sim_textutil build/host/sim_vox
 	@for t in $(filter-out build/host/test_vox_proto build/host/test_vox_world,$(HOST_TESTS)); do echo "== $$t"; (cd tests/host && ../../$$t) || exit 1; done
 	@echo "== build/host/test_vox_proto"; build/host/test_vox_proto $(VOX_CAPTURES)
-	@echo "== build/host/test_vox_world"; build/host/test_vox_world $(if $(wildcard build/mc/capture.bin),build/mc/capture.bin)
+	@echo "== build/host/test_vox_world"; build/host/test_vox_world
+	@if test -n "$(VOX_CAPTURE_DIR)"; then \
+	    bin="$(VOX_CAPTURE_DIR)/capture.bin"; events="$(VOX_CAPTURE_DIR)/capture.events"; \
+	    if ! test -s "$$bin" || ! test -s "$$events"; then \
+	        echo "VOX_CAPTURE_DIR needs both capture.bin and capture.events" >&2; exit 1; \
+	    fi; \
+	    build/host/test_vox_proto "$$bin" "$$events" && build/host/test_vox_world "$$bin"; \
+	fi
+	@echo "== tests/host/test_flash.py"; $(PYTHON) tests/host/test_flash.py
+	@echo "== tests/host/test_lcd_capture.py"; $(PYTHON) tests/host/test_lcd_capture.py
+	@echo "== tests/host/test_mknnv.py"; $(PYTHON) tests/host/test_mknnv.py
 	@echo "== tests/host/test_mknnf.py"; $(PYTHON) tests/host/test_mknnf.py
 	@echo "== tests/host/test_mknxe.py"; $(PYTHON) tests/host/test_mknxe.py build/bin/wget.elf
 	@echo "== tests/host/test_mkslide.py"; $(PYTHON) tests/host/test_mkslide.py
 	@echo "== tests/host/test_vox_client.py"; $(PYTHON) tests/host/test_vox_client.py
-	@echo "== tests/host/test_games.py"; $(PYTHON) tests/host/test_games.py
+	@echo "== tests/host/test_games.py"; CLANG="$(CLANG)" $(PYTHON) tests/host/test_games.py
 	@echo "== tests/host/test_nsh.py"; $(PYTHON) tests/host/test_nsh.py
 	@echo "== tests/host/test_textutil.py"; $(PYTHON) tests/host/test_textutil.py
 	@echo "== tests/host/test_nnscreen.py"; $(PYTHON) tests/host/test_nnscreen.py
 	@echo "== tests/host/test_nnremote.py"; $(PYTHON) tests/host/test_nnremote.py
 	@echo "== tests/host/test_nnshare.py"; $(PYTHON) tests/host/test_nnshare.py
+
+# Host tests compile and link multiple C sources in one compiler invocation.
+# Track project headers conservatively rather than relying on incomplete lists
+# in these recipes. A header edit now invalidates host binaries as well as ARM.
+HOST_HEADERS := $(wildcard arch/nuc140/*.h bin/*.h boot/*.h drivers/*.h fs/*.h kernel/*.h lib/*.h net/*.h sdk/include/*.h third_party/littlefs/*.h user/*.h tests/host/*.h)
+$(HOST_TESTS) $(GAMES:%=build/host/sim_%) build/host/sim_nsh build/host/sim_textutil build/host/sim_vox: $(HOST_HEADERS) Makefile
+
 
 size: build/nnnix.bin programs
 	$(SIZE) -A build/nnnix.elf
@@ -410,4 +495,8 @@ size: build/nnnix.bin programs
 clean:
 	rm -rf build
 
--include $(OBJS:.o=.d) $(wildcard build/prog/*.d build/prog/user/*.d build/prog/lib/*.d build/boot/*.d)
+# Clang emits these alongside objects. Do not let implicit rules try to
+# rebuild an included main_DATE.d through a fictitious main_DATE.d.o.
+GENERATED_DEPS = $(OBJS:.o=.d) $(wildcard build/prog/*.d build/prog/user/*.d build/prog/lib/*.d build/boot/*.d)
+$(GENERATED_DEPS): ;
+-include $(GENERATED_DEPS)

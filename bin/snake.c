@@ -11,13 +11,17 @@
 #define TOP 8
 enum { EMPTY, UP, DOWN, LEFT, RIGHT, FOOD };   /* a body cell holds the way to the next one */
 
-static uint8_t grid[W * H];
+static uint8_t grid[W * H / 2];
 static int quit;
+_Static_assert((W * H) % 2 == 0 && FOOD < 16, "two cells per byte");
+
+static unsigned get(int i) { return grid[i >> 1] >> ((i & 1) * 4) & 15; }
 
 static void put(int at, int kind)
 {
     int x = at % W * 4, y = TOP + at / W * 4;
-    grid[at] = (uint8_t)kind;
+    unsigned shift = (at & 1) * 4;
+    grid[at >> 1] = (uint8_t)((grid[at >> 1] & ~(15u << shift)) | (unsigned)kind << shift);
     game_fill(x, y, 4, 4, 0);
     if (kind == FOOD) { game_fill(x + 1, y, 2, 4, 1); game_fill(x, y + 1, 4, 2, 1); }
     else if (kind != EMPTY) game_fill(x, y, 4, 4, 1);
@@ -31,10 +35,10 @@ static int food(void)
     int at = 0;
     for (int tries = 0; tries < 64; ++tries) {
         at = (int)(game_rand() % (W * H));
-        if (grid[at] == EMPTY) { put(at, FOOD); return 0; }
+        if (get(at) == EMPTY) { put(at, FOOD); return 0; }
     }
     for (int k = 0; k < W * H; ++k, at = (at + 1) % (W * H))
-        if (grid[at] == EMPTY) { put(at, FOOD); return 0; }
+        if (get(at) == EMPTY) { put(at, FOOD); return 0; }
     return -1;
 }
 
@@ -74,11 +78,11 @@ static unsigned play(unsigned best)
         int turn = p & GAME_UP ? UP : p & GAME_DOWN ? DOWN : p & GAME_LEFT ? LEFT : p & GAME_RIGHT ? RIGHT : 0;
         if (turn && (turn == UP || turn == DOWN) != (dir == UP || dir == DOWN)) dir = turn;
         int to = step(head, dir);
-        if (to < 0 || (grid[to] != EMPTY && grid[to] != FOOD && to != tail)) return score;   /* a wall, or itself */
-        int ate = grid[to] == FOOD;
+        if (to < 0 || (get(to) != EMPTY && get(to) != FOOD && to != tail)) return score;   /* a wall, or itself */
+        int ate = get(to) == FOOD;
         put(head, dir);                                /* the old head points to the new one */
         if (!ate) {
-            int after = step(tail, grid[tail]);
+            int after = step(tail, get(tail));
             put(tail, EMPTY);
             tail = after;
         } else {

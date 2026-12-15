@@ -223,6 +223,10 @@ else is a video (`--still` takes one picture from a video).
 | `--af FILTERS` | ffmpeg audio filters, default `highpass=f=200` (the buzzer has no bass) |
 | `--volume X` | The sound is scaled so its loudest peaks reach full scale; above 1 it is louder and clips |
 
+Audio conversion (`--sound`) also uses `ffprobe` to distinguish video-only
+inputs from an FFmpeg failure. Video-only input is accepted with a warning;
+a failed probe or audio filter stops conversion instead of producing silent output.
+
 `mknnv.py info FILE [--ascii N]` checks a file, prints its frame count and
 record sizes, and can draw frame N as text. `mknnv.py demo NAME OUTPUT` makes
 test files: `pattern` (a picture for checking orientation: the solid block is

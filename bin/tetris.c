@@ -13,15 +13,15 @@
 #define BY 2
 #define FULL ((1u << COLS) - 1u)
 
-/* The pieces in their n x n boxes, bit r * 4 + c for row r, column c. */
-static const struct { uint16_t bits; uint8_t n; } shapes[7] = {
-    { 0x00f0, 4 },                    /* I: row 1 */
-    { 0x0033, 2 },                    /* O */
-    { 0x0072, 3 },                    /* T: .X. XXX */
-    { 0x0036, 3 },                    /* S: .XX XX. */
-    { 0x0063, 3 },                    /* Z: XX. .XX */
-    { 0x0071, 3 },                    /* J: X.. XXX */
-    { 0x0074, 3 },                    /* L: ..X XXX */
+/* The four clockwise rotations, bit r * 4 + c. */
+static const uint16_t shapes[7][4] = {
+    { 0x00f0, 0x4444, 0x0f00, 0x2222 },    /* I */
+    { 0x0033, 0x0033, 0x0033, 0x0033 },    /* O */
+    { 0x0072, 0x0262, 0x0270, 0x0232 },    /* T */
+    { 0x0036, 0x0462, 0x0360, 0x0231 },    /* S */
+    { 0x0063, 0x0264, 0x0630, 0x0132 },    /* Z */
+    { 0x0071, 0x0226, 0x0470, 0x0322 },    /* J */
+    { 0x0074, 0x0622, 0x0170, 0x0223 },    /* L */
 };
 
 static uint16_t board[ROWS];          /* bit c: column c is taken */
@@ -31,16 +31,7 @@ struct piece { int kind, turns, x, y; };
 
 static uint16_t cells(const struct piece *p)
 {
-    uint16_t b = shapes[p->kind].bits;
-    int n = shapes[p->kind].n;
-    for (int t = 0; t < (p->turns & 3); ++t) {     /* a quarter turn clockwise: new[r][c] = old[n-1-c][r] */
-        uint16_t r = 0;
-        for (int row = 0; row < n; ++row)
-            for (int col = 0; col < n; ++col)
-                if (b >> ((n - 1 - col) * 4 + row) & 1u) r |= (uint16_t)(1u << (row * 4 + col));
-        b = r;
-    }
-    return b;
+    return shapes[p->kind][p->turns & 3];
 }
 
 static int fits(const struct piece *p)

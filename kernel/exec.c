@@ -165,17 +165,31 @@ static int load_program(const struct nn_exec *req, struct task **paused)
         e = SYS_ENOEXEC;
     f.pos = ~0u;
     if (e) { vfs_close(f.fd); return e; }
+    uint32_t ram = h.data + h.bss, bytes = sizeof(struct loaded_image) + ram;
+    /* Waiting loaders must not reserve RAM needed by the active loader's
+     * fallback. Still reserve data/BSS before APROM might be changed. */
     xip_lock();
+    struct loaded_image *block = kmalloc(bytes);
+    if (!block) {
+        xip_unlock();
+        vfs_close(f.fd);
+        return SYS_ENOMEM;
+    }
     const uint8_t *text = text_in_aprom(&f, &h, &e);
-    struct loaded_image *block = 0;
-    uint8_t *sb = 0;
-    uint32_t ram = h.data + h.bss;
-    if (!e && !(block = kmalloc(sizeof *block + ram + (text ? 0 : h.text)))) e = SYS_ENOMEM;
+    if (!e && !text && kmem_grow(block, bytes + h.text)) {
+        /* Preserve the RAM fallback even if the first allocation sat before
+         * an occupied block. Free it before requesting a larger one. */
+        kfree(block);
+        block = kmalloc(bytes + h.text);
+        if (!block) e = SYS_ENOMEM;
+    }
+    uint8_t *sb = block ? (uint8_t *)(block + 1) : 0;                   /* 8-byte aligned, like the block */
     if (!e) {
-        sb = (uint8_t *)(block + 1);                       /* 8-byte aligned, like the block */
         *block = (struct loaded_image){ .slot = text ? (uint32_t)(uintptr_t)text - XIP_HEADER : 0 };
-        if (!text) e = load_text(&f, &h, (uint32_t)(uintptr_t)(sb + ram), sb + ram);
-        if (!text) text = sb + ram;
+        if (!text) {
+            text = sb + ram;
+            e = load_text(&f, &h, (uint32_t)(uintptr_t)text, sb + ram);
+        }
     }
     if (!e) e = load_data(&f, &h, text, sb);
     if (!e) xip_register(block);                           /* its slot is kept from now on */

@@ -403,9 +403,11 @@ only accepts unicast frames for its current address. `ifconfig` with an address
 stops DHCP.
 
 `service telnetd stop` stops accepting logins; sessions already open continue.
-The diag test service on TCP port 5000 cannot be stopped.
+The diagnostic test service on TCP port 5000 has no run-time stop command.
+It is enabled on standard firmware and disabled by default on compact.
+See [firmware profiles](OPERATIONS.md#standard-and-compact-firmware).
 
-Socket plan (W5500 buffer per direction): 0 diag (4 KiB), 1-3 telnet (2 KiB
+Socket plan (W5500 buffer per direction): 0 diagnostics (4 KiB, when enabled), 1-3 telnet (2 KiB
 each), 4 HTTP (2 KiB), 5 and 6 for programs such as `nc` and `ntpdate` (2 and
 1 KiB), 7 DHCP (1 KiB). So two `nc`/`ntpdate` commands can run at once.
 
@@ -829,7 +831,8 @@ PBM pictures.
 the world in 3D on the LCD. The server must be in offline mode with
 compression off; `tools/mcserver.sh` runs such a server on a computer
 (docs/MINECRAFT_PLAN.md: Paper 1.8.8, the default terrain, survival mode on Easy).
-Use `make compact` and `make flash-compact` for this client. Existing worlds
+Use `make compact` and `make flash-compact` for this client, then
+[install the Vox NXE](OPERATIONS.md#installing-or-inspecting) separately. Existing worlds
 retain their settings. Use `gamemode survival nnnix` on the server console
 while the player is online if an existing player is still in creative mode.
 
@@ -861,9 +864,10 @@ vox -a 30 192.168.2.224                       autopilot for 30 s: walks, turns, 
 VR1's middle is level; it takes effect only once it is turned, so a knob
 left anywhere does not tilt the view at the start; its ends look straight up
 and down. The mouse looks as far (88.6 degrees each way). Looking up, the
-picture is sky above the 10 blocks the window holds over the feet; looking
-down, it reaches 5 blocks below them. A pitched view draws at about 120 ms a
-frame on the board, a level one about 100.
+picture is sky above the window; looking down, the usual window origin is
+four blocks below the feet. Frame time depends on view angle, terrain and
+flash I/O. See the [grayscale design note](VOX_GRAY_PLAN.md) for measurements
+from a particular build.
 
 There is no auto-jump: a block one high takes a jump (Space or 5). Blocks at
 most half a block high are walked onto, as in 1.8: bottom slabs, stairs the
@@ -906,18 +910,19 @@ network, on the column files, and moving the window. A run includes loading time
 See [measurements](MINECRAFT_PLAN.md#memory-budget-after-phase-7) for the
 recorded join benchmark.
 
-It draws only the blocks around the player: 32 by 32 blocks, 15 high (the
-feet 3 to 8 above the bottom); further away the picture ends (the horizon).
+It draws only the blocks around the player: a 32 by 32 window, 12 blocks
+high. Beyond the window the picture ends at the horizon.
 Every column the server sends is kept in flash, in `/home/.vox` (about
 6 KiB a column, some 50 at a time, removed when the server unloads them
 and at the next start), and the window is loaded from there as the player
 moves: a short pause every 8 blocks walked or few blocks climbed. Blocks
-broken and placed are written back. Vox uses a 25.5 KiB APROM slot, 5,360 B
-of static RAM and a 1,024 B stack, plus OS overhead. Use Games > Vox or
-`launch vox` to release the shell's memory. This is the player inventory
-only. Crafting, containers, armor management and rendering other entities
-are still outside this client. Item metadata is read, and nested NBT tags
-are skipped. The server keeps the full stack.
+broken and placed are written back. Run `make compact` for the built Vox slot and static RAM sizes. The
+default task stack is 1,024 B, in addition to the program data and OS overhead. Use Games > Vox or
+`launch vox` to release the shell's memory. The client handles the backpack,
+crafting tables, furnaces and supported container windows, including large
+chests. The host integration suite covers furnaces and large chests. Entity
+rendering is still out of scope. Item metadata is read, and nested NBT tags
+are skipped; the server keeps the full stack.
 
 ### slide: a melody game for a slide instrument
 
@@ -966,6 +971,11 @@ or copy them to the USB drive and play `slide /usb/ode.nns`. A chart is
 difficulty and year (format version 2; version 1 files, without the last
 three, still play). Charts and recordings belong to their authors: keep
 converted files out of this repository. The format is in `tools/mkslide.py`.
+Slide can score at most 24 simultaneously active notes. If more than 24
+overlap, excess notes only start earning credit when an earlier note ends;
+they do not receive credit for the time before admission. A crowded display
+may also show upcoming notes late even when the active notes fit.
+
 Workshop charts are the same JSON `.tmb`, in
 `steamapps/workshop/content/1059990/ID/`; their folders are numbers, so name
 the output: `mkslide.py -o badapple.nns .../3515924663`.
@@ -1016,9 +1026,9 @@ smears from about 20 frames a second; writing a frame takes 4.6 ms, so faster
 writes or a faster controller scan do not help), so slower notes, which move
 fewer pixels a frame, keep glides readable.
 
-The game holds 24 notes at once (the most on screen in any converted chart
-is 18), takes 12.5 KiB of APROM and 2 KiB of RAM plus its stack (about
-4.1 KiB of heap in all while a song plays). Backing tracks are not played yet.
+Slide's XIP slot and RAM requirements are reported by `make size`.
+The game uses about 4.1 KiB of heap while a song plays. Backing tracks are
+not played yet.
 
 ### Tones: /dev/tone and `tone`
 
@@ -1059,14 +1069,17 @@ tone -w soft -v 40 "659 230 0 20 659 230 0 20 698 250 784 500"
 
 ## Firmware updates
 
-The board's LDROM holds a bootloader, and CONFIG0 makes the chip start in it at
-power-on. From the NanoPi, one command updates the firmware:
+For network firmware updates, the nnnix bootloader must already be installed
+in LDROM and CONFIG0 must select it at power-on. From a Linux test peer
+with a dedicated adapter, one command updates the firmware:
 
 ```
 sudo python3 tools/nnupdate.py --iface eth1 build/nnnix.bin
 ```
 
-It uploads the image to `/home/nnnix.bin` and runs `fwupdate` there:
+On a trusted LAN, use `--host BOARD_IP` instead of `--iface eth1`; the LAN
+form does not need root. It uploads the image to `/home/nnnix.bin` and runs
+`fwupdate` on the board:
 
 ```
 fwupdate FILE        stage FILE and restart through the bootloader, which installs it

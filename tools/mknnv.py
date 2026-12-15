@@ -321,6 +321,14 @@ def ffmpeg_frames(path, fps, fit, still, start, duration, vf, background):
 def ffmpeg_audio(path, start, duration, af, volume):
     """The input's sound as int16 samples at RATE, mono, loudest peak near full
     scale (times volume), or None when it has none."""
+    probe = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'a',
+                            '-show_entries', 'stream=index', '-of', 'csv=p=0', '-i', path],
+                           capture_output=True, check=False)
+    if probe.returncode:
+        detail = probe.stderr.decode(errors='replace').strip()
+        raise RuntimeError(f'ffprobe could not inspect audio in {path}: {detail or probe.returncode}')
+    if not probe.stdout.strip():
+        return None
     cmd = ['ffmpeg', '-v', 'error', '-nostdin']
     if start:
         cmd += ['-ss', str(start)]
@@ -328,9 +336,12 @@ def ffmpeg_audio(path, start, duration, af, volume):
     if duration:
         cmd += ['-t', str(duration)]
     cmd += ['-vn', '-ac', '1', '-ar', str(RATE)] + (['-af', af] if af else []) + ['-f', 's16le', '-']
-    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    proc = subprocess.run(cmd, capture_output=True, check=False)
+    if proc.returncode:
+        detail = proc.stderr.decode(errors='replace').strip()
+        raise RuntimeError(f'ffmpeg could not decode audio from {path}: {detail or proc.returncode}')
     pcm = np.frombuffer(proc.stdout[:len(proc.stdout) // 2 * 2], dtype='<i2').astype(np.float32)
-    if proc.returncode or not len(pcm):
+    if not len(pcm):
         return None
     peak = np.percentile(np.abs(pcm), 99.9) or 1.0
     return np.clip(pcm * (30000.0 / peak) * volume, -32768, 32767).astype(np.int16)
@@ -432,14 +443,25 @@ def ascii_art(frame):
 def write(path, data, frames, raw):
     with open(path, 'wb') as f:
         f.write(data)
-    v = decode(data)
+    samples = 0
     if raw:
+        # The test fixture deliberately keeps a reference decode. The usual
+        # conversion path only needs the sample count for its summary.
+        v = decode(data)
         with open(raw, 'wb') as f:
             f.write(b''.join(frames))
         if v['sound']:
             with open(os.path.splitext(raw)[0] + '.pcm', 'wb') as f:
                 f.write(v['sound'])
-    sound = f', sound {len(v["sound"]) / RATE:.1f} s' if v['sound'] else ''
+        samples = len(v['sound'])
+    else:
+        at = 16
+        while at < len(data):
+            kind, n = struct.unpack_from('<BH', data, at)
+            if kind == AUDIO:
+                samples += (n - 3) * 2
+            at += 3 + n
+    sound = f', sound {samples / RATE:.1f} s' if samples else ''
     print(f'{path}: {len(frames)} frame(s){sound}, {len(data)} bytes')
 
 
@@ -494,7 +516,12 @@ def main():
         frame_ms = 0 if len(frames) == 1 else 1000 / a.fps
         audio = None
         if a.sound and not (still and len(frames) == 1):
-            audio = ffmpeg_audio(a.input, a.start, a.duration, a.af, a.volume)
+            try:
+                audio = ffmpeg_audio(a.input, a.start, a.duration, a.af, a.volume)
+            except (OSError, RuntimeError) as error:
+                raise SystemExit(f'mknnv: {error}') from None
+            if audio is None:
+                print('mknnv: no audio samples; writing video only', file=sys.stderr)
             if audio is not None:                            # no longer than the picture
                 audio = audio[:round(len(frames) * frame_ms * RATE / 1000)]
         write(a.output, encode(frames, frame_ms, LOOP if a.loop else 0, audio), frames, a.raw)

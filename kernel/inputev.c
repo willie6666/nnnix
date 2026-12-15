@@ -2,12 +2,14 @@
 #include "inputev.h"
 #include "../drivers/hidkey.h"
 
-static void note(struct input_told *t, const struct nn_input_event *e)
+static void note(struct input_queue *q, const struct nn_input_event *e)
 {
+    struct input_told *t = &q->told;
     if (e->type == NN_INPUT_KEY) {
         if (e->value) t->keys[e->code >> 3] |= (uint8_t)(1u << (e->code & 7u));
         else t->keys[e->code >> 3] &= (uint8_t)~(1u << (e->code & 7u));
     } else if (e->type == NN_INPUT_MOUSE) {
+        q->last_mouse_edge = t->buttons != e->code;
         t->buttons = e->code;
     } else if (e->type == NN_INPUT_PAD && e->code >= 1 && e->code <= 9) {
         if (e->value) t->pad |= (uint16_t)(1u << (e->code - 1));
@@ -17,7 +19,7 @@ static void note(struct input_told *t, const struct nn_input_event *e)
 
 static int put(struct input_queue *q, const struct nn_input_event *e)
 {
-    if (e->type == NN_INPUT_MOUSE && !e->value && q->len) {
+    if (e->type == NN_INPUT_MOUSE && !e->value && q->len && !q->last_mouse_edge) {
         struct nn_input_event *last = &q->ev[(q->head + q->len - 1u) % INPUT_EVENTS];
         int dx = last->dx + e->dx, dy = last->dy + e->dy;
         if (last->type == NN_INPUT_MOUSE && !last->value && last->code == e->code &&
@@ -34,7 +36,7 @@ static int put(struct input_queue *q, const struct nn_input_event *e)
     }
     if (q->len == INPUT_EVENTS) return -1;
     q->ev[(q->head + q->len++) % INPUT_EVENTS] = *e;
-    note(&q->told, e);
+    note(q, e);
     return 0;
 }
 
@@ -72,7 +74,7 @@ static int sync_one(struct input_queue *q, struct nn_input_event e)
 {
     if (q->len == INPUT_EVENTS) return -1;
     q->ev[(q->head + q->len++) % INPUT_EVENTS] = e;
-    note(&q->told, &e);
+    note(q, &e);
     return 0;
 }
 

@@ -110,27 +110,41 @@ static void print_lines(struct ed *e, int32_t a, int32_t b, int numbered)
 
 /* ---- files ---- */
 
+static void reverse(char *s, uint32_t n)
+{
+    for (uint32_t i = 0; i < n / 2; ++i) {
+        char c = s[i];
+        s[i] = s[n - 1 - i];
+        s[n - 1 - i] = c;
+    }
+}
+
 int ed_load(struct ed *e, const char *path, int32_t after)
 {
     int fd = ed_open(path, 0);
     if (fd < 0) return fd;
-    uint32_t start = offset_of(e, after + 1), off = start, total = 0;
+    uint32_t start = offset_of(e, after + 1), old_end = e->len, total = 0;
     int32_t before = e->lines;
     uint8_t dirty = e->dirty;
     char chunk[64];
     int n, ended = 1;
     while ((n = ed_read(fd, chunk, sizeof chunk)) > 0) {
-        if (insert(e, off, chunk, (uint32_t)n, 0, 0)) { n = -12; break; }
-        off += (uint32_t)n;
+        if (insert(e, e->len, chunk, (uint32_t)n, 0, 0)) { n = -12; break; }
         total += (uint32_t)n;
         ended = chunk[n - 1] == '\n';
     }
     ed_close(fd);
-    if (n >= 0 && !ended && insert(e, off, "\n", 1, 0, 0)) n = -12;   /* complete the last line */
+    if (n >= 0 && !ended && insert(e, e->len, "\n", 1, 0, 0)) n = -12;   /* complete the last line */
     if (n < 0) {                                       /* take back what was read: all or nothing */
-        if (off > start) erase(e, start, off - start);
+        if (e->len > old_end) erase(e, old_end, e->len - old_end);
         e->dirty = dirty;
         return n;
+    }
+    /* Move the appended text in front of the old suffix once, in place. */
+    if (start != old_end && e->len != old_end) {
+        reverse(e->buf + start, old_end - start);
+        reverse(e->buf + old_end, e->len - old_end);
+        reverse(e->buf + start, e->len - start);
     }
     e->cur = after + (e->lines - before);
     return (int)total;
@@ -138,12 +152,9 @@ int ed_load(struct ed *e, const char *path, int32_t after)
 
 static int save(struct ed *e, const char *path, int32_t a, int32_t b)
 {
-    int fd = ed_open(path, 1);
-    if (fd < 0) return fail("cannot open file");
     uint32_t from = e->lines ? offset_of(e, a) : 0, to = e->lines ? offset_of(e, b + 1) : 0;
-    int w = to > from ? ed_write(fd, e->buf + from, to - from) : 0;
-    int c = ed_close(fd);
-    if (w < 0 || (uint32_t)w != to - from || c < 0) return fail("write error");
+    int rc = ed_save(path, to > from ? e->buf + from : 0, to - from);
+    if (rc) return fail(rc == 1 ? "cannot open file" : "write error");
     if (a <= 1 && b == e->lines) e->dirty = 0;
     if (!e->silent) print_number((int32_t)(to - from), "\n");
     return 0;

@@ -11,8 +11,7 @@ enum { CMD_WRITE_ENABLE = 0x06, CMD_READ_STATUS = 0x05, CMD_READ = 0x03, CMD_PAG
 
 __attribute__((noinline)) static void cs(int active)
 {
-    if (active) GPIO_DOUT(PORTD) &= ~BIT(0);
-    else GPIO_DOUT(PORTD) |= BIT(0);
+    GPIO_BIT(PORTD, 0) = !active;
 }
 
 /* A transfer the controller never finished (it should take microseconds):
@@ -62,39 +61,53 @@ static int wait_ready(uint32_t timeout_ms)
     }
 }
 
+static uint32_t jedec_id;
+
 void spiflash_init(void)
 {
     regs_unlock();
     CLK_APBCLK |= BIT(14);                      /* SPI2 clock */
     CLK_CLKSEL1 |= BIT(6);                      /* from HCLK */
     regs_lock();
-    GPIO_DOUT(PORTD) |= BIT(0);
+    cs(0);
     gpio_mode(PORTD, 0, GPIO_OUTPUT);           /* chip select as a plain GPIO */
     SYS_GPD_MFP |= BIT(1) | BIT(2) | BIT(3);    /* SPI2 CLK, MISO, MOSI */
     SPI_CNTRL(SPI2_BASE) = BIT(2) | (8u << 3);  /* master, mode 0, 8 bits */
     SPI_DIVIDER(SPI2_BASE) = DIVIDER;
     SPI_SSR(SPI2_BASE) = 0;
+    (void)spiflash_probe_size();
+}
+
+static uint32_t read_jedec_id(void)
+{
+    timed_out = 0;
     cs(0);
     simple(CMD_RELEASE_POWER_DOWN);
     delay_us(5);
-}
-
-uint32_t spiflash_jedec_id(void)
-{
     cs(1);
     xfer(CMD_JEDEC_ID);
     uint32_t id = (uint32_t)xfer(0) << 16;
     id |= (uint32_t)xfer(0) << 8;
     id |= xfer(0);
     cs(0);
-    return id;
+    return timed_out ? 0 : id;
 }
+
+uint32_t spiflash_jedec_id(void) { return jedec_id; }
 
 uint32_t spiflash_size(void)
 {
-    uint32_t id = spiflash_jedec_id(), cap = id & 0xffu;
+    uint32_t id = jedec_id, cap = id & 0xffu;
     if (id == 0 || id == 0xffffffu || cap < 0x10u || cap > 0x18u) return 0;
     return 1u << cap;                           /* Winbond: 0x15 = 2 MiB, 0x17 = 8 MiB */
+}
+
+uint32_t spiflash_probe_size(void)
+{
+    uint32_t size = spiflash_size();
+    if (size) return size;
+    jedec_id = read_jedec_id();
+    return spiflash_size();
 }
 
 /* Reads move 32 bits per SPI transfer (the length field 0 means 32; the

@@ -12,13 +12,14 @@ void lcd_clear(void);
 int lcd_set_mode(unsigned mode);     /* NN_LCD_* flags, 0 or -1 on SPI timeout */
 void lcd_fast_spi(void);             /* SPI3 at 12.5 MHz for gray, until lcd_clear() */
 /* Pixel columns of one page from x_hi down to lower x, one byte each (bit 0
- * the top row): begin, a byte per column, end. */
-void lcd_run_begin(int page, int x_hi);
-void lcd_run_byte(uint8_t b);
+ * the top row): begin, a byte per column, end. A timeout returns -1 and
+ * deasserts CS, so the caller must stop that run. */
+int lcd_run_begin(int page, int x_hi);
+int lcd_run_byte(uint8_t b);
 void lcd_run_end(void);
 /* Graphics: n bytes of a 1024-byte frame starting at byte off (< 1024). Byte i
  * holds x = i % 128 of page i / 128, bit 0 the top pixel row; set bits are dark. */
-void lcd_bytes(uint32_t off, const uint8_t *p, uint32_t n);
+int lcd_bytes(uint32_t off, const uint8_t *p, uint32_t n);
 uint32_t lcd_timeouts(void);         /* SPI transfers that never finished, since boot */
 #define LCD_FRAME 1024u
 

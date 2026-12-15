@@ -16,15 +16,13 @@
 #define PORT 23
 #define SESSION_STACK NSH_STACK
 #define SESSION_PRIO 5
-#define SESSION_DONE   1u
-#define SESSION_HANGUP 2u
 
 struct session {
     struct tty tty;
     struct telnet tn;
     struct task *task;
     uint8_t sn, rpos, rlen;
-    volatile uint8_t flags;
+    volatile uint8_t hangup, closing, closed;    /* each flag has one writer */
     uint8_t rx[32];
 };
 
@@ -36,6 +34,7 @@ static int session_getc(void *ctx, uint32_t timeout_ms)
 {
     struct session *s = ctx;
     for (;;) {
+        if (s->closing) return TTY_HANGUP;
         if (s->tty.interrupt_pending) return TTY_TIMEOUT;
         while (s->rpos < s->rlen) {
             int c = telnet_rx(&s->tn, s->rx[s->rpos++]);
@@ -53,12 +52,13 @@ static int session_poll(void *ctx)
 {
     struct session *s = ctx;
     for (;;) {
+        if (s->closing) return TTY_HANGUP;
         while (s->rpos < s->rlen) {
             int c = telnet_rx(&s->tn, s->rx[s->rpos++]);
             if (c >= 0) return c;
         }
         if (!w5500_rx_available(s->sn))
-            return s->flags & SESSION_HANGUP ? TTY_HANGUP : -1;
+            return s->hangup ? TTY_HANGUP : -1;
         int n = net_recv(s->sn, s->rx, sizeof s->rx, 1);
         if (n <= 0) return TTY_HANGUP;
         s->rlen = (uint8_t)n;
@@ -69,7 +69,7 @@ static int session_poll(void *ctx)
 static void session_write(void *ctx, const char *p, size_t n)
 {
     struct session *s = ctx;
-    net_send(s->sn, p, (uint32_t)n);  /* text only: a 0xff byte would need IAC doubling */
+    if (!s->closing) net_send(s->sn, p, (uint32_t)n);  /* text only: 0xff would need IAC doubling */
 }
 
 static const struct tty_ops session_ops = { session_getc, session_write, session_poll };
@@ -78,8 +78,14 @@ static void session_main(void *arg)
 {
     struct session *s = arg;
     task_self()->tty = &s->tty;
-    nsh_main();
-    s->flags |= SESSION_DONE;
+    if (net_send(s->sn, telnet_greeting, sizeof telnet_greeting) >= 0) nsh_main();
+    /* Mark the terminal as hung up before closing; dependent tasks can
+     * unwind while this session, not kd, waits for the TCP handshake. */
+    s->closing = 1;
+    mutex_lock(&s->tty.wlock);        /* finish any output that was already in flight */
+    net_close(s->sn);
+    mutex_unlock(&s->tty.wlock);
+    s->closed = 1;
 }
 
 static void start(int i)
@@ -92,13 +98,11 @@ static void start(int i)
         memset(s, 0, sizeof *s);
         s->sn = sn;
         tty_init(&s->tty, &session_ops, s);
-        net_send(sn, telnet_greeting, sizeof telnet_greeting);
         s->task = task_spawn("nsh", session_main, s, SESSION_STACK, SESSION_PRIO, TASK_LONG_LIVED);
     }
     if (!s || !s->task) {
-        static const char msg[] = "nnnix: out of memory\r\n";
-        net_send(sn, msg, sizeof msg - 1);
-        net_close(sn);
+        /* No session task to do the graceful close; do not wait in kd. */
+        w5500_close(sn);
         kfree(s);
         kprintf("telnetd: refused %u.%u.%u.%u:%u, out of memory\n", ip[0], ip[1], ip[2], ip[3], port);
         return;
@@ -107,16 +111,15 @@ static void start(int i)
     kprintf("telnetd: session %d (pid %u) from %u.%u.%u.%u:%u\n", i, s->task->pid, ip[0], ip[1], ip[2], ip[3], port);
 }
 
-/* Two steps: reap the shell and close the connection (its children were hung
- * up and readers now see end of file), then free the session once no task
- * uses its terminal any more. */
+/* Reap the shell after its connection close, then free the session once
+ * no task uses its terminal any more. */
 static void finish(int i)
 {
     struct session *s = sessions[i];
     if (s->task) {
         task_join(s->task, 0);       /* already a zombie: returns at once */
         s->task = 0;
-        net_close(s->sn);
+        if (!s->closed) w5500_close(s->sn);   /* unexpected exit: abort rather than wait in kd */
     }
     if (task_tty_users(&s->tty)) return;
     kfree(s);
@@ -134,10 +137,10 @@ void telnetd_poll(void)
     for (int i = 0; i < NET_TELNET_SOCKS; ++i) {
         struct session *s = sessions[i];
         if (s) {
-            if ((s->flags & SESSION_DONE) && (!s->task || s->task->state == TASK_ZOMBIE)) finish(i);
+            if (!s->task || s->task->state == TASK_ZOMBIE) finish(i);
             /* Check once per daemon poll, not on every foreground tty poll.
              * Buffered input is still drained before session_poll returns EOF. */
-            else if (w5500_status(s->sn) != W5500_SOCK_ESTABLISHED) s->flags |= SESSION_HANGUP;
+            else if (w5500_status(s->sn) != W5500_SOCK_ESTABLISHED) s->hangup = 1;
         }
         else if (listener_poll(&listeners[i], (net_services & NN_SVC_TELNETD) && !launch_active() && active < max_sessions)) {
             start(i);

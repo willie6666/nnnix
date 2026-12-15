@@ -17,10 +17,11 @@
 
 #define FLASH (2048u * 1024u)
 static uint32_t flash_size = 64u * 1024u;
+static uint8_t *before;
 static uint8_t *flash;               /* shared between the parent and the boots */
 static char log_text[2048];
 
-uint32_t spiflash_size(void) { return flash_size; }
+uint32_t spiflash_probe_size(void) { return flash_size; }
 int spiflash_read(uint32_t addr, void *buf, uint32_t n) { memcpy(buf, flash + addr, n); return 0; }
 int spiflash_program(uint32_t addr, const void *buf, uint32_t n)
 {
@@ -80,6 +81,19 @@ static int blank_boot(void)
     return check_failures;
 }
 
+static int recovery_boot(void)
+{
+    uint32_t size = flash_size;
+    flash_size = 0;
+    CHECK_EQ_INT(rootfs_mount(&root), SYS_ENODEV);
+    CHECK_EQ_INT(rootfs_format(&root), SYS_ENODEV);
+    CHECK(!memcmp(flash, before, size));
+    flash_size = size;
+    CHECK_EQ_INT(rootfs_format(&root), 0);           /* explicit retry after the flash responds */
+    CHECK_EQ_INT(write_file("/home/recovered", "ok"), 2);
+    return check_failures;
+}
+
 static int normal_boot(void)
 {
     char buf[32];
@@ -91,8 +105,6 @@ static int normal_boot(void)
     CHECK_EQ_INT(read_file("/home/keep", buf, sizeof buf), 8);
     return check_failures;
 }
-
-static uint8_t *before;
 
 static int damaged_boot(void)
 {
@@ -221,6 +233,8 @@ int main(void)
         for (uint32_t i = 0; i < 64; ++i) flash[b * SPIFLASH_SECTOR + i] ^= 0x5a;
     memcpy(before, flash, FLASH);
     CHECK_EQ_INT(boot(damaged_boot), 0);
+    memcpy(before, flash, FLASH);
+    CHECK_EQ_INT(boot(recovery_boot), 0);
 
     flash_size = FLASH;
     memset(flash, 0xff, FLASH);

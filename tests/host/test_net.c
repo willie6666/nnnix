@@ -25,6 +25,19 @@ int w5500_write(int sn, const void *p, uint16_t n)
 }
 int w5500_push(int sn) { (void)sn; return 0; }
 
+static uint8_t status = W5500_SOCK_CLOSE_WAIT;
+static uint16_t rx;
+static unsigned listen_calls;
+uint8_t w5500_status(int sn) { (void)sn; return status; }
+uint16_t w5500_rx_available(int sn) { (void)sn; return rx; }
+void w5500_close(int sn) { (void)sn; status = W5500_SOCK_CLOSED; }
+int w5500_tcp_listen(int sn, uint16_t port)
+{
+    (void)sn; (void)port; ++listen_calls; status = W5500_SOCK_LISTEN;
+    return 0;
+}
+void kprintf(const char *fmt, ...) { (void)fmt; }
+
 int main(void)
 {
     char buf[16] = {0};
@@ -37,5 +50,12 @@ int main(void)
     me.killed = 0; writes = 0;
     CHECK_EQ_INT(net_send(5, buf, 2), 2);
     CHECK_EQ_INT(writes, 2);
+    struct listener l = { .sn = 4, .port = 8080 };
+    rx = 8;
+    CHECK_EQ_INT(listener_poll(&l, 1), 1);   /* pending complete request, even after FIN */
+    CHECK_EQ_INT(listen_calls, 0);
+    rx = 0;
+    CHECK_EQ_INT(listener_poll(&l, 1), 0);   /* empty FIN: restart without a waiting handshake */
+    CHECK_EQ_INT(listen_calls, 1);
     return check_summary("test_net");
 }

@@ -1,0 +1,156 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include <setjmp.h>
+#include <stdlib.h>
+#include "../../arch/nuc140/regs.h"
+#undef REG
+#define REG(a) (*timer_reg(a))
+static volatile uint32_t *timer_reg(uint32_t address);
+#include "../../kernel/console.c"
+#include "check.h"
+
+volatile uint32_t jiffies;
+static volatile uint32_t timer;
+static jmp_buf exited;
+static struct task worker;
+static struct menu launcher;
+static int bad_page, bad_mode, bad_mono, starts, restores, mono_frames;
+static int drawn, pages;
+
+const uint16_t font3x5[96] = { ['A' - 32] = 0x45a1, ['B' - 32] = 0x2c56 };
+const uint8_t font5x7[96][5] = { ['A' - 32] = { 1, 2, 4, 8, 16 }, ['B' - 32] = { 0x3f, 4, 4, 8, 0x30 } };
+int lcd_run_begin(int p, int hi) { (void)p; (void)hi; abort(); }
+int lcd_run_byte(uint8_t v) { (void)v; abort(); }
+void lcd_run_end(void) { abort(); }
+
+static void test_page_rows(void)
+{
+    uint8_t image[LCD_FRAME];
+    frame = image;
+    for (small = 0; small < 2; ++small) {
+        const struct shape *s = &shapes[small];
+        vt.x = s->cols - 1; vt.y = s->rows - 1;
+        for (unsigned row = 0; row < s->rows; ++row)
+            for (unsigned col = 0; col < s->cols; ++col)
+                vt.grid[row][col] = row & 1u ? 'B' : 'A';
+        for (int p = 0; p < 8; ++p) {
+            CHECK_EQ_INT(paint(p, 0, 127), 0);
+            CHECK_EQ_INT(page_row(p), p * 8 / s->h);
+            for (unsigned x = 0; x < 128u; ++x) {
+                unsigned c = x / s->w, i = x % s->w, expected = 0;
+                for (unsigned bit = 0; bit < 8; ++bit) {
+                    unsigned y = (unsigned)p * 8u + bit;
+                    unsigned r = y / s->h, j = y % s->h;
+                    if (c >= s->cols || r >= s->rows) continue;
+                    unsigned ink = glyph(vt.grid[r][c], (int)i);
+                    if (c == vt.x && r == vt.y) ink |= 1u << (s->h - 1u);
+                    expected |= ((ink >> j) & 1u) << bit;
+                }
+                CHECK_EQ_INT(image[p * 128 + x], expected);
+            }
+        }
+    }
+    frame = 0;
+}
+
+static volatile uint32_t *timer_reg(uint32_t address)
+{
+    CHECK_EQ_INT(address, 0xe000e018u);
+    if (timer < 4000) {
+        ++jiffies;
+        timer = TICKS_PER_MS - 1u;
+    } else timer -= 4000;
+    return &timer;
+}
+void *kmalloc(size_t n) { return malloc(n); }
+void *kmalloc_high(size_t n) { return malloc(n); }
+void kfree(void *p) { free(p); }
+void task_sleep(uint32_t ms) { jiffies += ms; }
+void task_exit(int status) { CHECK_EQ_INT(status, 0); longjmp(exited, 1); }
+struct task *task_spawn(const char *name, void (*entry)(void *), void *arg,
+                        uint32_t stack_bytes, uint8_t prio, int flags)
+{
+    (void)name; (void)stack_bytes; (void)prio; (void)flags;
+    CHECK(entry == gray_main && arg == gray);
+    ++starts;
+    return &worker;
+}
+void mutex_lock(struct mutex *m) { CHECK(m == &lcd_lock); }
+void mutex_unlock(struct mutex *m) { CHECK(m == &lcd_lock); }
+void lcd_clear(void) { ++restores; }
+int lcd_set_mode(unsigned mode) { return mode == NN_LCD_FAST && bad_mode ? -1 : 0; }
+void lcd_fast_spi(void) {}
+int lcd_bytes(uint32_t off, const uint8_t *p, uint32_t n)
+{
+    if (n == LCD_FRAME) {
+        CHECK_EQ_INT(off, 0);
+        CHECK_EQ_INT(p[0], 0x5a);
+        if (bad_mono) return -1;
+        ++mono_frames;
+        return 0;
+    }
+    CHECK_EQ_INT(n, 128);
+    ++pages;
+    return (int)(off / 128) == bad_page ? -1 : 0;
+}
+void menu_boot(uint8_t *lo, uint8_t *hi, unsigned ms)
+{
+    (void)ms;
+    for (unsigned i = 0; i < LCD_FRAME; ++i) {
+        if (lo) lo[i] = 0;
+        hi[i] = 0x5a;
+    }
+    ++drawn;
+}
+size_t menu_render(const struct menu *m, uint8_t *lo, uint8_t *hi, char *text, size_t size)
+{
+    CHECK(m == &launcher);
+    CHECK(!text && !size);
+    menu_boot(lo, hi, jiffies);
+    return 0;
+}
+static void run_worker(void)
+{
+    CHECK(gray);
+    if (!setjmp(exited)) gray_main(gray);
+    CHECK(!gray);
+}
+int main(void)
+{
+    booting = 0;
+    menu = &launcher;
+    for (int i = -1; i < 4; i += 2) {
+        /* One-shot failure in fast mode, before the first phase or midway through it. */
+        bad_mode = i < 0;
+        bad_page = i == 1 ? 0 : i;
+        pages = 0;
+        show_menu();
+        CHECK(!menu_redraw_due());
+        run_worker();
+        bad_mode = 0;
+        CHECK_EQ_INT(pages, i < 0 ? 0 : bad_page + 1);
+        CHECK_EQ_INT(gray_fallback, GRAY_REPAINT);
+        CHECK(menu_redraw_due());
+        int before = mono_frames, started = starts;
+        bad_mono = 1;
+        show_menu();
+        CHECK(menu_redraw_due());
+        bad_mono = 0;
+        show_menu();
+        CHECK_EQ_INT(gray_fallback, GRAY_MONO);
+        CHECK_EQ_INT(mono_frames, before + 1);
+        CHECK(!menu_redraw_due());
+        show_menu();                 /* periodic refresh remains mono */
+        CHECK_EQ_INT(mono_frames, before + 2);
+        CHECK_EQ_INT(starts, started);
+        gray_stop();                 /* give gray another chance on a new surface */
+    }
+    show_menu();
+    CHECK(gray);
+    gray->stop = 1;
+    run_worker();
+    CHECK_EQ_INT(gray_fallback, GRAY_OK);  /* deliberate handoff is not a failure */
+    CHECK_EQ_INT(restores, 4);
+    CHECK_EQ_INT(drawn, 11);
+    test_page_rows();
+    return check_summary("test_console_gray");
+}

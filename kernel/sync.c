@@ -54,9 +54,16 @@ void mutex_unlock(struct mutex *m)
 
 int sem_take(struct sem *sm, uint32_t timeout_ms)
 {
-    uint32_t s = irq_save();
+    uint32_t s = irq_save(), started = jiffies;
+    if (timeout_ms > INT32_MAX) timeout_ms = INT32_MAX;   /* scheduler uses signed deadlines */
     while (sm->count <= 0) {
-        int r = sched_block(&sm->wq, timeout_ms, s);
+        uint32_t left = SEM_FOREVER;
+        if (timeout_ms) {
+            uint32_t elapsed = jiffies - started;
+            if (elapsed >= timeout_ms) { irq_restore(s); return -ETIMEDOUT; }
+            left = timeout_ms - elapsed;
+        }
+        int r = sched_block(&sm->wq, left, s);
         if (r) return r;
         s = irq_save();
     }

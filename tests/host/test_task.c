@@ -79,6 +79,24 @@ int main(void)
     jiffies = 3; sched_tick(); CHECK_EQ_INT(b.state, TASK_READY);
     CHECK_EQ_INT(b.wait_result, -ETIMEDOUT);
     CHECK_EQ_INT(b.wake_at, 0); CHECK(pended > 0);
+    /* Expire one waiter without disturbing the remaining wait queue. */
+    setup();
+    struct waitq timed = { 0 };
+    b.state = c.state = TASK_BLOCKED;
+    b.wake_at = 30; c.wake_at = 35;
+    waitq_append(&timed, &b);
+    waitq_append(&timed, &c);
+    jiffies = 30;
+    sched_tick();
+    CHECK_EQ_INT(b.wait_result, -ETIMEDOUT);
+    CHECK(!b.waitq);
+    CHECK(timed.head == &c && timed.tail == &c && c.waitq == &timed);
+    CHECK_EQ_INT(c.state, TASK_BLOCKED);
+    sched_wake(&c, 0);
+    jiffies = 35;
+    sched_tick();
+    CHECK_EQ_INT(c.wait_result, 0);
+    CHECK(!timed.head && !timed.tail);
     /* Zombies retain terminal storage until their task allocations are reaped. */
     setup();
     a.tty = b.tty = (struct tty *)&a; c.tty = 0;

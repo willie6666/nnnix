@@ -507,12 +507,14 @@ class ShellTests(unittest.TestCase):
         for command in ('cp', 'mv', 'sum'):
             with self.subTest(command=command):
                 data = self.file('data', b'a' * 1024)
-                target = self.root / 'copy'
+                target = self.file('copy', b'original destination')
                 args = str(data) if command == 'sum' else f'{data} {target}'
                 out, status = self.script(f'{command} {args}\necho BAD\n', '--interrupt-read')
                 self.assertEqual(status, 130, out)
                 self.assertNotIn('BAD', out)
                 self.assertTrue(data.exists())   # mv must retain an incompletely copied source
+                self.assertEqual(target.read_bytes(), b'original destination')
+                self.assertFalse(list(self.root.glob('.nn*')))
 
 
 if __name__ == '__main__':

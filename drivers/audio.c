@@ -10,6 +10,14 @@
 #include "../kernel/task.h"
 #include "../lib/string.h"
 #include "../lib/sys.h"
+#ifdef NNNIX_HOST
+volatile uint32_t *host_reg(uint32_t addr);
+#undef REG
+#define REG(a) (*host_reg(a))
+/* The protected-register strobe itself is not part of the host model. */
+#define regs_unlock() ((void)0)
+#define regs_lock() ((void)0)
+#endif
 
 #define PWMB_BASE  0x40140000u
 #define PWM_PPR    REG(PWMB_BASE + 0x00u)
@@ -22,6 +30,8 @@
 #define TMR0_TCMPR REG(0x40010004u)
 #define TMR0_TISR  REG(0x40010008u)
 #define TMR0_TDR   REG(0x4001000cu)
+#define TIMER_RUN  BIT(30)
+#define TIMER_CFG  (BIT(29) | BIT(27) | BIT(16))
 
 #define PB11       BIT(11)
 /* Edge-aligned PWM, CNR 255: the output is low (buzzer on) for CNR - CMR of
@@ -60,6 +70,13 @@ void TMR0_IRQHandler(void)
         if (a < t) a = a + ATTACK < t ? a + ATTACK : t;
         else if (a > t) a = a - RELEASE > t ? a - RELEASE : t;
         syn_amp = a;
+        if (!a && !t) {
+            /* The fade is complete. Leave PWM at silence without taking
+             * 32,000 interrupts/s; restart when tone_apply has a nonzero target. */
+            PWM_CMR0 = CMR(0);
+            TMR0_TCSR = TIMER_CFG;
+            return;
+        }
         syn_phase += syn_step;
         PWM_CMR0 = CMR((uint32_t)syn_wave[syn_phase >> 26] * (uint32_t)a >> 16);
         uint32_t took = TMR0_TDR - late;
@@ -116,7 +133,7 @@ static void hardware(int mode)
         TMR0_TISR = 1u;
         NVIC_IPR(IRQ_TMR0) &= ~(0xffu << (8 * (IRQ_TMR0 % 4)));   /* highest: steady sample times */
         NVIC_ISER = BIT(IRQ_TMR0);
-        TMR0_TCSR = BIT(30) | BIT(29) | (1u << 27) | BIT(16);   /* enabled, interrupt, periodic, TDR readable */
+        TMR0_TCSR = TIMER_CFG | (mode == HW_SAMPLES ? TIMER_RUN : 0);
     } else if (mode == HW_OFF) {
         TMR0_TCSR = 0;
         NVIC_ICER = BIT(IRQ_TMR0);
@@ -225,8 +242,15 @@ static void tone_apply(void)
 {
     if (tone_wave) {
         /* step = f * 2^32 / SYNTH_RATE = centihertz * 1342.177; 1342 + 181/1024 */
-        if (tone_freq) syn_step = tone_freq * 1342u + (tone_freq * 181u >> 10);
+        uint32_t step = tone_freq * 1342u + (tone_freq * 181u >> 10);
+        uint32_t s = irq_save();
+        if (step) syn_step = step;
         syn_target = tone_freq ? (int32_t)(tone_volume * 655u) : 0;
+        if (syn_target && !(TMR0_TCSR & TIMER_RUN)) {
+            TMR0_TISR = 1u;
+            TMR0_TCSR = TIMER_CFG | TIMER_RUN;
+        }
+        irq_restore(s);
         return;
     }
     if (!tone_freq || !tone_volume) { PWM_CMR0 = 0xffffu; return; }
@@ -260,8 +284,8 @@ int tone_set(uint32_t word)
     } else if (word == TONE_WAVE(v)) {
         if (v >= TONE_WAVES) return SYS_EINVAL;
         if (!v != !tone_wave) {      /* between straight and synthesized: other hardware */
-            synth = 0;
             hardware(HW_OFF);
+            synth = 0;
             if (v) {
                 syn_amp = syn_target = 0;
                 syn_wave = waves[v - 1u];
@@ -287,7 +311,7 @@ void tone_close(void)
         msleep(10);
         kprintf("tone: interrupt latency up to %u us, up to %u cycles\n", late_max / (HCLK_HZ / 1000000u), took_max);
     }
-    synth = 0;
     hardware(HW_OFF);
+    synth = 0;
     busy = 0;
 }

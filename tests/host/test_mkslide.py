@@ -89,6 +89,22 @@ class Convert(unittest.TestCase):
         self.assertEqual(mk.read_nns(v1)['difficulty'], 0)
         self.assertEqual(info['most'], 3)
 
+    def test_short_v1_files(self):
+        for count in (1, 2):
+            v2, _ = mk.convert({'notes': NOTES[:count], 'tempo': 120, 'endpoint': 8,
+                                'spacing': 240, 'title': 'Short'})
+            v1 = v2[:4] + bytes([1, 48]) + v2[6:48] + v2[80:]
+            self.assertEqual(len(v1), 48 + 12 * count)
+            self.assertEqual(mk.read_nns(v1)['notes'], mk.read_nns(v2)['notes'])
+
+    def test_default_scroll_speed_density(self):
+        chart = {'notes': [[i * .16, .10, 0, 0] for i in range(36)], 'tempo': 120,
+                 'endpoint': 6, 'spacing': 400, 'title': 'Dense'}
+        data, info = mk.convert(chart)
+        self.assertEqual(mk.notes_in_window(mk.read_nns(data)['notes'], 960, 100), 19)
+        self.assertEqual(info['most'], 31)
+        self.assertGreater(info['most'], mk.WINDOW)
+
     def test_binary_formatter(self):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / 'trackdata.tmb').write_bytes(saved_level(NOTES, 120.0, 8.0, 240))

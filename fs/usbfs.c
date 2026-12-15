@@ -22,6 +22,7 @@ struct ufile {
 };
 
 static struct ufile *current;        /* file the chip has open */
+static uint32_t current_pos;        /* UINT32_MAX after an uncertain transfer */
 static struct ufile *listing;        /* directory the chip is listing (u_readdir) */
 static uint32_t listing_pos, listing_mark;
 /* 0, or modules.ch376 when the drive was mounted (review R61): files opened
@@ -77,35 +78,31 @@ static int to83(const char *in, char *out)
     return 0;
 }
 
-/* Open the first `count` components of path; returns the CH376 status of the
- * last one (CH376_OK file, CH376_OPEN_DIR directory, CH376_MISS_FILE). */
+/* Walk a validated 8.3 path, keeping only one component on the stack. */
 static uint8_t walk(const char *path, int skip_last)
 {
-    char copy[NN_PATH_MAX], name[14];
-    char *comp[MAX_DEPTH];
-    int n = 0;
-    strcpy(copy, path);
-    for (char *p = copy; *p;) {
-        while (*p == '/') *p++ = 0;
-        if (!*p) break;
-        if (n == MAX_DEPTH) return 0xf1;              /* to83 rejects this; never copy past name[] */
-        comp[n++] = p;
-        while (*p && *p != '/') ++p;
-    }
-    n -= skip_last;
-    if (n <= 0) return ch376_open("/");
-    uint8_t s = 0;
-    for (int i = 0; i < n; ++i) {
-        uint32_t k = 0;
-        if (i == 0) name[k++] = '/';
-        strcpy(name + k, comp[i]);
-        s = ch376_open(name);
-        if (i + 1 < n && s != CH376_OPEN_DIR) {
+    char name[14];
+    unsigned depth = 0;
+    while (*path == '/') ++path;
+    while (*path) {
+        unsigned n = 0;
+        if (++depth > MAX_DEPTH) return 0xf1;
+        if (depth == 1) name[n++] = '/';
+        while (*path && *path != '/') {
+            if (n == sizeof name - 1) return 0xf1;
+            name[n++] = *path++;
+        }
+        while (*path == '/') ++path;
+        if (skip_last && !*path) break;
+        name[n] = 0;
+        uint8_t s = ch376_open(name);
+        if (!*path) return s;
+        if (s != CH376_OPEN_DIR) {
             if (s == CH376_OK) ch376_close(0);
-            return s == CH376_OK ? 0xf0 : s;           /* 0xf0: a file used as a directory */
+            return s == CH376_OK ? 0xf0 : s;
         }
     }
-    return s;
+    return depth > 1 ? CH376_OPEN_DIR : ch376_open("/");
 }
 
 static const char *last_name(const char *path) { const char *s = strchr(path, 0); while (s > path && s[-1] != '/') --s; return s; }
@@ -166,10 +163,20 @@ static int activate(struct ufile *u)
     uint8_t s = walk(u->path, 0);
     if (s != CH376_OK) { mounted = s == CH376_OK; return status_error(s); }
     current = u;
+    current_pos = UINT32_MAX;
     /* Another handle may have changed the file since; its data was written
      * back when it was deactivated, so the directory entry is current. */
     if (ch376_file_size(&u->size) != CH376_OK) { deactivate(); return SYS_EIO; }
     return 0;
+}
+
+/* A successful BYTE_READ/WRITE advances the chip cursor. An error may
+ * have changed it by an unknown amount, so the next access must seek. */
+static int locate(uint32_t offset)
+{
+    if (current_pos != UINT32_MAX && current_pos == offset) return 0;
+    current_pos = UINT32_MAX;
+    return ch376_byte_locate(offset) == CH376_OK ? 0 : SYS_EIO;
 }
 
 static int u_open(struct mount *m, const char *path, int flags, struct file *f)
@@ -190,13 +197,16 @@ static int u_open(struct mount *m, const char *path, int flags, struct file *f)
             if (writable) e = SYS_EISDIR;
         } else if (s == CH376_OK) {
             uint8_t got = ch376_file_size(&u->size);
-            ch376_close(0);
             if (got != CH376_OK) e = SYS_EIO;
             else if ((flags & O_CREAT) && (flags & O_EXCL)) e = SYS_EEXIST;
             else if (flags & O_DIRECTORY) e = SYS_ENOTDIR;
+            if (e) ch376_close(0);
             else if (writable && (flags & O_TRUNC) && u->size) {
-                if (walk(u->path, 0) != CH376_OK || ch376_erase_open() != CH376_OK) e = SYS_EIO;
+                if (ch376_erase_open() != CH376_OK) e = SYS_EIO;
                 s = CH376_MISS_FILE;
+            } else {
+                current = u;                        /* keep the first access from reopening it */
+                current_pos = UINT32_MAX;            /* establish BYTE_LOCATE before the first transfer */
             }
         } else if (s != CH376_MISS_FILE) {
             e = status_error(s);
@@ -248,8 +258,9 @@ static int u_read(struct file *f, void *buf, uint32_t n)
     if (!e) e = activate(u);                        /* refreshes the size */
     if (!e && f->pos >= u->size) { ch376_unlock(); return 0; }
     if (!e && n > u->size - f->pos) n = u->size - f->pos;
-    if (!e && ch376_byte_locate(f->pos) != CH376_OK) e = SYS_EIO;
-    if (!e && ch376_read(buf, n, &got) != CH376_OK) e = SYS_EIO;
+    if (!e) e = locate(f->pos);
+    if (!e && ch376_read(buf, n, &got) != CH376_OK) { current_pos = UINT32_MAX; e = SYS_EIO; }
+    if (!e) current_pos = f->pos + got;
     ch376_unlock();
     if (e) return e;
     f->pos += got;
@@ -263,10 +274,10 @@ static int u_write(struct file *f, const void *buf, uint32_t n)
     ch376_lock();
     int e = ensure();
     if (!e) e = activate(u);                        /* refreshes the size */
-    if (!e && (f->flags & O_APPEND)) f->pos = u->size;
-    if (!e && ch376_byte_locate(f->pos) != CH376_OK) e = SYS_EIO;
-    if (!e && ch376_write(buf, n) != CH376_OK) e = SYS_EIO;
-    if (!e) u->dirty = 1;
+    if (!e && ((f->flags & O_APPEND) || f->pos > u->size)) f->pos = u->size;
+    if (!e) e = locate(f->pos);
+    if (!e && ch376_write(buf, n) != CH376_OK) { current_pos = UINT32_MAX; e = SYS_EIO; }
+    if (!e) { current_pos = f->pos + n; u->dirty = 1; }
     ch376_unlock();
     if (e) return e;
     f->pos += n;

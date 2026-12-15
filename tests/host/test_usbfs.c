@@ -11,8 +11,8 @@
 
 struct mfile { char path[NN_PATH_MAX]; int used, dir; uint8_t data[256]; uint32_t size; };
 static struct mfile disk[32];
-static int cur = -1, fail_close, fail_open;
-static uint32_t commands, enum_steps;   /* every chip command; listing steps */
+static int cur = -1, fail_close, fail_open, fail_read;
+static uint32_t commands, enum_steps, locates;   /* every chip command; listing steps */
 static int enum_at = -1;                 /* disk index of the entry being listed */
 uint32_t ch376_commands(void) { return commands; }
 static char dir[NN_PATH_MAX];        /* directory opened last; "" is the root */
@@ -85,7 +85,7 @@ uint8_t ch376_close(int update_size)
     return CH376_OK;
 }
 uint8_t ch376_file_size(uint32_t *size) { *size = live; return CH376_OK; }
-uint8_t ch376_byte_locate(uint32_t offset) { pos = offset > live ? live : offset; return CH376_OK; }
+uint8_t ch376_byte_locate(uint32_t offset) { ++locates; pos = offset > live ? live : offset; return CH376_OK; }
 uint8_t ch376_write(const void *buf, uint32_t len)
 {
     if (cur < 0 || pos + len > sizeof disk[cur].data) return CH376_TIMEOUT;
@@ -99,6 +99,7 @@ uint8_t ch376_read(void *buf, uint32_t len, uint32_t *got)
     *got = len < live - pos ? len : live - pos;
     memcpy(buf, disk[cur].data + pos, *got);
     pos += *got;
+    if (fail_read) { --fail_read; return CH376_TIMEOUT; }
     return CH376_OK;
 }
 uint8_t ch376_erase_open(void) { if (cur >= 0) disk[cur].used = 0; cur = -1; return CH376_OK; }
@@ -172,8 +173,22 @@ int main(void)
     CHECK_EQ_INT(usbfs_ops.close(&a), 0);
     CHECK_EQ_INT(usbfs_ops.close(&b), 0);
     CHECK_EQ_INT(open_file("/LOG.TXT", O_RDONLY, &a), 0);
-    CHECK_EQ_INT(usbfs_ops.read(&a, buf, sizeof buf), 3);
+    uint32_t initial_commands = commands, initial_locates = locates;
+    CHECK_EQ_INT(usbfs_ops.read(&a, buf, 1), 1);
+    CHECK_EQ_INT(usbfs_ops.read(&a, buf + 1, 1), 1);
+    CHECK_EQ_INT(usbfs_ops.read(&a, buf + 2, 1), 1);
     CHECK(!memcmp(buf, "ABC", 3));
+    CHECK_EQ_INT(commands, initial_commands);          /* no reopen after open */
+    CHECK_EQ_INT(locates, initial_locates + 1);         /* one seek for three sequential reads */
+    CHECK_EQ_INT(usbfs_ops.lseek(&a, 1, SEEK_SET), 1);
+    CHECK_EQ_INT(usbfs_ops.read(&a, buf, 1), 1);
+    CHECK_EQ_INT(buf[0], 'B');
+    CHECK_EQ_INT(locates, initial_locates + 2);
+    fail_read = 1;                                      /* chip advances but transfer reports an error */
+    CHECK_EQ_INT(usbfs_ops.read(&a, buf, 1), SYS_EIO);
+    CHECK_EQ_INT(usbfs_ops.read(&a, buf, 1), 1);
+    CHECK_EQ_INT(buf[0], 'C');
+    CHECK_EQ_INT(locates, initial_locates + 3);
     CHECK_EQ_INT(usbfs_ops.close(&a), 0);
 
     /* A second handle grows the file, then the first seeks to the new end. */

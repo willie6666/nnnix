@@ -25,7 +25,7 @@ volatile uint32_t *host_reg(uint32_t addr)
 int main(void)
 {
     CHECK_EQ_INT(lcd_set_mode(1), 0); CHECK_EQ_INT(count, 1); CHECK_EQ_INT(words[0], 0xa5);
-    CHECK(GPIO_DOUT(PORTD) & BIT(8));
+    CHECK(GPIO_BIT(PORTD, 8));
     CHECK_EQ_INT(lcd_set_mode(0), 0); CHECK_EQ_INT(count, 2); CHECK_EQ_INT(words[1], 0xa4);
     CHECK_EQ_INT(lcd_set_mode(4), 0); CHECK_EQ_INT(words[count-1], 0xa1);
     CHECK_EQ_INT(lcd_set_mode(5), 0); CHECK_EQ_INT(words[count-1], 0xa5);
@@ -40,12 +40,23 @@ int main(void)
     CHECK_EQ_INT(words[1], 0xa6); CHECK_EQ_INT(words[2], 0xa0);
     for (unsigned page = 0; page < 8; ++page)
         for (unsigned x = 0; x < 132; ++x) CHECK_EQ_INT(words[3 + page * 135 + 3 + x], 0x100);
-    CHECK(GPIO_DOUT(PORTD) & BIT(8));
+    CHECK(GPIO_BIT(PORTD, 8));
     stuck = 1;
     CHECK_EQ_INT(lcd_set_mode(1), -1); CHECK_EQ_INT(lcd_timeouts(), 1);
-    CHECK(GPIO_DOUT(PORTD) & BIT(8));
+    CHECK(GPIO_BIT(PORTD, 8));
     stuck = 0;
     CHECK_EQ_INT(lcd_set_mode(0), 0); CHECK_EQ_INT(lcd_timeouts(), 1);
     CHECK_EQ_INT(words[count-3], 0xa0); CHECK_EQ_INT(words[count-2], 0xa6); CHECK_EQ_INT(words[count-1], 0xa4);
+    uint8_t pixels[128] = { 0 };
+    stuck = 1;
+    CHECK_EQ_INT(lcd_bytes(0, pixels, sizeof pixels), -1);
+    CHECK_EQ_INT(lcd_timeouts(), 2);       /* abort the run after one timeout */
+    CHECK_EQ_INT(GPIO_BIT(PORTD, 8), 1);
+    lcd_clear();
+    CHECK_EQ_INT(lcd_timeouts(), 3);       /* also abort a full clear */
+    CHECK_EQ_INT(GPIO_BIT(PORTD, 8), 1);
+    stuck = 0;
+    CHECK_EQ_INT(lcd_bytes(0, pixels, sizeof pixels), 0);
+    CHECK_EQ_INT(GPIO_BIT(PORTD, 8), 1);
     return check_summary("test_lcd");
 }

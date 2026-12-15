@@ -13,7 +13,7 @@ extern const struct nn_lib *__nn_lib;    /* sdk/crt0.c: the fonts are the firmwa
 
 static uint8_t fb[GAME_W * GAME_H / 8];
 static int in = -1, lcd = -1;
-static unsigned held, pressed;
+static unsigned pressed;
 /* The keys down, each its own: one action has several keys (arrows and
  * WASD), and letting one go must not end the action another holds (R56). */
 static uint8_t keys_down[32];
@@ -30,6 +30,13 @@ static char typed[8];
 #endif
 static unsigned typed_n;
 static uint32_t seed;
+#ifndef VOX_INPUT
+static void (*watch)(const struct nn_input_event *, unsigned, uint32_t);
+void game_watch(void (*fn)(const struct nn_input_event *, unsigned, uint32_t)) { watch = fn; }
+#define WATCH(e, a) do { if (watch) watch((e), (a), sys_uptime()); } while (0)
+#else
+#define WATCH(e, a) ((void)0)
+#endif
 
 int game_open(const char *name)
 {
@@ -39,7 +46,7 @@ int game_open(const char *name)
     lcd = sys_open("/dev/lcd", O_WRONLY);
     if (lcd < 0) { printf("%s: /dev/lcd: %s\n", name, errstr(lcd)); sys_close(in); return 1; }
     seed = sys_uptime() * 2654435761u + 1u;
-    held = pressed = 0;
+    pressed = 0;
     memset(keys_down, 0, sizeof keys_down);
     pad_down = 0;
     mouse_buttons = 0;
@@ -99,8 +106,9 @@ static unsigned key_action(unsigned code)
 static unsigned held_actions(void)
 {
     unsigned h = 0;
-    for (unsigned k = 0; k < 256; ++k)
-        if (keys_down[k >> 3] >> (k & 7) & 1) h |= key_action(k);
+    for (unsigned i = 0; i < sizeof keys_down; ++i)
+        for (unsigned k = 0, bits = keys_down[i]; bits; ++k, bits >>= 1)
+            if (bits & 1) h |= key_action(i * 8 + k);
     for (unsigned k = 1; k <= 9; ++k)
         if (pad_down >> k & 1) h |= pad_action(k);
     if (mouse_buttons) h |= GAME_A;
@@ -134,6 +142,7 @@ void game_poll(void)
                 else pad_down &= (uint16_t)~(1u << e->code);
             } else if (e->type == NN_INPUT_KNOB) {
                 knob = (int)NN_KNOB_POSITION(e);
+                WATCH(e, 0);
                 continue;
             } else if (e->type == NN_INPUT_MOUSE) {
                 /* Motion adds up; a button going down is the action key. */
@@ -146,14 +155,14 @@ void game_poll(void)
 #else
                 if ((int8_t)e->value) pressed |= (int8_t)e->value > 0 ? GAME_LOUDER : GAME_QUIETER;   /* the wheel */
 #endif
-                held = held_actions();
                 if (down) { any = 1; pressed |= GAME_A; }
+                WATCH(e, 0);
                 continue;
             } else {
                 continue;
             }
             if (e->value) { any = 1; pressed |= a; }
-            if (a) held = held_actions();
+            WATCH(e, a);
         }
 }
 
@@ -165,7 +174,7 @@ unsigned game_pressed(void)
     return p;
 }
 
-unsigned game_held(void) { return held; }
+unsigned game_held(void) { return held_actions(); }
 
 void game_typing(int on)
 {
@@ -256,8 +265,16 @@ int game_get(int x, int y)
 
 void game_fill(int x, int y, int w, int h, int on)
 {
-    for (int j = 0; j < h; ++j)
-        for (int i = 0; i < w; ++i) game_pixel(x + i, y + j, on);
+    int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
+    int x1 = x + w > GAME_W ? GAME_W : x + w, y1 = y + h > GAME_H ? GAME_H : y + h;
+    if (x0 >= x1 || y0 >= y1) return;
+    /* The LCD packs 8 rows per byte: update a whole column slice at once. */
+    for (int p = y0 >> 3; p <= (y1 - 1) >> 3; ++p) {
+        int py = p * 8, lo = y0 > py ? y0 - py : 0, hi = y1 - py < 8 ? y1 - py : 8;
+        unsigned m = ((1u << hi) - 1u) ^ ((1u << lo) - 1u);
+        uint8_t *b = fb + p * GAME_W + x0;
+        for (int xx = x0; xx < x1; ++xx, ++b) *b = (uint8_t)(on ? *b | m : *b & ~m);
+    }
 }
 
 void game_box(int x, int y, int w, int h)

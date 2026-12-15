@@ -63,6 +63,16 @@ struct nngray4 {
     uint8_t page[128];
 };
 
+/* Rows dark at levels 1 and 2, per phase and column x & 7. Values
+ * follow (phase + Bayer[y][x] * 3 / 64) % 3 < level (see test_grayshow). */
+static const uint8_t nngray4_phase_masks[NNGRAY4_PHASES][2][8] = {
+    { { 0x55, 0x22, 0x55, 0x08, 0x55, 0x22, 0x55, 0x80 }, { 0x55, 0xbb, 0x55, 0xef, 0x55, 0xbb, 0x55, 0xff } },
+    { { 0xaa, 0x44, 0xaa, 0x10, 0xaa, 0x44, 0xaa, 0x00 }, { 0xff, 0x66, 0xff, 0x18, 0xff, 0x66, 0xff, 0x80 } },
+    { { 0x00, 0x99, 0x00, 0xe7, 0x00, 0x99, 0x00, 0x7f }, { 0xaa, 0xdd, 0xaa, 0xf7, 0xaa, 0xdd, 0xaa, 0x7f } },
+};
+
+/* Kept for SDK source compatibility with clients that use the Bayer cell.
+ * The renderer uses the smaller precomputed phase table above. */
 static const uint8_t nngray4_bayer[8][8] = {
     { 0, 32,  8, 40,  2, 34, 10, 42}, {48, 16, 56, 24, 50, 18, 58, 26},
     {12, 44,  4, 36, 14, 46,  6, 38}, {60, 28, 52, 20, 62, 30, 54, 22},
@@ -89,12 +99,11 @@ static inline void nngray4_masks(unsigned phase, uint8_t dark1[8], uint8_t dark2
 /* One page (128 bytes) of the 1-bit picture for a phase. */
 static inline void nngray4_page(uint8_t *out, const uint8_t *planes, unsigned page, unsigned phase)
 {
-    uint8_t d1[8], d2[8];
-    nngray4_masks(phase, d1, d2);
+    const uint8_t (*m)[8] = nngray4_phase_masks[phase];
     const uint8_t *lo = planes + page * 128u, *hi = lo + NNGRAY_FRAME;
     for (unsigned x = 0; x < 128; ++x) {
         uint8_t l = lo[x], h = hi[x];
-        out[x] = (uint8_t)((l & h) | (l & (uint8_t)~h & d1[x & 7]) | (h & (uint8_t)~l & d2[x & 7]));
+        out[x] = (uint8_t)((l & h) | (l & m[0][x & 7]) | (h & m[1][x & 7]));
     }
 }
 

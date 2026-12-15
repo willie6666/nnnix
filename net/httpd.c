@@ -22,6 +22,7 @@ struct transfer {
     uint32_t deadline;
 };
 static struct task *worker;
+static uint32_t temp_serial;
 static struct listener listener = { .sn = HTTP_SOCKET, .port = 8080, .name = "httpd", .last_sr = 0xff };
 
 static int receive(struct transfer *t)
@@ -109,8 +110,11 @@ static void upload(struct transfer *t)
     }
     /* O_EXCL protects a pre-existing file, even after a reboot during a PUT.
      * A complete, closed temporary file is atomically renamed into place. */
-    nn_snprintf(t->temp, sizeof t->temp, "/home/.http-%u.tmp", task_self()->pid);
-    int fd = vfs_open(t->temp, O_WRONLY | O_CREAT | O_EXCL);
+    int fd = SYS_EEXIST;
+    for (int tries = 0; tries < 8 && fd == SYS_EEXIST; ++tries) {
+        nn_snprintf(t->temp, sizeof t->temp, "/home/.http-%08x.tmp", jiffies + ++temp_serial);
+        fd = vfs_open(t->temp, O_WRONLY | O_CREAT | O_EXCL);
+    }
     if (fd < 0) { response(file_error(fd), 0); return; }
     if (t->req.expect) {
         static const char cont[] = "HTTP/1.1 100 Continue\r\n\r\n";

@@ -65,8 +65,8 @@ build/compact/kernel/main.o: build/.version
 # Compare chains instead of jump tables where that is smaller with clang
 # (menu keys and pages, device switches, shell built-ins); not on hot paths.
 NO_JUMP_TABLES = kernel/menu.o fs/devfs.o user/shtest.o user/shprintf.o user/shflow.o
-$(NO_JUMP_TABLES:%=build/%) $(NO_JUMP_TABLES:%=build/compact/%): private CFLAGS += -fno-jump-tables
-build/compact/third_party/littlefs/lfs.o: private CFLAGS += -w
+$(NO_JUMP_TABLES:%=build/%) $(NO_JUMP_TABLES:%=build/compact/%): CFLAGS += -fno-jump-tables
+build/compact/third_party/littlefs/lfs.o: CFLAGS += -w
 $(COMPACT_LTO): build/compact/%.o: %.c build/.kernel-opt build/compact/.diag Makefile
 	@mkdir -p $(@D)
 	$(CLANG) $(CFLAGS) $(COMPACT_DEFS) -flto -MMD -MP -c $< -o $@

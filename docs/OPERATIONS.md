@@ -89,6 +89,31 @@ first boot. Boot and recovery commands such as `cat`, `dmesg`,
 - Keep Telnet, HTTP and TCP diagnostics on a trusted LAN. They do not
   authenticate clients.
 
+## Direct Ethernet and internet sharing on macOS
+
+When the Ethernet adapter is connected directly to the NUC140 and the Mac
+uses Wi-Fi (or a separate Ethernet interface) for internet access, use:
+
+```sh
+networksetup -listallhardwareports
+./tools/nnmacshare.sh status ETHERNET_IF BOARD_MAC UPLINK_IF
+sudo ./tools/nnmacshare.sh start ETHERNET_IF BOARD_MAC UPLINK_IF
+```
+
+Replace the placeholders with the direct USB Ethernet interface (for example,
+`en5`), the board MAC shown by nnnix `ifconfig`, and the Mac uplink
+(default `en0`). Use this on a dedicated cable only, not on a shared LAN.
+Turn off macOS Internet Sharing before starting. The helper runs in the
+foreground, offers DHCP only to that MAC on the selected interface, and uses
+`172.31.252.0/24` for the direct link. It refuses an overlapping route, another
+DHCP server, or an already configured Ethernet interface.
+
+Leave the terminal open, then run `dhcp` and `ifconfig` on the board. The Mac
+gateway should be `172.31.252.1` and the board should get an address from
+`.10` to `.30`. Use `host example.com` to check DNS. Press Ctrl-C in the Mac
+terminal to stop and remove the temporary interface address and NAT rules.
+The helper does not replace `/etc/pf.conf` or `/etc/bootpd.plist`.
+
 ## Tests without or with a board
 
 `make host-test` runs unit tests, fault models, synthetic media and network

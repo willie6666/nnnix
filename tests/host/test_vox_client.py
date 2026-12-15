@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Exercise the complete Vox UI and protocol over an isolated loopback socket."""
+import os
 import socket
 import subprocess
 import sys
@@ -155,7 +156,35 @@ def server_form(folder):
         no_connect('', ['127.0.0.1', port], 2)
 
 
+def workspace_oom(folder):
+    sim = [str(ROOT / 'build/host/sim_vox'), '-o', str(folder)]
+    env = dict(os.environ, NNNIX_SIM_NO_ALLOC='1')
+    # The menu/form is available even when no workspace can be reserved.
+    cancelled = subprocess.run([*sim, '100:shot', '200:esc'], env=env, capture_output=True, timeout=3)
+    assert cancelled.returncode == 0 and (folder / '000100.pbm').exists(), cancelled.stdout
+    # The actual socket connects, but Vox must close it without sending a
+    # handshake when allocation fails. Thus callbacks can never see NULL.
+    with socket.socket() as server:
+        server.bind(('127.0.0.1', 0))
+        server.listen()
+        server.settimeout(3)
+        args = [*sim, '--', '127.0.0.1', str(server.getsockname()[1])]
+        with subprocess.Popen(args, env=env, stdout=subprocess.PIPE) as proc:
+            try:
+                conn, _ = server.accept()
+                with conn:
+                    conn.settimeout(3)
+                    assert conn.recv(1) == b''
+                out, _ = proc.communicate(timeout=3)
+                assert proc.returncode == 1 and b'not enough RAM for the view' in out, out
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+
+
 def main():
+    with tempfile.TemporaryDirectory() as path:
+        workspace_oom(Path(path))
     with tempfile.TemporaryDirectory() as path:
         server_form(Path(path))
     with tempfile.TemporaryDirectory() as path:
@@ -226,7 +255,7 @@ def main():
         clicks = [f for f in frames if f[0] == 0x0e]
         assert [unpack_from('>BhBhB', f, 1) for f in clicks] == [(2, 0, 0, 1, 0), (2, 81, 0, 2, 0)], clicks
         assert b'\x0d\x02' in frames
-    print('test_vox_client: server form, survival, display, swap, use, mining, chat, respawn, furnace and chest passed')
+    print('test_vox_client: workspace OOM, server form, survival, display, swap, use, mining, chat, respawn, furnace and chest passed')
 
 
 if __name__ == '__main__':

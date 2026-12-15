@@ -270,7 +270,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     case SYS_GETCWD:
         return getcwd((char *)a, (size_t)b) ? (intptr_t)strlen((char *)a) : SYS_EINVAL;
     case SYS_LCDMODE: return 0;
-    case SYS_ALLOC: return (intptr_t)malloc((size_t)a);
+    case SYS_ALLOC: return getenv("NNNIX_SIM_NO_ALLOC") ? 0 : (intptr_t)malloc((size_t)a);
     case SYS_FREE: free((void *)a); return 0;
     case SYS_CLOSE:
         if (file_of(a)) { fclose(files[a - FD_FILE]); files[a - FD_FILE] = 0; }

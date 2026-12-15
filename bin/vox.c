@@ -121,8 +121,8 @@ static struct {
  * 2 bits a pixel (see pump()). A chest's items (cursor 64 on) use the same
  * memory: while a window is open the view is not shown, and it is drawn
  * again before it is. */
-static union { uint8_t view[6][2][64]; struct item box[54]; } big;
-#define view big.view
+static union { uint8_t view[6][2][64]; struct item box[54]; } *big;
+#define view (big->view)
 static struct {
     uint32_t next;
     uint8_t phase, pages, ui, title;     /* pages: bit i, page i shows the view; ui: a text page; title: the title screen (1 connecting, 2 loading) */
@@ -132,7 +132,7 @@ static struct {
 
 __attribute__((noinline)) static struct item *hand(void) { return &ui.slot[36 + ui.selected]; }
 /* The item at cursor K: window 0's 0..45, a workbench's or furnace's 46.., a box's 64.. */
-__attribute__((noinline)) static struct item *at(unsigned k) { return k >= 64 ? &big.box[k - 64] : &ui.slot[k]; }
+__attribute__((noinline)) static struct item *at(unsigned k) { return k >= 64 ? &big->box[k - 64] : &ui.slot[k]; }
 static unsigned item_id(const struct item *s) { return s->hi * 256u + s->lo; }
 
 /* How long mining the block WORD (id << 4 | meta) takes with the held item
@@ -237,7 +237,7 @@ static void update(int id, const uint8_t *b, unsigned n)
         ui.cursor = kind == TABLE ? 9 : kind == FURNACE ? 46 : 64;
         ui.pending = ui.top = 0;
         memset(ui.prop, 0, sizeof ui.prop);
-        if (kind == BOX) { gray.pages = 0; memset(big.box, 0, sizeof big.box); }   /* the view leaves the screen first */
+        if (kind == BOX) { gray.pages = 0; memset(big->box, 0, sizeof big->box); }   /* the view leaves the screen first */
     } else if (id == 0x31 && n >= 5 && b[0] == ui.window && !b[1] && b[2] < 4) {   /* a furnace's fire and progress */
         ui.prop[b[2]] = (uint16_t)(b[3] * 256u + b[4]);
     } else if (id == 0x2e && n && b[0] == ui.window) {
@@ -1325,9 +1325,14 @@ int cmd_vox(int argc, char **argv)
     gray.host = host;
     screen(1);
     vs_init();
-    vp_init(&vp, &sink);
     if (connect(&addr)) me.end = "could not connect";
+    /* This large workspace is not needed by the loader, server form,
+     * connection screen or filesystem sweep. Get it before parsing any packets
+     * because opening a chest can immediately populate it inside vp_feed. */
+    else if (!(big = sys_alloc(sizeof *big))) me.end = "not enough RAM for the view";
     else {
+        memset(big, 0, sizeof *big);
+        vp_init(&vp, &sink);
         begin(0x00);                                    /* Handshake: protocol 47, then login */
         put_varint(47);
         put_string(host);
@@ -1342,6 +1347,7 @@ int cmd_vox(int argc, char **argv)
     if (sock >= 0) sys_close(sock);
     if (ui.seg) sys_close(0);
     gray.pages = gray.ui = 0;
+    if (big) sys_free(big);
     nngray4_divider(NNGRAY4_KERNEL_DIV);
     sys_lcdmode(NN_LCD_NORMAL);
     game_close();

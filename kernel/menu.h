@@ -24,6 +24,7 @@ int menu_key(struct menu *m, int key);   /* kd, debounced press, returns MENU_* 
 /* A mouse report: moves the pointer, selects what it is over, and returns the
  * key a click or the wheel stands for (5 open, 1 back, 2/8 move), or 0. */
 int menu_mouse(struct menu *m, int buttons, int dx, int dy, int wheel);
+int menu_finish_load(const struct menu *m); /* kd, after joining a successful load */
 void menu_worker(void *arg);             /* short-lived file scan / NXE launcher */
 /* Pictures in the LCD's layout, four shades in two planes: lo holds bit 0 of
  * each level, hi bit 1 (as nngray4.h). hi alone is a one-bit picture, dark

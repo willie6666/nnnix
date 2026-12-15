@@ -10,7 +10,7 @@ static union {
     struct loaded_image align;
     uint8_t buf[128];
 } heap;
-static unsigned offset, allocated, locked, closed, probes, fail_alloc;
+static unsigned offset, allocated, locked, closed, probes, fail_alloc, spawns, fail_spawn;
 
 uint32_t lfs_crc(uint32_t crc, const void *buf, size_t n)
 {
@@ -86,6 +86,8 @@ int spawn_child(const struct nn_spawn *r, struct loaded_image *p, struct task **
     const uint8_t *sb = (const uint8_t *)(p + 1);
     CHECK(sb[0] == 0 && sb[3] == 0);
     CHECK(!memcmp(sb + 4, &fixture.text, sizeof fixture.text));
+    ++spawns;
+    if (fail_spawn) return SYS_ENOMEM;
     xip_release(p);
     return 2;
 }
@@ -108,5 +110,18 @@ int main(void)
     CHECK_EQ_INT(probes, 1);
     CHECK_EQ_INT(closed, 2);
     CHECK(!locked && !allocated);
+    struct exec_image image;
+    CHECK_EQ_INT(exec_load(req.path, &image), 0);
+    CHECK_EQ_INT(spawns, 1);     /* worker does not create a child or its stack */
+    CHECK_EQ_INT(closed, 3);
+    CHECK(image.block && allocated && !locked);
+    CHECK_EQ_INT(exec_start(&image, 0, 0), SYS_EINVAL);
+    CHECK(!image.block && !allocated);
+    CHECK_EQ_INT(spawns, 1);
+    CHECK_EQ_INT(exec_load(req.path, &image), 0);
+    fail_spawn = 1;
+    CHECK_EQ_INT(exec_start(&image, &req, 0), SYS_ENOMEM);
+    CHECK(!image.block && !allocated);   /* failed child doesn't pin APROM/RAM */
+    CHECK_EQ_INT(spawns, 2);
     return check_summary("test_exec");
 }

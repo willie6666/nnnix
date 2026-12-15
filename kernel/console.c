@@ -692,6 +692,10 @@ void console_poll(int ready)
     if (menu && menu->worker) {
         if (menu->worker->state != TASK_ZOMBIE) return;
         int result = task_join(menu->worker, 0);
+        if (menu->busy == MENU_LOAD) {
+            if (!result) result = menu_finish_load(menu);
+            else launch_finish(0);
+        }
         mutex_lock(&lcd_lock);
         menu->worker = 0;
         menu->error = result;

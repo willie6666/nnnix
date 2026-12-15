@@ -151,10 +151,9 @@ int exec_is_program_code(uint32_t pc)
     return (pc >= xip_base() && pc < 0x20000u) || (pc >= 0x20000000u && pc < 0x20004000u);
 }
 
-static int load_program(const struct nn_exec *req, struct task **paused)
+int exec_load(const char *path, struct exec_image *out)
 {
-    if (!req || !req->path || !req->argv || req->argc < 1 || req->argc > 12) return SYS_EINVAL;
-    struct file_at f = { vfs_open(req->path, O_RDONLY), 0 };
+    struct file_at f = { vfs_open(path, O_RDONLY), 0 };
     if (f.fd < 0) return f.fd;
     struct nxe_header h;
     int e = read_at(&f, 0, &h, sizeof h);
@@ -197,12 +196,30 @@ static int load_program(const struct nn_exec *req, struct task **paused)
     vfs_close(f.fd);
     if (e) { kfree(block); return e; }
     memset(sb + h.data, 0, h.bss);
-    struct nn_spawn sp = { (int (*)(int, char **))(void *)(text + h.entry), req->argv, req->argc,
-                           req->fd_in, req->fd_out, h.stack ? h.stack : DEFAULT_STACK };
-    int pid = spawn_child(&sp, block, paused);
+    *out = (struct exec_image){ block, (int (*)(int, char **))(void *)(text + h.entry),
+                                h.stack ? h.stack : DEFAULT_STACK };
+    return 0;
+}
+
+int exec_start(struct exec_image *image, const struct nn_exec *req, struct task **paused)
+{
+    struct loaded_image *block = image->block;
+    int pid = SYS_EINVAL;
+    if (req) {
+        struct nn_spawn sp = { image->entry, req->argv, req->argc, req->fd_in, req->fd_out, image->stack };
+        pid = spawn_child(&sp, block, paused);
+    }
     if (pid < 0) xip_release(block);
+    image->block = 0;
     return pid;
 }
 
-int exec_program(const struct nn_exec *req) { return load_program(req, 0); }
-int exec_prepare(const struct nn_exec *req, struct task **paused) { return load_program(req, paused); }
+int exec_prepare(const struct nn_exec *req, struct task **paused)
+{
+    if (!req || !req->path || !req->argv || req->argc < 1 || req->argc > 12) return SYS_EINVAL;
+    struct exec_image image;
+    int e = exec_load(req->path, &image);
+    return e ? e : exec_start(&image, req, paused);
+}
+
+int exec_program(const struct nn_exec *req) { return exec_prepare(req, 0); }

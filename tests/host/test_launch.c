@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Exercise the real handoff state machine, including blocking-load races. */
 #include "../../kernel/launch.h"
+#include "../../kernel/exec.h"
+#include "../../kernel/xip.h"
 #include "../../kernel/task.h"
 #include "../../lib/sys.h"
 #include "check.h"
@@ -22,6 +24,31 @@ int exec_prepare(const struct nn_exec *r, struct task **out)
         launch_poll();
         CHECK_EQ_INT(starts, 0);
     }
+    if (result < 0) return result;
+    child = (struct task){ .pid = (uint16_t)result, .state = TASK_SLEEPING };
+    *out = &child;
+    return result;
+}
+static struct loaded_image staged;
+static int staged_live, stage_starts;
+int exec_load(const char *path, struct exec_image *out)
+{
+    CHECK(path == req.path);
+    CHECK(launch_active());
+    CHECK_EQ_INT(launch_program(&req), SYS_EBUSY);
+    if (result < 0) return result;
+    out->block = &staged;
+    staged_live = 1;
+    return 0;
+}
+int exec_start(struct exec_image *image, const struct nn_exec *r, struct task **out)
+{
+    CHECK(staged_live && image->block == &staged);
+    CHECK(!r || r == &req);
+    staged_live = 0;
+    image->block = 0;
+    if (!r) return SYS_EINVAL;
+    ++stage_starts;
     if (result < 0) return result;
     child = (struct task){ .pid = (uint16_t)result, .state = TASK_SLEEPING };
     *out = &child;
@@ -77,5 +104,39 @@ int main(void)
         tty_refs = 0; launch_poll(); CHECK(!launch_active());
         launch_poll(); CHECK_EQ_INT(joins, cycle + 1);
     }
+    result = SYS_ENOMEM;
+    CHECK_EQ_INT(launch_load(req.path), SYS_ENOMEM);
+    CHECK(!launch_active() && !staged_live);
+    for (int i = 0; i < 3; ++i) {
+        result = 31;
+        CHECK_EQ_INT(launch_load(req.path), 0);
+        CHECK(launch_active() && staged_live);
+        CHECK_EQ_INT(launch_finish(&req), SYS_EBUSY);
+        CHECK_EQ_INT(launch_program(&req), SYS_EBUSY);
+        launch_task_reaped(99);
+        CHECK_EQ_INT(launch_finish(&req), SYS_EBUSY);
+        CHECK(staged_live);
+        /* The real reaper issues this only after child stack/cwd are freed. */
+        launch_task_reaped(shell.pid);
+        CHECK_EQ_INT(launch_program(&req), SYS_EBUSY); /* stage keeps reservation */
+        if (i == 0) CHECK_EQ_INT(launch_finish(0), SYS_EINVAL); /* cancel */
+        if (i == 1) {
+            result = SYS_ENOMEM;
+            CHECK_EQ_INT(launch_finish(&req), SYS_ENOMEM); /* spawn failure */
+        }
+        if (i == 2) {
+            CHECK_EQ_INT(launch_finish(&req), 31);
+            CHECK(launch_active() && !staged_live);
+            tty_refs = 1;
+            launch_poll(); launch_poll();
+            CHECK_EQ_INT(starts, 4);
+            child.state = TASK_ZOMBIE;
+            launch_poll();
+            tty_refs = 0;
+            launch_poll();
+        }
+        CHECK(!launch_active() && !staged_live);
+    }
+    CHECK_EQ_INT(stage_starts, 2);
     return check_summary("test_launch");
 }

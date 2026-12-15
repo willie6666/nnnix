@@ -48,21 +48,29 @@ static int scan_videos(struct menu *m)
     return r < 0 ? r : 0;
 }
 
+static const char *menu_program(const struct menu *m)
+{
+    return m->page == VIDEO ? "/bin/play" : m->page == GAMES ? games[m->row] : games[0];
+}
+
 void menu_worker(void *arg)
 {
     struct menu *m = arg;
-    if (m->busy == MENU_SCAN) task_exit(scan_videos(m));
+    task_exit(m->busy == MENU_SCAN ? scan_videos(m) : launch_load(menu_program(m)));
+}
+
+int menu_finish_load(const struct menu *m)
+{
     char path[NN_PATH_MAX];
-    const char *file = m->page == VIDEO ? "/bin/play" :
-                       m->page == GAMES ? games[m->row] : games[0];
+    const char *file = menu_program(m);
     if (m->page == VIDEO) nn_snprintf(path, sizeof path, "/usb/%s", m->video[m->field]);
     else strcpy(path, m->page == GAMES ? "/home" : "/usb");
     int slide = m->page == APPS || (m->page == GAMES && !m->row);
     char *argv[] = { (char *)file + 5, path, "-v", "7", "-k", 0 };
     int argc = slide ? 4 + slide_knob : m->page == VIDEO ? 2 : 1;
     struct nn_exec req = { file, argv, argc, -1, -1 };
-    int pid = launch_program(&req);
-    task_exit(pid < 0 ? pid : 0);
+    int pid = launch_finish(&req);
+    return pid < 0 ? pid : 0;
 }
 
 static uint8_t *octet(struct menu *m)

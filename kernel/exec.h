@@ -12,6 +12,15 @@ extern const struct nn_lib nn_lib;
 struct loaded_image;
 struct task;
 int spawn_child(const struct nn_spawn *req, struct loaded_image *image, struct task **paused);
+/* Stage an image without a second task/stack. A staged image keeps its XIP
+ * slot until exec_start consumes it (a null request discards it). */
+struct exec_image {
+    struct loaded_image *block;
+    int (*entry)(int, char **);
+    uint32_t stack;
+};
+int exec_load(const char *path, struct exec_image *out);
+int exec_start(struct exec_image *image, const struct nn_exec *req, struct task **paused);
 /* Load an NXE file (text preferably in APROM) and start it; pid or an error. */
 int exec_program(const struct nn_exec *req);
 /* Like exec_program, but leave the task paused for the launch manager. */

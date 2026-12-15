@@ -13,16 +13,14 @@ static struct nn_netcfg config = {
 static int last_op, history = 512;
 static const char *launch_path;
 static int launch_argc;
-static char source[NN_PATH_MAX];
 int launch_finish(const struct nn_exec *req)
 {
     launch_path = req->path;
     launch_argc = req->argc;
-    if (req->argc > 1) strcpy(source, req->argv[1]);
-    if (!strcmp(req->path, "/bin/slide")) {
-        CHECK_EQ_INT(strcmp(req->argv[2], "-v"), 0);
-        CHECK_EQ_INT(strcmp(req->argv[3], "7"), 0);
-        if (req->argc == 5) CHECK_EQ_INT(strcmp(req->argv[4], "-k"), 0);
+    if (!strcmp(req->path, "/bin/slide")) {   /* no folder: Slide's own menu */
+        CHECK_EQ_INT(strcmp(req->argv[1], "-v"), 0);
+        CHECK_EQ_INT(strcmp(req->argv[2], "7"), 0);
+        if (req->argc == 4) CHECK_EQ_INT(strcmp(req->argv[3], "-k"), 0);
     }
     return 1;
 }
@@ -106,28 +104,29 @@ int main(void)
     screen("Console");
     CHECK(memcmp(initial, bytes+1, LCD_FRAME));
     CHECK_EQ_INT(press("65"), MENU_SHELL);
-    CHECK_EQ_INT(press("4455"), MENU_IDLE);
-    screen("SOURCE");
-    screen("Internal");
-    screen("USB");
-    CHECK_EQ_INT(press("5"), MENU_LOAD);
-    CHECK_EQ_INT(menu_finish_load(&m), 0);
-    CHECK(!strcmp(launch_path, "/bin/slide") && !strcmp(source, "/home"));
-    CHECK_EQ_INT(launch_argc, 5);
-    CHECK_EQ_INT(press("85"), MENU_LOAD);
-    CHECK_EQ_INT(menu_finish_load(&m), 0);
-    CHECK(!strcmp(launch_path, "/bin/slide") && !strcmp(source, "/usb"));
-    CHECK_EQ_INT(menu_key(&m, 10), MENU_IDLE);
+    CHECK_EQ_INT(press("4455"), MENU_LOAD);   /* Slide picks its own source */
     CHECK_EQ_INT(m.page, GAMES);
     CHECK_EQ_INT(m.row, 0);
-    press("5");
+    CHECK_EQ_INT(menu_finish_load(&m), 0);
+    CHECK(!strcmp(launch_path, "/bin/slide"));
+    CHECK_EQ_INT(launch_argc, 4);
+    CHECK_EQ_INT(press("186658885"), MENU_IDLE);   /* System: Slide VR1 off */
+    screen("Off");
+    CHECK_EQ_INT(press("184455"), MENU_LOAD);
+    CHECK_EQ_INT(menu_finish_load(&m), 0);
+    CHECK_EQ_INT(launch_argc, 3);
+    CHECK_EQ_INT(press("186658885"), MENU_IDLE);   /* and on again */
+    CHECK_EQ_INT(press("184455"), MENU_LOAD);
+    CHECK_EQ_INT(menu_finish_load(&m), 0);
+    CHECK_EQ_INT(launch_argc, 4);
     CHECK_EQ_INT(menu_mouse(&m, 1, 40, 24 * 4, 0), 5);
     CHECK_EQ_INT(m.row, 1);
     CHECK_EQ_INT(press("5"), MENU_LOAD);
     CHECK_EQ_INT(menu_finish_load(&m), 0);
-    CHECK(!strcmp(source, "/usb"));
+    CHECK(!strcmp(launch_path, "/bin/snake"));
+    CHECK_EQ_INT(launch_argc, 1);
     CHECK_EQ_INT(menu_mouse(&m, 2, 0, 0, 0), 1);
-    CHECK_EQ_INT(press("185"), MENU_LOAD);
+    CHECK_EQ_INT(press("5"), MENU_LOAD);
     CHECK_EQ_INT(m.row, 1);
     press("888");                     /* the fifth game: the list scrolls */
     screen("Vox");

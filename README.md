@@ -124,7 +124,8 @@ pid name prio state stack_used stack_size cpu_ms
   Ctrl-C or SW_INT restores the console. No LCD-specific command is needed.
 - Games on the LCD: `snake`, `tetris`, `flappy` and `slide` (`bin/`, sharing `bin/game.c`), with the keyboard,
   mouse or keypad; they also run on the host with a simulated clock and screenshots (`tests/host/game_sim.c`).
-  `slide` plays melodies converted from trombone-game charts by `tools/mkslide.py`
+  `slide` plays melodies converted from trombone-game charts by `tools/mkslide.py`, from a gray menu of
+  folders and songs kept in `/etc/slide` (a picker adds them)
 - Firmware updates: `fwupdate FILE` (or `tools/nnupdate.py` from the NanoPi) stages an image in the SPI flash;
   the LDROM bootloader (`boot/`) installs it and repeats an installation that a reset or power loss cut short
 - Network: `ifconfig`, a DHCP client with lease renewal in the kernel daemon, `netstat`, `service` (telnetd,

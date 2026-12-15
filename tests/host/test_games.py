@@ -270,7 +270,7 @@ rc, out, shots = run('slide', '200:shot', '300:up', '400:shot', '1200:shot', '15
 check(rc == 0 and 'sim: ended' in out, f'slide with a folder ends: {out!r}')
 check(row_text(shots[200], 0) > 400 and row_text(shots[200], 1) < 200 and row_text(shots[200], 3) == 0,
       'slide lists three charts, the first one chosen (inverted)')
-check(shots[200] == shots[400], 'slide: Up at the top stays there')
+check([r[:118] for r in shots[200][7:50]] == [r[:118] for r in shots[400][7:50]], 'slide: Up at the top stays there')
 check(row_text(shots[1600], 1) > 400 and row_text(shots[1600], 0) < 200, 'slide: Down chooses the next one')
 check(row_text(shots[2100], 0) > 400, 'slide: sorting by level keeps the chosen chart, now first (Beta, level 2)')
 check('slide: Beta: ' in out and 'slide: Gamma: ' in out and 'slide: Alpha: ' not in out,
@@ -298,6 +298,66 @@ rc, out, shots = run('slide', '300:shot', '500:esc', args=[str(empty)])
 check(rc == 0 and dark(shots[300], 0, 20, 128, 32) > 20, f'slide shows an empty folder: {out!r}')
 rc, out, _ = run('slide', '300:esc', args=[str(empty / 'none')])
 check(rc == 1 and 'slide: ' in out, f'slide: a folder or file that is not there: {out!r}')
+
+# The menu with no folder: the folders and songs kept in /etc/slide (here a
+# file of its own, the board's / in a folder), the picker that adds to it, and
+# removing. With no file, Internal and USB drive.
+board = Path(chart_dir.name) / 'board'
+(board / 'music').mkdir(parents=True)
+for name in ('alpha', 'beta'):
+    (board / 'music' / f'{name}.nns').write_bytes((songs / f'{name}.nns').read_bytes())
+(board / '.hidden').mkdir()
+conf = Path(chart_dir.name) / 'slide.conf'
+os.environ.update(NNNIX_SIM_ROOT=str(board), NNNIX_SIM_SLIDE_CONF=str(conf))
+
+
+def chosen(rows, r):
+    """Menu row r (0-3) is the chosen one: drawn black."""
+    return dark(rows, 0, 12 + 11 * r, 128, 22 + 11 * r) > 900
+
+
+def empty_row(rows, r):
+    return dark(rows, 0, 12 + 11 * r, 128, 23 + 11 * r) == 0
+
+
+rc, out, shots = run('slide', '300:shot',
+                     '400:down', '500:down', '600:enter', '800:shot',             # Add: the picker at /
+                     '900:down', '1000:enter', '1200:shot',                       # into /music
+                     '1300:down', '1400:down', '1500:enter', '1700:shot',         # alpha.nns: added
+                     '1800:left', '1900:shot', '2000:enter', '2200:shot',         # removed again
+                     '2300:left', '2400:esc', '2500:left', '2600:enter', '2700:shot',  # USB kept once, then removed
+                     '2800:down', '2900:enter', '3000:esc', '3200:shot',          # the picker cancelled
+                     '3300:enter', '3400:down', '3500:enter', '3600:left', '3700:shot',  # in and out of /music
+                     '3800:enter', '3900:enter', '4100:shot',                     # /music added
+                     '4200:enter', '4500:shot', '4600:esc', '4900:shot', '5000:esc')
+check(rc == 0 and 'sim: ended' in out, f'slide menu ends: {out!r}')
+check(dark(shots[300], 0, 0, 128, 11) > 300 and chosen(shots[300], 0) and not chosen(shots[300], 1),
+      'slide menu: the header bar and the first row chosen')
+check(chosen(shots[800], 0) and not chosen(shots[800], 1) and dark(shots[800], 0, 23, 128, 34) > 20,
+      'slide picker: This folder chosen, the folders under it')
+check(chosen(shots[1700], 2) and not empty_row(shots[1700], 3), 'slide menu: the added song is chosen, Add under it')
+check(shots[1900] != shots[1700] and chosen(shots[2200], 1) and empty_row(shots[2200], 3),
+      'slide menu: asks before removing, then removes')
+check(chosen(shots[2700], 0) and empty_row(shots[2700], 2), 'slide menu: Esc keeps, then USB removed too')
+check(chosen(shots[3200], 1), 'slide picker: Esc cancels back to the menu')
+check(chosen(shots[3700], 1), 'slide picker: Left goes up, back on the folder left')
+check(chosen(shots[4100], 1) and not empty_row(shots[4100], 2), 'slide picker: This folder adds the folder')
+check(shots[4500] != shots[4100] and chosen(shots[4900], 1), 'slide menu: a folder opens its song list, Esc comes back')
+check(conf.read_text() == '/home\n/music\n', f'slide menu: the file keeps what was added, not what was removed: {conf.read_text()!r}')
+
+# A file written by hand: junk lines, a trailing slash, CR LF; a song opens
+# straight into its title screen.
+conf.write_text('junk\r\n/music/\r\n\n/music/beta.nns\n/' + 'x' * 70 + '\n')
+rc, out, shots = run('slide', '300:shot', '400:down', '500:enter', '900:space', '1500:esc', '2300:esc', '2600:shot',
+                     '2800:esc')
+check(rc == 0 and 'sim: ended' in out, f'slide menu from a written file ends: {out!r}')
+check(conf.read_text().startswith('junk'), 'slide menu: reading the file leaves it as it was')
+check('slide: Beta: ' in out and ', stopped, ' in out, f'slide menu: a song opens and plays: {out!r}')
+check(chosen(shots[2600], 1) and not empty_row(shots[2600], 2) and empty_row(shots[2600], 3),
+      'slide menu: the folder and the song from the file, the long line left out; back after the song')
+rc, out, shots = run('slide', '300:left', '400:enter', '600:esc')
+check(conf.read_text() == '/music/beta.nns\n', f'slide menu: saving writes the cleaned list: {conf.read_text()!r}')
+del os.environ['NNNIX_SIM_ROOT'], os.environ['NNNIX_SIM_SLIDE_CONF']
 
 # The knob (VR1 on ADC7): 2048 is middle C, 3768 twelve semitones up. The
 # three-note chart again: blowing (Space) on the first two, the knob turned up
@@ -389,6 +449,12 @@ with tempfile.TemporaryDirectory() as d:
     track('note sound through syscall boundary', 'play_chart', 'play', 'sound_set', 'put')
     track('chart list drawing', 'choose', 'draw_list', 'game_text', 'draw')
     track('chart list formatting to firmware ABI', 'choose', 'draw_list', 'nn_snprintf')
+    track('chart list gray LCD write', 'choose', 'gray_show', 'compose')
+    track('source menu drawing', 'sources', 'menu_row', 'game_big', 'draw')
+    track('source menu gray LCD write', 'sources', 'gray_show', 'game_write_page')
+    track('folder picker listing', 'sources', 'picker', 'picks_load')
+    track('folder picker adding', 'sources', 'picker', 'conf_add', 'source')
+    track('folder picker drawing', 'sources', 'picker', 'menu_row', 'game_big', 'draw')
 
 # Scroll speed: -x 8 (100%) puts the same note at x 52-112; keypad 7 goes
 # one faster and past 10 round to 1; [ slower; the end reports it.

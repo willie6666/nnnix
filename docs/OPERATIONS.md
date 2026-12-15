@@ -27,9 +27,10 @@ diagnostic transfer benchmarks, the raw SPI flash dump, scheduler demos
 and fault-injection commands. Its larger XIP region fits Vox, and
 `make standard` checks the Vox slot. Slot sizes include alignment and
 headers. A slot that fits does not guarantee enough run-time RAM: use the
-launcher or `launch vox` to free the shell's RAM. To check that Slide still
-fits on Diagnostic, run `make diagnostic` and then
-`python3 tools/nnsize.py --require slide build/nnnix.bin`.
+launcher or `launch vox` to free the shell's RAM. Slide, with its gray menu
+and folder picker, also needs Standard's XIP region: its slot (about 20 KiB)
+is larger than Diagnostic's 16 KiB. To check it, run `make compact` and then
+`python3 tools/nnsize.py --require slide build/compact/nnnix.bin`.
 
 Diagnostic listens on TCP port 5000. Standard does not listen there by
 default; Telnet, HTTP file transfer and network firmware updates don't

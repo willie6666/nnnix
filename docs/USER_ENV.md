@@ -641,7 +641,7 @@ and down. The pointer hides when a key is pressed.
 
 | Tile | Actions |
 | --- | --- |
-| Games | Launch Slide (then choose Internal or USB), Snake, Tetris, Flappy or Vox (the list scrolls to its fifth row; Vox opens a server connection screen). Slide starts at volume 7 (keypad 3/9 change it) with VR1 setting the pitch (keypad 6 toggles it). Use 1 to leave a game or go back through Slide's screens. SW_INT stops the running game. |
+| Games | Launch Slide (its own menu of folders and songs), Snake, Tetris, Flappy or Vox (the list scrolls to its fifth row; Vox opens a server connection screen). Slide starts at volume 7 (keypad 3/9 change it) with VR1 setting the pitch (keypad 6 toggles it). Use 1 to leave a game or go back through Slide's screens. SW_INT stops the running game. |
 | Apps | USB video lists the first four `.nnv` files at the root of `/usb`. Press 5 to play, SW_INT to stop. Stopwatch uses 5 to start/pause and 9 to reset. Key tester highlights the last key pressed, including 1, so use SW_INT to go back. |
 | Console | Open `nsh`. Enter on a keyboard is a shortcut to Console. Type `exit` or press SW_INT at an empty prompt to return. |
 | Network | Select IP and use 4/6 for addresses, MAC and lease details. DHCP requests a lease. Set static IP edits the IP, mask, gateway and DNS. Services toggles Telnet and HTTP. Only enable them on a trusted LAN. |
@@ -975,8 +975,9 @@ are skipped; the server keeps the full stack.
 
 ### slide: a melody game for a slide instrument
 
-`slide` (or `slide DIR`) lists the charts in the current folder (or DIR) to
-choose one; `slide FILE.nns` plays one straight away. A song scrolls its melody
+`slide` opens its menu of folders and songs; `slide DIR` lists the charts in
+DIR to choose one (`slide .` the current folder); `slide FILE.nns` plays one
+straight away. A song scrolls its melody
 from right to left. Hold the pitch cursor
 on each note while it crosses the dotted line at the left, and blow for as
 long as the note lasts; some notes glide from one pitch to another. The
@@ -1036,6 +1037,26 @@ in `-l LANG`, `zh-Hant` by default), length, tempo and note density, searchable
 and sortable, each with the `slide` command to copy (`-b` sets the board folder,
 `/home/slide` by default).
 
+The menu, in four-level gray like the launcher, lists folders and songs.
+Choosing a folder opens its song list, and choosing a song opens it straight
+away. The list is kept in `/etc/slide`, one path a line (lines that do not
+start with `/`, and past 16, are skipped). Without that file the menu shows
+Internal (`/home`) and USB drive (`/usb`). A row that is not there now (a USB
+drive taken out) shows "Not here".
+
+| | keypad | keyboard | mouse |
+| --- | --- | --- | --- |
+| choose | 2 / 8 | Up / Down | move |
+| open the folder or song | 5 | Enter, Space | click |
+| remove from the menu (5 again to confirm; the files stay) | 4 | Left | |
+| leave | 1 | Esc, q | |
+
+The last row, Add folder/song, opens a picker at `/`: folders first, then
+`.nns` files. 5 on a folder goes into it, 5 on a file adds it, and This
+folder adds the folder you are in. `..` or 4 goes up, 1 cancels. What was
+added is saved to `/etc/slide` at once, and it can also be edited by hand
+(`nncp.py put` a file of paths there).
+
 The song list:
 
 | | keypad | keyboard | mouse |
@@ -1075,7 +1096,8 @@ smears from about 20 frames a second; writing a frame takes 4.6 ms, so faster
 writes or a faster controller scan do not help), so slower notes, which move
 fewer pixels a frame, keep glides readable.
 
-Slide's XIP slot and RAM requirements are reported by `make size-standard` or `make size-diagnostic`.
+Slide's XIP slot and RAM requirements are reported by `make size-standard` or `make size-diagnostic`;
+since its menu and picker it fits Standard's XIP region only.
 The game uses about 4.1 KiB of heap while a song plays. Backing tracks are
 not played yet.
 

@@ -7,7 +7,8 @@
  * (or W/S, keypad 2/8) step a semitone each press and repeat while held. Esc,
  * q or keypad 1 stop.
  *
- *   slide [OPTIONS] [DIR]          choose a song from the .nns files in DIR (.)
+ *   slide [OPTIONS]                the menu: the folders and songs in /etc/slide
+ *   slide [OPTIONS] DIR            choose a song from the .nns files in DIR
  *   slide [OPTIONS] FILE.nns       play one
  *   -q  no sound      -v  volume 0-10 (0: silent); also - and =, keypad 3 and 9, the wheel
  *   -x  scroll speed 1-10 (4): 30 40 50 60 70 80 90 100 120 150% of the chart's;
@@ -18,6 +19,13 @@
  *       others are synthesized, and this buzzer plays them quietly unless loud)
  *   -s  mouse sensitivity, 1/64 semitone per count (4)
  *   -o  octaves the buzzer plays above the chart (1; 0-2)
+ *
+ * The menu (four-level gray, like the launcher): the folders and songs kept
+ * in /etc/slide, a path a line (without it, /home as Internal and /usb as USB
+ * drive). Up/Down (keypad 2/8, the mouse) choose; Enter (keypad 5) opens;
+ * Left (keypad 4) asks to remove the row from the menu (5 removes it, any
+ * other key keeps it; the files stay); the last row, Add, opens a folder
+ * picker from / that adds a folder (This folder) or a .nns file. Esc leaves.
  *
  * The song list: Up/Down (keypad 2/8, the mouse) choose, and after a moment
  * the buzzer plays the song's melody; Left/Right (keypad 4) change the order
@@ -33,6 +41,7 @@
 #include "../lib/string.h"
 #include "../lib/sys.h"
 #include "../user/cmds.h"
+#include "nngray4.h"
 
 #define FRAME_MS 25u
 #define CURSOR_X 20                   /* the line notes are played at */
@@ -369,6 +378,159 @@ static void sound_stop(void)
     snd = -1;
 }
 
+/* --- gray menus ------------------------------------------------------------ */
+
+/* The menus (sources, folders, songs) in four shades, as the launcher draws
+ * them and with sdk/include/nngray4.h's timing: the picture is drawn black
+ * and white in game_fb(), and shade() lays gray over parts of it; each scan
+ * of the panel shows one of three phases of it, so a gray is that phase's
+ * dots. The songs themselves stay black and white at the usual scan. */
+#define SHADES 14
+enum { UNDER, AROUND, OVER, TINT };     /* gray under the drawing, around it (the drawn turns white), over it, or the drawn in gray */
+static struct shade { uint8_t x0, x1, y0, y1, level, how; } shades[SHADES];
+static unsigned shades_n;
+static struct { uint32_t next; uint8_t phase, on, failed; } gray;
+static uint8_t gray_out[GAME_W];        /* one page for the LCD */
+
+static void shade(int x, int y, int w, int h, unsigned level, unsigned how)
+{
+    if (shades_n < SHADES) shades[shades_n++] = (struct shade){ (uint8_t)x, (uint8_t)(x + w), (uint8_t)y, (uint8_t)(y + h),
+                                                              (uint8_t)level, (uint8_t)how };
+}
+
+static void menu_clear(void)
+{
+    game_clear();
+    shades_n = 0;
+}
+
+/* Page p of the picture for phase `phase`, in gray_out. */
+static void compose(unsigned p, unsigned phase)
+{
+    const uint8_t (*m)[8] = nngray4_phase_masks[phase];
+    memcpy(gray_out, game_fb() + p * GAME_W, GAME_W);
+    for (unsigned i = 0; i < shades_n; ++i) {
+        const struct shade *s = &shades[i];
+        int top = (int)s->y0 - (int)p * 8, bottom = (int)s->y1 - (int)p * 8;
+        if (bottom <= 0 || top >= 8) continue;
+        unsigned rows = (0xffu << (top > 0 ? top : 0)) & (0xffu >> (bottom < 8 ? 8 - bottom : 0)) & 0xffu;
+        for (unsigned x = s->x0; x < s->x1 && x < GAME_W; ++x) {
+            unsigned d = rows & (s->level > 2 ? 0xffu : s->level ? m[s->level - 1][x & 7] : 0u), q = gray_out[x];
+            gray_out[x] = (uint8_t)(s->how == UNDER ? q | d : s->how == AROUND ? (q & ~rows) | (d & ~q)
+                                    : s->how == OVER ? (q & ~rows) | d : (q & ~rows) | (q & d));
+        }
+    }
+}
+
+static void gray_on(void)
+{
+    if (gray.on || gray.failed) return;
+    if (sys_lcdmode(NN_LCD_FAST) < 0) { gray.failed = 1; return; }    /* an older firmware: dots, no flicker */
+    nngray4_divider(NNGRAY4_DIV);
+    gray.next = nngray4_micros() + 2u * NNGRAY4_US;
+    gray.on = 1;
+}
+
+/* Back to the kernel's scan and SPI speed (the songs, and before leaving). */
+static void gray_off(void)
+{
+    if (!gray.on) return;
+    nngray4_divider(NNGRAY4_KERNEL_DIV);
+    sys_lcdmode(NN_LCD_NORMAL);
+    gray.on = 0;
+}
+
+/* Show the picture: one cycle of the three phases (31.6 ms), reading the
+ * keys between them. Without gray, one phase's dots for 25 ms. */
+__attribute__((noinline)) static void gray_show(void)
+{
+    gray_on();
+    if (!gray.on) {
+        for (unsigned p = 0; p < 8; ++p) { compose(p, 0); game_write_page((int)p, gray_out); }
+        game_wait_until(sys_uptime() + FRAME_MS);
+        return;
+    }
+    for (unsigned n = 0; n < NNGRAY4_PHASES; ++n) {
+        if ((int32_t)(nngray4_micros() - gray.next) > (int32_t)NNGRAY4_LATE_US) gray.next = nngray4_micros() + 1000u;
+        for (unsigned p = 0; p < 8; ++p) {
+            compose(p, gray.phase);
+            if (p < 2) nngray4_until(p ? gray.next : gray.next - NNGRAY4_LEAD_US);   /* page 0 just before */
+            game_write_page((int)p, gray_out);
+        }
+        gray.next += NNGRAY4_US;
+        gray.phase = gray.phase == NNGRAY4_PHASES - 1 ? 0 : gray.phase + 1;
+        game_poll();
+    }
+}
+
+/* The launcher's look: a title on a dark gray bar with a note at its right,
+ * rows of 11 pixels (the chosen one black), hints on a light gray band. */
+static void menu_bar(const char *title, const char *right)
+{
+    game_big(3, 2, title);
+    if (right) game_text(126 - 4 * (int)strlen(right) + 1, 3, right);
+    shade(0, 0, GAME_W, 11, 2, AROUND);
+}
+
+static void menu_footer(const char *hint)
+{
+    game_text(-1, 58, hint);
+    shade(0, 56, GAME_W, 8, 1, UNDER);
+}
+
+/* 7x6 icons, a row a byte, bit 6 the left column. */
+enum { ICON_FOLDER, ICON_SONG, ICON_ADD, ICON_UP, ICON_HERE, ICON_GONE };
+static const uint8_t icons[][6] = {
+    { 0x70, 0x7f, 0x41, 0x41, 0x41, 0x7f },
+    { 0x18, 0x14, 0x12, 0x10, 0x70, 0x70 },
+    { 0x00, 0x08, 0x08, 0x3e, 0x08, 0x08 },
+    { 0x08, 0x1c, 0x2a, 0x08, 0x08, 0x08 },
+    { 0x01, 0x02, 0x44, 0x28, 0x10, 0x00 },
+    { 0x00, 0x22, 0x14, 0x08, 0x14, 0x22 },
+};
+
+/* Row i (0-3) of a menu: icon, name in the big font, value in dark gray. */
+static void menu_row(int i, int chosen, unsigned icon, const char *name, const char *value)
+{
+    int y = 12 + 11 * i;
+    for (int r = 0; r < 6; ++r)
+        for (int c = 0; c < 7; ++c) if (icons[icon][r] >> (6 - c) & 1) game_pixel(3 + c, y + 3 + r, 1);
+    game_big(13, y + 2, name);
+    if (value) {
+        int w = 4 * (int)strlen(value);
+        game_text(GAME_W - 3 - w, y + 3, value);
+        if (!chosen) shade(GAME_W - 3 - w, y + 3, w, 5, 2, TINT);
+    }
+    if (chosen) invert(0, y, GAME_W, 11);
+}
+
+/* More than four rows: a scroll bar at the right, the launcher's. */
+static void menu_scroll(unsigned top, unsigned n)
+{
+    if (n <= 4) return;
+    unsigned h = 44u * 4u / n, y = 12u + (44u - h) * top / (n - 4u);
+    shade(126, 12, 2, 44, 1, OVER);
+    shade(126, (int)y, 2, (int)h, 2, OVER);
+}
+
+/* s in at most n characters (n < 24): its end kept with ".." in front
+ * (end), or its start with ".." after. */
+static const char *fit(char out[24], const char *s, unsigned n, int end)
+{
+    size_t len = strlen(s);
+    if (len <= n) return s;
+    if (end) { out[0] = out[1] = '.'; strcpy(out + 2, s + len - (n - 2)); }
+    else { memcpy(out, s, n - 2); strcpy(out + n - 2, ".."); }
+    return out;
+}
+
+/* A system error as a note: "NO DEVICE". */
+static void error_note(char *note, int e)
+{
+    nn_snprintf(note, 24, "%s", errstr(e));
+    for (char *c = note; *c; ++c) if (*c >= 'a' && *c <= 'z') *c = (char)(*c - 32);
+}
+
 /* --- a song --------------------------------------------------------------- */
 
 struct result { uint32_t score, percent_sum; unsigned hits, judged, combo, best_combo; int stopped; };
@@ -580,10 +742,13 @@ static const char *grade(const struct result *r)
 }
 
 /* 1 to play again, 0 to quit. A volume key plays the new volume. */
+static uint8_t from_menu;            /* Esc goes back to the menu, not out */
+
 SCREEN static int title_screen(void)
 {
     char line[32];
     uint32_t beep_until = 0;
+    gray_off();
     for (;;) {
         game_clear();
         if (strlen(chart.title) <= 21) game_big(-1, 3, chart.title);
@@ -596,7 +761,7 @@ SCREEN static int title_screen(void)
         nn_snprintf(line, sizeof line, "VOL %d  SPEED %d  KNOB %s", volume, speed, knob_on ? "ON" : "OFF");
         game_text(-1, 40, line);
         game_text(-1, 47, "SPACE OR CLICK: START");
-        game_text(-1, 54, "ESC: QUIT  -/=: VOLUME");
+        game_text(-1, 54, from_menu ? "ESC: BACK  -/=: VOLUME" : "ESC: QUIT  -/=: VOLUME");
         game_show_until(sys_uptime() + 40u);
         unsigned pr = game_pressed();
         if (pr & GAME_QUIT) { sound_set(0, 0); return 0; }
@@ -622,7 +787,7 @@ SCREEN static int results(const struct result *r, int from_list)
     nn_snprintf(line, sizeof line, "BEST COMBO %u", r->best_combo);
     game_text(-1, 34, line);
     game_text(-1, 46, "SPACE OR CLICK: AGAIN");
-    game_text(-1, 53, from_list ? "ESC: BACK TO THE LIST" : "ESC: QUIT");
+    game_text(-1, 53, from_list == 2 ? "ESC: BACK TO THE MENU" : from_list ? "ESC: BACK TO THE LIST" : "ESC: QUIT");
     game_show_until(sys_uptime() + 600u);                  /* a moment before a key counts */
     game_pressed();
     for (;;) {
@@ -661,6 +826,7 @@ static struct entry *list;
 static uint8_t *order, *shown;        /* the list sorted; the sorted ones matching the search */
 static uint8_t matches[LIST_MAX / 8 + 1];
 static unsigned list_n, shown_n, skipped, left_out;
+static int list_error;                /* why the last folder could not be listed */
 static int sort_mode, sorted_mode = -1;
 static const char *const sort_names[4] = { "TITLE", "LEVEL", "LENGTH", "NOTES" };
 static char query[16];
@@ -723,8 +889,11 @@ SCREEN static int load_list(void)
 {
     struct nn_dirent d;
     int upper;
+    list = 0;
+    skipped = left_out = 0;
+    query[0] = 0;
     int fd = sys_open(dir, O_RDONLY | O_DIRECTORY);
-    if (fd < 0) { printf("slide: %s: %s\n", dir, errstr(fd)); return 1; }
+    if (fd < 0) { printf("slide: %s: %s\n", dir, errstr(fd)); list_error = fd; return 1; }
     unsigned n = 0;
     while (sys_readdir(fd, &d) == 1) n += d.type == NN_TYPE_FILE && chart_name(d.name, &upper);
     sys_close(fd);
@@ -735,12 +904,12 @@ SCREEN static int load_list(void)
     void *reserve = sys_alloc(RESERVE);                    /* left for the kernel: files, network */
     while (reserve && n && !(list = sys_alloc(n * (sizeof *list + 2)))) n = n * 3 / 4;
     if (reserve) sys_free(reserve);
-    if (all && !list) { printf("slide: no memory for the list of %s\n", dir); return 1; }
+    if (all && !list) { printf("slide: no memory for the list of %s\n", dir); list_error = SYS_ENOMEM; return 1; }
     left_out = all - n;
     order = (uint8_t *)(list + n);
     shown = order + n;
     fd = sys_open(dir, O_RDONLY | O_DIRECTORY);
-    if (fd < 0) { printf("slide: %s: %s\n", dir, errstr(fd)); return 1; }
+    if (fd < 0) { printf("slide: %s: %s\n", dir, errstr(fd)); list_error = fd; return 1; }
     unsigned got = 0;
     while (got < n && sys_readdir(fd, &d) == 1) {
         unsigned len = d.type == NN_TYPE_FILE ? chart_name(d.name, &upper) : 0;
@@ -815,14 +984,14 @@ SCREEN static unsigned refresh(unsigned selected_entry)
 SCREEN static void draw_list(unsigned sel, unsigned top, const char *note, int searching)
 {
     char line[40];
-    game_clear();
-    if (note) game_text(0, 0, note);
-    else if (left_out) { nn_snprintf(line, sizeof line, "NO MEMORY: %u LEFT OUT", left_out); game_text(0, 0, line); }
-    else if (query[0]) { nn_snprintf(line, sizeof line, "FIND: %s_", query); game_text(0, 0, line); }
-    else { nn_snprintf(line, sizeof line, "BY %s", sort_names[sort_mode]); game_text(0, 0, line); }
+    menu_clear();
+    if (note) game_text(2, 1, note);
+    else if (left_out) { nn_snprintf(line, sizeof line, "NO MEMORY: %u LEFT OUT", left_out); game_text(2, 1, line); }
+    else if (query[0]) { nn_snprintf(line, sizeof line, "FIND: %s_", query); game_text(2, 1, line); }
+    else { nn_snprintf(line, sizeof line, "BY %s", sort_names[sort_mode]); game_text(2, 1, line); }
     nn_snprintf(line, sizeof line, "%u/%u", shown_n ? sel + 1 : 0, shown_n);
-    game_text(GAME_W - 4 * (int)strlen(line) + 1, 0, line);
-    game_fill(0, 6, GAME_W, 1, 1);
+    game_text(GAME_W - 4 * (int)strlen(line) - 1, 1, line);
+    shade(0, 0, GAME_W, 7, 2, AROUND);                    /* white on a dark gray bar */
     if (searching) { game_text(-1, 24, "SEARCHING"); return; }
     if (!shown_n) {
         game_text(-1, 24, list_n ? "NO TITLE MATCHES" : "NO .NNS CHARTS HERE");
@@ -834,17 +1003,19 @@ SCREEN static void draw_list(unsigned sel, unsigned top, const char *note, int s
         game_text(1, y, title_of(shown[top + r]));         /* 20 characters at most: 80 pixels */
         if (e->level & ~UPPER) {
             nn_snprintf(line, sizeof line, "%u", e->level & ~UPPER);
+            int w = 4 * (int)strlen(line);
             game_fill(GAME_W - 10, y - 1, 10, 7, 0);
-            game_text(GAME_W - 4 * (int)strlen(line), y, line);
+            game_text(GAME_W - w, y, line);
+            if (top + r != sel) shade(GAME_W - w, y, w, 5, 2, TINT);   /* the level in dark gray */
         }
         if (top + r == sel) invert(0, y - 1, GAME_W, 7);
     }
-    game_fill(0, 50, GAME_W, 1, 1);
     const struct entry *e = &list[shown[sel]];
-    game_text(0, 52, chart.fd >= 0 && chart.artist[0] ? chart.artist : e->base);
+    game_text(1, 52, chart.fd >= 0 && chart.artist[0] ? chart.artist : e->base);
     nn_snprintf(line, sizeof line, "LV %u  %u:%02u  %u NOTES", e->level & ~UPPER, e->secs / 60u, e->secs % 60u,
                 e->notes);
-    game_text(0, 58, line);
+    game_text(1, 58, line);
+    shade(0, 50, GAME_W, 14, 1, UNDER);                   /* the chosen song's details on light gray */
 }
 
 /* The selected chart's melody, from its first note: what sounds at `now`. */
@@ -889,7 +1060,7 @@ SCREEN static int choose(unsigned *selected_entry)
     game_typing(1);
     game_pressed();
     game_mouse_dy();
-    for (uint32_t frame_at = sys_uptime();; ) {
+    for (;;) {
         uint32_t now = sys_uptime();
         unsigned pressed = game_pressed(), held = game_held(), old = sel;
         char typed[8];
@@ -973,13 +1144,379 @@ SCREEN static int choose(unsigned *selected_entry)
         if (sel < top) top = sel;
         if (sel >= top + ROWS) top = sel - ROWS + 1;
         draw_list(sel, top, (int32_t)(note_until - now) > 0 ? note : 0, searching && query[0]);
-        game_show_until(frame_at += FRAME_MS);
-        if ((int32_t)(sys_uptime() - frame_at) > 200) frame_at = sys_uptime();
+        gray_show();
     }
     sound_set(0, 0);
     close_chart();
     game_typing(0);
     return 0;
+}
+
+/* --- the sources ------------------------------------------------------------ */
+
+/* The menu's folders and songs, kept in /etc/slide: a path a line, added
+ * and removed from the menu (the folder picker adds them). Without the file,
+ * the board's own /home and the USB drive. */
+#define CONF "/etc/slide"
+#define SOURCES_MAX 16
+static char conf[480];                /* the paths, each ended by '\n' */
+static unsigned conf_len, source_sel;
+static uint8_t kinds[SOURCES_MAX + 1];  /* 0 not there, NN_TYPE_FILE or NN_TYPE_DIR */
+/* The menus' text, here and not on the 1 KiB stack: a note for the title
+ * bar, and names cut to fit. */
+static char note[24], cut[NN_NAME_MAX], cut2[24];
+static uint32_t note_until;
+
+static void say(const char *s, uint32_t ms)
+{
+    strcpy(note, s);
+    note_until = sys_uptime() + ms;
+}
+
+static unsigned sources_n(void)
+{
+    unsigned n = 0;
+    for (unsigned i = 0; i < conf_len; ++i) n += conf[i] == '\n';
+    return n;
+}
+
+/* Source i: where it starts in conf; *len its length. */
+static unsigned source_at(unsigned i, unsigned *len)
+{
+    unsigned at = 0;
+    while (i--) at += (unsigned)(strchr(conf + at, '\n') - (conf + at)) + 1;
+    *len = (unsigned)(strchr(conf + at, '\n') - (conf + at));
+    return at;
+}
+
+/* Source i into out (NN_PATH_MAX). */
+static char *source(unsigned i, char *out)
+{
+    unsigned len, at = source_at(i, &len);
+    memcpy(out, conf + at, len);
+    out[len] = 0;
+    return out;
+}
+
+/* Read /etc/slide, keeping the lines that are paths (from /, not too long). */
+SCREEN static void conf_load(void)
+{
+    int fd = sys_open(CONF, O_RDONLY), r = fd >= 0 ? sys_read(fd, conf, sizeof conf - 2) : -1;
+    if (fd >= 0) sys_close(fd);
+    if (r < 0) { strcpy(conf, "/home\n/usb\n"); conf_len = 11; return; }
+    conf[r] = '\n';
+    unsigned out = 0, n = 0;
+    for (unsigned at = 0, len; at < (unsigned)r; at += len + 1) {
+        len = (unsigned)(strchr(conf + at, '\n') - (conf + at));
+        unsigned keep = len;
+        while (keep > 1 && (conf[at + keep - 1] == '\r' || conf[at + keep - 1] == ' ' || conf[at + keep - 1] == '/')) --keep;
+        if (conf[at] != '/' || keep >= NN_PATH_MAX || n == SOURCES_MAX) continue;
+        memmove(conf + out, conf + at, keep);
+        out += keep;
+        conf[out++] = '\n';
+        ++n;
+    }
+    conf_len = out;
+    conf[out] = 0;
+}
+
+/* Write /etc/slide (making /etc): 0 or an error. */
+static int conf_save(void)
+{
+    sys_mkdir("/etc");
+    int fd = sys_open(CONF, O_WRONLY | O_CREAT | O_TRUNC);
+    if (fd < 0) return fd;
+    int r = conf_len ? sys_write(fd, conf, conf_len) : 0;
+    sys_close(fd);
+    return r < 0 ? r : r != (int)conf_len ? SYS_EIO : 0;
+}
+
+/* Add p (its row if it is there already): its row, or -1 when full. */
+static int conf_add(const char *p)
+{
+    unsigned n = sources_n(), len = (unsigned)strlen(p);
+    for (unsigned i = 0; i < n; ++i) if (!strcmp(source(i, path), p)) return (int)i;
+    if (n == SOURCES_MAX || conf_len + len + 2 > sizeof conf) return -1;
+    memcpy(conf + conf_len, p, len);
+    conf_len += len;
+    conf[conf_len++] = '\n';
+    conf[conf_len] = 0;
+    return (int)n;
+}
+
+static void conf_remove(unsigned i)
+{
+    unsigned len, at = source_at(i, &len);
+    memmove(conf + at, conf + at + len + 1, conf_len - at - len);   /* the 0 after it too */
+    conf_len -= len + 1;
+}
+
+/* What each source is now (a USB drive comes and goes). */
+static void sources_stat(void)
+{
+    struct nn_stat st;
+    for (unsigned i = 0, n = sources_n(); i < n; ++i)
+        kinds[i] = (uint8_t)(sys_stat(source(i, path), &st) ? 0 : st.type);
+}
+
+/* A source's name on the menu: the board's two by what they are, others by
+ * their last part (a song without .nns). */
+static const char *source_name(char *p, unsigned kind)
+{
+    if (!strcmp(p, "/home")) return "Internal";
+    if (!strcmp(p, "/usb")) return "USB drive";
+    char *base = p;
+    for (char *c = p; *c; ++c) if (*c == '/' && c[1]) base = c + 1;
+    int upper;
+    if (kind == NN_TYPE_FILE && chart_name(base, &upper)) base[strlen(base) - 4] = 0;
+    return base;
+}
+
+/* --- the folder picker ------------------------------------------------------- */
+
+/* The folders and .nns files in dir, folders first, each a type byte and its
+ * name in one block from sys_alloc; pick_at holds where each starts. */
+static char *picks;
+static uint16_t *pick_at;
+static unsigned picks_n;
+static int picks_error;
+
+static int wanted(const struct nn_dirent *d)
+{
+    int upper;
+    if (d->name[0] == '.') return 0;
+    if (d->type == NN_TYPE_DIR) return dir[1] || (strcmp(d->name, "dev") && strcmp(d->name, "proc"));
+    return d->type == NN_TYPE_FILE && chart_name(d->name, &upper);
+}
+
+static int pick_less(unsigned a, unsigned b)
+{
+    const char *x = picks + pick_at[a], *y = picks + pick_at[b];
+    if (*x != *y) return *x == NN_TYPE_DIR;
+    for (++x, ++y; *x && lower(*x) == lower(*y); ++x, ++y) {}
+    return lower(*x) < lower(*y);
+}
+
+static void picks_free(void)
+{
+    if (pick_at) sys_free(pick_at);
+    pick_at = 0;
+    picks = 0;
+    picks_n = 0;
+}
+
+/* List dir; at the top, the USB drive even when littlefs does not show it. */
+SCREEN static void picks_load(void)
+{
+    struct nn_dirent d;
+    picks_free();
+    picks_error = 0;
+    int usb = !dir[1], fd = sys_open(dir, O_RDONLY | O_DIRECTORY);
+    if (fd < 0) { picks_error = fd; return; }
+    unsigned n = usb, bytes = usb ? 5 : 0;
+    while (sys_readdir(fd, &d) == 1) {
+        if (!wanted(&d)) continue;
+        if (usb && !strcmp(d.name, "usb")) usb = 0, --n, bytes -= 5;
+        if (n == 200) break;
+        ++n;
+        bytes += (unsigned)strlen(d.name) + 2;
+    }
+    sys_close(fd);
+    void *block = n ? sys_alloc(n * 2u + bytes) : 0;
+    if (n && !block) { picks_error = SYS_ENOMEM; return; }
+    pick_at = block;
+    picks = (char *)(pick_at + n);
+    unsigned used = 0;
+    if (usb) { memcpy(picks, "\x02usb", 5); pick_at[picks_n++] = 0; used = 5; }
+    fd = sys_open(dir, O_RDONLY | O_DIRECTORY);
+    while (fd >= 0 && picks_n < n && sys_readdir(fd, &d) == 1) {
+        unsigned len = (unsigned)strlen(d.name) + 2;
+        if (!wanted(&d) || used + len > bytes) continue;
+        picks[used] = (char)d.type;
+        strcpy(picks + used + 1, d.name);
+        unsigned j = picks_n++;
+        pick_at[j] = (uint16_t)used;
+        used += len;
+        while (j && pick_less(j, j - 1)) {                   /* insertion: a few hundred at most */
+            uint16_t t = pick_at[j]; pick_at[j] = pick_at[j - 1]; pick_at[j - 1] = t;
+            --j;
+        }
+    }
+    if (fd >= 0) sys_close(fd);
+}
+
+/* dir one folder up. */
+static void dir_up(void)
+{
+    char *slash = dir;
+    for (char *c = dir; *c; ++c) if (*c == '/') slash = c;
+    slash[slash == dir] = 0;
+}
+
+/* Choose a folder or song to add, from /. Its row in the menu, or -1. Rows:
+ * "This folder", ".." below /, then the folders and songs. */
+SCREEN static int picker(void)
+{
+    unsigned sel = 0, top = 0;
+    int mouse = 0, result = -2;
+    strcpy(dir, "/");
+    note_until = sys_uptime();                              /* the path, not the menu's note */
+    picks_load();
+    game_pressed();
+    game_mouse_dy();
+    while (result == -2) {
+        unsigned extra = dir[1] ? 2u : 1u, n = extra + picks_n;
+        unsigned pressed = game_pressed(), go = 0;
+        int step = pressed & GAME_UP ? -1 : pressed & GAME_DOWN ? 1 : 0;
+        mouse += game_mouse_dy();
+        while (mouse >= 12) { ++step; mouse -= 12; }
+        while (mouse <= -12) { --step; mouse += 12; }
+        if (pressed & GAME_PAGE) step += 4;
+        int s = (int)sel + step;
+        sel = s < 0 ? 0 : s >= (int)n ? n - 1 : (unsigned)s;
+        if (pressed & GAME_QUIT) break;
+        if (pressed & GAME_LEFT && dir[1]) go = 1;               /* up */
+        if (pressed & GAME_A) {
+            if (sel == 0) {                                     /* this folder */
+                result = conf_add(dir);
+                if (result < 0) { say("THE LIST IS FULL", 1500u); result = -2; }
+            } else if (sel == 1 && extra == 2) go = 1;
+            else {
+                const char *e = picks + pick_at[sel - extra];
+                if (strlen(dir) + strlen(e + 1) + 2 > NN_PATH_MAX) say("THE PATH IS TOO LONG", 1500u);
+                else {
+                    size_t l = strlen(dir);
+                    if (dir[1]) dir[l++] = '/';
+                    strcpy(dir + l, e + 1);
+                    if (*e == NN_TYPE_DIR) go = 2;
+                    else {
+                        result = conf_add(dir);
+                        dir_up();
+                        if (result < 0) { say("THE LIST IS FULL", 1500u); result = -2; }
+                    }
+                }
+            }
+        }
+        if (go) {
+            const char *was = "";
+            if (go == 1) {
+                for (const char *c = dir; *c; ++c) if (*c == '/') was = c + 1;
+                strcpy(cut, was);                                  /* the folder left: at most 31 */
+                was = cut;
+                dir_up();
+            }
+            picks_load();
+            sel = top = 0;
+            for (unsigned i = 0; i < picks_n && *was; ++i)       /* back on the folder left */
+                if (!strcmp(picks + pick_at[i] + 1, was)) sel = (dir[1] ? 2 : 1) + i;
+            continue;
+        }
+        if (sel < top) top = sel;
+        if (sel >= top + 4) top = sel - 3;
+        menu_clear();
+        menu_bar("Add", (int32_t)(note_until - sys_uptime()) > 0 ? note : fit(cut, dir, 19, 1));
+        for (unsigned r = 0; r < 4 && top + r < n; ++r) {
+            unsigned i = top + r;
+            if (i == 0) menu_row(0, sel == 0, ICON_HERE, "This folder", "Add");
+            else if (i == 1 && extra == 2) menu_row((int)r, sel == 1, ICON_UP, "..", "Up");
+            else {
+                const char *e = picks + pick_at[i - extra];
+                menu_row((int)r, sel == i, *e == NN_TYPE_DIR ? ICON_FOLDER : ICON_SONG, fit(cut2, e + 1, 14, 0),
+                         *e == NN_TYPE_DIR ? ">" : "Add");
+            }
+        }
+        if (picks_error) {
+            error_note(cut2, picks_error);
+            game_text(13, 12 + 11 * (int)(extra - top) + 3, cut2);
+        } else if (!picks_n) game_text(13, 12 + 11 * (int)(extra - top) + 3, "NO FOLDERS OR .NNS");
+        menu_scroll(top, n);
+        menu_footer(sel < extra ? (sel ? "5 GO UP        1 CANCEL" : dir[1] ? "5 ADD THIS   4 UP   1 CANCEL" : "5 ADD THIS      1 CANCEL")
+                    : picks[pick_at[sel - extra]] == NN_TYPE_DIR ? "5 OPEN   4 UP   1 CANCEL" : "5 ADD    4 UP   1 CANCEL");
+        gray_show();
+    }
+    picks_free();
+    return result < 0 ? -1 : result;
+}
+
+/* The menu of sources until one is chosen: 1 a folder (in dir), 2 a song
+ * (opened), 0 Esc. Left (keypad 4) takes one off the menu, asking first. */
+SCREEN static int sources(void)
+{
+    unsigned top = 0;
+    int mouse = 0, confirm = 0;
+    char *name = path;
+    sources_stat();
+    if (list_error) { error_note(note, list_error); note_until = sys_uptime() + 2000u; list_error = 0; }
+    game_pressed();
+    game_mouse_dy();
+    for (;;) {
+        unsigned n = sources_n(), sel = source_sel > n ? n : source_sel;
+        unsigned pressed = game_pressed();
+        uint32_t now = sys_uptime();
+        if (volume_keys(pressed)) { nn_snprintf(note, sizeof note, "VOL %d", volume); note_until = now + 1000u; }
+        if (speed_keys(pressed)) { nn_snprintf(note, sizeof note, "SPEED %d", speed); note_until = now + 1000u; }
+        if (knob_keys(pressed)) say(knob_on ? "KNOB ON" : "KNOB OFF", 1000u);
+        if (confirm) {
+            if (pressed & GAME_A) {
+                conf_remove(sel);
+                int e = conf_save();
+                say("REMOVED", 1500u);
+                if (e) error_note(note, e);
+                sources_stat();
+                if (sel && sel >= sources_n()) --sel;
+            }
+            if (pressed) confirm = 0;
+        } else {
+            if (pressed & GAME_QUIT) return 0;
+            int step = pressed & GAME_UP ? -1 : pressed & GAME_DOWN ? 1 : 0;
+            mouse += game_mouse_dy();
+            while (mouse >= 12) { ++step; mouse -= 12; }
+            while (mouse <= -12) { --step; mouse += 12; }
+            int s = (int)sel + step;
+            sel = s < 0 ? 0 : s > (int)n ? n : (unsigned)s;
+            if (pressed & GAME_LEFT && sel < n) confirm = 1;
+            else if (pressed & GAME_A && sel == n) {
+                int added = picker();
+                if (added >= 0) {
+                    sel = (unsigned)added;
+                    int e = conf_save();
+                    say("ADDED", 1500u);
+                    if (e) error_note(note, e);
+                }
+                sources_stat();
+                game_pressed();
+            } else if (pressed & GAME_A) {
+                struct nn_stat st;
+                int e = sys_stat(source(sel, dir), &st);
+                if (!e && st.type == NN_TYPE_DIR) { source_sel = sel; return 1; }
+                if (!e && !open_chart(dir, 1)) { source_sel = sel; return 2; }
+                say("NOT A CHART", 1500u);
+                if (e) error_note(note, e);
+            }
+        }
+        n = sources_n();                                    /* one may have come or gone */
+        if (sel > n) sel = n;
+        source_sel = sel;
+        if (sel < top) top = sel;
+        if (sel >= top + 4) top = sel - 3;
+        if (top && top + 4 > n + 1) top = n + 1 - 4;          /* no gap at the end after a removal */
+        menu_clear();
+        const char *right = confirm ? "REMOVE? FILES STAY" : (int32_t)(note_until - now) > 0 ? note
+                          : sel < n ? fit(cut, source(sel, name), 19, 1) : "ADD TO THE MENU";
+        menu_bar("Slide", right);
+        for (unsigned r = 0; r < 4 && top + r <= n; ++r) {
+            unsigned i = top + r;
+            if (i == n) { menu_row((int)r, sel == n, ICON_ADD, "Add folder/song", 0); continue; }
+            unsigned k = kinds[i];
+            const char *label = source_name(source(i, name), k);
+            menu_row((int)r, sel == i, k == NN_TYPE_DIR ? ICON_FOLDER : k ? ICON_SONG : ICON_GONE, fit(cut, label, 14, 0),
+                     confirm && sel == i ? "Remove?" : k == NN_TYPE_DIR ? "Folder" : k ? "Song" : "Not here");
+        }
+        menu_scroll(top, n + 1);
+        menu_footer(confirm ? "5 REMOVE    ANY OTHER KEY KEEPS" : sel == n ? "2/8 MOVE    5 ADD    1 EXIT"
+                    : "2/8 MOVE  5 OPEN  4 DEL  1 EXIT");
+        gray_show();
+    }
 }
 
 /* --- the command ---------------------------------------------------------- */
@@ -1007,6 +1544,7 @@ SCREEN static void report(const struct result *r)
 
 SCREEN static void play_chart(struct result *r, int from_list)
 {
+    gray_off();
     do {
         play(r);
         report(r);
@@ -1046,37 +1584,42 @@ int cmd_slide(int argc, char **argv)
                "             [FILE.nns | DIR]\n");
         return 2;
     }
+    /* No argument: the menu of folders and songs (/etc/slide). */
     struct nn_stat st;
-    int is_dir = !arg || (sys_stat(arg, &st) == 0 && st.type == NN_TYPE_DIR);
+    int menu = !arg, is_dir = !menu && sys_stat(arg, &st) == 0 && st.type == NN_TYPE_DIR;
     struct result r;
-    if (is_dir) {
-        if (arg) nn_snprintf(dir, sizeof dir, "%s", arg);
-        else if (sys_getcwd(dir, sizeof dir) <= 0) strcpy(dir, "/");
-    } else if (open_chart(arg, 0)) return 1;
+    if (is_dir) nn_snprintf(dir, sizeof dir, "%s", arg);
+    else if (!menu && open_chart(arg, 0)) return 1;
     if (game_open("slide")) { close_chart(); return 1; }
     game_pad_map(6, GAME_KNOB);
     sound_start();
-    if (!is_dir) {
-        if (title_screen()) play_chart(&r, 0);
-    } else {
-        if (load_list()) {
-            if (list) sys_free(list);
-            sound_stop();
-            game_close();
-            return 1;
-        }
-        unsigned selected = ~0u;                         /* none yet: the top of the list */
-        while (choose(&selected)) {
-            play_chart(&r, 1);
+    if (menu) conf_load();
+    from_menu = (uint8_t)menu;
+    int status = 0;
+    for (int kind = menu ? sources() : 2 - is_dir; kind; kind = menu ? sources() : 0) {
+        if (kind == 2) {                                 /* a song */
+            if (title_screen()) play_chart(&r, 2 * menu);
             close_chart();
+            continue;
         }
-        if (skipped) printf("slide: %u files in %s were not charts\n", skipped, dir);
-        if (left_out) printf("slide: %u charts left out of the list for want of memory (try launch slide)\n", left_out);
+        if (load_list()) {
+            if (!menu) status = 1;
+        } else {
+            unsigned selected = ~0u;                     /* none yet: the top of the list */
+            while (choose(&selected)) {
+                play_chart(&r, 1);
+                close_chart();
+            }
+            if (skipped) printf("slide: %u files in %s were not charts\n", skipped, dir);
+            if (left_out) printf("slide: %u charts left out of the list for want of memory (try launch slide)\n", left_out);
+        }
         if (list) sys_free(list);
+        list = 0;
     }
+    gray_off();
     sound_stop();
     game_close();
     close_chart();
     if (no_audio) printf("slide: no sound (/dev/tone could not be opened)\n");
-    return 0;
+    return status;
 }

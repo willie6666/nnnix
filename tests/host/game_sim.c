@@ -14,7 +14,9 @@
  *        types itself), pad1 ... pad9, mouse (the left button), mouse2 (the right)
  * ARGs go to the game after its name; it may open host files (4 at a time)
  * to read, write and create, a directory to read, make and remove and
- * rename files, and allocate memory. The board's /home is DIR/home.
+ * rename files, and allocate memory. The board's /home is DIR/home, /etc/slide
+ * DIR/slide.conf (or $NNNIX_SIM_SLIDE_CONF), and with $NNNIX_SIM_ROOT set,
+ * the board's other paths are in that folder.
  * /dev/audio takes samples into DIR/audio.u8, each stamped with the clock:
  * DIR/audio.txt lists "MS BYTES" per write. /dev/tone's words go to
  * DIR/tone.txt as "MS CENTIHERTZ", "MS volume V", "MS wave W" and "MS close".
@@ -104,6 +106,18 @@ static const char *host_path(const char *p, char *buf, size_t size)
 {
     if (!strcmp(p, "/etc/vox")) {
         snprintf(buf, size, "%s/vox.conf", dir); /* isolated simulator fixture */
+        return buf;
+    }
+    if (!strcmp(p, "/etc/slide")) {             /* slide's menu: NNNIX_SIM_SLIDE_CONF, or DIR/slide.conf */
+        const char *conf = getenv("NNNIX_SIM_SLIDE_CONF");
+        if (conf) snprintf(buf, size, "%s", conf);
+        else snprintf(buf, size, "%s/slide.conf", dir);
+        return buf;
+    }
+    if (!strcmp(p, "/etc")) return dir;          /* made already */
+    const char *root = getenv("NNNIX_SIM_ROOT");    /* the board's other paths in a folder */
+    if (root && p[0] == '/' && strncmp(p, "/home/", 6) && strcmp(p, "/home")) {
+        snprintf(buf, size, "%s%s", root, p);
         return buf;
     }
     if (strncmp(p, "/home/", 6) && strcmp(p, "/home")) return p;

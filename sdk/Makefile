@@ -19,6 +19,8 @@ CFLAGS  = --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno
           -ffunction-sections -fdata-sections -fno-exceptions -fropi -frwpi -Wall -Wextra -std=c11 \
           -I$(SDK)/include -I$(SDK)/../lib
 LDFLAGS = -nostdlib -fuse-ld=lld -Wl,-T,$(SDK)/nxe.ld,--emit-relocs,--gc-sections
+SDK_CONFIG := $(call nnnix_quote,$(CLANG)) $(call nnnix_quote,$(AR)) \
+              $(call nnnix_quote,$(CFLAGS)) $(call nnnix_quote,$(LDFLAGS))
 
 vpath %.c . $(SDK)/examples
 PROGRAMS = $(patsubst $(SDK)/examples/%.c,build/%.nxe,$(wildcard $(SDK)/examples/*.c))
@@ -27,18 +29,18 @@ PROGRAMS = $(patsubst $(SDK)/examples/%.c,build/%.nxe,$(wildcard $(SDK)/examples
 .SECONDARY:
 all: $(PROGRAMS) build/libnnfont.a
 
-build/lib/nnfont.o: $(SDK)/lib/nnfont.c $(SDK)/include/nnfont.h $(SDK_RULES)
+build/lib/nnfont.o: $(SDK)/lib/nnfont.c $(SDK)/include/nnfont.h $(SDK_RULES) build/.sdk-config
 	@mkdir -p $(dir $@)
 	$(CLANG) $(CFLAGS) -MMD -MP -c $< -o $@
 
 build/libnnfont.a: build/lib/nnfont.o
 	$(AR) rcs $@ $^
 
-build/crt0.o: $(SDK)/crt0.c $(SDK)/include/nnnix.h $(SDK_RULES)
+build/crt0.o: $(SDK)/crt0.c $(SDK)/include/nnnix.h $(SDK_RULES) build/.sdk-config
 	@mkdir -p build
 	$(CLANG) $(CFLAGS) -MMD -MP -c $< -o $@
 
-build/%.o: %.c $(SDK)/include/nnnix.h $(SDK)/../lib/nnv.h $(SDK_RULES)
+build/%.o: %.c $(SDK)/include/nnnix.h $(SDK)/../lib/nnv.h $(SDK_RULES) build/.sdk-config
 	@mkdir -p build
 	$(CLANG) $(CFLAGS) -MMD -MP -c $< -o $@
 
@@ -67,6 +69,8 @@ build/grayshow.nxe: build/grayshow.elf $(SDK)/../tools/mknxe.py $(SDK_RULES)
 
 # Changing STACK only repackages programs using the configurable default.
 .PHONY: FORCE
+build/.sdk-config: FORCE
+	$(call nnnix_stamp,$(SDK_CONFIG),$(call nnnix_tool,$(CLANG)); $(call nnnix_tool,ld.lld); $(call nnnix_tool,$(AR)))
 build/.stack: FORCE
 	@mkdir -p build
 	@echo '$(STACK)' | cmp -s - $@ || echo '$(STACK)' > $@

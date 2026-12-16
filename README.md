@@ -335,6 +335,10 @@ sudo python3 tools/nncp.py --iface eth1 get /home/local.bin copy.bin
 Both profiles use `-Oz` for the kernel and `-Os` for the bootloader and most NXE code.
 Slide and selected Vox objects also use `-Oz` to reduce XIP use.
 Use `make OPT=-Os` to compare; switching `OPT` rebuilds all kernel objects automatically.
+Changing compiler commands, tool versions found on `PATH`, or the flags used
+by the firmware and app builds also refreshes the affected artifacts. Use a
+clean build if an external wrapper changes behavior without changing its
+reported version or command-line settings.
 `python3 tools/nnsize.py build/compact/nnnix.bin --group remote,wget,ed` reports a chosen set of program slots.
 
 `make test` flashes Diagnostic and needs a USB Ethernet adapter cabled straight to the W5500. The test moves it into an isolated

@@ -237,6 +237,8 @@ class Update(unittest.TestCase):
             (self.bins / f'{name}.nxe').write_bytes(nxe())
         with self.target(), patch.object(nnupdate, 'update') as update:
             self.assertEqual(self.run_cli(self.image, '--bin', self.bins), 0, self.log.getvalue())
+            self.assertIn(('mkdir /bin', 25), self.board.timeouts)
+            self.assertIn(('rm /bin/lcd', 25), self.board.timeouts)
             self.assertEqual(self.board.puts, [(f'/bin/{name}', nxe()) for name in names])
             update.assert_called_once()
             update.reset_mock()

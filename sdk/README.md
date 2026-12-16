@@ -142,6 +142,10 @@ The system's own programs (`play`, `ed`, `wc`, `head`, `tail`, `grep`,
 (`make programs`, into `build/bin/`), and installed in `/bin` by
 `tools/nnupdate.py --bin build/bin`.
 
+SDK builds track changes to `CLANG`, `AR`, `CFLAGS` and `LDFLAGS`. If you
+change an external compiler wrapper without changing its reported version or
+build flags, run `make clean` first.
+
 The shell's `tail` command normally uses the shared `/bin/head` image
 when there is no separate `/bin/tail`. This is shell lookup, not a
 filesystem alias. When calling it with `sys_exec` directly, set

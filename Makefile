@@ -33,15 +33,14 @@ OBJS = $(SRCS:%.c=build/%.o)
 
 .PHONY: all flash status test host-test size clean sdk boot programs fonts
 all: build/nnnix.bin programs
-$(OBJS): build/.kernel-opt
 BUILD_RULES = Makefile tools/toolchain.mk
 
-build/%.o: %.c $(BUILD_RULES)
+build/%.o: %.c $(BUILD_RULES) build/.arm-config
 	@mkdir -p $(dir $@)
 	$(CLANG) $(CFLAGS) -MMD -MP -c $< -o $@
 
 # Upstream code is kept unmodified, so its warnings are not errors here.
-build/third_party/littlefs/lfs.o: third_party/littlefs/lfs.c $(BUILD_RULES)
+build/third_party/littlefs/lfs.o: third_party/littlefs/lfs.c $(BUILD_RULES) build/.arm-config
 	@mkdir -p $(dir $@)
 	$(CLANG) $(CFLAGS) -Wno-error -w -MMD -MP -c $< -o $@
 
@@ -68,7 +67,7 @@ build/compact/kernel/main.o: build/.version
 NO_JUMP_TABLES = kernel/menu.o fs/devfs.o user/shtest.o user/shprintf.o user/shflow.o
 $(NO_JUMP_TABLES:%=build/%) $(NO_JUMP_TABLES:%=build/compact/%): CFLAGS += -fno-jump-tables
 build/compact/third_party/littlefs/lfs.o: CFLAGS += -w
-$(COMPACT_LTO): build/compact/%.o: %.c build/.kernel-opt build/compact/.diag $(BUILD_RULES)
+$(COMPACT_LTO): build/compact/%.o: %.c build/.arm-config build/compact/.diag $(BUILD_RULES)
 	@mkdir -p $(@D)
 	$(CLANG) $(CFLAGS) $(COMPACT_DEFS) -flto -MMD -MP -c $< -o $@
 
@@ -111,10 +110,16 @@ build/.version: FORCE
 	@echo '$(VERSION)' | cmp -s - $@ || echo '$(VERSION)' > $@
 FORCE:
 
-# Switching OPT must rebuild every kernel object, even without make clean.
-build/.kernel-opt: FORCE
-	@mkdir -p build
-	@echo '$(OPT)' | cmp -s - $@ || echo '$(OPT)' > $@
+# VERSION has its own stamp for the objects that embed it. With the compiler,
+# assembler/linker tools or flags changed, rebuild the corresponding images.
+ARM_CONFIG := $(call nnnix_quote,$(CLANG)) $(call nnnix_quote,$(OBJCOPY)) \
+              $(call nnnix_quote,$(filter-out -DNNNIX_VERSION=%,$(CFLAGS))) $(call nnnix_quote,$(LDFLAGS))
+build/.arm-config: FORCE
+	$(call nnnix_stamp,$(ARM_CONFIG) $(BOOT_CONFIG),$(call nnnix_tool,$(CLANG)); $(call nnnix_tool,ld.lld); $(call nnnix_tool,$(OBJCOPY)))
+
+HOST_CONFIG := $(call nnnix_quote,$(HOSTCC)) $(call nnnix_quote,$(HOST_GC))
+build/.host-config: FORCE
+	$(call nnnix_stamp,$(HOST_CONFIG) $(call nnnix_quote,$(LFS_HOST)),$(call nnnix_tool,$(HOSTCC)))
 
 flash: build/nnnix.bin
 	$(PYTHON) tools/flash.py build/nnnix.bin
@@ -158,13 +163,16 @@ PROG_SRCS_vox = bin/vox.c bin/vox_proto.c bin/vox_world.c bin/vox_store.c bin/vo
 PROG_CFLAGS = --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin \
               -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib
 PROG_LDFLAGS = -nostdlib -fuse-ld=lld -Wl,-T,sdk/nxe.ld,--emit-relocs,--gc-sections
+PROG_CONFIG := $(call nnnix_quote,$(CLANG)) $(call nnnix_quote,$(PROG_CFLAGS)) $(call nnnix_quote,$(PROG_LDFLAGS))
+build/.prog-config: FORCE
+	$(call nnnix_stamp,$(PROG_CONFIG),$(call nnnix_tool,$(CLANG)); $(call nnnix_tool,ld.lld))
 
 programs: $(PROGRAMS:%=build/bin/%.nxe)
 	@rm -f build/bin/tail.nxe  # retired generated artifact; never touch the board
 # Link the same UI helpers with an on-demand framebuffer. Concurrent
 # caller/child programs only need a framebuffer while they own the LCD.
 build/bin/slide.elf build/bin/picker.elf build/bin/textinput.elf: build/prog/slide_game.o
-build/prog/slide_game.o: bin/game.c Makefile
+build/prog/slide_game.o: bin/game.c Makefile build/.prog-config
 	@mkdir -p $(@D)
 	$(CLANG) $(PROG_CFLAGS) -DSLIDE_FRAME_HEAP -MMD -MP -c $< -o $@
 # Keep Slide within the standard firmware's XIP budget.
@@ -179,26 +187,26 @@ $(VOX_SMALL): PROG_CFLAGS += -Oz
 $(VOX_SMALL): Makefile
 build/bin/vox.elf: PROG_LDFLAGS += -Wl,--icf=safe
 build/bin/vox.elf: build/prog/vox_game.o Makefile
-build/prog/vox_game.o: bin/game.c Makefile
+build/prog/vox_game.o: bin/game.c Makefile build/.prog-config
 	@mkdir -p $(@D)
 	$(CLANG) $(PROG_CFLAGS) -DVOX_INPUT -Oz -MMD -MP -c $< -o $@
-build/prog/%.o: bin/%.c $(BUILD_RULES)
+build/prog/%.o: bin/%.c $(BUILD_RULES) build/.prog-config
 	@mkdir -p $(dir $@)
 	$(CLANG) $(PROG_CFLAGS) -MMD -MP -c $< -o $@
-build/prog/crt0.o: sdk/crt0.c sdk/include/nnnix.h $(BUILD_RULES)
+build/prog/crt0.o: sdk/crt0.c sdk/include/nnnix.h $(BUILD_RULES) build/.prog-config
 	@mkdir -p $(dir $@)
 	$(CLANG) $(PROG_CFLAGS) -MMD -MP -c $< -o $@
-build/prog/main_%.o: bin/main.c $(BUILD_RULES)
+build/prog/main_%.o: bin/main.c $(BUILD_RULES) build/.prog-config
 	@mkdir -p $(dir $@)
 	$(CLANG) $(PROG_CFLAGS) -DMAIN=cmd_$* -MMD -MP -c $< -o $@
-build/prog/user/%.o: user/%.c $(BUILD_RULES)
+build/prog/user/%.o: user/%.c $(BUILD_RULES) build/.prog-config
 	@mkdir -p $(@D)
 	$(CLANG) $(PROG_CFLAGS) -DNNNIX_PROGRAM -MMD -MP -c $< -o $@
 # The date command still needs text parsing. Calendar conversion and formatting
 # are already in the firmware's nn_lib table, reached through crt0.
 build/prog/lib/time.o: PROG_CFLAGS += -DNNNIX_TIME_PARSE_ONLY
 build/prog/lib/time.o: Makefile
-build/prog/lib/%.o: lib/%.c $(BUILD_RULES)
+build/prog/lib/%.o: lib/%.c $(BUILD_RULES) build/.prog-config
 	@mkdir -p $(dir $@)
 	$(CLANG) $(PROG_CFLAGS) -MMD -MP -c $< -o $@
 prog_objs = $(patsubst %.c,build/prog/%.o,$(patsubst bin/%,%,$(PROG_SRCS_$1)))
@@ -209,10 +217,10 @@ build/bin/%.elf: build/prog/crt0.o build/prog/main_%.o $$(call prog_objs,$$*) sd
 # Smaller copies for the long-lived shell; other modules retain their
 # normal build flags.
 build/bin/nsh.elf: build/prog/user/nsh_fileutil.o build/prog/user/nsh_netutil.o build/prog/lib/nsh_dns.o
-build/prog/user/nsh_%.o: user/%.c $(BUILD_RULES)
+build/prog/user/nsh_%.o: user/%.c $(BUILD_RULES) build/.prog-config
 	@mkdir -p $(@D)
 	$(CLANG) $(PROG_CFLAGS) -Oz -DNNNIX_PROGRAM -MMD -MP -c $< -o $@
-build/prog/lib/nsh_dns.o: lib/dns.c $(BUILD_RULES)
+build/prog/lib/nsh_dns.o: lib/dns.c $(BUILD_RULES) build/.prog-config
 	@mkdir -p $(@D)
 	$(CLANG) $(PROG_CFLAGS) -Oz -MMD -MP -c $< -o $@
 # Use the same stack budget as the firmware task that hosts the external shell.
@@ -227,10 +235,11 @@ build/bin/%.nxe: build/bin/%.elf tools/mknxe.py $(BUILD_RULES)
 # LDROM bootloader (boot/): at most 4 KiB.
 BOOT_OBJS = build/boot/boot.o build/boot/update.o
 BOOT_CFLAGS = $(filter-out $(OPT),$(CFLAGS)) -Os
-build/boot/%.o: boot/%.c lib/fwupdate.h boot/update.h build/.version
+BOOT_CONFIG := $(call nnnix_quote,$(filter-out -DNNNIX_VERSION=%,$(BOOT_CFLAGS)))
+build/boot/%.o: boot/%.c lib/fwupdate.h boot/update.h build/.version $(BUILD_RULES) build/.arm-config
 	@mkdir -p $(dir $@)
 	$(CLANG) $(BOOT_CFLAGS) -DBOOT_VERSION='"$(VERSION)"' -MMD -MP -c $< -o $@
-build/boot.elf: $(BOOT_OBJS) boot/link.ld
+build/boot.elf: $(BOOT_OBJS) boot/link.ld $(BUILD_RULES) build/.arm-config
 	$(CLANG) $(BOOT_CFLAGS) -nostdlib -fuse-ld=lld -Wl,-T,boot/link.ld,--gc-sections $(BOOT_OBJS) -o $@
 build/boot.bin: build/boot.elf
 	$(OBJCOPY) -O binary $< $@
@@ -531,6 +540,7 @@ host-test: $(HOST_TESTS) build/bin/wget.elf $(MOVED:%=build/bin/%.nxe) $(GAMES:%
 	    fi; \
 	    build/host/test_vox_proto "$$bin" "$$events" && build/host/test_vox_world "$$bin"; \
 	fi
+	@echo "== tests/host/test_build_config.py"; $(PYTHON) tests/host/test_build_config.py
 	@echo "== tests/host/test_flash.py"; $(PYTHON) tests/host/test_flash.py
 	@echo "== tests/host/test_lcd_capture.py"; $(PYTHON) tests/host/test_lcd_capture.py
 	@echo "== tests/host/test_mknnv.py"; $(PYTHON) tests/host/test_mknnv.py
@@ -551,7 +561,7 @@ host-test: $(HOST_TESTS) build/bin/wget.elf $(MOVED:%=build/bin/%.nxe) $(GAMES:%
 # Track project headers conservatively rather than relying on incomplete lists
 # in these recipes. A header edit now invalidates host binaries as well as ARM.
 HOST_HEADERS := $(wildcard arch/nuc140/*.h bin/*.h boot/*.h drivers/*.h fs/*.h kernel/*.h lib/*.h net/*.h sdk/include/*.h third_party/littlefs/*.h user/*.h tests/host/*.h)
-$(HOST_TESTS) $(GAMES:%=build/host/sim_%) build/host/sim_nsh build/host/sim_textutil build/host/sim_vox: $(HOST_HEADERS) Makefile
+$(HOST_TESTS) $(GAMES:%=build/host/sim_%) build/host/sim_nsh build/host/sim_textutil build/host/sim_vox: $(HOST_HEADERS) $(BUILD_RULES) build/.host-config
 
 
 size: build/nnnix.bin programs

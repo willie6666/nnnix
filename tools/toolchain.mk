@@ -14,3 +14,13 @@ HOST_GC := -Wl,-dead_strip
 else
 HOST_GC := -Wl,--gc-sections
 endif
+
+# Preserve the timestamp when tools and flags are unchanged. Capture flags at
+# top level: target-specific flags can otherwise leak into a shared prerequisite.
+nnnix_quote = '$(subst ','"'"',$(1))'
+nnnix_tool = command -v $(call nnnix_quote,$(firstword $(1))) || :; $(1) --version 2>/dev/null || :
+define nnnix_stamp
+	@mkdir -p $(@D)
+	@{ printf '%s\n' $(1); $(2); } > "$@.tmp"
+	@if cmp -s "$@.tmp" "$@"; then rm -f "$@.tmp"; else mv -f "$@.tmp" "$@"; fi
+endef

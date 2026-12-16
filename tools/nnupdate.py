@@ -98,8 +98,8 @@ def read_programs(folder):
 def install_programs(ns, host, programs):
     t = open_shell(ns, host)
     try:
-        t.cmd('mkdir /bin')        # an error if it is there already
-        t.cmd('rm /bin/lcd')        # retired; do not leave an old command installed
+        t.cmd('mkdir /bin', timeout=FS_WRITE_TIMEOUT)        # an error if it is there already
+        t.cmd('rm /bin/lcd', timeout=FS_WRITE_TIMEOUT)        # retired; do not leave an old command installed
         t.send('exit\r\n')
         t.wait_closed()
     finally:
@@ -115,7 +115,7 @@ def install_programs(ns, host, programs):
 
 
 HELP_DIR = '/usr/share/help'
-HELP_WRITE_TIMEOUT = 25  # littlefs directory moves can include metadata compaction
+FS_WRITE_TIMEOUT = 25  # littlefs directory changes can include metadata compaction
 HELP_NAME = re.compile(r'[a-z0-9_-]{1,27}\.txt')
 
 
@@ -138,7 +138,7 @@ def shell_status(t, command, timeout=5):
 
 
 def checked(t, command):
-    timeout = HELP_WRITE_TIMEOUT if command.split()[0] in ('mkdir', 'mv', 'cp', 'rm') else 5
+    timeout = FS_WRITE_TIMEOUT if command.split()[0] in ('mkdir', 'mv', 'cp', 'rm') else 5
     status, output = shell_status(t, command, timeout)
     if status:
         raise RuntimeError(f'{command}: {output or "exit " + str(status)}')
@@ -182,7 +182,7 @@ def install_topic(ns, host, t, path, data):
             checked(t, f'rm {backup}')
     finally:
         try:
-            t.cmd(f'rm {stage}', timeout=HELP_WRITE_TIMEOUT)
+            t.cmd(f'rm {stage}', timeout=FS_WRITE_TIMEOUT)
         except TRANSFER_ERRORS:
             print(f'nnupdate: could not clean {stage}', file=sys.stderr)
 

@@ -5,8 +5,11 @@
 #include "../arch/nuc140/arch.h"
 #include "../drivers/ch376.h"
 #include "../drivers/w5500.h"
+#include "../drivers/spi.h"
 #include "../net/net.h"
 #include "../fs/vfs.h"
+
+int net_hw_configure(void);
 
 struct modules_state modules;
 
@@ -42,7 +45,7 @@ void modules_poll(void)
         if (transition == POWER_SETTLE) {
             if (!board_modules_powered()) { transition = STABLE; return; }
             kprintf("modules: power on\n");
-            board_spi_pins(1);
+            spi_module_pins(1, 0);
             board_w5500_reset(1);
             deadline = jiffies + 2u;
             transition = RESET_LOW;
@@ -55,6 +58,7 @@ void modules_poll(void)
             return;
         }
         transition = STABLE;
+        spi_module_pins(1, 1);
         modules.powered = 1;              /* peripherals are accessible now */
     } else if (!modules.powered) {
         if (board_modules_powered()) {
@@ -62,13 +66,15 @@ void modules_poll(void)
             transition = POWER_SETTLE;
         }
         return;
-    } else if (!board_modules_powered() && !still_answering()) {
+    } else if (!board_modules_powered() && !still_answering() && ch376_trylock()) {
         if (modules.ch376) usbfs_media_lost();
         board_w5500_irq(0);
+        if (modules.w5500) w5500_offline();
         board_ch376_irq(0);
         modules = (struct modules_state){ .last_ch376 = modules.last_ch376 };
         kprintf("modules: power off, SPI pins released\n");
-        board_spi_pins(0);
+        spi_module_pins(0, 0);
+        ch376_unlock();
         return;
     }
 
@@ -87,19 +93,19 @@ void modules_poll(void)
         }
     }
     int w = w5500_present();
-    if (w != modules.w5500) {
-        modules.w5500 = (uint8_t)w;
-        if (w) {
-            w5500_configure(&net_cfg, net_buffers_kib);    /* sockets closed: servers re-listen */
+    if (w && !modules.w5500) {
+        if (!net_hw_configure()) {                  /* publish only after complete programming */
             board_w5500_irq(1);
             kprintf("w5500: present, ip %u.%u.%u.%u/%u\n", net_cfg.ip[0], net_cfg.ip[1], net_cfg.ip[2], net_cfg.ip[3],
                     net_prefix(net_cfg.mask));
-        } else {
-            board_w5500_irq(0);
-            kprintf("w5500: not responding\n");
         }
+    } else if (!w && modules.w5500) {
+        board_w5500_irq(0);
+        w5500_offline();
+        modules.w5500 = 0;
+        kprintf("w5500: not responding\n");
     }
-    uint8_t link = w ? (uint8_t)((w5500_phy() & 7u) | 8u) : 0;
+    uint8_t link = modules.w5500 ? (uint8_t)((w5500_phy() & 7u) | 8u) : 0;
     if (link != modules.link) {
         modules.link = link;
         if (w) kprintf("w5500: link %s%s\n", (link & 1u) ? "up " : "down",

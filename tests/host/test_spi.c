@@ -11,7 +11,8 @@
 #include "check.h"
 
 static struct { uint32_t addr; volatile uint32_t value; } regs[16];
-static int stuck, transfers, resets;
+static int stuck, transfers, resets, pin_changes;
+void board_spi_pins(int on) { (void)on; ++pin_changes; }
 
 /* The hardware's side, run on each access to a register. */
 volatile uint32_t *host_reg(uint32_t addr)
@@ -43,6 +44,12 @@ int main(void)
     *host_reg(portb) = BIT(8) | BIT(11);
     spi_init();
     spi_set_divider(SPI_W5500, 1);
+    spi_module_pins(1, 0);                                       /* still in reset */
+    spi_select(SPI_W5500);
+    CHECK_EQ_INT(spi_xfer8(0x12), 0);
+    CHECK_EQ_INT(spi_end(), -1);
+    CHECK_EQ_INT(transfers, 0);
+    spi_module_pins(1, 1);
 
     spi_select(SPI_W5500);
     CHECK(w5500_selected());
@@ -81,5 +88,12 @@ int main(void)
     CHECK_EQ_INT(spi_end(), 0);
     spi_select(SPI_NONE);                                          /* the plain way to end one */
     CHECK_EQ_INT(reg(portb), BIT(8) | BIT(11));
+    spi_module_pins(0, 0);
+    before = transfers;
+    spi_select(SPI_CH376);
+    CHECK_EQ_INT(spi_xfer8(0x12), 0);
+    CHECK_EQ_INT(spi_end(), -1);
+    CHECK_EQ_INT(transfers, before);
+    CHECK_EQ_INT(pin_changes, 3);
     return check_summary("test_spi");
 }

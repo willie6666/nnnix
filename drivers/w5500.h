@@ -24,6 +24,8 @@
 struct w5500_netcfg { uint8_t mac[6], ip[4], mask[4], gateway[4]; };
 
 int      w5500_present(void);                       /* VERSIONR == 0x04 */
+void     w5500_offline(void);                       /* withdraw old events and wake waiters */
+uint32_t w5500_generation(void);                    /* changes when the controller is withdrawn */
 /* Interrupts: sockets with a buffer get SEND_OK/TIMEOUT/RECV/DISCON/CON enabled.
  * w5500_isr() runs from the PB2 GPIO interrupt and calls the notify hook; the
  * kernel daemon then calls w5500_collect(), which acknowledges the chip and
@@ -33,13 +35,13 @@ void     w5500_set_notify(void (*fn)(void));
 uint8_t  w5500_collect(void);                       /* mask of sockets that had events */
 int      w5500_wait(int sn, uint32_t timeout_ms);   /* 0 on an event, -ETIMEDOUT otherwise */
 uint8_t  w5500_phy(void);                           /* PHYCFGR: bit0 link, bit1 100M, bit2 full */
-void     w5500_configure(const struct w5500_netcfg *cfg, const uint8_t buffer_kib[8]);
-void     w5500_set_addr(const struct w5500_netcfg *cfg);    /* addresses only; sockets stay */
+int      w5500_configure(const struct w5500_netcfg *cfg, const uint8_t buffer_kib[8]);
+int      w5500_set_addr(const struct w5500_netcfg *cfg);    /* addresses only; sockets stay */
 int      w5500_open(int sn, uint8_t mode, uint16_t port);   /* closes, then opens; 0 on INIT/UDP/IPRAW */
 void     w5500_close(int sn);
 int      w5500_tcp_listen(int sn, uint16_t port);   /* 0 on LISTEN */
 int      w5500_tcp_connect(int sn, const uint8_t ip[4], uint16_t port, uint16_t local_port); /* starts */
-void     w5500_set_peer(int sn, const uint8_t ip[4], uint16_t port);    /* destination, UDP */
+int      w5500_set_peer(int sn, const uint8_t ip[4], uint16_t port);    /* destination, UDP */
 uint8_t  w5500_mode(int sn);
 uint16_t w5500_port(int sn);
 uint8_t  w5500_status(int sn);

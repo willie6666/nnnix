@@ -25,6 +25,9 @@ static uint16_t queued[8];           /* bytes written since the last SEND */
  * one let a SEND overtake the previous one, which drops data). */
 static volatile uint8_t send_pending[8];
 static uint32_t missed_send_ok;     /* SENDs completed without a SEND_OK (statistics) */
+static struct mutex event_lock;      /* Sn_IR read + ack + publish vs. reset */
+static volatile uint32_t generation;
+static volatile uint8_t ready;
 static uint8_t events[8];            /* Sn_IR bits read (and cleared on the chip) but not consumed */
 static void (*notify)(void);         /* INTn fell */
 static struct sem sock_ev[8];        /* something happened on socket n */
@@ -97,22 +100,13 @@ int w5500_present(void) { return r8(0x0039, 0) == 0x04; }
 void w5500_isr(void) { if (notify) notify(); }
 void w5500_set_notify(void (*fn)(void)) { notify = fn; }
 
-static uint8_t read_events(int sn)
+/* event_lock spans read, W1C and publish. On failed clear do not publish:
+ * otherwise a waiter could consume the event and see it again on retry. */
+static int read_events(int sn)
 {
-    uint8_t v = r8(Sn_IR, SREG(sn));
-    if (v) w8(Sn_IR, SREG(sn), v);                  /* acknowledge on the chip */
-    uint32_t s = irq_save();
-    events[sn] |= v;
-    v = events[sn];
-    irq_restore(s);
-    return v;
-}
-
-static void consume(int sn, uint8_t bits)
-{
-    uint32_t s = irq_save();
-    events[sn] &= (uint8_t)~bits;
-    irq_restore(s);
+    uint8_t v;
+    if (rd(Sn_IR, SREG(sn), &v, 1) || (v && w8(Sn_IR, SREG(sn), v))) return -1;
+    return events[sn] |= v;
 }
 
 static void wake(int sn) { if (sock_ev[sn].count <= 0) sem_give(&sock_ev[sn]); }
@@ -125,7 +119,12 @@ uint8_t w5500_collect(void)
         if (!sir) break;
         all |= sir;
         for (int sn = 0; sn < 8; ++sn)
-            if (sir & (1u << sn)) { read_events(sn); wake(sn); }
+            if (sir & (1u << sn)) {
+                mutex_lock(&event_lock);
+                int e = read_events(sn);
+                mutex_unlock(&event_lock);
+                if (e >= 0) wake(sn);
+            }
     }
     return all;
 }
@@ -133,58 +132,89 @@ uint8_t w5500_collect(void)
 int w5500_wait(int sn, uint32_t timeout_ms) { return sem_take(&sock_ev[sn], timeout_ms); }
 uint8_t w5500_phy(void) { return r8(0x002e, 0); }
 
-void w5500_set_addr(const struct w5500_netcfg *cfg)
+int w5500_set_addr(const struct w5500_netcfg *cfg)
 {
     uint8_t common[18];
     for (int i = 0; i < 4; ++i) common[i] = cfg->gateway[i];
     for (int i = 0; i < 4; ++i) common[4 + i] = cfg->mask[i];
     for (int i = 0; i < 6; ++i) common[8 + i] = cfg->mac[i];
     for (int i = 0; i < 4; ++i) common[14 + i] = cfg->ip[i];
-    wr(0x0001, 0, common, sizeof common);          /* GAR SUBR SHAR SIPR are contiguous */
+    return wr(0x0001, 0, common, sizeof common);          /* GAR SUBR SHAR SIPR are contiguous */
 }
 
-void w5500_configure(const struct w5500_netcfg *cfg, const uint8_t buffer_kib[8])
+static void clear_socket(int sn)
 {
-    w5500_set_addr(cfg);
-    for (int sn = 0; sn < 8; ++sn) {
-        w8(Sn_RXBUF, SREG(sn), buffer_kib[sn]);
-        w8(Sn_TXBUF, SREG(sn), buffer_kib[sn]);
-        tx_size[sn] = (uint16_t)(buffer_kib[sn] * 1024u);
-        queued[sn] = 0;
-        events[sn] = 0;
-        w8(Sn_IMR, SREG(sn), buffer_kib[sn] ? 0x1f : 0);   /* SEND_OK TIMEOUT RECV DISCON CON */
-    }
-    uint8_t simr = 0;
-    for (int sn = 0; sn < 8; ++sn) if (buffer_kib[sn]) simr |= (uint8_t)(1u << sn);
-    w8(SIMR, 0, simr);
-    for (int sn = 0; sn < 8; ++sn) send_pending[sn] = 0;
-}
-
-static void reset_state(int sn)
-{
-    w8(Sn_IR, SREG(sn), 0x1f);
     send_pending[sn] = 0;
     queued[sn] = 0;
-    consume(sn, 0xff);
+    events[sn] = 0;
+}
+
+uint32_t w5500_generation(void) { return generation; }
+
+void w5500_offline(void)
+{
+    mutex_lock(&event_lock);
+    ready = 0;
+    ++generation;
+    for (int sn = 0; sn < 8; ++sn) {
+        clear_socket(sn);
+        wake(sn);
+    }
+    mutex_unlock(&event_lock);
+}
+
+int w5500_configure(const struct w5500_netcfg *cfg, const uint8_t buffer_kib[8])
+{
+    mutex_lock(&event_lock);
+    uint8_t simr = 0;
+    int err = w5500_set_addr(cfg);
+    for (int sn = 0; !err && sn < 8; ++sn) {
+        uint8_t n = buffer_kib[sn];
+        err = command(sn, CR_CLOSE) || w8(Sn_RXBUF, SREG(sn), n) || w8(Sn_TXBUF, SREG(sn), n) ||
+              w8(Sn_IR, SREG(sn), 0x1f) || w8(Sn_IMR, SREG(sn), n ? 0x1f : 0);
+        tx_size[sn] = (uint16_t)(n * 1024u);
+        clear_socket(sn);
+        if (n) simr |= (uint8_t)(1u << sn);
+    }
+    if (!err) err = w8(SIMR, 0, simr);
+    ready = (uint8_t)!err;
+    mutex_unlock(&event_lock);
+    return err ? -1 : 0;
+}
+
+/* Caller owns event_lock; no old interrupt can publish after the reset. */
+static int reset_state(int sn)
+{
+    int err = w8(Sn_IR, SREG(sn), 0x1f);
+    clear_socket(sn);
+    return err;
 }
 
 int w5500_open(int sn, uint8_t mode, uint16_t port)
 {
-    if (command(sn, CR_CLOSE) || w8(Sn_MR, SREG(sn), mode) || w16(Sn_PORT, SREG(sn), port)) return -1;
+    mutex_lock(&event_lock);
+    int err = !ready || command(sn, CR_CLOSE) || w8(Sn_MR, SREG(sn), mode) || w16(Sn_PORT, SREG(sn), port);
     /* WIZnet W5500 IPRAW application note v1.1: Sn_PROTO is 0x14. */
-    if (mode == W5500_MODE_ICMP && w8(Sn_PROTO, SREG(sn), 1)) return -1;
-    reset_state(sn);
-    if (command(sn, CR_OPEN)) return -1;
+    if (!err && mode == W5500_MODE_ICMP) err = w8(Sn_PROTO, SREG(sn), 1);
+    if (!err) err = reset_state(sn) || command(sn, CR_OPEN);
     uint8_t want = (mode & 0x0fu) == W5500_MODE_UDP ? W5500_SOCK_UDP :
                    (mode & 0x0fu) == W5500_MODE_ICMP ? W5500_SOCK_IPRAW : W5500_SOCK_INIT;
-    return r8(Sn_SR, SREG(sn)) == want ? 0 : -1;
+    if (!err) err = r8(Sn_SR, SREG(sn)) != want;
+    mutex_unlock(&event_lock);
+    return err ? -1 : 0;
 }
 
-void w5500_close(int sn)
+static void close_current(int sn, uint32_t gen)
 {
-    command(sn, CR_CLOSE);
-    reset_state(sn);
+    mutex_lock(&event_lock);
+    if (ready && gen == generation) {
+        command(sn, CR_CLOSE);
+        reset_state(sn);
+    }
+    mutex_unlock(&event_lock);
 }
+
+void w5500_close(int sn) { close_current(sn, generation); }
 
 int w5500_tcp_listen(int sn, uint16_t port)
 {
@@ -193,23 +223,23 @@ int w5500_tcp_listen(int sn, uint16_t port)
     return r8(Sn_SR, SREG(sn)) == W5500_SOCK_LISTEN ? 0 : -1;
 }
 
-void w5500_set_peer(int sn, const uint8_t ip[4], uint16_t port)
+int w5500_set_peer(int sn, const uint8_t ip[4], uint16_t port)
 {
-    wr(0x0c, SREG(sn), ip, 4);                      /* Sn_DIPR */
-    w16(0x10, SREG(sn), port);                      /* Sn_DPORT */
+    uint8_t peer[6] = { ip[0], ip[1], ip[2], ip[3], (uint8_t)(port >> 8), (uint8_t)port };
+    return wr(0x0c, SREG(sn), peer, sizeof peer);
 }
 
 int w5500_tcp_connect(int sn, const uint8_t ip[4], uint16_t port, uint16_t local_port)
 {
     if (w5500_open(sn, W5500_MODE_TCP_ND, local_port)) return -1;
-    if (wr(0x0c, SREG(sn), ip, 4) || w16(0x10, SREG(sn), port)) return -1;
+    if (w5500_set_peer(sn, ip, port)) return -1;
     return command(sn, CR_CONNECT);
 }
 
 uint8_t w5500_mode(int sn) { return r8(Sn_MR, SREG(sn)); }
 uint16_t w5500_port(int sn) { return r16(Sn_PORT, SREG(sn)); }
 
-uint8_t w5500_status(int sn) { return r8(Sn_SR, SREG(sn)); }
+uint8_t w5500_status(int sn) { return ready ? r8(Sn_SR, SREG(sn)) : W5500_SOCK_CLOSED; }
 int w5500_can_send(int sn)
 {
     uint8_t sr = w5500_status(sn);
@@ -225,7 +255,7 @@ uint16_t w5500_rx_available(int sn) { return r16_stable(Sn_RX_RSR, SREG(sn)); }
 uint16_t w5500_tx_free(int sn) { return r16_stable(Sn_TX_FSR, SREG(sn)); }
 
 /* A failed transfer takes nothing: the data stays for the next call. */
-int w5500_recv(int sn, void *buf, uint16_t n)
+static int recv_locked(int sn, void *buf, uint16_t n)
 {
     uint16_t avail = w5500_rx_available(sn), ptr;
     if (n > avail) n = avail;
@@ -238,7 +268,7 @@ int w5500_recv(int sn, void *buf, uint16_t n)
     return n;
 }
 
-int w5500_skip(int sn, uint16_t n)
+static int skip_locked(int sn, uint16_t n)
 {
     uint16_t avail = w5500_rx_available(sn), ptr;
     if (n > avail) return -1;   /* a short discard would lose the next packet boundary */
@@ -248,7 +278,7 @@ int w5500_skip(int sn, uint16_t n)
     return 0;
 }
 
-int w5500_write(int sn, const void *buf, uint16_t n)
+static int write_locked(int sn, const void *buf, uint16_t n)
 {
     /* Sn_TX_WR and Sn_TX_FSR read back their values as of the last SEND (measured),
      * so data queued since then is tracked here; otherwise each write overwrites
@@ -261,6 +291,30 @@ int w5500_write(int sn, const void *buf, uint16_t n)
     return 0;
 }
 
+int w5500_recv(int sn, void *buf, uint16_t n)
+{
+    mutex_lock(&event_lock);
+    int r = ready ? recv_locked(sn, buf, n) : 0;
+    mutex_unlock(&event_lock);
+    return r;
+}
+
+int w5500_skip(int sn, uint16_t n)
+{
+    mutex_lock(&event_lock);
+    int r = ready ? skip_locked(sn, n) : -1;
+    mutex_unlock(&event_lock);
+    return r;
+}
+
+int w5500_write(int sn, const void *buf, uint16_t n)
+{
+    mutex_lock(&event_lock);
+    int r = ready ? write_locked(sn, buf, n) : -1;
+    mutex_unlock(&event_lock);
+    return r;
+}
+
 uint16_t w5500_tx_room(int sn)
 {
     uint16_t free = w5500_tx_free(sn);
@@ -269,23 +323,25 @@ uint16_t w5500_tx_room(int sn)
 
 static int wait_send_ok(int sn, uint32_t timeout_ms)
 {
-    if (!send_pending[sn]) return 0;
-    uint32_t start = jiffies;
+    uint32_t gen = generation, start = jiffies;
     for (;;) {
         if (sched_running() && task_self()->killed) return -1;
-        uint8_t ir = read_events(sn);
-        if (ir & IR_SEND_OK) {
-            consume(sn, IR_SEND_OK);
-            send_pending[sn] = 0;
-            return 0;
+        mutex_lock(&event_lock);
+        int result = -1;
+        if (ready && gen == generation) {
+            result = 0;
+            if (send_pending[sn]) {
+                int ir = read_events(sn);
+                if (ir < 0) result = -1;
+                else if (ir & (IR_SEND_OK | IR_TIMEOUT)) {
+                    events[sn] &= (uint8_t)~(IR_SEND_OK | IR_TIMEOUT);
+                    send_pending[sn] = 0;
+                    if (!(ir & IR_SEND_OK)) result = -1;
+                } else result = 1;              /* still pending */
+            }
         }
-        /* A FIN closes only the peer's sending direction. W5500 permits SEND
-         * in CLOSE_WAIT; keep waiting for SEND_OK so the reply reaches it. */
-        if (ir & IR_TIMEOUT) {                      /* TCP gave up, or UDP found no ARP answer */
-            consume(sn, IR_TIMEOUT);
-            send_pending[sn] = 0;
-            return -1;
-        }
+        mutex_unlock(&event_lock);
+        if (result <= 0) return result;
         if (!w5500_can_send(sn) || jiffies - start > timeout_ms) return -1;
         /* Measured (a new telnet session, about 1 in 20): SEND_OK never came
          * although everything was sent and acknowledged; likely an earlier
@@ -294,9 +350,11 @@ static int wait_send_ok(int sn, uint32_t timeout_ms)
          * the SEND is complete either way. */
         if (jiffies - start > 20u && w5500_tx_free(sn) == tx_size[sn] &&
             r16(Sn_TX_RD, SREG(sn)) == r16(Sn_TX_WR, SREG(sn))) {
-            send_pending[sn] = 0;
-            missed_send_ok++;
-            return 0;
+            mutex_lock(&event_lock);
+            int same = gen == generation;
+            if (same) { send_pending[sn] = 0; missed_send_ok++; }
+            mutex_unlock(&event_lock);
+            return same ? 0 : -1;
         }
         w5500_wait(sn, 1);
     }
@@ -314,32 +372,38 @@ int w5500_push(int sn)
 {
     /* Only one SEND may be in flight: a SEND issued before the previous SEND_OK
      * is ignored, which loses the tail of a stream. */
-    if (wait_send_ok(sn, 5000) || command(sn, CR_SEND)) return -1;
-    send_pending[sn] = 1;
-    queued[sn] = 0;
-    return 0;
+    uint32_t gen = generation;
+    if (wait_send_ok(sn, 5000)) return -1;
+    mutex_lock(&event_lock);
+    int err = !ready || gen != generation || command(sn, CR_SEND);
+    if (!err) {
+        send_pending[sn] = 1;
+        queued[sn] = 0;
+    }
+    mutex_unlock(&event_lock);
+    return err ? -1 : 0;
 }
 
 int w5500_send(int sn, const void *buf, uint16_t n, uint32_t timeout_ms)
 {
-    uint32_t start = jiffies;
+    uint32_t gen = generation, start = jiffies;
     while (w5500_tx_room(sn) < n) {
         if (!w5500_can_send(sn) || jiffies - start > timeout_ms) return -1;
         pause(sn, start);
     }
-    if (w5500_write(sn, buf, n)) return -1;
+    if (gen != generation || w5500_write(sn, buf, n) || gen != generation) return -1;
     return w5500_push(sn);
 }
 
 int w5500_flush(int sn, uint32_t timeout_ms)
 {
+    uint32_t gen = generation, start = jiffies;
     if (wait_send_ok(sn, timeout_ms)) return -1;
-    uint32_t start = jiffies;
     while (w5500_tx_free(sn) != tx_size[sn]) {
         if (!w5500_can_send(sn) || jiffies - start > timeout_ms) return -1;
         pause(sn, start);
     }
-    return 0;
+    return gen != generation ? -1 : 0;
 }
 
 /* Once both FINs have been exchanged (CLOSING, TIME_WAIT, LAST_ACK) there is
@@ -349,13 +413,15 @@ int w5500_flush(int sn, uint32_t timeout_ms)
  * the timeout here closed it (1 s at every connection's end). */
 void w5500_disconnect(int sn, uint32_t timeout_ms)
 {
-    command(sn, CR_DISCON);
-    uint32_t start = jiffies;
-    for (;;) {
+    uint32_t gen = generation, start = jiffies;
+    mutex_lock(&event_lock);
+    int err = !ready || gen != generation || command(sn, CR_DISCON);
+    mutex_unlock(&event_lock);
+    for (; !err && gen == generation;) {
         uint8_t sr = w5500_status(sn);
         if (sr == W5500_SOCK_CLOSED || sr == W5500_SOCK_CLOSING || sr == W5500_SOCK_TIME_WAIT ||
             sr == W5500_SOCK_LAST_ACK || jiffies - start >= timeout_ms) break;
         pause(sn, start);
     }
-    w5500_close(sn);
+    close_current(sn, gen);
 }

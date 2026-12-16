@@ -5,6 +5,7 @@
  * and read zeros, and spi_end() reports it. */
 #include "spi.h"
 #include "../arch/nuc140/regs.h"
+#include "../arch/nuc140/arch.h"
 #ifdef NNNIX_HOST
 /* tests/host/test_spi.c: the registers are its variables. */
 volatile uint32_t *host_reg(uint32_t addr);
@@ -24,6 +25,7 @@ static uint32_t timeouts;
 static struct mutex bus;
 static uint8_t divider[2] = { SPI_DEFAULT_DIVIDER, SPI_W5500_DIVIDER };
 static int8_t selected = SPI_NONE;
+static uint8_t pins_ready;
 static uint8_t failed;               /* a transfer of this transaction timed out */
 
 void spi_init(void)
@@ -43,17 +45,28 @@ void spi_set_divider(int device, unsigned div) { if (device >= 0 && device < 2) 
 unsigned spi_divider(int device) { return device >= 0 && device < 2 ? divider[device] : 0; }
 uint32_t spi_timeouts(void) { return timeouts; }
 
+void spi_module_pins(int on, int ready)
+{
+    mutex_lock(&bus);
+    board_spi_pins(on);
+    pins_ready = (uint8_t)ready;
+    mutex_unlock(&bus);
+}
+
 void spi_select(int device)
 {
     if (device != SPI_NONE) {
         mutex_lock(&bus);
+        failed = !pins_ready;
+        if (failed) return;                     /* keep the lock until spi_end */
         SPI_DIVIDER(SPI1_BASE) = divider[device];
-        failed = 0;
     }
     selected = (int8_t)device;
-    deselect();
-    if (device == SPI_CH376) GPIO_BIT(PORTC,8) = 0;
-    if (device == SPI_W5500) GPIO_BIT(PORTB, 10) = 0;
+    if (pins_ready) {
+        deselect();
+        if (device == SPI_CH376) GPIO_BIT(PORTC,8) = 0;
+        if (device == SPI_W5500) GPIO_BIT(PORTB, 10) = 0;
+    }
     if (device == SPI_NONE) mutex_unlock(&bus);
 }
 
@@ -86,6 +99,7 @@ static uint32_t go(uint32_t cntrl)
 
 uint8_t spi_xfer8(uint8_t byte)
 {
+    if (failed) return 0;
     SPI_TX0(SPI1_BASE) = byte;
     return (uint8_t)go(MODE0 | (8u << 3));
 }

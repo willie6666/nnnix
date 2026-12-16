@@ -14,6 +14,9 @@ enum { SPI_NONE = -1, SPI_CH376 = 0, SPI_W5500 = 1 };
 #define SPI_W5500_DIVIDER   1u
 
 void spi_init(void);
+/* Change the pin mux with the bus idle. A configured bus can stay unavailable
+ * during module reset; transactions fail without asserting chip selects. */
+void spi_module_pins(int on, int ready);
 /* Each device keeps its own clock; it is applied when the device is selected. */
 void spi_set_divider(int device, unsigned divider);
 unsigned spi_divider(int device);

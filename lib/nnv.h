@@ -46,8 +46,9 @@
 #define NNV_HEADER 16u
 #define NNV_RECORD 3u                /* type and length */
 
-enum { NNV_RAW = 0, NNV_DELTA = 1, NNV_AUDIO = 2 };
+enum { NNV_RAW = 0, NNV_DELTA = 1, NNV_AUDIO = 2, NNV_TONE = 3 };
 #define NNV_LOOP 0x01u
+#define NNV_BUZZER 0x02u
 
 struct nnv_info { uint16_t frames, frame_ms, audio_rate; uint8_t flags, frame_frac, planes; };
 

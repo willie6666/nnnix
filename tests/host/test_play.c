@@ -18,6 +18,7 @@ static uint8_t phase_byte[3];
 static intptr_t alloc_size[5];
 static unsigned audio, knob_sent, gains, gain_values[2];
 static int allow_audio;
+static unsigned tone_count, tone_opens, tone_value[6], tone_time[6];
 
 volatile uint32_t *host_reg(uint32_t addr)
 {
@@ -61,6 +62,12 @@ intptr_t host_syscall(int op, intptr_t a, intptr_t b, intptr_t c)
         if (gains < 2) gain_values[gains++] = (unsigned)b;
         return 0;
     case SYS_OPEN:
+        if (!strcmp((const char *)a, "/dev/tone")) {
+            if (!allow_audio) return SYS_EBUSY;
+            ++audio;
+            ++tone_opens;
+            return 9;
+        }
         if (!strcmp((const char *)a, "/dev/adpcm")) {
             if (!allow_audio) return SYS_EBUSY;
             ++audio;
@@ -106,6 +113,16 @@ intptr_t host_syscall(int op, intptr_t a, intptr_t b, intptr_t c)
         }
         break;
     case SYS_WRITE:
+        if (a == 9) {
+            const uint8_t *w = (const uint8_t *)b;
+            CHECK_EQ_INT(c, 4);
+            CHECK(tone_count < 6);
+            if (tone_count < 6) {
+                tone_time[tone_count] = delay;
+                tone_value[tone_count++] = nnv_u16(w) | (uint32_t)nnv_u16(w + 2) << 16;
+            }
+            return c;
+        }
         CHECK_EQ_INT(a, 4);
         if (c == 128) {
             if (!lcd_at && phases < 3) phase_byte[phases++] = *(const uint8_t *)b;
@@ -118,7 +135,7 @@ intptr_t host_syscall(int op, intptr_t a, intptr_t b, intptr_t c)
     case SYS_CLOSE:
         if (a == 3) --file;
         if (a == 4) --lcd;
-        if (a == 8) --audio;
+        if (a == 8 || a == 9) --audio;
         return 0;
     }
     CHECK(0);
@@ -170,6 +187,30 @@ static void check_gain(void)
     CHECK_EQ_INT(gains, 0); CHECK_EQ_INT(input, 0);    /* default CLI stays silent */
     nnv[14] = nnv[15] = 0;
 }
+static void check_tone(void)
+{
+    uint8_t pattern[] = {
+        NNV_TONE, 4, 0, 0xe0, 0xab, 0, 0, NNV_DELTA, 0, 0,
+        NNV_TONE, 4, 0, 0, 0, 0, 0, NNV_DELTA, 0, 0
+    };
+    nnv[3] = '1'; nnv[8] = 2; nnv[10] = 50; nnv[12] = NNV_BUZZER;
+    memcpy(nnv + NNV_HEADER, pattern, sizeof pattern);
+    end = NNV_HEADER + sizeof pattern;
+    allow_audio = 1;
+    offset = shown = input = reads = delay = allocations = claims = knob_sent = gains = 0;
+    tone_count = tone_opens = 0;
+    CHECK_EQ_INT(video_play_file("/pic.nnv"), 0);
+    CHECK_EQ_INT(tone_opens, 1);
+    CHECK_EQ_INT(tone_count, 4);
+    CHECK_EQ_INT(tone_value[0], NN_TONE_VOLUME(0));
+    CHECK_EQ_INT(tone_value[1], NN_TONE_VOLUME(100));
+    CHECK_EQ_INT(tone_value[2], 44000);
+    CHECK_EQ_INT(tone_time[2], 0);
+    CHECK_EQ_INT(tone_value[3], 0);
+    CHECK_EQ_INT(tone_time[3], 50);
+    CHECK_EQ_INT(audio + file + alloc + lcd + gains, 0);
+}
+
 int main(void)
 {
     nnv[NNV_HEADER + 2] = nnv[NNV_HEADER + NNV_RECORD + NNV_FRAME + 2] = 4;
@@ -248,5 +289,6 @@ int main(void)
     CHECK_EQ_INT(gain_values[0], 0);
     CHECK_EQ_INT(gain_values[1], 256);
     CHECK_EQ_INT(audio + fast + alloc + lcd + file, 0);
+    check_tone();
     return check_summary("test_play");
 }

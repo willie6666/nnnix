@@ -36,6 +36,8 @@ struct player {
     uint8_t *lo, *hi;                    /* hi is NULL for monochrome */
     uint32_t have, at, size;             /* size: of buf */
     int fd, snd;
+    uint32_t pitch, last_pitch;          /* direct tone in centihertz, 0 rests */
+    int tone;
     uint8_t buf[];
 };
 
@@ -132,7 +134,14 @@ static int next_frame(struct player *p)
             return 1;
         }
         if (rec[0] == NNV_DELTA) return delta(p, len) ? -1 : 1;
-        r = rec[0] == NNV_AUDIO ? audio(p, rec, len) : skip(p, len);
+        if (rec[0] == NNV_TONE && p->tone) {
+            uint8_t f[4];
+            if (len != sizeof f || get(p, f, sizeof f) != sizeof f) return -1;
+            p->pitch = nnv_u16(f) | (uint32_t)nnv_u16(f + 2) << 16;
+            if (p->pitch && (p->pitch < 9600u || p->pitch > 2000000u)) return -1;
+            continue;
+        }
+        r = rec[0] == NNV_AUDIO && !p->tone ? audio(p, rec, len) : skip(p, len);
         if (r) return r;
     }
 }
@@ -146,20 +155,30 @@ static void wait_enter(int from_stdin)
     if (from_stdin && fd >= 0) sys_close(fd);
 }
 
-static void volume_knob(int snd, const struct nn_input_event *ev)
+static int tone_write(int fd, uint32_t w)
 {
-    if (ev->type == NN_INPUT_KNOB && snd >= 0) {
+    uint8_t b[4] = { (uint8_t)w, (uint8_t)(w >> 8), (uint8_t)(w >> 16), (uint8_t)(w >> 24) };
+    return sys_write(fd, b, sizeof b) == sizeof b ? 0 : DEVICE_IO;
+}
+
+static void volume_knob(const struct player *p, const struct nn_input_event *ev)
+{
+    if (p && ev->type == NN_INPUT_KNOB && p->snd >= 0) {
+        if (p->tone) {
+            (void)tone_write(p->snd, NN_TONE_VOLUME((NN_KNOB_POSITION(ev) * 100u + 2047u) / 4095u));
+            return;
+        }
         /* Round ADC 0..4095 to Q8. Both endpoints are reachable. */
         unsigned gain = (NN_KNOB_POSITION(ev) + 8u) >> 4;
-        sys_audiogain(snd, gain);   /* older kernels leave normal full volume */
+        sys_audiogain(p->snd, gain);   /* older kernels leave normal full volume */
     }
 }
 
-static int still_done(int fd, int snd)
+static int still_done(int fd, const struct player *p)
 {
     struct nn_input_event ev;
     while (sys_read(fd, &ev, sizeof ev) == sizeof ev) {
-        volume_knob(snd, &ev);
+        volume_knob(p, &ev);
         if ((ev.type == NN_INPUT_MOUSE && (ev.code & (NN_MOUSE_LEFT | NN_MOUSE_RIGHT))) ||
             (ev.value && ((ev.type == NN_INPUT_PAD && (ev.code == 5 || ev.code == 1)) ||
                           (ev.type == NN_INPUT_KEY && (ev.code == NN_KEY_ENTER || ev.code == NN_KEY_ESC ||
@@ -174,15 +193,15 @@ static void wait_local(void)
 {
     int fd = sys_open("/dev/input", O_RDONLY);
     if (fd < 0) { sys_sleep(2500); return; }     /* still readable on low RAM */
-    (void)still_done(fd, -1);
+    (void)still_done(fd, 0);
     sys_close(fd);
 }
 
-static int local_back(int fd, int snd, int back)
+static int local_back(int fd, const struct player *p, int back)
 {
     struct nn_input_event ev;
     while (sys_read(fd, &ev, sizeof ev) == sizeof ev) {
-        volume_knob(snd, &ev);
+        volume_knob(p, &ev);
         if (back && ((ev.type == NN_INPUT_MOUSE && (ev.code & NN_MOUSE_RIGHT)) ||
             (ev.value && ((ev.type == NN_INPUT_PAD && ev.code == 1) ||
                           (ev.type == NN_INPUT_KEY && ev.code == NN_KEY_ESC))))) return 1;
@@ -192,10 +211,10 @@ static int local_back(int fd, int snd, int back)
 
 /* Poll Back while a local frame is on screen, including the last frame.
  * The shell/piped player still sleeps straight to its deadline. */
-static int wait_frame(uint32_t due, int input, int snd, int back)
+static int wait_frame(uint32_t due, int input, const struct player *p, int back)
 {
     for (;;) {
-        if (input >= 0 && local_back(input, snd, back)) return 1;
+        if (input >= 0 && local_back(input, p, back)) return 1;
         int32_t early = (int32_t)(due - sys_uptime());
         if (early <= 0) return 0;
         sys_sleep(input >= 0 && early > 20 ? 20u : (uint32_t)early);
@@ -234,7 +253,7 @@ __attribute__((noinline)) static int gray_frame(struct nngray4 *g, const struct 
                                                  uint32_t due, int input, int still, int back)
 {
     do {
-        if (input >= 0 && (still ? still_done(input, frame->snd) : local_back(input, frame->snd, back))) return 1;
+        if (input >= 0 && (still ? still_done(input, frame) : local_back(input, frame, back))) return 1;
         for (unsigned phase = 0; phase < NNGRAY4_PHASES; ++phase)
             if (nngray4_show_pages(g, video_page, (const uint8_t *)frame) < 0) return DEVICE_IO;
     } while ((int32_t)(due - sys_uptime()) > (int32_t)(NNGRAY4_PHASES * NNGRAY4_US / 2000u));
@@ -284,7 +303,11 @@ static int run(struct player *p, const char *path, int loop, int wait, int verbo
         if (gray && nngray4_start(gray, lcd) < 0) { sys_free(gray); gray = 0; }
         if (!gray) printf("play: using spatial grayscale\n");
     }
-    if (sound && info.audio_rate == AUDIO_RATE) {
+    p->tone = !!(info.flags & NNV_BUZZER);
+    if (sound && p->tone) {
+        p->snd = sys_open("/dev/tone", O_WRONLY);
+        if (p->snd < 0) printf("play: /dev/tone: %s; playing without sound\n", errstr(p->snd));
+    } else if (sound && info.audio_rate == AUDIO_RATE) {
         p->snd = sys_open("/dev/adpcm", O_WRONLY);
         if (p->snd < 0) printf("play: /dev/adpcm: %s; playing without sound\n", errstr(p->snd));
     } else if (sound == SOUND_ON) {
@@ -302,20 +325,28 @@ static int run(struct player *p, const char *path, int loop, int wait, int verbo
     int stopped = 0;
     uint32_t start = sys_uptime(), due = start, frac = 0;
     for (;;) {
-        if (input >= 0 && local_back(input, p->snd, back)) { r = 0; stopped = 1; break; }
+        if (input >= 0 && local_back(input, p, back)) { r = 0; stopped = 1; break; }
         r = next_frame(p);
         if (r == 0 && info.frames && pass != info.frames) r = CUT_SHORT;   /* the header knows how many */
         if (r == 0 && loop && shown) {               /* rewind: the first frame starts from blank */
             if (sys_lseek(p->fd, NNV_HEADER, SEEK_SET) < 0) { r = -1; break; }
             p->have = p->at = 0;
             pass = 0;
+            p->pitch = 0;
             memset(p->lo, 0, NNV_FRAME);
             if (p->hi) memset(p->hi, 0, NNV_FRAME);
             continue;
         }
         if (r <= 0) break;
         int32_t early = (int32_t)(due - sys_uptime());
-        if (!gray && early > 0 && wait_frame(due, input, p->snd, back)) { r = 0; stopped = 1; break; }
+        if ((!gray || p->tone) && early > 0 && wait_frame(due, input, p, back)) {
+            r = 0; stopped = 1; break;
+        }
+        if (p->tone && p->snd >= 0 && p->pitch != p->last_pitch) {
+            r = tone_write(p->snd, p->pitch);
+            if (r) break;
+            p->last_pitch = p->pitch;
+        }
         if (early < 0 && shown && !live) {
             ++late;
             if (early < -500) due = sys_uptime();   /* far behind (slow drive): don't race to catch up */
@@ -349,7 +380,7 @@ static int run(struct player *p, const char *path, int loop, int wait, int verbo
         /* The TTY Enter read blocks, so leave a stable spatial picture. */
         if (r == 0 && !stopped && wait) r = spatial_frame(lcd, p);
     }
-    int finished = r == 0 && !stopped && !wait_frame(due, input, p->snd, back);
+    int finished = r == 0 && !stopped && !wait_frame(due, input, p, back);
     if (input >= 0) sys_close(input);
     if (finished && wait) wait_enter(from_stdin);
     uint32_t took = sys_uptime() - start;

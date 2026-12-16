@@ -6,6 +6,7 @@
 #include "../../fs/vfs.h"
 #include "../../drivers/spiflash.h"
 #include "../../lib/fwupdate.h"
+#include "../../lib/fs_private.h"
 #include "../../third_party/littlefs/lfs.h"
 #include "check.h"
 #include <stdarg.h>
@@ -42,6 +43,10 @@ void kprintf(const char *fmt, ...)
 }
 
 static struct mount root = { "/", &lfs_ops, 0, 1 };
+
+static struct file *fd_stage;
+struct file *vfs_get(int fd) { return fd == 3 ? fd_stage : 0; }
+int vfs_in_fsd(int (*fn)(void *ctx), void *ctx) { return fn(ctx); }
 
 static int write_file(const char *path, const char *text)
 {
@@ -222,6 +227,39 @@ static int after_migration_boot(void)
     return check_failures;
 }
 
+static const char earlier[] = NN_HTTP_STAGE_PREFIX "0.tmp";
+static const char stranger[] = NN_HTTP_STAGE_PREFIX "1.tmp";
+
+static int stage_before_power_cut(void)
+{
+    CHECK_EQ_INT(rootfs_mount(&root), 0);
+    CHECK_EQ_INT(write_file(stranger, "not ours"), 8);
+    struct file stage = { .mnt = &root };
+    CHECK_EQ_INT(lfs_ops.open(&root, earlier, O_WRONLY | O_CREAT | O_EXCL, &stage), 0);
+    fd_stage = &stage;
+    CHECK_EQ_INT(rootfs_http_tag(3), 0);
+    CHECK_EQ_INT(rootfs_http_owned(earlier), 1);
+    CHECK_EQ_INT(rootfs_http_owned(stranger), 0);
+    CHECK_EQ_INT(lfs_ops.write(&stage, "cut", 3), 3);
+    /* Leave the writer open so the next boot sees the durable tag but
+     * no committed upload; it is eligible for reaping. */
+    return check_failures;
+}
+
+static int stage_after_power_cut(void)
+{
+    CHECK_EQ_INT(rootfs_mount(&root), 0);
+    CHECK_EQ_INT(rootfs_http_owned(earlier), 1);
+    CHECK_EQ_INT(rootfs_http_owned(stranger), 0);
+    CHECK_EQ_INT(lfs_ops.rename(&root, earlier, "/home/published"), 0);
+    rootfs_http_untag("/home/published", earlier);
+    CHECK_EQ_INT(lfs_ops.rename(&root, "/home/published", earlier), 0);
+    CHECK_EQ_INT(rootfs_http_owned(earlier), 0);
+    CHECK_EQ_INT(lfs_ops.remove(&root, earlier), 0);
+    CHECK_EQ_INT(lfs_ops.remove(&root, stranger), 0);
+    return check_failures;
+}
+
 int main(void)
 {
     flash = mmap(0, FLASH, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
@@ -229,6 +267,8 @@ int main(void)
     memset(flash, 0xff, FLASH);
     CHECK_EQ_INT(boot(blank_boot), 0);
     CHECK_EQ_INT(boot(normal_boot), 0);
+    CHECK_EQ_INT(boot(stage_before_power_cut), 0);
+    CHECK_EQ_INT(boot(stage_after_power_cut), 0);
     for (uint32_t b = 0; b < 2; ++b)                  /* damage both superblocks */
         for (uint32_t i = 0; i < 64; ++i) flash[b * SPIFLASH_SECTOR + i] ^= 0x5a;
     memcpy(before, flash, FLASH);

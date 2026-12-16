@@ -4,6 +4,7 @@
 #include "../../kernel/task.h"
 #include "../../net/http.h"
 #include "../../net/net.h"
+#include "../../lib/fs_private.h"
 #include "check.h"
 #include <stdarg.h>
 #include <stdlib.h>
@@ -17,7 +18,9 @@ static void *arg;
 static const char request[] = "PUT /home/result HTTP/1.0\r\nContent-Length: 2\r\n\r\nOK";
 static char reserved[32];
 static int fail_spawn, fast_close;
-static int attempts, do_close, renamed, responded;
+static int attempts, do_close, renamed, responded, reaped, tagged, untagged;
+static const char foreign[] = NN_HTTP_STAGE_PREFIX "0.tmp";
+static const char orphan[] = NN_HTTP_STAGE_PREFIX "1.tmp";
 void *kmalloc(size_t n) { return malloc(n); }
 void kfree(void *p) { free(p); }
 int nn_snprintf(char *p, size_t n, const char *fmt, ...)
@@ -65,7 +68,7 @@ int vfs_stat(const char *path, struct nn_stat *st) { (void)path; (void)st; retur
 int vfs_open(const char *path, int flags)
 {
     CHECK_EQ_INT(flags, O_WRONLY | O_CREAT | O_EXCL);
-    CHECK(!strncmp(path, "/home/.http-", 12));
+    CHECK(!strcmp(path, attempts ? orphan : foreign));
     if (++attempts == 1) { strcpy(reserved, path); return SYS_EEXIST; }
     CHECK(strcmp(reserved, path));
     strcpy(reserved, path);
@@ -77,10 +80,32 @@ int vfs_write(int fd, const void *p, uint32_t n)
 {
     CHECK_EQ_INT(fd, 4);
     CHECK(n == 2 && !memcmp(p, "OK", 2));
+    CHECK_EQ_INT(tagged, 1);
     return (int)n;
 }
 int vfs_close(int fd) { CHECK_EQ_INT(fd, 4); ++do_close; return 0; }
-int vfs_unlink(const char *path) { (void)path; CHECK(0); return 0; }
+int vfs_fileguard(const char *path, struct nn_fileguard *g)
+{
+    if (strcmp(path, foreign) && strcmp(path, orphan)) return SYS_ENOENT;
+    *g = (struct nn_fileguard){.size = 2, .revision = 7, .path_tag = 3};
+    return 0;
+}
+int vfs_mutate(const char *path, const char *to, const struct nn_mutation *req)
+{
+    CHECK(!strcmp(path, orphan));
+    CHECK(!to && !req->flags);
+    CHECK_EQ_INT(req->guard->revision, 7);
+    ++reaped;
+    return 0;
+}
+int rootfs_http_owned(const char *stage) { return !strcmp(stage, orphan); }
+int rootfs_http_tag(int fd) { CHECK_EQ_INT(fd, 4); ++tagged; return 0; }
+void rootfs_http_untag(const char *path, const char *stage)
+{
+    CHECK(!strcmp(path, "/home/result") && !strcmp(stage, orphan));
+    CHECK_EQ_INT(renamed, 1);
+    ++untagged;
+}
 int vfs_rename(const char *from, const char *to)
 {
     CHECK(!strcmp(from, reserved));
@@ -101,5 +126,8 @@ int main(void)
     CHECK_EQ_INT(attempts, 2);
     CHECK_EQ_INT(renamed, 1);
     CHECK_EQ_INT(responded, 1);
+    CHECK_EQ_INT(reaped, 1);
+    CHECK_EQ_INT(tagged, 1);
+    CHECK_EQ_INT(untagged, 1);
     return check_summary("test_httpd");
 }

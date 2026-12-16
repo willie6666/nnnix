@@ -147,6 +147,12 @@ normal install. Do not format littlefs just to restore the shell.
   This can run alone or with `--bin build/bin`. It stores the text in
   `/usr/share/help` on littlefs and does not stage firmware or reboot.
   See [Command help](USER_ENV.md#command-help).
+- HTTP PUT uses private upload slots and commits complete files by rename.
+  On the first processed request after enabling HTTP, it only reclaims
+  exact slots bearing the server's littlefs ownership marker. Old temp
+  filenames and files left by a cut before marker creation are not
+  presumed safe to delete. The USB editor recovery journal is not
+  accessible over HTTP.
 - Keep Telnet, HTTP and TCP diagnostics on a trusted LAN. They do not
   authenticate clients.
 

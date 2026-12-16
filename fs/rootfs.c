@@ -5,6 +5,7 @@
 #include "../third_party/littlefs/lfs.h"
 #include "../drivers/spiflash.h"
 #include "../lib/fwupdate.h"
+#include "../lib/fs_private.h"
 #include "../kernel/klog.h"
 #include "../kernel/kmem.h"
 #include "../lib/string.h"
@@ -286,6 +287,65 @@ static int rfs_rename(struct mount *m, const char *from, const char *to)
     (void)m;
     if (writing_under(from) || writing_under(to)) return SYS_EBUSY;
     return mounted ? lfs_rename(&lfs, from, to) : SYS_ENODEV;
+}
+
+/* A filename or even a valid slot by itself is not proof of ownership.
+ * Only this kernel helper, holding an exclusive littlefs writer, creates
+ * the opaque attribute. It neither accepts a legacy name nor scans files. */
+#define HTTP_ATTR 0x91
+static uint32_t stage_proof(const char *stage)
+{
+    const unsigned n = sizeof NN_HTTP_STAGE_PREFIX - 1u;
+    if (strncmp(stage, NN_HTTP_STAGE_PREFIX, n) || stage[n] < '0' ||
+        (unsigned)(stage[n] - '0') >= NN_HTTP_STAGE_SLOTS || strcmp(stage + n + 1, ".tmp")) return 0;
+    return 0x31505448u + ((uint32_t)(stage[n] - '0') << 24);
+}
+
+static int tag_stage(void *arg)
+{
+    struct file *f = arg;
+    struct lfile *lf = f->priv;
+    if (!mounted || !lf || lf->dir || lf->writers != 1) return SYS_EBUSY;
+    uint32_t proof = stage_proof(lf->path);
+    return proof ? lfs_setattr(&lfs, lf->path, HTTP_ATTR, &proof, sizeof proof) : SYS_EINVAL;
+}
+
+int rootfs_http_tag(int fd)
+{
+    struct file *f = vfs_get(fd);
+    if (!f || f->mnt->ops != &lfs_ops || (f->flags & (O_ACCMODE | O_CREAT | O_EXCL)) !=
+        (O_WRONLY | O_CREAT | O_EXCL)) return SYS_EINVAL;
+    return vfs_in_fsd(tag_stage, f);
+}
+
+struct stage_query { const char *path; uint32_t proof; };
+static int owner_matches(void *arg)
+{
+    struct stage_query *q = arg;
+    uint32_t stored;
+    if (!mounted) return SYS_ENODEV;
+    int e = lfs_getattr(&lfs, q->path, HTTP_ATTR, &stored, sizeof stored);
+    if (e == LFS_ERR_NOATTR || e == LFS_ERR_NOENT) return 0;
+    return e < 0 ? e : e == (int)sizeof stored && stored == q->proof;
+}
+
+int rootfs_http_owned(const char *stage)
+{
+    struct stage_query q = { stage, stage_proof(stage) };
+    return q.proof ? vfs_in_fsd(owner_matches, &q) : 0;
+}
+
+static int clear_stage(void *arg)
+{
+    struct stage_query *q = arg;
+    if (owner_matches(q) != 1 || writing_under(q->path)) return 0;
+    return lfs_removeattr(&lfs, q->path, HTTP_ATTR);
+}
+
+void rootfs_http_untag(const char *path, const char *stage)
+{
+    struct stage_query q = { path, stage_proof(stage) };
+    if (q.proof) vfs_in_fsd(clear_stage, &q);
 }
 
 static int rfs_statfs(struct mount *m, struct nn_statfs *s)

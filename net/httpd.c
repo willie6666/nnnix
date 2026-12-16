@@ -8,6 +8,7 @@
 #include "../kernel/kmem.h"
 #include "../kernel/task.h"
 #include "../lib/fmt.h"
+#include "../lib/fs_private.h"
 #include "../lib/string.h"
 
 #define HTTP_SOCKET 4
@@ -22,7 +23,7 @@ struct transfer {
     uint32_t deadline;
 };
 static struct task *worker;
-static uint32_t temp_serial;
+static uint8_t temp_scanned;
 static struct listener listener = { .sn = HTTP_SOCKET, .port = 8080, .name = "httpd", .last_sr = 0xff };
 
 static int receive(struct transfer *t)
@@ -105,6 +106,36 @@ static void download(struct transfer *t)
     vfs_close(fd);
 }
 
+static void stage_name(char *out, unsigned slot)
+{
+    strcpy(out, NN_HTTP_STAGE_PREFIX "0.tmp");
+    out[sizeof NN_HTTP_STAGE_PREFIX - 1u] = (char)('0' + slot);
+}
+
+static int drop_owned_stage(const char *path)
+{
+    struct nn_fileguard g;
+    int e = vfs_fileguard(path, &g);
+    if (e == SYS_ENOENT) return 0;
+    if (e < 0) return e;
+    e = rootfs_http_owned(path);
+    if (e <= 0) return e;
+    const struct nn_mutation req = { &g, 0 };
+    return vfs_mutate(path, 0, &req);
+}
+
+static void reap_stages(struct transfer *t)
+{
+    /* At most one worker, before this request starts any upload. Do not
+     * walk /home or remove untagged/legacy temps from earlier firmware. */
+    int retry = 0;
+    for (unsigned slot = 0; slot < NN_HTTP_STAGE_SLOTS; ++slot) {
+        stage_name(t->temp, slot);
+        if (drop_owned_stage(t->temp) < 0) retry = 1;
+    }
+    temp_scanned = !retry;
+}
+
 static void upload(struct transfer *t)
 {
     struct nn_stat st;
@@ -112,21 +143,21 @@ static void upload(struct transfer *t)
     if ((e && e != SYS_ENOENT) || (existed && st.type != NN_TYPE_FILE)) {
         response(e ? file_error(e) : 409, 0); return;
     }
-    /* O_EXCL protects a pre-existing file, even after a reboot during a PUT.
-     * A complete, closed temporary file is atomically renamed into place. */
+    /* Claim only a vacant slot, and persist ownership before receiving
+     * anything. A cut before the marker may leave a small unknown file. */
     int fd = SYS_EEXIST;
-    for (int tries = 0; tries < 8 && fd == SYS_EEXIST; ++tries) {
-        nn_snprintf(t->temp, sizeof t->temp, "/home/.http-%08x.tmp", jiffies + ++temp_serial);
+    for (unsigned slot = 0; slot < NN_HTTP_STAGE_SLOTS && fd == SYS_EEXIST; ++slot) {
+        stage_name(t->temp, slot);
         fd = vfs_open(t->temp, O_WRONLY | O_CREAT | O_EXCL);
     }
-    if (fd < 0) { response(file_error(fd), 0); return; }
-    if (t->req.expect) {
+    if (fd < 0) { response(file_error(fd == SYS_EEXIST ? SYS_ENOSPC : fd), 0); return; }
+    e = rootfs_http_tag(fd);
+    if (!e && t->req.expect) {
         static const char cont[] = "HTTP/1.1 100 Continue\r\n\r\n";
         if (net_send(HTTP_SOCKET, cont, sizeof cont - 1) < 0) e = SYS_EIO;
     }
     uint32_t left = t->req.length;
     t->deadline = jiffies + 30000u + left / 10u;
-    if (e == SYS_ENOENT) e = 0;
     while (!e && left) {
         if (receive(t)) { e = SYS_EINTR; break; }
         uint32_t n = (uint32_t)(t->len - t->pos);
@@ -138,7 +169,8 @@ static void upload(struct transfer *t)
     int closed = vfs_close(fd);
     if (!e) e = closed;
     if (!e) e = vfs_rename(t->temp, t->req.path);
-    if (e) vfs_unlink(t->temp);
+    if (e) { if (drop_owned_stage(t->temp) < 0) temp_scanned = 0; }
+    else rootfs_http_untag(t->req.path, t->temp);
     response(e ? (e == SYS_EINTR ? 408 : file_error(e)) : (existed ? 204 : 201), 0);
 }
 
@@ -155,8 +187,11 @@ static void serve(void *arg)
         e = http_parse_line(&t->req, t->line);
     } while (!e);
     if (e < 0) response(-e, 0);
-    else if (t->req.put) upload(t);
-    else download(t);
+    else {
+        if (!temp_scanned) reap_stages(t);
+        if (t->req.put) upload(t);
+        else download(t);
+    }
     kfree(t);
     net_close(HTTP_SOCKET);
     /* Listen again at once (see diag.c: a reconnect in the gap waits 3 s). */
@@ -166,6 +201,7 @@ static void serve(void *arg)
 void httpd_poll(void)
 {
     if (worker && worker->state == TASK_ZOMBIE) { task_join(worker, 0); worker = 0; }
+    if (!worker && !(net_services & NN_SVC_HTTPD)) temp_scanned = 0;
     if (worker || !listener_poll(&listener, net_services & NN_SVC_HTTPD)) return;
     struct transfer *t = kmalloc(sizeof *t);
     if (t) {

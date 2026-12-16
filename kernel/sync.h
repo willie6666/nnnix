@@ -5,7 +5,11 @@
 #include "task.h"
 
 /* Before the scheduler starts (single-threaded boot) and inside interrupt
- * handlers, mutex operations are no-ops. No priority inheritance. */
+ * handlers, mutex operations are no-ops. Waiters are woken in queue order;
+ * wake does not transfer ownership. Either a newly arriving task or the
+ * previous owner may acquire the free mutex before a woken task runs.
+ * There is no priority inheritance or bound on waiting time: do not rely
+ * on these locks for real-time deadlines across task priorities. */
 struct mutex { struct task *owner; struct waitq wq; };
 void mutex_lock(struct mutex *m);
 int  mutex_trylock(struct mutex *m);  /* 1 when acquired */

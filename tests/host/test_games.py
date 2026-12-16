@@ -525,6 +525,20 @@ r = edit_cmd('100:pad7', '220:pad9', '350:esc', '500:enter', path='/usb/slide/RE
              NNNIX_SIM_EDIT_FAIL_SAVE='1')
 check((r.returncode, usb_doc.read_bytes()) == (0, b'usb updated\n'),
       f'failed USB save retains original: {r}')
+r = edit_cmd('100:enter', '350:1', '520:1', '750:9', '960:1', path='/usb/slide/README.txt',
+             NNNIX_SIM_EDIT_INITIAL='usb updated', NNNIX_SIM_EDIT_RESULT='keyboard saved')
+check((r.returncode, usb_doc.read_bytes()) == (0, b'keyboard saved\n'),
+      f'keyboard 1 returns from Exit prompt and keyboard 9 saves: {r}')
+r = edit_cmd('100:enter', '350:pad1', '520:pad9', path='/usb/slide/README.txt',
+             NNNIX_SIM_EDIT_INITIAL='keyboard saved', NNNIX_SIM_EDIT_RESULT='save and exit')
+check((r.returncode, usb_doc.read_bytes()) == (0, b'save and exit\n'),
+      f'board keypad 9 saves and exits from pending prompt: {r}')
+r = edit_cmd('100:enter', '330:dy=112', '380:dx=68', '470:mouse', '650:pad1',
+             path='/usb/slide/README.txt', NNNIX_SIM_EDIT_INITIAL='save and exit',
+             NNNIX_SIM_EDIT_RESULT='mouse saved')
+check((r.returncode, usb_doc.read_bytes()) == (0, b'mouse saved\n'),
+      f'clicking the centered Save button stores USB text: {r}')
+
 
 # Files past the old 200-entry limit are selectable, even when page ordering
 # follows the host's directory scan rather than filenames.

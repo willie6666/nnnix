@@ -128,6 +128,21 @@ __attribute__((noinline)) static int edit_line(unsigned from, unsigned to)
     return 1;
 }
 
+/* USB keyboard digit keys and the board's keypad use different events. */
+static unsigned usb_shortcuts;
+static void edit_key(const struct nn_input_event *ev, unsigned action, uint32_t at)
+{
+    (void)action;
+    (void)at;
+    if (ev->type != NN_INPUT_KEY || !ev->value) return;
+    unsigned code = ev->code;
+    unsigned digit = code >= NN_KEY_1 && code < NN_KEY_1 + 9 ? code - NN_KEY_1 + 1 :
+                     code >= 0x59 && code <= 0x61 ? code - 0x59 + 1 : 0;
+    static const uint16_t actions[10] = { 0, GAME_QUIT, GAME_UP, GAME_LOUDER, 0, GAME_A, 0,
+                                          GAME_FASTER, GAME_DOWN, GAME_QUIETER };
+    usb_shortcuts |= actions[digit];
+}
+
 /* Mouse footer zones mirror keypad actions. */
 static unsigned footer_action(void)
 {
@@ -169,9 +184,13 @@ int cmd_edit(int argc, char **argv)
     unsigned row = 0, top = 0;
     int dirty = 0, discard = 0;
     const char *note = recovery == SYS_EAGAIN ? "BAK CLEANUP PENDING" : "";
+    usb_shortcuts = 0;
+    game_watch(edit_key);
     menu_mouse_start();
     for (;;) {
         unsigned rows = count_lines(), pressed = game_pressed();
+        pressed |= usb_shortcuts;
+        usb_shortcuts = 0;
         if (pressed & GAME_UP && row) { --row; top = follow_row(top, row, 4); }
         if (pressed & GAME_DOWN && row + 1 < rows) { ++row; top = follow_row(top, row, 4); }
         int wheel = game_menu_wheel(), mouse = menu_input();
@@ -179,17 +198,21 @@ int cmd_edit(int argc, char **argv)
         if (mouse & NN_MOUSE_RIGHT) pressed |= GAME_QUIT;
         if (mouse & NN_MOUSE_LEFT) {
             int hit = click_row(top, rows, 4, 12, 11);
-            if (discard) { if (my / 4 >= 56) pressed |= mx / 4 < 64 ? GAME_A : GAME_QUIT; }
+            if (discard) {
+                if (my / 4 >= 56) pressed |= mx / 4 < 42 ? GAME_QUIT : mx / 4 < 87 ? GAME_A : GAME_QUIETER;
+            }
             else if (my / 4 >= 56) pressed |= footer_action();
             else if (hit >= 0) { row = (unsigned)hit; pressed |= GAME_A; }
         }
+        int exit_save = discard && (pressed & GAME_QUIETER);
+        if (exit_save) goto save;
         if (discard) {
             if (pressed & GAME_A) break;
             if (pressed & GAME_QUIT) { discard = 0; note = ""; }
         } else if (pressed & GAME_QUIT) {
             if (!dirty) break;
             discard = 1;
-            note = "DISCARD CHANGES?";
+            note = "SAVE BEFORE EXIT?";
         } else if (pressed & GAME_A) {
             unsigned pos = line_offset(row);
             e = edit_line(pos, line_end(pos));
@@ -219,7 +242,14 @@ int cmd_edit(int argc, char **argv)
                 top = follow_row(top, row, 4);
             }
         } else if (pressed & GAME_QUIETER) {
+save:
+            if (dirty) {
+                menu_clear();
+                menu_bar("EDIT*", "SAVING...");
+                gray_show();
+            }
             e = dirty ? save_doc(usb) : 0;
+            if (exit_save && (!e || (usb && e == SYS_EAGAIN))) break;
             if (!e) { dirty = 0; note = "SAVED"; }
             else if (usb && e == SYS_EAGAIN) { dirty = 0; note = "SAVED; BAK PENDING"; }
             else if (usb && e == SYS_ENOTSUP) note = "USB RENAME REFUSED";
@@ -239,8 +269,18 @@ int cmd_edit(int argc, char **argv)
             at = end + 1;
         }
         menu_scroll(top, rows, 4, 12, 44);
-        menu_footer(discard ? "5 DISCARD         1 KEEP" :
-                    "3+LINE  7-ROW  9SAVE  1EXIT");
+        if (discard) {
+            menu_footer("");
+            game_text(4, 58, "1 BACK");
+            game_text(45, 58, "5 DISCARD");
+            game_text(90, 58, "9 SAVE");
+        } else {
+            menu_footer("");
+            game_text(3, 58, "3+LINE");
+            game_text(35, 58, "7-ROW");
+            game_text(66, 58, "9 SAVE");
+            game_text(98, 58, "1 EXIT");
+        }
         gray_show();
     }
     menu_mouse_stop();

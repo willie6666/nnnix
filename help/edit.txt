@@ -3,7 +3,9 @@ edit FILE.txt
 Graphically edit an existing small plain-text file. In Apps > File Manager,
 click a .txt file; click a line to open the shared textinput editor.
 Keys 2/8 move, 5 edits, 3 inserts a blank line, 7 deletes a draft line,
-9 saves, and 1 exits. Mouse controls are in the bottom bar.
+9 saves, and 1 exits. These work with the board keypad or keyboard digits.
+Mouse controls are in the bottom bar. With changes pending, the exit prompt
+offers 9 Save and exit, 5 Discard, or 1 Back to editing.
 
 Internal files save atomically. Nothing is written until Save; exiting with
 unsaved edits asks before discarding. USB saves verify a new copy first, then journal the swap. The .BAK is

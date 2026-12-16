@@ -21,7 +21,8 @@
 #define W5500_MODE_ICMP        0x03          /* IPRAW, Sn_PROTO = 1 */
 #define W5500_MODE_UDP         0x02
 
-struct w5500_netcfg { uint8_t mac[6], ip[4], mask[4], gateway[4]; };
+/* GAR, SUBR, SHAR, SIPR are consecutive registers. */
+struct w5500_netcfg { uint8_t gateway[4], mask[4], mac[6], ip[4]; };
 
 int      w5500_present(void);                       /* VERSIONR == 0x04 */
 void     w5500_offline(void);                       /* withdraw old events and wake waiters */

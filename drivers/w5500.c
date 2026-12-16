@@ -134,12 +134,10 @@ uint8_t w5500_phy(void) { return r8(0x002e, 0); }
 
 int w5500_set_addr(const struct w5500_netcfg *cfg)
 {
-    uint8_t common[18];
-    for (int i = 0; i < 4; ++i) common[i] = cfg->gateway[i];
-    for (int i = 0; i < 4; ++i) common[4 + i] = cfg->mask[i];
-    for (int i = 0; i < 6; ++i) common[8 + i] = cfg->mac[i];
-    for (int i = 0; i < 4; ++i) common[14 + i] = cfg->ip[i];
-    return wr(0x0001, 0, common, sizeof common);          /* GAR SUBR SHAR SIPR are contiguous */
+    _Static_assert(sizeof *cfg == 18 && offsetof(struct w5500_netcfg, gateway) == 0 &&
+                   offsetof(struct w5500_netcfg, mask) == 4 && offsetof(struct w5500_netcfg, mac) == 8 &&
+                   offsetof(struct w5500_netcfg, ip) == 14, "common address register layout");
+    return wr(0x0001, 0, cfg, sizeof *cfg);
 }
 
 static void clear_socket(int sn)

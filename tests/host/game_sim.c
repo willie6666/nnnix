@@ -447,6 +447,12 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         if (result >= 0) ++sim_fs_rev;
         return result;
     }
+    case SYS_STATFS: {
+        /* Model the board filesystem, not the test runner's real disk quota. */
+        struct nn_statfs *st = (struct nn_statfs *)b;
+        *st = (struct nn_statfs){4096, 480, 350};
+        return 0;
+    }
     case SYS_MKDIR: {
         char path[512];
         return mkdir(host_path((const char *)a, path, sizeof path), 0755) ? SYS_EEXIST : 0;

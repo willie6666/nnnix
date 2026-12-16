@@ -1,54 +1,66 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* vox's columns in flash (vox_store.h). */
 #include "vox_store.h"
-#include "../lib/fmt.h"
 #include "../lib/string.h"
 #include "../lib/sys.h"
 
-#define DIR "/home/.vox"
-#define GONE 2                           /* unloads noted in one feed (more: their files stay) */
+#define DIR "/home/.vox-v2"
+#define SLOTS 16u                        /* 4 by 4: no collisions within one 3 by 3 window */
 #define LAYER 64
 #define SECTION 1024
-static const char incoming[] = DIR "/rx.tmp";
+static const char incoming[] = DIR "/rx";
+static const char rewrite[] = DIR "/new";
 
 static struct {
     int fd;                              /* the column being written, or -1 */
     int32_t cx, cz;                      /* the column coming (active) */
     uint32_t left;                       /* its blocks still to come */
-    uint8_t active, pending, lost, moved, off, n, acc, nacc, ngone;
+    uint8_t active, pending, lost, moved, off, n, acc, nacc;
     uint16_t dirty;                      /* the window's columns changed since loaded (its column mask) */
-    int32_t gone[GONE][2];
+    uint16_t valid;                      /* only this connection and dimension */
+    uint32_t key[SLOTS];
     uint8_t out[LAYER + 16];             /* batch a layer, plus at most 16 bytes per feed */
 } st;
 
-static void name(char *s, int32_t cx, int32_t cz) { nn_snprintf(s, 32, DIR "/%d,%d", (int)cx, (int)cz); }
+static unsigned slot(int32_t cx, int32_t cz) { return ((unsigned)cx & 3u) * 4u + ((unsigned)cz & 3u); }
+static uint32_t key(int32_t cx, int32_t cz) { return (uint32_t)cx << 16 | (uint16_t)cz; }
 
-__attribute__((noinline)) static void remove(int32_t cx, int32_t cz)
+__attribute__((noinline)) static void name(char *path, unsigned i)
 {
-    char path[32];
-    name(path, cx, cz);
-    sys_unlink(path);
+    memcpy(path, DIR "/0", sizeof DIR + 2);
+    path[sizeof DIR] = "0123456789abcdef"[i];
+}
+
+static int valid(int32_t cx, int32_t cz)
+{
+    unsigned i = slot(cx, cz);
+    return (st.valid >> i & 1u) && st.key[i] == key(cx, cz);
+}
+
+void vs_reset(void)
+{
+    /* Called from a parser callback: do not use file syscalls on its stack. */
+    st.active = st.pending = 0;
+    st.valid = st.dirty = 0;
 }
 
 void vs_init(void)
 {
-    struct nn_dirent d;
-    char path[sizeof DIR + NN_NAME_MAX];
+    char path[sizeof DIR + 2];
+    struct nn_statfs fs;
+    vs_reset();
     st.fd = -1;
     sys_mkdir(DIR);
-    for (int found = 1; found;) {                       /* removing while reading may skip some */
-        found = 0;
-        int fd = sys_open(DIR, O_RDONLY | O_DIRECTORY);
-        if (fd < 0) return;
-        while (sys_readdir(fd, &d) > 0) {
-            nn_snprintf(path, sizeof path, DIR "/%s", d.name);
-            found += !sys_unlink(path);
-        }
-        sys_close(fd);
-    }
+    for (unsigned i = 0; i < SLOTS; ++i) { name(path, i); sys_unlink(path); }
+    sys_unlink(incoming);
+    sys_unlink(rewrite);
+    /* Budget the 16 full columns, two staging files and littlefs overhead
+     * at startup. This is a cache admission check, not a space reservation. */
+    st.off = sys_statfs(DIR, &fs) || !fs.block_size ||
+        fs.free_blocks < (384u * 1024u + fs.block_size - 1u) / fs.block_size;
 }
 
-static unsigned sections(unsigned mask)
+static unsigned stored_sections(unsigned mask)
 {
     unsigned n = 0;
     for (; mask; mask &= mask - 1) ++n;
@@ -58,11 +70,13 @@ static unsigned sections(unsigned mask)
 void vs_column(int32_t cx, int32_t cz, unsigned mask, int ground)
 {
     if (!ground || !mask) return;
+    vs_unload(cx, cz);                    /* old data for this column is superseded */
+    if (st.off) return;
     st.active = st.pending = 1;
     st.cx = cx;
     st.cz = cz;
-    st.left = sections(mask) * 4096u;
-    st.lost = st.off;
+    st.left = stored_sections(mask) * 4096u;
+    st.lost = 0;
     st.moved = 0;
     st.out[0] = (uint8_t)mask;
     st.out[1] = (uint8_t)(mask >> 8);
@@ -84,24 +98,22 @@ void vs_blocks(int32_t cx, int32_t cz, const uint8_t *le, unsigned count)
 
 void vs_unload(int32_t cx, int32_t cz)
 {
-    if (st.ngone < GONE) {
-        st.gone[st.ngone][0] = cx;
-        st.gone[st.ngone++][1] = cz;
-    }
+    if (valid(cx, cz)) st.valid &= (uint16_t)~(1u << slot(cx, cz));
+    if (st.active && cx == st.cx && cz == st.cz) st.active = st.pending = 0;
 }
 
 /* What the window has of column cx, cz, from its file. */
 __attribute__((noinline)) static int load(struct vw *w, int32_t cx, int32_t cz, uint8_t *buf)
 {
-    char path[32];
-    if (st.active && cx == st.cx && cz == st.cz) return 0;   /* not all there yet: loaded when it is */
-    name(path, cx, cz);
+    if (!valid(cx, cz)) return 0;
+    char path[sizeof DIR + 2];
+    name(path, slot(cx, cz));
     int fd = sys_open(path, O_RDONLY);
     if (fd < 0) return 0;
     unsigned mask = 0, ok = sys_read(fd, buf, 2) == 2;
     if (ok) {
         mask = (unsigned)buf[0] | (unsigned)buf[1] << 8;
-        ok = mask && sys_lseek(fd, 0, SEEK_END) == (int)(2 + sections(mask) * SECTION);
+        ok = mask && sys_lseek(fd, 0, SEEK_END) == (int)(2 + stored_sections(mask) * SECTION);
     }
     int touched = 0;
     for (unsigned sy = 0, at = 2; ok && sy < 16; ++sy) {
@@ -128,18 +140,22 @@ __attribute__((noinline)) static int load(struct vw *w, int32_t cx, int32_t cz, 
 
 __attribute__((noinline)) static int publish(void)
 {
-    char path[32];
-    name(path, st.cx, st.cz);
-    return sys_rename(incoming, path);
+    char path[sizeof DIR + 2];
+    unsigned i = slot(st.cx, st.cz);
+    name(path, i);
+    if (sys_rename(incoming, path)) return -1;
+    st.key[i] = key(st.cx, st.cz);
+    st.valid |= (uint16_t)(1u << i);
+    return 0;
 }
 
 void vs_flush(struct vw *w, uint8_t *buf)
 {
-    if (st.pending) {
-        if (st.fd >= 0) sys_close(st.fd);
+    if (!st.active || st.pending) {
+        if (st.fd >= 0 && sys_close(st.fd)) st.lost = 1;
         st.fd = -1;
         st.pending = 0;
-        if (!st.lost) {
+        if (st.active) {
             st.fd = sys_open(incoming, O_WRONLY | O_CREAT | O_TRUNC);
             if (st.fd < 0) st.lost = 1;
         }
@@ -153,12 +169,9 @@ void vs_flush(struct vw *w, uint8_t *buf)
         if (st.fd >= 0 && sys_close(st.fd)) st.lost = 1;
         st.fd = -1;
         if (!st.lost && publish()) st.lost = 1;
-        if (st.lost) {                                  /* keep the old column on failure */
-            sys_unlink(incoming);
-            st.off = 1;
-        } else if (st.moved) load(w, st.cx, st.cz, buf);   /* the window moved onto it meanwhile */
+        if (st.lost) sys_unlink(incoming);
+        else if (st.moved) load(w, st.cx, st.cz, buf);     /* window moved onto it meanwhile */
     }
-    for (; st.ngone; --st.ngone) remove(st.gone[st.ngone - 1][0], st.gone[st.ngone - 1][1]);
 }
 
 /* The window's column bit of column cx, cz, if it overlaps. */
@@ -177,18 +190,16 @@ void vs_dirty(const struct vw *w, int32_t x, int32_t z)
 /* Column cx, cz's file again, with what the window has of it: a copy, then
  * renamed over it (littlefs writes in the middle of a file by copying it
  * anyway). Sections the window overlaps are added if the file lacks them. */
-__attribute__((noinline)) static void save(struct vw *w, int32_t cx, int32_t cz, uint8_t *buf)
+__attribute__((noinline)) static int save(struct vw *w, int32_t cx, int32_t cz, uint8_t *buf)
 {
-    static const char to[] = DIR "/new";
-    char from[32];
-    if (st.active && cx == st.cx && cz == st.cz) return;   /* being written: loaded again when done */
-    name(from, cx, cz);
+    char from[sizeof DIR + 2];
+    name(from, slot(cx, cz));
     int in = sys_open(from, O_RDONLY);
-    if (in < 0) return;                                 /* never came: nothing to keep it in */
+    if (in < 0) return 0;
     int out = -1, ok = sys_read(in, buf, 2) == 2;
     unsigned mask = (unsigned)buf[0] | (unsigned)buf[1] << 8, now = mask;
     for (int32_t y = w->yb; y < w->yb + VW_H; y += 16 - (y & 15)) now |= 1u << (y >> 4);
-    if (ok) out = sys_open(to, O_WRONLY | O_CREAT | O_TRUNC);
+    if (ok) out = sys_open(rewrite, O_WRONLY | O_CREAT | O_TRUNC);
     buf[0] = (uint8_t)now;
     buf[1] = (uint8_t)(now >> 8);
     ok = out >= 0 && sys_write(out, buf, 2) == 2;
@@ -202,16 +213,22 @@ __attribute__((noinline)) static void save(struct vw *w, int32_t cx, int32_t cz,
             ok = ok && sys_write(out, buf, 2 * LAYER) == 2 * LAYER;
         }
     }
-    sys_close(in);
+    if (sys_close(in)) ok = 0;
     if (out >= 0 && sys_close(out)) ok = 0;
-    if (ok) ok = !sys_rename(to, from);
-    if (!ok && out >= 0) sys_unlink(to);
+    if (ok) ok = !sys_rename(rewrite, from);
+    if (!ok && out >= 0) sys_unlink(rewrite);
+    return ok;
 }
 
 void vs_save(struct vw *w, uint8_t *buf)
 {
-    for (unsigned b = 0; b < 9; ++b)
-        if (st.dirty >> b & 1) save(w, (w->ox >> 4) + (int32_t)(b / 3), (w->oz >> 4) + (int32_t)(b % 3), buf);
+    for (unsigned b = 0; b < 9; ++b) {
+        if (!(st.dirty >> b & 1)) continue;
+        int32_t cx = (w->ox >> 4) + (int32_t)(b / 3), cz = (w->oz >> 4) + (int32_t)(b % 3);
+        /* The window is about to move: refuse to reload known-stale data if
+         * the latest blocks cannot be saved. Do not cancel a replacement in flight. */
+        if (valid(cx, cz) && !save(w, cx, cz, buf)) st.valid &= (uint16_t)~(1u << slot(cx, cz));
+    }
     st.dirty = 0;
 }
 

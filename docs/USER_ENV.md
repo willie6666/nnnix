@@ -1006,11 +1006,15 @@ recorded join benchmark.
 
 It draws only the blocks around the player: a 32 by 32 window, 12 blocks
 high. Beyond the window the picture ends at the horizon.
-Every column the server sends is kept in flash, in `/home/.vox` (about
-6 KiB a column, some 50 at a time, removed when the server unloads them
-and at the next start), and the window is loaded from there as the player
-moves: a short pause every 8 blocks walked or few blocks climbed. Blocks
-broken and placed are written back. Run `make size-standard` for the built Vox slot and static RAM sizes. The
+Vox keeps a bounded terrain cache in `/home/.vox-v2`: sixteen columns
+(up to 256 KiB of column data) plus staging files. Slots are reused as the
+player explores, and unloaded columns are no longer read. A new connection
+or dimension starts with an empty cache. When there is too little free flash
+at launch, it plays without keeping columns. Moving the window can pause
+briefly while it loads the next columns. A failed save invalidates that
+column rather than loading its older blocks later. Old versions used
+`/home/.vox`; that directory is no longer read or modified by Vox.
+Run `make size-standard` for the built Vox slot and static RAM sizes. The
 default task stack is 1,024 B, in addition to the program data and OS overhead. Use Games > Vox or
 `launch vox` to release the shell's memory. The client handles the backpack,
 crafting tables, furnaces and supported container windows, including large

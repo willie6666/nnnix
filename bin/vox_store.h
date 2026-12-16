@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* vox's columns in flash: every column the server sends is kept in a file
- * of its own, /home/.vox/CX,CZ, so the window (vox_world.h) can move up,
+ * of its own in a bounded /home/.vox-v2 cache, so the window can move up,
  * down and aside onto ground it was not over when the column came: the
- * server sends a column once while it is in view (3 columns each way).
+ * server sends a column once while it is in view. Slots are keyed in RAM
+ * and discarded at a connection or dimension boundary.
  *
  * A file: the section mask (2 bytes, little-endian), then each section the
  * mask has, lowest first, as 1024 bytes: 16 layers y of 64 bytes, laid out
@@ -18,7 +19,8 @@
 #include <stdint.h>
 #include "vox_world.h"
 
-void vs_init(void);                     /* the files of an earlier run removed */
+void vs_init(void);                     /* clear fixed slots and check startup capacity */
+void vs_reset(void);                    /* new dimension, no file syscalls */
 void vs_column(int32_t cx, int32_t cz, unsigned mask, int ground);
 void vs_blocks(int32_t cx, int32_t cz, const uint8_t *le, unsigned count);
 void vs_unload(int32_t cx, int32_t cz);

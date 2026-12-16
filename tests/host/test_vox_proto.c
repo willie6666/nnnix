@@ -174,6 +174,11 @@ static void numbers(void)
 int main(int argc, char **argv)
 {
     numbers();
+    CHECK(chunk_coord_ok(0) && chunk_coord_ok(INT16_MIN) && chunk_coord_ok(INT16_MAX));
+    CHECK(!chunk_coord_ok(INT16_MIN - 1) && !chunk_coord_ok(INT16_MAX + 1));
+    CHECK(varint_byte_ok(28, 0) && varint_byte_ok(28, 15));
+    CHECK(!varint_byte_ok(28, 16));
+    CHECK(varint_byte_ok(21, 255));
     for (int i = 1; i + 1 < argc; i += 2) replay(argv[i], argv[i + 1]);
     return check_summary("test_vox_proto");
 }

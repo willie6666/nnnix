@@ -324,13 +324,16 @@ Open:
 
 ## Phase 7: what was built
 
-Every column the server sends (ground-up) goes to a file of its own,
-`/home/.vox/CX,CZ`: the section mask (2 bytes), then each section the mask
-has as 1,024 bytes, 2 bits a block, rows laid out like the window's so a
-layer copies in bytes (`bin/vox_store.c`, `vw_layer`). A normal-terrain
-column is 5-6 sections, 5-6 KiB. Files of unloaded columns are removed;
-the files of an earlier run are removed at the start (the server sends
-everything again at a join).
+Each full column the server sends can use one of 16 fixed files in
+`/home/.vox-v2`: a two-byte section mask followed by 1,024 bytes per section.
+The window and the file both use two bits per block, so a layer copies
+in bytes (`bin/vox_store.c`, `vw_layer`). Slots match coordinates modulo
+four per axis, so the current three-by-three window has no collisions.
+The exact coordinates are recorded in RAM; validity is cleared on unload,
+connection, or dimension change. Reopening the game removes only its fixed
+slot and staging files, and skips cache writes if free space is below
+384 KiB after cleanup. This is an admission check, not a reservation.
+The obsolete `/home/.vox` directory is untouched.
 
 - **The window moves up and down now:** it keeps the feet 3 to 8 blocks
   above its bottom; going higher or lower reloads it from the files
@@ -339,9 +342,10 @@ everything again at a join).
   not yet in flash are air until they come.
 - **Changes are written back:** blocks broken or placed, and the server's
   block changes inside the window, mark the column; before the window
-  moves, marked columns are copied to `/home/.vox/new` with the window's
+  moves, marked columns are copied to `/home/.vox-v2/new` with the window's
   part, which is then renamed over the old file (littlefs copies a file
-  written in the middle anyway). Block changes the server sends for ground
+  written in the middle anyway). Failed writeback makes the slot invalid.
+  Block changes the server sends for ground
   outside the window are not kept (in a test, lava flowing in a cave at
   y 15 while the player was at y 73).
 - **No file work inside the reader's callbacks:** they pack the blocks (16

@@ -46,6 +46,7 @@ static struct {
     int32_t pos[3], vy, pitch;           /* feet, Q12; the look up (+) or down, 1/65536 turn */
     uint16_t yaw;
     uint8_t placed, ground, on_ground, owe, half, buttons;
+    int32_t dimension;
     int32_t step[3];                     /* the last block walked into that vox asked about; half: it is a half one */
     int16_t knob;                        /* VR1 where it last took effect */
     uint32_t keepalive;
@@ -377,8 +378,15 @@ static void on_event(void *ctx, const struct vp_event *e)
     (void)ctx;
     const int32_t *v = e->v;
     switch (e->type) {
-    case VP_JOIN: ui.mode = v[1] & 7; break;
+    case VP_JOIN: me.dimension = v[2]; ui.mode = v[1] & 7; break;
     case VP_RESPAWN:
+        if (me.dimension != v[0]) {
+            me.dimension = v[0];
+            vs_reset();
+            vw_reset(&world, me.pos[0] >> 12, me.pos[1] >> 12, me.pos[2] >> 12);
+            me.ground = me.on_ground = me.placed = me.half = 0;
+            me.owe &= (uint8_t)~(OWE_MOVE | OWE_FOLLOW);
+        }
         ui.mode = v[1] & 7;
         ui.hp = 20;
         ui.bar = 0;
@@ -1327,7 +1335,7 @@ static int config(const char *path, char **word)
 }
 
 /* The two validated tokens "IP PORT" on one line. Keep saved form state
- * separate from /etc/vox and the disposable /home/.vox column files.
+ * separate from /etc/vox and the disposable /home/.vox-v2 column files.
  * The exclusive LCD owner is the only writer to the staging file. */
 static const char last_server[] = "/home/.vox-server";
 static const char next_server[] = "/home/.vox-tmp";

@@ -9,6 +9,8 @@
 
 enum { RD_VARINT, RD_FIELD, RD_SKIP, RD_BLOCKS };
 #define LOGIN 0x100                       /* added to the packet ids of the login state */
+/* Protocol 47 uses a three-byte frame length, enough for ten full columns. */
+#define PACKET_MAX 0x1fffffu
 #define SECTION_BYTES 8192u               /* 16x16x16 block words */
 
 static uint32_t be32(const uint8_t *b)
@@ -86,13 +88,18 @@ static void fatal(struct vp *p, int why)
     event2(p, VP_FATAL, why, 0);
 }
 
+/* Include all walkable Q12 coordinates plus the window's fringe. */
+static int chunk_coord_ok(int32_t c) { return c >= INT16_MIN && c <= INT16_MAX; }
+
+static int varint_byte_ok(unsigned shift, uint8_t c) { return shift != 28 || c <= 0x0fu; }
+
 /* 1 when the VarInt is complete. */
 static int varint(struct vp *p, uint8_t c)
 {
+    if (!varint_byte_ok(p->shift, c)) { fatal(p, 3); return 0; }
     p->v |= (uint32_t)(c & 0x7fu) << p->shift;
     if (!(c & 0x80u)) return 1;
     p->shift += 7;
-    if (p->shift > 28) fatal(p, 3);
     return 0;
 }
 
@@ -199,6 +206,14 @@ skip:
     p->step = 10; want(p, RD_SKIP, size);
 }
 
+/* Validate coordinates before any sink can multiply them by 16. */
+__attribute__((noinline)) static int chunk_pos(struct vp *p, const uint8_t *f)
+{
+    p->cx = (int32_t)be32(f);
+    p->cz = (int32_t)be32(f + 4);
+    return chunk_coord_ok(p->cx) && chunk_coord_ok(p->cz);
+}
+
 /* The packet's next step, after its last read completed. */
 _Static_assert(sizeof(((struct vp *)0)->field) >= 33 && VP_NAME_MAX < 33 &&
                VP_BULK_MAX * 10 <= sizeof(((struct vp *)0)->field), "field must fit position, name and byte counter");
@@ -285,8 +300,10 @@ __attribute__((noinline)) static void step(struct vp *p)
     case 0x22:                                          /* Multi Block Change */
         switch (p->step) {
         case 0: p->step = 1; want(p, RD_FIELD, 8); return;
-        case 1: p->cx = (int32_t)be32(f); p->cz = (int32_t)be32(f + 4); p->step = 2; want(p, RD_VARINT, 0); return;
-        case 2: p->count = p->v; p->step = 3; break;
+        case 1:
+            if (!chunk_pos(p, f)) goto bad;
+            p->step = 2; want(p, RD_VARINT, 0); return;
+        case 2: if (p->v > p->left / 3u) goto bad; p->count = p->v; p->step = 3; break;
         case 4: p->step = 5; want(p, RD_VARINT, 0); return;     /* the record's xz, y are in field */
         case 5:
             event(p, VP_BLOCK, p->cx * 16 + (f[0] >> 4), f[1], p->cz * 16 + (f[0] & 15), v);
@@ -302,8 +319,7 @@ __attribute__((noinline)) static void step(struct vp *p)
         case 0: p->step = 1; want(p, RD_FIELD, p->pid == 0x21 ? 11 : 1); return;
         case 1:
             if (p->pid == 0x21) {
-                p->cx = (int32_t)be32(f);
-                p->cz = (int32_t)be32(f + 4);
+                if (!chunk_pos(p, f)) goto bad;
                 p->ground = f[8];
                 p->mask = (uint16_t)(f[9] << 8 | f[10]);
                 p->colsky = p->sky;
@@ -313,11 +329,13 @@ __attribute__((noinline)) static void step(struct vp *p)
             return;
         case 2:
             if (p->pid == 0x21) {
-                if (p->ground && !p->mask) { event2(p, VP_UNLOAD, p->cx, p->cz); goto done; }
-                if (p->v != sections(p->mask) * SECTION_BYTES + tail_bytes(p)) {
-                    event2(p, VP_BAD, p->pid, 0);
+                if (p->v != p->left) goto bad;
+                if (p->ground && !p->mask) {
+                    if (p->v != 0 && p->v != 256) goto bad;
+                    event2(p, VP_UNLOAD, p->cx, p->cz);
                     goto done;
                 }
+                if (p->v != sections(p->mask) * SECTION_BYTES + tail_bytes(p)) goto bad;
                 column(p);
                 goto next_section;
             }
@@ -327,7 +345,18 @@ __attribute__((noinline)) static void step(struct vp *p)
             p->step = 4;
             want(p, RD_FIELD, 10u * p->bulk_n);
             return;
-        case 4: goto next_column;
+        case 4: {
+            uint32_t bytes = 0;
+            for (unsigned i = 0; i < p->bulk_n; ++i) {
+                const uint8_t *b = f + 10u * i;
+                if (!chunk_pos(p, b)) goto bad;
+                p->mask = (uint16_t)(b[8] << 8 | b[9]);
+                p->ground = 1;
+                bytes += sections(p->mask) * SECTION_BYTES + tail_bytes(p);
+            }
+            if (bytes != p->left) goto bad;
+            goto next_column;
+        }
         case 10: goto next_section;                     /* a section's blocks went by */
         case 11:                                        /* the column's light and biomes skipped */
             if (p->pid == 0x21) goto done;
@@ -357,6 +386,10 @@ __attribute__((noinline)) static void step(struct vp *p)
     }
 done:
     p->done = 1;
+    return;
+bad:
+    event2(p, VP_BAD, p->pid, 0);
+    p->done = 1;
 }
 
 static void end_packet(struct vp *p)
@@ -370,6 +403,7 @@ static void advance(struct vp *p)
 {
     if (p->done) { end_packet(p); return; }             /* its skipped tail is over */
     if (p->pid < 0) {
+        if (p->v >= LOGIN) { fatal(p, 3); return; }
         p->pid = (int32_t)p->v + (p->play ? 0 : LOGIN);
         p->step = 0;
     }
@@ -407,7 +441,7 @@ void vp_feed(struct vp *p, const uint8_t *b, uint32_t n)
             uint8_t c = *b++;
             --n;
             if (!varint(p, c)) continue;
-            if (!p->v) { fatal(p, 3); return; }
+            if (!p->v || p->v > PACKET_MAX) { fatal(p, 3); return; }
             p->left = p->v;
             p->in_packet = 1;
             p->done = 0;

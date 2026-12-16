@@ -216,6 +216,19 @@ host models cover observed media changes and close/write failures; they
 cannot establish physical hot-swap behavior, power-loss timing or on-board
 stack high-water marks.
 
+DHCP builds packets directly in the W5500. An interrupted write discards
+the pending datagram and the next attempt opens a fresh socket. DHCP does
+not report a lease as bound until its address is accepted and applied.
+The client deliberately keeps broadcast renewal and limits lease duration
+to 20 days for rollover-safe timers. A static address set while the chip
+is absent is saved in RAM for the next attachment; a failed live register
+update reports an error and restores the last accepted configuration.
+
+The SPI bus serializes pin changes with active bus transactions. W5500
+operations distinguish controller generations after observed resets or
+unplug events. The host tests simulate those observations; they cannot
+detect or qualify a glitch invisible to the controller and poll probes.
+
 ## Tests without or with a board
 
 `make host-test` runs unit tests, fault models, synthetic media and network

@@ -250,25 +250,30 @@ uint8_t ch376_rename_open(const char *from, const char *to, uint32_t *sector)
 {
     uint8_t entry[32], source[11], target[11];
     if (!fat_name(from, source) || !fat_name(to, target)) return CH376_BAD_DATA;
-    uint8_t s = dir_entry(0xff, entry);
-    if (s != CH376_OK) return s;
-    if (!fat_matches(entry, source)) return CH376_BAD_DATA;
-    if (entry[11] & 1) return CH376_READONLY;
+    /* Read the open-file location before DIR_INFO_READ borrows the chip's
+     * internal registers. Some CH376 revisions overwrite VAR_FAT_DIR_LBA
+     * while serving an indexed directory entry. */
     begin(0x0a);                                     /* READ_VAR8, CH376DS2 */
     spi_xfer8(0x3b);                                 /* VAR_FILE_DIR_INDEX */
     delay_us(2);
     uint8_t index = spi_xfer8(0);
     if (end()) return CH376_SPI_ERROR;
     if (index > 15 || (*sector && index)) return CH376_BAD_DATA;
+    uint32_t actual = 0;
+    if (!index) {
+        uint8_t s = dir_lba(&actual);
+        if (s != CH376_OK) return s;
+        if (*sector && actual != *sector) return CH376_BAD_DATA;
+    }
+    uint8_t s = dir_entry(0xff, entry);
+    if (s != CH376_OK) return s;
+    if (!fat_matches(entry, source)) return CH376_BAD_DATA;
+    if (entry[11] & 1) return CH376_READONLY;
     s = dir_entry(index, entry);
     if (s != CH376_OK) return s;
     if (!fat_matches(entry, source)) return CH376_BAD_DATA;
     if (!index) {
-        uint32_t actual;
-        s = dir_lba(&actual);
-        if (s != CH376_OK) return s;
         if (!*sector) { *sector = actual; return CH376_NEED_PARENT; }
-        if (actual != *sector) return CH376_BAD_DATA;
     } else {
         s = dir_entry((uint8_t)(index - 1), entry);
         if (s != CH376_OK) return s;

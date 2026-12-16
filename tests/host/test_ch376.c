@@ -117,11 +117,11 @@ int main(void)
         reset();
         rename_write = 1;
         entry[11] = variant == 3 ? 1 : 0x20;
+        expect(0x0a, variant == 2 ? 0 : 2, 0);
+        if (variant == 2) expect(0x0c, 123, 0);
         expect(0x37, 0, 0); expect(0x22, CH376_OK, 0); expect(0x27, 32, 0);
-        if (variant != 3) expect(0x0a, variant == 2 ? 0 : 2, 0);
         if (variant == 2) {
             expect(0x37, 1, 0); expect(0x22, CH376_OK, 0); expect(0x27, 32, 0);
-            expect(0x0c, 123, 0);
         }
         if (variant < 2) {
             expect(0x37, 3, 0); expect(0x22, CH376_OK, 0); expect(0x27, 32, 0);
@@ -161,11 +161,11 @@ int main(void)
     }
     for (unsigned mismatch = 0; mismatch < 2; ++mismatch) {
         reset(); rename_write = 1; entry[11] = 0x20;
-        expect(0x37, 0, 0); expect(0x22, CH376_OK, 0); expect(0x27, 32, 0);
         expect(0x0a, 0, 0);
-        expect(0x37, 1, 0); expect(0x22, CH376_OK, 0); expect(0x27, 32, 0);
         expect(0x0c, mismatch ? 111 : 123, 0);
         if (!mismatch) {
+            expect(0x37, 0, 0); expect(0x22, CH376_OK, 0); expect(0x27, 32, 0);
+            expect(0x37, 1, 0); expect(0x22, CH376_OK, 0); expect(0x27, 32, 0);
             expect(0x37, 0, 0); expect(0x22, CH376_OK, 0); expect(0x2e, 0, 0);
             expect(0x38, 0, 0); expect(0x22, CH376_OK, 0);
         }

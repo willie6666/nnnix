@@ -7,14 +7,17 @@
 volatile uint32_t jiffies;
 static struct task me;
 static unsigned waits, writes;
-static int progress;
+static int progress, reboot_on_wait;
+static uint32_t generation;
+uint32_t w5500_generation(void) { return generation; }
 struct task *task_self(void) { return &me; }
 uint16_t w5500_tx_room(int sn) { (void)sn; return progress ? 1 : 0; }
 int w5500_can_send(int sn) { (void)sn; return 1; }
 int w5500_wait(int sn, uint32_t ms)
 {
     (void)sn; jiffies += ms;
-    if (++waits == 3) me.killed = 1;
+    if (reboot_on_wait) { ++generation; progress = 1; }
+    else if (++waits == 3) me.killed = 1;
     return 0;
 }
 int w5500_write(int sn, const void *p, uint16_t n)
@@ -50,6 +53,9 @@ int main(void)
     me.killed = 0; writes = 0;
     CHECK_EQ_INT(net_send(5, buf, 2), 2);
     CHECK_EQ_INT(writes, 2);
+    progress = 0; reboot_on_wait = 1;
+    CHECK_EQ_INT(net_send(5, buf, sizeof buf), -EIO);
+    CHECK_EQ_INT(writes, 2); /* no writes on the new generation */
     struct listener l = { .sn = 4, .port = 8080 };
     rx = 8;
     CHECK_EQ_INT(listener_poll(&l, 1), 1);   /* pending complete request, even after FIN */

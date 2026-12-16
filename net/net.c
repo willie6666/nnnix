@@ -7,8 +7,9 @@
 
 int net_recv(int sn, void *buf, uint16_t n, uint32_t timeout_ms)
 {
-    uint32_t start = jiffies;
+    uint32_t gen = w5500_generation(), start = jiffies;
     for (;;) {
+        if (gen != w5500_generation()) return -EIO;
         int got = w5500_recv(sn, buf, n);
         if (got < 0) return -EIO;
         if (got) return got;
@@ -27,8 +28,9 @@ int net_recv(int sn, void *buf, uint16_t n, uint32_t timeout_ms)
 int net_send(int sn, const void *buf, uint32_t n)
 {
     const uint8_t *p = buf;
-    uint32_t left = n, last = jiffies;
+    uint32_t gen = w5500_generation(), left = n, last = jiffies;
     while (left) {
+        if (gen != w5500_generation()) return -EIO;
         if (task_self()->killed) return -EINTR_TASK;
         uint16_t room = w5500_tx_room(sn);
         if (!room) {
@@ -38,7 +40,7 @@ int net_send(int sn, const void *buf, uint32_t n)
             continue;
         }
         uint16_t chunk = left < room ? (uint16_t)left : room;
-        if (w5500_write(sn, p, chunk) || w5500_push(sn)) return -1;
+        if (w5500_write(sn, p, chunk) || gen != w5500_generation() || w5500_push(sn)) return -1;
         p += chunk;
         left -= chunk;
         last = jiffies;
@@ -49,8 +51,9 @@ int net_send(int sn, const void *buf, uint32_t n)
 void net_close(int sn)
 {
     if (task_self()->killed) { w5500_close(sn); return; }
+    uint32_t gen = w5500_generation();
     w5500_flush(sn, 1000);
-    w5500_disconnect(sn, 1000);
+    if (gen == w5500_generation()) w5500_disconnect(sn, 1000);
 }
 
 void net_peer(int sn, uint8_t ip[4], uint16_t *port) { w5500_peer(sn, ip, port); }

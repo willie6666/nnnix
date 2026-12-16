@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include <string.h>
 #include "../../kernel/tty.h"
+#include "../../lib/sys.h"
 #include "check.h"
 
 uint32_t jiffies;
@@ -147,8 +148,13 @@ int main(void)
     CHECK(!memcmp(buf, "ok\n", 3));
 
     setup("prefix\024!\n");         /* trusted console prompt signal */
+    CHECK(tty_reader_claim(&tty));
     tty.prompt = 1;
-    CHECK_EQ_INT(tty_read(&tty, buf, sizeof buf), TTY_EDIT);
+    CHECK_EQ_INT(tty_read_owned(&tty, buf, sizeof buf), TTY_EDIT);
+    tty.prompt = 0;                  /* keypad draft suspended, not released */
+    CHECK_EQ_INT(tty_read(&tty, buf, sizeof buf), SYS_EBUSY);
+    CHECK_EQ_INT(tty_interrupted(&tty), 0);
+    CHECK(tty.reading);
     CHECK_EQ_INT(tty.ed.len, 6);
     CHECK(!memcmp(tty.line, "prefix", 6));
     tty_edit_replace(&tty, "bad\ncommand", sizeof "bad\ncommand");
@@ -162,8 +168,24 @@ int main(void)
     CHECK(!memcmp(tty.line, "prefix", 6));
     tty_edit_replace(&tty, "echo manual", sizeof "echo manual");
     CHECK_EQ_INT(tty.ed.done, 0);      /* confirmation did not execute the line */
-    CHECK_EQ_INT(tty_read(&tty, buf, sizeof buf), 13);
+    CHECK_EQ_INT(tty_read_owned(&tty, buf, sizeof buf), 13);
+    tty_reader_release(&tty);
+    CHECK(!tty.reading && !tty.prompt);
     CHECK(!memcmp(buf, "echo manual!\n", 13));
+
+    setup("discard\024");
+    CHECK(tty_reader_claim(&tty));
+    tty.prompt = 1;
+    CHECK_EQ_INT(tty_read_owned(&tty, buf, sizeof buf), TTY_EDIT);
+    tty.prompt = 0;
+    tty_interrupt(&tty);              /* cancellation while the editor is up */
+    CHECK_EQ_INT(tty_interrupted(&tty), 0);
+    CHECK_EQ_INT(tty_read_owned(&tty, buf, sizeof buf), SYS_EINTR);
+    tty_reader_release(&tty);
+    CHECK(!tty.reading && !tty.ed.len);
+    input = (const unsigned char *)"next\n";
+    CHECK_EQ_INT(tty_read(&tty, buf, sizeof buf), 5);
+    CHECK(!memcmp(buf, "next\n", 5));
 
     setup("ab\024" "c\n");         /* normal program and remote tty reads */
     CHECK_EQ_INT(tty_read(&tty, buf, sizeof buf), 4);

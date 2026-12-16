@@ -39,10 +39,10 @@ static int32_t sys_write_k(int32_t fd, const char *buf, uint32_t len)
 
 /* Run while the local tty editor is suspended. The child bounds its output
  * to one kernel pipe; reap it first, then accept only a whole printable line. */
-__attribute__((noinline)) static void tty_keypad(struct tty *t, char *buf)
+__attribute__((noinline)) static int tty_keypad(struct tty *t, char *buf)
 {
     int ends[2], status;
-    if (vfs_pipe(ends)) { tty_keypad_unavailable(t); return; }
+    if (vfs_pipe(ends)) { tty_keypad_unavailable(t); return 0; }
     unsigned n = t->ed.done ? 0 : t->ed.len;
     if (n) memcpy(buf, t->line, n);
     buf[n] = 0;
@@ -50,7 +50,8 @@ __attribute__((noinline)) static void tty_keypad(struct tty *t, char *buf)
     struct nn_exec req = { "/bin/textinput", args, 3, -1, ends[1] };
     int pid = exec_program(&req);
     vfs_close(ends[1]);
-    if (pid > 0 && task_wait_pid((uint16_t)pid, &status, NN_FOREVER) > 0 && !status) {
+    int waited = pid > 0 ? task_wait_pid((uint16_t)pid, &status, NN_FOREVER) : 0;
+    if (waited > 0 && !status) {
         /* Child is reaped and the pipe drains all queued bytes in one read.
          * Read one byte beyond a maximum-size valid record to detect excess. */
         int got = vfs_read(ends[0], buf, TTY_LINE);
@@ -58,6 +59,7 @@ __attribute__((noinline)) static void tty_keypad(struct tty *t, char *buf)
     }
     vfs_close(ends[0]);
     if (pid < 0) tty_keypad_unavailable(t);
+    return waited < 0 ? waited : 0;
 }
 
 static int32_t sys_read_k(int32_t fd, char *buf, uint32_t len)
@@ -68,13 +70,18 @@ static int32_t sys_read_k(int32_t fd, char *buf, uint32_t len)
     struct tty *t = task_self()->tty;
     if (fd != 0 || !t) return SYS_EBADF;
     if (!len) return 0;
+    if (!tty_reader_claim(t)) return SYS_EBUSY;
     int n;
     do {
         t->prompt = prompt && len >= TTY_LINE && t == console_tty();
-        n = tty_read(t, buf, len);
+        n = tty_read_owned(t, buf, len);
         t->prompt = 0;
-        if (n == TTY_EDIT) tty_keypad(t, buf);
+        if (n == TTY_EDIT) {
+            int e = tty_keypad(t, buf);
+            if (e) n = e;
+        }
     } while (n == TTY_EDIT);
+    tty_reader_release(t);
     return n;
 }
 

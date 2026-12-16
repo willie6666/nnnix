@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "tty.h"
+#include "../lib/sys.h"
 #include "../arch/nuc140/arch.h"
 
 volatile uint32_t tty_idle_logout_s;
@@ -46,44 +47,57 @@ static int take_interrupt(struct tty *t)
     return 1;
 }
 
+static int input_claim(struct tty *t, uint8_t owner)
+{
+    uint32_t irq = irq_save();
+    int busy = t->reading;
+    if (!busy) t->reading = owner;
+    irq_restore(irq);
+    return !busy;
+}
+
+int tty_reader_claim(struct tty *t) { return input_claim(t, 1); }
+
+void tty_reader_release(struct tty *t)
+{
+    t->prompt = 0;
+    t->reading = 0;
+}
+
 int tty_interrupted(struct tty *t)
 {
-    if (t->reading) return 0;
-    if (take_interrupt(t)) return 1;
-    if (!t->ops->poll) return 0;
-    int c;
+    if (!input_claim(t, 2)) return 0;  /* internal polling, not an interactive read */
+    int interrupted = take_interrupt(t);
+    if (interrupted || !t->ops->poll) goto done;
+    int c = -1;
     /* Keep looking for ^C when type-ahead is full. Bound the work even if a
      * peer streams input continuously; never execute a truncated command. */
     for (unsigned budget = TTY_LINE; budget && (c = t->ops->poll(t->ctx)) >= 0; --budget) {
-        if (c == 0x03) {
-            t->ahead_len = t->ahead_drop = 0;
-            t->rpos = t->rlen = 0;
-            return 1;
-        }
+        if (c == 0x03) break;
         if (t->ahead_drop || t->ahead_len == sizeof t->ahead) {
             t->ahead_len = 0;
             t->ahead_drop = c != '\r' && c != '\n' && c != 0x04;
         } else t->ahead[t->ahead_len++] = (uint8_t)c;
     }
-    if (c == TTY_HANGUP) {
+    if (c == 0x03 || c == TTY_HANGUP) {
         t->ahead_len = t->ahead_drop = 0;
         t->rpos = t->rlen = 0;
-        return 1;                   /* unwind foreground work; next read observes EOF */
+        interrupted = 1;            /* unwind foreground work; next read observes EOF */
     }
-    return 0;
+done:
+    tty_reader_release(t);
+    return interrupted;
 }
-
-static int read_line(struct tty *t, char *buf, size_t n);
 
 int tty_read(struct tty *t, char *buf, size_t n)
 {
-    t->reading = 1;
-    int r = read_line(t, buf, n);
-    t->reading = 0;
+    if (!tty_reader_claim(t)) return SYS_EBUSY;
+    int r = tty_read_owned(t, buf, n);
+    tty_reader_release(t);
     return r;
 }
 
-static int read_line(struct tty *t, char *buf, size_t n)
+int tty_read_owned(struct tty *t, char *buf, size_t n)
 {
     uint32_t idle_since = jiffies;
     if (take_interrupt(t)) goto interrupted;

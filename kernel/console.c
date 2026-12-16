@@ -608,7 +608,7 @@ void console_button(int key)
         uint8_t c;
         if (tty0.prompt && !view && (key == 5 || key == 9))
             c = key == 5 ? 0x14 : '\n';     /* edit or submit, at command prompt only */
-        else if (key == 10 && tty0.reading && mode == CONSOLE_ASK) c = 4;
+        else if (key == 10 && tty0.reading == 1 && mode == CONSOLE_ASK) c = 4;
         else return;
         console_input(&c, 1);
     } else if (menu && !menu->busy && !launch_active()) button = key;

@@ -43,9 +43,10 @@ class Grep(unittest.TestCase):
         path.write_bytes(data.encode() if isinstance(data, str) else data)
         return str(path)
 
-    def run_tool(self, *args, stdin=''):
+    def run_tool(self, *args, stdin='', stderr=None):
         p = subprocess.run([SIM, *args], input=stdin.encode(), capture_output=True, timeout=5)
-        self.assertFalse(p.stderr, p.stderr)
+        if stderr is None: self.assertFalse(p.stderr, p.stderr)
+        else: self.assertIn(stderr, p.stderr.decode())
         self.assertNotIn(p.returncode, (124, 125), p.stdout)
         return p.returncode, p.stdout.decode()
 
@@ -66,9 +67,10 @@ class Grep(unittest.TestCase):
     def test_the_command_that_reset_the_board(self):
         # "grep -v telnetd /proc/klog" from / : a missing file, then the log.
         log = self.file('klog', '[1] telnetd: session 1\n[2] dhcp: bound\n')
-        rc, out = self.run_tool('grep', '-v', 'telnetd', str(self.dir / 'telnetd'), log)
+        diagnostic = 'grep: ' + str(self.dir / 'telnetd') + ': no such file or directory\n'
+        rc, out = self.run_tool('grep', '-v', 'telnetd', str(self.dir / 'telnetd'), log, stderr=diagnostic)
         self.assertEqual(rc, 2)
-        self.assertIn('grep: ' + str(self.dir / 'telnetd') + ': no such file or directory\n', out)
+        self.assertNotIn(diagnostic, out)
         self.assertIn(log + ':[2] dhcp: bound\n', out)
         self.assertNotIn('session', out)
 
@@ -85,10 +87,10 @@ class Grep(unittest.TestCase):
     def test_line_limit(self):
         fits = 'x' * 191 + '\n'
         log = self.file('log', fits + 'y' * 192 + '\nlast\n')
-        rc, out = self.run_tool('grep', 'x', log)
+        rc, out = self.run_tool('grep', 'x', log, stderr=': too long')
         self.assertEqual(rc, 2)
         self.assertTrue(out.startswith(fits), out[:40])
-        self.assertIn(': too long', out)
+        self.assertNotIn(': too long', out)
 
 
 class OtherTools(unittest.TestCase):
@@ -123,7 +125,20 @@ class OtherTools(unittest.TestCase):
                 self.assertEqual(tail(text, 0), b'')
                 self.assertEqual(tail(b'', 10), b'')
                 self.assertEqual(tail(b'x' * 2200 + b'\nshort\nlast\n', 2), b'short\nlast\n')
-                self.assertEqual(tail(b'y' * (capacity + 10) + b'\n', 1), b'y' * (capacity - 1) + b'\n')
+                p = subprocess.run([SIM, 'tail', '-n', '1'], input=b'y' * (capacity + 10) + b'\n',
+                                   capture_output=True, timeout=5, env=env)
+                self.assertEqual(p.returncode, 1)
+                self.assertEqual(p.stdout, b'y' * (capacity - 1) + b'\n')
+                self.assertIn(b'output incomplete', p.stderr)
+
+    def test_tail_interrupt_propagates_for_pipes_and_files(self):
+        with tempfile.TemporaryDirectory(prefix='tail-intr-') as d:
+            path = Path(d) / 'input'
+            path.write_text('alpha\nbeta\n')
+            for args in ([], [str(path)]):
+                p = subprocess.run([SIM, 'tail', *args], input=b'alpha\nbeta\n',
+                                   capture_output=True, timeout=5, env=dict(os.environ, NN_TEST_INTERRUPT='1'))
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (130, b'', b''))
 
 
 class Frames(unittest.TestCase):

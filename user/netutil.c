@@ -36,7 +36,7 @@ static int32_t tz_offset(void)
     if (fd < 0) return 0;
     int n = sys_read(fd, b, sizeof b - 1);
     sys_close(fd);
-    if (n <= 0) return 0;
+    if (n <= 0 || n >= (int)sizeof b - 1) return 0;
     b[n] = 0;
     const char *p = b;
     int sign = 1;
@@ -45,12 +45,16 @@ static int32_t tz_offset(void)
     while (*p >= '0' && *p <= '9' && count < 4) { digits = digits * 10 + (*p++ - '0'); ++count; }
     if (*p == ':' && count <= 2) {
         ++p;
-        while (*p >= '0' && *p <= '9') minutes = minutes * 10 + (*p++ - '0');
+        if (p[0] < '0' || p[0] > '9' || p[1] < '0' || p[1] > '9') return 0;
+        minutes = (p[0] - '0') * 10 + p[1] - '0';
+        p += 2;
     } else if (count > 2) {
         minutes = digits % 100;
         digits /= 100;
     }
-    if (!count || digits > 14 || minutes > 59) return 0;
+    if (*p == '\r') ++p;
+    if (*p == '\n') ++p;
+    if (p != b + n || !count || digits > 14 || minutes > 59 || (digits == 14 && minutes)) return 0;
     return sign * (digits * 3600 + minutes * 60);
 }
 

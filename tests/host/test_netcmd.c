@@ -15,6 +15,7 @@ static int mode, proto[8], service[8], sockets, closes, allocs, frees, queries, 
 static uint8_t heap[512], packets[8][512];
 static int lengths[8];
 static uint32_t now, clock_set;
+static const char *tz_config;
 
 static uint16_t sum(const uint8_t *p, unsigned n)
 {
@@ -52,7 +53,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     }
     case SYS_ALLOC: allocs++; return (intptr_t)heap;
     case SYS_FREE: frees++; return 0;
-    case SYS_OPEN: return SYS_ENOENT;  /* UTC, no /etc/tz */
+    case SYS_OPEN: return tz_config && !strcmp((const char *)a, "/etc/tz") ? 7 : SYS_ENOENT;
     case SYS_SOCKET: proto[3 + sockets] = (int)a; return 3 + sockets++;
     case SYS_CONNECT: {
         const struct nn_sockaddr *peer = (const struct nn_sockaddr *)b;
@@ -69,6 +70,12 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         return 0;
     }
     case SYS_READ:
+        if (tz_config && a == 7) {
+            size_t len = strlen(tz_config);
+            if (len > (size_t)c) len = (size_t)c;
+            memcpy((void *)b, tz_config, len);
+            return (intptr_t)len;
+        }
         if (at == total) return SYS_EAGAIN;
         CHECK(lengths[at] <= c);
         memcpy((void *)b, packets[at], (size_t)lengths[at]);
@@ -168,6 +175,17 @@ int main(void)
     date[3] = "2030-02-29T03:04:05";
     CHECK_EQ_INT(cmd_date(4, date), 1);
     CHECK_EQ_INT(clock_set, 1893553445u); /* invalid date leaves RTC alone */
+    char *local[] = { "date", "-s", "2030-01-02T03:04:05" };
+    tz_config = "+05:30\r\n";
+    CHECK_EQ_INT(cmd_date(3, local), 0);
+    CHECK_EQ_INT(clock_set, 1893553445u - 19800u);
+    const char *bad_tz[] = { "+8 junk", "+08:5", "+14:01", "+8:99999999999" };
+    for (unsigned j = 0; j < sizeof bad_tz / sizeof *bad_tz; ++j) {
+        tz_config = bad_tz[j];
+        CHECK_EQ_INT(cmd_date(3, local), 0);
+        CHECK_EQ_INT(clock_set, 1893553445u);     /* invalid config falls back to UTC */
+    }
+    tz_config = NULL;
     char *ntp[] = { "ntpdate", "web.test" };
     CHECK_EQ_INT(invoke(1, FORGED, 2, ntp), 0);
     CHECK_EQ_INT(clock_set, 1893553445u); CHECK_EQ_INT(queries, 1); CHECK_EQ_INT(writes, 1);

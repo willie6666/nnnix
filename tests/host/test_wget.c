@@ -16,7 +16,7 @@ static const char cut[] = "HTTP/1.0 200 OK\r\nContent-Length: 4\r\n\r\nABC";
 static const char *reply;
 static uint32_t sent, now, written, closes, renamed, removed, diagnostics, stdout_n;
 static char output[16], diag[256];
-static int close_result, write_result, socket_result;
+static int close_result, write_result, socket_result, poll_result;
 static uint8_t heap[4096];
 
 intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
@@ -41,6 +41,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     case SYS_CLOSE: if (a == 4) { closes++; return close_result; } return 0;
     case SYS_SOCKINFO: {
         struct nn_sockinfo *i = (struct nn_sockinfo *)b;
+        if (poll_result) return poll_result;
         if (sent == strlen(reply) && socket_result) return socket_result;
         memset(i, 0, sizeof *i);
         i->state = sent < strlen(reply) ? NN_SS_ESTABLISHED : NN_SS_CLOSE_WAIT;
@@ -93,6 +94,13 @@ static int get(int close_error, int write_error, int socket_error, const char *t
 
 int main(void)
 {
+    poll_result = SYS_EIO;
+    CHECK_EQ_INT(get(0, 0, 0, response), 1);
+    CHECK(strstr(diag, "connect status") != NULL);
+    CHECK_EQ_INT(renamed, 0);
+    poll_result = SYS_EINTR;
+    CHECK_EQ_INT(get(0, 0, 0, response), 130);
+    poll_result = 0;
     CHECK_EQ_INT(get(0, 0, 0, response), 0);
     CHECK_EQ_INT(written, 3);
     CHECK_EQ_INT(renamed, 1);

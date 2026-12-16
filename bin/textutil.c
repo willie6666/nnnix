@@ -35,7 +35,9 @@ static int get(struct reader *r)
 
 static int error(const char *cmd, const char *file, int e)
 {
-    printf("%s: %s: %s\n", cmd, file, errstr(e));
+    fputs_fd(cmd, 2); fputs_fd(": ", 2);
+    fputs_fd(file, 2); fputs_fd(": ", 2);
+    fputs_fd(errstr(e), 2); fputs_fd("\n", 2);
     return 1;
 }
 
@@ -97,6 +99,7 @@ static int head_fd(int fd, uint32_t lines)
  * stream's last TAIL_RING bytes are kept (less if memory is tight),
  * starting at a whole line when the lines asked for do not all fit. */
 #define TAIL_RING 2048u
+#define TAIL_TRUNCATED 1
 
 static int tail_stream(int fd, uint32_t lines)
 {
@@ -104,11 +107,11 @@ static int tail_stream(int fd, uint32_t lines)
     char *ring = sys_alloc(size);
     if (!ring) ring = sys_alloc(size = 512u);
     if (!ring) { ring = chunk; size = sizeof chunk; }
-    uint32_t total = 0;
+    uint32_t mask = size - 1, total = 0;
     int e;
     for (;;) {
         if (nn_interrupted()) { e = SYS_EINTR; break; }
-        uint32_t at = total % size, room = size - at;
+        uint32_t at = (total & mask), room = size - at;
         e = sys_read(fd, ring + at, room < 64u ? room : 64u);
         if (e <= 0) break;
         total += (uint32_t)e;
@@ -116,19 +119,21 @@ static int tail_stream(int fd, uint32_t lines)
     if (e < 0) goto done;
     uint32_t have = total < size ? total : size, first = total - have, start = first, newline = 0;
     for (uint32_t i = total; i-- > first;) {                 /* back over the lines asked for */
-        if (ring[i % size] != '\n' || i == total - 1) continue;
+        if (ring[i & mask] != '\n' || i == total - 1) continue;
         if (!newline) newline = i + 1;
         if (!--lines) { start = i + 1; break; }
     }
-    if (lines && total > size && newline) {                  /* not all kept: from a whole line */
+    int truncated = lines && total > size;
+    if (truncated && newline) {                  /* not all kept: from a whole line */
         for (uint32_t i = first; i < total; ++i)
-            if (ring[i % size] == '\n') { start = i + 1; break; }
+            if (ring[i & mask] == '\n') { start = i + 1; break; }
     }
     for (uint32_t i = start; i < total && !e;) {             /* in up to two pieces */
-        uint32_t at = i % size, n = total - i < size - at ? total - i : size - at;
+        uint32_t at = i & mask, n = total - i < size - at ? total - i : size - at;
         if (write_all(ring + at, (int)n)) e = SYS_EIO;
         i += n;
     }
+    if (!e && truncated) e = TAIL_TRUNCATED;
 done:
     if (ring != chunk) sys_free(ring);
     return e;
@@ -142,6 +147,7 @@ static int tail_fd(int fd, uint32_t lines)
     int at = end, start = 0;
     char *buf = chunk;
     while (at > 0 && !start) {
+        if (nn_interrupted()) return SYS_EINTR;
         int n = at < (int)sizeof chunk ? at : (int)sizeof chunk;
         at -= n;
         int e = sys_lseek(fd, at, SEEK_SET);
@@ -157,8 +163,10 @@ static int tail_fd(int fd, uint32_t lines)
     }
     int e = sys_lseek(fd, start, SEEK_SET);
     if (e < 0) return e;
-    while ((e = sys_read(fd, buf, sizeof chunk)) > 0)
+    while ((e = sys_read(fd, buf, sizeof chunk)) > 0) {
         if (write_all(buf, e)) return SYS_EIO;
+        if (nn_interrupted()) return SYS_EINTR;
+    }
     return e;
 }
 
@@ -172,8 +180,10 @@ static int ends(int argc, char **argv, int tail)
         int fd = i ? sys_open(argv[i], O_RDONLY) : 0;
         if (fd < 0) { rc = error(argv[0], argv[i], fd); continue; }
         int e = tail ? tail_fd(fd, n) : head_fd(fd, n);
-        if (e < 0) rc = error(argv[0], i ? argv[i] : "stdin", e);
         if (fd) sys_close(fd);
+        if (e == SYS_EINTR) return 130;
+        if (e == TAIL_TRUNCATED) { fputs_fd("tail: output incomplete (pipe buffer limit)\n", 2); rc = 1; }
+        else if (e < 0) rc = error(argv[0], i ? argv[i] : "stdin", e);
         if (!i) break;
     }
     return rc;

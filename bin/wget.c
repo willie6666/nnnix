@@ -59,6 +59,7 @@ static void report_header(const char *line)
 
 static int fail(const char *what, int e)
 {
+    if (e == SYS_EINTR) return 130;
     report("wget: %s: %s\n", what, errstr(e));
     return 1;
 }
@@ -177,7 +178,7 @@ __attribute__((noinline)) static int request(struct get *g)
     if ((e = sys_connect(g->fd, &a))) return fail("connect", e);
     for (uint32_t start = sys_uptime();;) {
         struct nn_sockinfo i;
-        sys_sockinfo(g->fd, &i);
+        if ((e = sys_sockinfo(g->fd, &i))) return fail("connect status", e);
         if (i.state == NN_SS_ESTABLISHED) break;
         if (i.state == NN_SS_CLOSED || sys_uptime() - start > CONNECT_MS) {
             report("wget: %s: connection refused or timed out\n", g->u.host);

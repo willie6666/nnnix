@@ -13,7 +13,7 @@ int cmd_hexdump(int argc, char **argv);
 
 static FILE *fds[8];
 static union { long double align; unsigned char bytes[2048]; } heap;
-static int heap_used;
+static int heap_used, interrupt;
 static int heap_limit = sizeof heap.bytes;
 
 const char *errstr(int e)
@@ -26,7 +26,7 @@ const char *errstr(int e)
     }
 }
 
-int nn_interrupted(void) { return 0; }
+int nn_interrupted(void) { return interrupt; }
 
 intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
 {
@@ -70,6 +70,7 @@ int main(int argc, char **argv)
         { "wc", cmd_wc }, { "head", cmd_head }, { "tail", cmd_head }, { "grep", cmd_grep }, { "hexdump", cmd_hexdump },
     };
     fds[0] = stdin; fds[1] = stdout; fds[2] = stderr;
+    interrupt = getenv("NN_TEST_INTERRUPT") != NULL;
     const char *limit = getenv("NN_TEST_ALLOC_LIMIT");
     if (limit) {
         long n = strtol(limit, NULL, 10);

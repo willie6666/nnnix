@@ -33,10 +33,14 @@ volatile uint32_t *host_reg(uint32_t addr)
 }
 
 static uint32_t reg(uint32_t addr) { return *host_reg(addr); }
-static int w5500_selected(void) { return !(reg(0x50004008u + 0x40u * PORTB) & BIT(10)); }
+/* The fake has independent register storage, so inspect the bit alias
+ * SPI actually uses. Leave the full-port backing value untouched. */
+static int w5500_selected(void) { return !reg(0x50004200u + 0x40u * PORTB + 4u * 10u); }
 
 int main(void)
 {
+    const uint32_t portb = 0x50004008u + 0x40u * PORTB;
+    *host_reg(portb) = BIT(8) | BIT(11);
     spi_init();
     spi_set_divider(SPI_W5500, 1);
 
@@ -76,5 +80,6 @@ int main(void)
     CHECK_EQ_INT(spi_xfer8(0x9a), (uint8_t)~0x9a);
     CHECK_EQ_INT(spi_end(), 0);
     spi_select(SPI_NONE);                                          /* the plain way to end one */
+    CHECK_EQ_INT(reg(portb), BIT(8) | BIT(11));
     return check_summary("test_spi");
 }

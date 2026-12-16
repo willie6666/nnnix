@@ -9,9 +9,17 @@
 static uint8_t spi[2u * 1024u * 1024u];
 static uint32_t aprom[AP_SIZE / 4];
 static int writes, erases, fail_after = -1, spi_fail;
+static int read_fail, ap_read_fail, erase_fail;
 static char log_text[1024];
 
-static void spi_read(uint32_t addr, void *buf, uint32_t n) { memcpy(buf, spi + addr, n); }
+static int spi_read(uint32_t addr, void *buf, uint32_t n)
+{
+    if ((read_fail == 1 && addr == FW_RECORD_ADDR) ||
+        (read_fail == 2 && addr == FW_IMAGE_ADDR) ||
+        (read_fail == 3 && addr == FW_IMAGE_ADDR && erases)) return -1;
+    memcpy(buf, spi + addr, n);
+    return 0;
+}
 static int spi_program(uint32_t addr, const void *buf, uint32_t n)
 {
     const uint8_t *p = buf;
@@ -19,8 +27,13 @@ static int spi_program(uint32_t addr, const void *buf, uint32_t n)
     for (uint32_t i = 0; i < n; ++i) spi[addr + i] &= p[i];
     return 0;
 }
-static uint32_t ap_read(uint32_t addr) { return aprom[addr / 4]; }
-static int ap_erase(uint32_t page) { memset((uint8_t *)aprom + page, 0xff, AP_PAGE); erases++; return 0; }
+static int ap_read(uint32_t addr, uint32_t *out)
+{
+    if ((ap_read_fail == 1 && addr == 4) || (ap_read_fail == 2 && addr >= 8 && erases)) return -1;
+    *out = aprom[addr / 4];
+    return 0;
+}
+static int ap_erase(uint32_t page) { if (erase_fail) return -1; memset((uint8_t *)aprom + page, 0xff, AP_PAGE); erases++; return 0; }
 static int ap_write(uint32_t addr, uint32_t word)
 {
     if (fail_after == 0) return -1;                   /* "power lost": nothing more is written */
@@ -140,5 +153,55 @@ int main(void)
     CHECK_EQ_INT(boot(), BOOT_RUN_APROM);
     CHECK_EQ_INT(writes + erases, 0);
     CHECK(!memcmp(aprom, old, sizeof old));
+    /* An unreadable record or payload must not overwrite valid APROM. */
+    for (read_fail = 1; read_fail <= 2; ++read_fail) {
+        stage(img, sizeof img, crc32(img, sizeof img));
+        CHECK_EQ_INT(boot(), BOOT_RUN_APROM);
+        CHECK_EQ_INT(writes + erases, 0);
+        CHECK(!memcmp(aprom, old, sizeof old));
+    }
+    read_fail = 2;
+    memset(aprom, 0xff, sizeof aprom);
+    CHECK_EQ_INT(boot(), BOOT_STAY);
+    CHECK_EQ_INT(writes + erases, 0);
+
+    /* APROM read failure cannot be mistaken for a valid vector or data word. */
+    memcpy(aprom, old, sizeof old);
+    read_fail = 0;
+    ap_read_fail = 1;
+    CHECK_EQ_INT(boot(), BOOT_STAY);
+    CHECK_EQ_INT(writes + erases, 0);
+    ap_read_fail = 2;
+    CHECK_EQ_INT(boot(), BOOT_STAY);
+    CHECK_EQ_INT(aprom[0], UINT32_MAX);
+    ap_read_fail = 0;
+
+    /* Read fails after preflight: keep the vectors erased and the retry staged. */
+    memcpy(aprom, old, sizeof old);
+    read_fail = 3;
+    CHECK_EQ_INT(boot(), BOOT_STAY);
+    CHECK_EQ_INT(aprom[0], UINT32_MAX);
+    CHECK_EQ_INT(record().state, FW_STAGED);
+    CHECK(strstr(log_text, "stay in LDROM") != NULL);
+    read_fail = 2;
+    CHECK_EQ_INT(boot(), BOOT_STAY);
+    CHECK_EQ_INT(writes + erases, 0);
+    read_fail = 0;
+    CHECK_EQ_INT(boot(), BOOT_RUN_APROM);
+    CHECK(!memcmp(aprom, img, sizeof img));
+
+    /* Even a CRC-correct candidate may not contain bootable vectors. */
+    memcpy(aprom, old, sizeof old);
+    memset(img, 0, 8);
+    stage(img, sizeof img, crc32(img, sizeof img));
+    CHECK_EQ_INT(boot(), BOOT_RUN_APROM);
+    CHECK_EQ_INT(writes + erases, 0);
+    CHECK(!memcmp(aprom, old, sizeof old));
+
+    make_image(img, sizeof img, 4);
+    stage(img, sizeof img, crc32(img, sizeof img));
+    erase_fail = 1;
+    CHECK_EQ_INT(boot(), BOOT_STAY);
+    CHECK_EQ_INT(writes + erases, 0);
     return check_summary("test_boot");
 }

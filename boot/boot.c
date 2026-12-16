@@ -38,24 +38,28 @@ static void log_text(const char *s)
 
 /* ---- SPI2: the onboard W25Q16 (CS on PD0) ---- */
 static void cs(int on) { if (on) GPIO_DOUT(PORTD) &= ~BIT(0); else GPIO_DOUT(PORTD) |= BIT(0); }
+static int spi_failed;
 static uint8_t xfer(uint8_t v)
 {
+    if (spi_failed) return 0;
     SPI_TX0(SPI2) = v;
     SPI_CNTRL(SPI2) = BIT(2) | (8u << 3) | 1u;
-    while (SPI_CNTRL(SPI2) & 1u) { }
+    for (unsigned left = 10000; SPI_CNTRL(SPI2) & 1u;)
+        if (!--left) { spi_failed = 1; return 0; }
     return (uint8_t)SPI_RX0(SPI2);
 }
 static void command_addr(uint8_t cmd, uint32_t addr)
 {
     xfer(cmd); xfer((uint8_t)(addr >> 16)); xfer((uint8_t)(addr >> 8)); xfer((uint8_t)addr);
 }
-static void spi_read(uint32_t addr, void *buf, uint32_t n)
+static int spi_read(uint32_t addr, void *buf, uint32_t n)
 {
     uint8_t *p = buf;
     cs(1);
     command_addr(0x03, addr);
-    while (n--) *p++ = xfer(0);
+    while (n-- && !spi_failed) *p++ = xfer(0);
     cs(0);
+    return spi_failed ? -1 : 0;
 }
 static int spi_program(uint32_t addr, const void *buf, uint32_t n)   /* within one page */
 {
@@ -63,35 +67,35 @@ static int spi_program(uint32_t addr, const void *buf, uint32_t n)   /* within o
     cs(1); xfer(0x06); cs(0);                                        /* write enable */
     cs(1);
     command_addr(0x02, addr);
-    while (n--) xfer(*p++);
+    while (n-- && !spi_failed) xfer(*p++);
     cs(0);
     for (uint32_t i = 0; i < 1000000u; ++i) {
         cs(1); xfer(0x05); uint8_t status = xfer(0); cs(0);
+        if (spi_failed) return -1;
         if (!(status & 1u)) return 0;
     }
     return -1;
 }
 
 /* ---- APROM through ISP ---- */
-static uint32_t isp(uint32_t cmd, uint32_t addr, uint32_t data)
+static int isp(uint32_t cmd, uint32_t addr, uint32_t data, uint32_t *out)
 {
+    if (FMC_ISPTRG) return -1;
+    FMC_ISPCON |= ISPCON_ISPFF;  /* clear a stale failure before issuing a command */
     FMC_ISPCMD = cmd;
     FMC_ISPADR = addr;
     FMC_ISPDAT = data;
     FMC_ISPTRG = 1;
     __asm volatile("isb");
-    while (FMC_ISPTRG) { }
-    return FMC_ISPDAT;
+    for (unsigned left = 1000000; FMC_ISPTRG;)
+        if (!--left) return -1;
+    if (FMC_ISPCON & ISPCON_ISPFF) return -1;
+    if (out) *out = FMC_ISPDAT;
+    return 0;
 }
-static int isp_failed(void)
-{
-    if (!(FMC_ISPCON & ISPCON_ISPFF)) return 0;
-    FMC_ISPCON |= ISPCON_ISPFF;                                     /* write 1 to clear */
-    return -1;
-}
-static uint32_t ap_read(uint32_t addr) { return isp(0x00, addr, 0); }
-static int ap_erase(uint32_t page) { isp(0x22, page, 0); return isp_failed(); }
-static int ap_write(uint32_t addr, uint32_t word) { isp(0x21, addr, word); return isp_failed(); }
+static int ap_read(uint32_t addr, uint32_t *out) { return isp(0x00, addr, 0, out); }
+static int ap_erase(uint32_t page) { return isp(0x22, page, 0, 0); }
+static int ap_write(uint32_t addr, uint32_t word) { return isp(0x21, addr, word, 0); }
 
 static void init(void)
 {

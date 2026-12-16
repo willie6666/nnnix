@@ -325,6 +325,18 @@ loads the next sample 8000 times a second.
 How it sounds: rough. On music the buzzer gets the rhythm across, but little
 of the pitch, and the parts run together. `mknnv.py convert --sound` keeps the audio track. The LCD Video Player and File Manager play a supported track automatically; at the shell use `play -s`. Turn VR1 during a video with sound to attenuate it, from mute to the original level. This changes electrical gain, not the buzzer's bandwidth.
 
+For a louder melody without the original vocals or accompaniment, use
+`python3 tools/nnvtone.py IN.nnv notes.csv OUT.nnv`. The CSV has
+`start,end,centihz` columns, where the times are seconds on the video timeline
+and the pitch is Hz × 100. List non-overlapping notes and leave gaps for
+rests. The tool copies video frames unchanged and replaces sampled audio.
+It sets flag bit 1 (0x02), clears the audio rate, and adds type-3 records:
+four bytes of little-endian centihertz, 0 for rest, applied on the next
+frame's deadline until replaced. Playback uses `/dev/tone`, like Slide,
+with the same volume knob. Old viewers can skip these records and still
+display the video silently.
+
+
 - Writes take unsigned 8-bit mono samples at 8000 Hz, 128 being silence
   (`cat sound.u8 > /dev/audio` plays a raw file).
 - `/dev/adpcm` is the same buzzer for NNV sound: writes take sound records

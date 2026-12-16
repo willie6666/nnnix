@@ -11,6 +11,8 @@ import struct
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 
@@ -32,6 +34,27 @@ def check(ok, what):
         failures += 1
         print(f'test_nnscreen: FAILED: {what}', file=sys.stderr)
 
+
+# ---- safe recording publication ----
+with tempfile.TemporaryDirectory() as directory:
+    target = Path(directory) / 'previous.nnv'
+    target.write_bytes(b'previous recording')
+    args = SimpleNamespace(output=target)
+    with patch.object(nnscreen, 'capture', side_effect=mutter.Error('no screen cast')):
+        try:
+            nnscreen.record_file(args)
+        except mutter.Error:
+            pass
+    check(target.read_bytes() == b'previous recording', 'capture startup error preserves recording')
+    with patch.object(nnscreen, 'capture', return_value=(0, 0)):
+        check(nnscreen.record_file(args) == 1, 'empty capture is not published')
+    check(list(Path(directory).iterdir()) == [target], 'failed capture leaves no temporary file')
+    def capture_one(_args, stream):
+        stream.write(b'new recording')
+        return 0, 1
+    with patch.object(nnscreen, 'capture', side_effect=capture_one):
+        check(nnscreen.record_file(args) == 0, 'nonempty capture is published')
+    check(target.read_bytes() == b'new recording', 'successful capture replaces old recording')
 
 # ---- the picture ----
 colors = np.array([[[0, 0, 255, 0], [0, 255, 0, 255]],

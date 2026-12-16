@@ -42,6 +42,7 @@ import signal
 import stat
 import struct
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -225,18 +226,47 @@ def main():
     if not 0.5 <= args.fps <= 60:
         ap.error('--fps: 0.5 to 60')
 
-    out = open(args.output, 'wb') if args.output else sys.stdout.buffer
-    if out.isatty():
+    if args.output is None and sys.stdout.buffer.isatty():
         ap.error('standard output is a terminal: pipe it into nc (see --help), or use -o FILE')
-    record = stat.S_ISREG(os.fstat(out.fileno()).st_mode)
-
     try:
-        session = mutter.Session(args.monitor, mutter.CURSOR_EMBEDDED)
-    except mutter.Error as e:
-        sys.exit(f'nnscreen: {e}')
-    view = View(session.size, args.area)
-    frames = mutter.Frames(session, args.fps, scale_for(view.region(args.zoom, None)))
-    signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
+        if args.output is not None:
+            return record_file(args)
+        return capture(args, sys.stdout.buffer)[0]
+    except (mutter.Error, OSError) as e:
+        print(f'nnscreen: {e}', file=sys.stderr)
+        return 1
+
+
+def record_file(args):
+    """Keep an existing recording unless a nonempty new recording can be published."""
+    dest = args.output
+    with tempfile.NamedTemporaryFile(dir=dest.parent, prefix='.nnscreen-', delete=False) as out:
+        tmp = Path(out.name)
+        try:
+            status, count = capture(args, out)
+            out.close()
+            if status or not count:
+                return 1
+            os.replace(tmp, dest)
+            return 0
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def interrupt_capture(*_args):
+    raise KeyboardInterrupt
+
+
+def capture(args, out):
+    record = stat.S_ISREG(os.fstat(out.fileno()).st_mode)
+    session = mutter.Session(args.monitor, mutter.CURSOR_EMBEDDED)
+    try:
+        view = View(session.size, args.area)
+        frames = mutter.Frames(session, args.fps, scale_for(view.region(args.zoom, None)))
+    except BaseException:
+        session.stop()
+        raise
+    signal.signal(signal.SIGTERM, interrupt_capture)
     period = 1 / args.fps
     levels = None if args.no_levels else Levels()
 
@@ -301,10 +331,11 @@ def main():
                 out.write(struct.pack('<H', count))
             out.flush()
         except (OSError, ValueError):
-            pass
+            if args.output is not None:
+                status = 1
         if record:
             print(f'nnscreen: {count} frames, {sent} bytes', file=sys.stderr)
-    return status
+    return status, count
 
 
 if __name__ == '__main__':

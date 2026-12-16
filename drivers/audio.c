@@ -137,7 +137,7 @@ static void hardware(int mode)
     } else if (mode == HW_OFF) {
         TMR0_TCSR = 0;
         NVIC_ICER = BIT(IRQ_TMR0);
-        GPIO_DOUT(PORTB) |= PB11;                           /* back to a GPIO, high: off */
+        GPIO_BIT(PORTB, 11) = 1;                           /* back to a GPIO, high: off */
         SYS_GPB_MFP &= ~PB11;
         SYS_ALT_MFP &= ~BIT(4);
         PWM_PCR &= ~BIT(0);

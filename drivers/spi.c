@@ -36,7 +36,7 @@ void spi_init(void)
 static void deselect(void)
 {
     GPIO_BIT(PORTC,8) = 1;
-    GPIO_DOUT(PORTB) |= BIT(10);
+    GPIO_BIT(PORTB, 10) = 1;
 }
 
 void spi_set_divider(int device, unsigned div) { if (device >= 0 && device < 2) divider[device] = (uint8_t)div; }
@@ -53,7 +53,7 @@ void spi_select(int device)
     selected = (int8_t)device;
     deselect();
     if (device == SPI_CH376) GPIO_BIT(PORTC,8) = 0;
-    if (device == SPI_W5500) GPIO_DOUT(PORTB) &= ~BIT(10);
+    if (device == SPI_W5500) GPIO_BIT(PORTB, 10) = 0;
     if (device == SPI_NONE) mutex_unlock(&bus);
 }
 

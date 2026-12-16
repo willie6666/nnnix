@@ -46,15 +46,24 @@ static int access(void)
     return 0;
 }
 
-static void soft_set(uint32_t t) { soft_base = t; soft_at = jiffies; }
+/* A tick may preempt a task between either word of the soft clock pair. */
+static void soft_set(uint32_t t)
+{
+    uint32_t s = irq_save();
+    soft_base = t;
+    soft_at = jiffies;
+    irq_restore(s);
+}
 
 void rtc_poll(void)
 {
     if (state != STARTING) {
         /* Fold elapsed seconds in so jiffies wrapping (49 days) does not matter. */
+        uint32_t s = irq_save();
         uint32_t secs = (jiffies - soft_at) / 1000u;
         soft_base += secs;
         soft_at += secs * 1000u;
+        irq_restore(s);
         return;
     }
     if (CLK_CLKSTATUS & BIT(1)) {
@@ -63,7 +72,10 @@ void rtc_poll(void)
             for (uint32_t start = jiffies; !(RTC_INIR & 1u) && jiffies - start < 100u;) { }
         }
         if (!(RTC_INIR & 1u)) return;
-        if (!(RTC_TSSR & 1u) && !access()) RTC_TSSR = 1u;    /* 24-hour mode */
+        if (!(RTC_TSSR & 1u)) {
+            if (access()) return;
+            RTC_TSSR = 1u;                         /* 24-hour mode */
+        }
         state = RUNNING;
         soft_set(rtc_read());
         char buf[20];
@@ -78,7 +90,10 @@ void rtc_poll(void)
 uint32_t time_now(void)
 {
     if (state == RUNNING) return rtc_read();
-    return soft_base + (jiffies - soft_at) / 1000u;
+    uint32_t s = irq_save();
+    uint32_t base = soft_base, elapsed = jiffies - soft_at;
+    irq_restore(s);
+    return base + elapsed / 1000u;
 }
 
 int time_set(uint32_t t)
@@ -89,9 +104,13 @@ int time_set(uint32_t t)
     soft_set(t);
     if (state != RUNNING) return 0;
     if (access()) return -1;
+    uint32_t date = to_bcd(tm.year - 2000u) << 16 | to_bcd(tm.mon) << 8 | to_bcd(tm.mday);
+    uint32_t time = to_bcd(tm.hour) << 16 | to_bcd(tm.min) << 8 | to_bcd(tm.sec);
+    uint32_t s = irq_save();
     RTC_TSSR = 1u;
     RTC_DWR = tm.wday;
-    RTC_CLR = to_bcd(tm.year - 2000u) << 16 | to_bcd(tm.mon) << 8 | to_bcd(tm.mday);
-    RTC_TLR = to_bcd(tm.hour) << 16 | to_bcd(tm.min) << 8 | to_bcd(tm.sec);
+    RTC_CLR = date;
+    RTC_TLR = time;
+    irq_restore(s);
     return 0;
 }

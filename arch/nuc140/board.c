@@ -53,7 +53,8 @@ void board_spi_pins(int on)
 {
     if (on) {
         GPIO_BIT(PORTC,8) = 1;
-        GPIO_DOUT(PORTB) |= BIT(10) | BIT(8);
+        GPIO_BIT(PORTB, 10) = 1;
+        GPIO_BIT(PORTB, 8) = 1;
         gpio_mode(PORTC, 8, GPIO_OUTPUT);
         gpio_mode(PORTB, 10, GPIO_OUTPUT);
         gpio_mode(PORTB, 8, GPIO_OUTPUT);
@@ -140,8 +141,7 @@ void board_led_set(int on) { if (!scanning) GPIO_BIT(PORTC,12) = !on; }
 
 void board_w5500_reset(int asserted)
 {
-    if (asserted) GPIO_DOUT(PORTB) &= ~BIT(8);
-    else GPIO_DOUT(PORTB) |= BIT(8);
+    GPIO_BIT(PORTB, 8) = !asserted;
 }
 
 void w5500_isr(void);

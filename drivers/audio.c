@@ -40,6 +40,11 @@ volatile uint32_t *host_reg(uint32_t addr);
 #define CMR(s)     (255u - (s))
 
 static struct audio_ring ring;
+#if defined(NNNIX_COMPACT) && !defined(NNNIX_COMPACT_DIAG)
+#define AUDIO_TRACE 0
+#else
+#define AUDIO_TRACE 1
+#endif
 static volatile uint32_t underruns, played;
 static volatile uint32_t late_max;   /* the timer's count at the interrupt: its latency, in HCLK cycles */
 static volatile uint32_t took_max;   /* and at its end: how long it ran */
@@ -67,8 +72,8 @@ static const uint8_t *volatile syn_wave;
 
 void TMR0_IRQHandler(void)
 {
-    uint32_t late = TMR0_TDR;        /* counts up from 0 at each tick: how long interrupts were held off */
-    if (late > late_max) late_max = late;
+    uint32_t late = AUDIO_TRACE ? TMR0_TDR : 0;  /* time interrupts were held off */
+    if (AUDIO_TRACE && late > late_max) late_max = late;
     TMR0_TISR = 1u;
     if (synth) {
         int32_t a = syn_amp, t = syn_target;
@@ -84,8 +89,10 @@ void TMR0_IRQHandler(void)
         }
         syn_phase += syn_step;
         PWM_CMR0 = CMR((uint32_t)syn_wave[syn_phase >> 26] * (uint32_t)a >> 16);
-        uint32_t took = TMR0_TDR - late;
-        if (took > took_max) took_max = took;
+        if (AUDIO_TRACE) {
+            uint32_t took = TMR0_TDR - late;
+            if (took > took_max) took_max = took;
+        }
         return;
     }
     int s = ar_next(&ring);
@@ -99,16 +106,18 @@ void TMR0_IRQHandler(void)
         unsigned level = gain == 256 ? (unsigned)s :
                          gain ? (unsigned)(128 + ((s - 128) * gain >> 8)) : 0;
         PWM_CMR0 = CMR(level);
-        ++played;
-    } else if (counting) {
+        if (AUDIO_TRACE) ++played;
+    } else if (AUDIO_TRACE && counting) {
         ++underruns;                 /* keep the last level: no click */
     }
     if (waiting && ring.size - ar_used(&ring) >= wake) {
         waiting = 0;
         sem_give(&space);
     }
-    uint32_t took = TMR0_TDR - late;
-    if (took > took_max) took_max = took;
+    if (AUDIO_TRACE) {
+        uint32_t took = TMR0_TDR - late;
+        if (took > took_max) took_max = took;
+    }
 }
 
 enum { HW_OFF, HW_SAMPLES, HW_TONE, HW_SYNTH };
@@ -176,8 +185,8 @@ int audio_open(int adpcm)
     if (!buf) { busy = 0; return SYS_ENOMEM; }
     ar_init(&ring, buf, size, adpcm);
     wake = adpcm ? AUDIO_WAKE_ADPCM : size / 2u;
-    underruns = played = late_max = took_max = 0;
-    counting = waiting = 0;
+    if (AUDIO_TRACE) underruns = played = late_max = took_max = counting = 0;
+    waiting = 0;
     sample_gain = sample_target = 256;
     space = (struct sem){ 0 };
     hardware(HW_SAMPLES);
@@ -195,9 +204,9 @@ int audio_write(const uint8_t *p, uint32_t n)
     uint32_t done = 0;
     while (done < n && !ring.bad) {
         if (ar_used(&ring) > ring.size) panic("audio: ring holds %u of %u", ar_used(&ring), ring.size);
-        uint32_t h = ring.head;
+        uint32_t h = AUDIO_TRACE ? ring.head : 0;
         done += ar_put(&ring, p + done, n - done);
-        if (ring.head != h) counting = 1;    /* samples to play (a record header alone is none) */
+        if (AUDIO_TRACE && ring.head != h) counting = 1;
         if (done == n || ring.bad) break;
         if (task_self()->killed) break;
         waiting = 1;                 /* the interrupt gives space once wake bytes are free */
@@ -211,7 +220,7 @@ int audio_write(const uint8_t *p, uint32_t n)
 
 int audio_close(void)
 {
-    counting = 0;
+    if (AUDIO_TRACE) counting = 0;
     /* Each queued byte accounts for at most two 8 kHz samples, even for
      * ADPCM; account for the decoder's pending nibble and scheduling delay. */
     uint32_t start = jiffies, wait = 100u + (ar_used(&ring) + 4u) / 4u;
@@ -221,8 +230,9 @@ int audio_close(void)
         msleep(10);
     }
     hardware(HW_OFF);
-    kprintf("audio: %u samples played, %u short, latency up to %u us, interrupt up to %u cycles, %u B ring\n",
-            played, underruns, late_max / (HCLK_HZ / 1000000u), took_max, ring.size);
+    if (AUDIO_TRACE)
+        kprintf("audio: %u samples played, %u short, latency up to %u us, interrupt up to %u cycles, %u B ring\n",
+                played, underruns, late_max / (HCLK_HZ / 1000000u), took_max, ring.size);
     kfree(ring.buf);
     ring.buf = 0;
     busy = 0;
@@ -292,7 +302,7 @@ int tone_open(void)
     tone_freq = 0;
     tone_volume = 100;
     tone_wave = 0;
-    late_max = took_max = 0;
+    if (AUDIO_TRACE) late_max = took_max = 0;
     hardware(HW_TONE);
     return 0;
 }
@@ -331,7 +341,8 @@ void tone_close(void)
     if (tone_wave) {
         syn_target = 0;              /* fade out, as for silence: no click */
         msleep(10);
-        kprintf("tone: interrupt latency up to %u us, up to %u cycles\n", late_max / (HCLK_HZ / 1000000u), took_max);
+        if (AUDIO_TRACE)
+            kprintf("tone: interrupt latency up to %u us, up to %u cycles\n", late_max / (HCLK_HZ / 1000000u), took_max);
     }
     hardware(HW_OFF);
     synth = 0;

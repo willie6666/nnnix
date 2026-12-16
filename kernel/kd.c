@@ -49,6 +49,7 @@ static uint32_t until(uint32_t at)
     return left > 0 ? (uint32_t)left : 0;
 }
 
+#if !defined(NNNIX_COMPACT) || defined(NNNIX_COMPACT_DIAG)
 static void statistics(void)
 {
     struct uart1_stats u;
@@ -58,11 +59,15 @@ static void statistics(void)
             u.bytes, u.errors, u.drops, input_bad_bytes(), input_mouse_reports(), spi_timeouts(),
             spiflash_timeouts(), lcd_timeouts(), w5500_missed_send_ok(), stack_used());
 }
+#endif
 
 static void kd_main(void *arg)
 {
     (void)arg;
-    uint32_t poll_at = jiffies, second_at = jiffies, minute_at = jiffies + 60000u;
+    uint32_t poll_at = jiffies, second_at = jiffies;
+#if !defined(NNNIX_COMPACT) || defined(NNNIX_COMPACT_DIAG)
+    uint32_t minute_at = jiffies + 60000u;
+#endif
     for (;;) {
         uint32_t timeout = until(poll_at), repeat = input_next_ms(), module = modules_next_ms();
         if (until(second_at) < timeout) timeout = until(second_at);
@@ -93,10 +98,12 @@ static void kd_main(void *arg)
             wdt_kick();
             board_led_toggle();
         }
+#if !defined(NNNIX_COMPACT) || defined(NNNIX_COMPACT_DIAG)
         if (due(minute_at)) {
             minute_at += 60000u;
             statistics();
         }
+#endif
     }
 }
 

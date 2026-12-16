@@ -153,7 +153,7 @@ PROG_SRCS_flappy = bin/flappy.c bin/game.c
 PROG_SRCS_slide = bin/slide.c
 PROG_SRCS_picker = bin/picker.c
 PROG_SRCS_textinput = bin/textinput.c bin/textedit.c
-PROG_SRCS_vox = bin/vox.c bin/vox_proto.c bin/vox_world.c bin/vox_store.c bin/vox_render.c
+PROG_SRCS_vox = bin/textedit.c bin/vox.c bin/vox_proto.c bin/vox_world.c bin/vox_store.c bin/vox_render.c
 PROG_CFLAGS = --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin \
               -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib
 PROG_LDFLAGS = -nostdlib -fuse-ld=lld -Wl,-T,sdk/nxe.ld,--emit-relocs,--gc-sections
@@ -173,7 +173,10 @@ VOX_SMALL = build/prog/vox.o build/prog/vox_proto.o build/prog/vox_store.o build
 $(VOX_SMALL): PROG_CFLAGS += -Oz
 $(VOX_SMALL): Makefile
 build/bin/vox.elf: PROG_LDFLAGS += -Wl,--icf=safe
-build/bin/vox.elf: build/prog/vox_game.o Makefile
+build/bin/vox.elf: build/prog/vox_game.o build/prog/vox_textinput.o Makefile
+build/prog/vox_textinput.o: bin/textinput.c Makefile
+	@mkdir -p $(@D)
+	$(CLANG) $(PROG_CFLAGS) -DVOX_INPUT -Oz -MMD -MP -c $< -o $@
 build/prog/vox_game.o: bin/game.c Makefile
 	@mkdir -p $(@D)
 	$(CLANG) $(PROG_CFLAGS) -DVOX_INPUT -Oz -MMD -MP -c $< -o $@
@@ -395,7 +398,7 @@ build/host/sim_%: tests/host/game_sim.c bin/%.c bin/game.c lib/fmt.c drivers/fon
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -D_DEFAULT_SOURCE -DNNNIX_HOST -DGAME=cmd_$* $(if $(filter slide,$*),-DSIM_SLIDE_PARENT) $(if $(filter slide picker,$*),-DSLIDE_FRAME_HEAP) -iquote sdk/include -iquote lib -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 # vox in the simulator, with a real connection: build/host/sim_vox -o DIR STEPS -- IP PORT NAME
-build/host/sim_vox: tests/host/game_sim.c bin/vox.c bin/vox_proto.c bin/vox_world.c bin/vox_store.c bin/vox_render.c bin/game.c lib/fmt.c drivers/font3x5.c drivers/font5x7.c sdk/include/nngray4.h
+build/host/sim_vox: tests/host/game_sim.c bin/textinput.c bin/textedit.c bin/vox.c bin/vox_proto.c bin/vox_world.c bin/vox_store.c bin/vox_render.c bin/game.c lib/fmt.c drivers/font3x5.c drivers/font5x7.c sdk/include/nngray4.h
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -D_DEFAULT_SOURCE -DNNNIX_HOST -DVOX_INPUT -DGAME=cmd_vox -iquote sdk/include -iquote lib -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_inputev: tests/host/test_inputev.c kernel/inputev.c drivers/hidkey.c

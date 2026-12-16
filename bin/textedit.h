@@ -2,7 +2,7 @@
 #ifndef NNNIX_TEXTEDIT_H
 #define NNNIX_TEXTEDIT_H
 #include <stdint.h>
-enum { TE_TEXT, TE_NUMBER, TE_IPV4 };
+enum { TE_TEXT, TE_NUMBER, TE_IPV4, TE_PORT };
 enum { TE_EDIT, TE_CONFIRM, TE_CANCEL };
 enum { TE_LOWER, TE_UPPER, TE_DIGITS, TE_SYMBOLS };
 enum { TE_TYPING, TE_MENU, TE_CURSOR };

@@ -168,6 +168,9 @@ static uint32_t real_ms(void) { return real_base + (uint32_t)((real_us() - real_
  * the real clock instead, so a busy wait (vox's gray) does not run the
  * simulated time ahead of the server's. */
 static uint32_t sub_us;
+#ifdef VOX_INPUT
+int nn_interrupted(void) { return 0; }
+#endif
 volatile uint32_t *host_reg(uint32_t addr);
 volatile uint32_t *host_reg(uint32_t addr)
 {

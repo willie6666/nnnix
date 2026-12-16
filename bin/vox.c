@@ -14,7 +14,7 @@
  * E pack, T chat, 1..9 select or swap.
  * See docs/USER_ENV.md for the rest of the controls. */
 #include "game.h"
-#include "textedit.h"
+#include "textinput.h"
 #include "vox_dig.h"
 #include "vox_proto.h"
 #include "vox_render.h"
@@ -1178,20 +1178,12 @@ static unsigned parse_port(const char *s)
     return !*s && port <= 65535u ? port : 0;
 }
 
-int game_pad_actions(void);    /* VOX_INPUT mode in game.c */
-
 static void server_page(int i, const char *left, const char *right)
 {
     memset(rx, 0, sizeof rx);
     game_page_text(rx, right ? 4 : -1, left, !i);
-    if (right) {
-        game_page_text(rx, 36, right, 0);
-        if (left[0] == '>' && !left[1]) {
-            for (unsigned x = 0; x < GAME_W; ++x) rx[x] |= 0x81;
-            rx[0] = rx[GAME_W - 1] = 0xff;
-        }
-    }
-    if (!i || (i >= 6 && game_pad_actions()))
+    if (right) game_page_text(rx, 36, right, 0);
+    if (!i)
         for (unsigned x = 0; x < GAME_W; ++x) rx[x] ^= 255;
     game_write_page(i, rx);
 }
@@ -1208,54 +1200,18 @@ static void server_form(const char *ip, const char *port, int field, const char 
     server_page(7, "CLICK A FIELD / 9 BACK", 0);
 }
 
-/* Keep the draft separate: a field only changes when its editor confirms.
- * Reuse Vox's page buffer and keypad handler rather than holding another
- * framebuffer or task stack just for an address field. */
+/* Keep the draft separate; only OK updates the field. The shared editor
+ * uses Vox's open devices, so there is no child stack or XIP slot to pin. */
 __attribute__((noinline))
-static void server_popup(char *value, int port)
+static int server_popup(char *value, int port)
 {
     char draft[17];
-    const char *error = "";
-    unsigned len = (unsigned)strlen(value);
-    memcpy(draft, value, len + 1);
-    game_typing(1);
-    server_page(0, port ? "EDIT PORT" : "EDIT IPv4", 0);
-    server_page(1, "", 0);
-    server_page(4, port ? "1-9 / HOLD 2 = 0" : "1-9 / HOLD 2=0  3=.", 0);
-    server_page(5, "HOLD 1 FOR ACTIONS", 0);
-    for (;;) {
-        char typed[32];
-        server_page(2, ">", draft);
-        server_page(3, error, 0);
-        server_page(6, "2 DEL   5 OK", 0);
-        server_page(7, "9 CANCEL", 0);
-        int n;
-        do {
-            sys_sleep(20);
-            game_pressed();
-            n = game_typed(typed, sizeof typed);
-        } while (!n);
-        for (int i = 0; i < n; ++i) {
-            int c = typed[i];
-            if (!c) continue;
-            error = "";
-            if (c == 27) return;
-            if (c == '\r' || c == '\n' || c == '\t') {
-                uint8_t addr[4];
-                if (port ? parse_port(draft) != 0 : !parse_ip(draft, addr)) {
-                    memcpy(value, draft, len + 1);
-                    return;
-                }
-                error = port ? "PORT: 1-65535" : "INVALID IPv4";
-                break;
-            }
-            if (c == '\b' && len) draft[--len] = 0;
-            else if (textedit_accept(port ? TE_NUMBER : TE_IPV4, c) && len < (port ? 6u : 16u)) {
-                draft[len++] = (char)c;
-                draft[len] = 0;
-            }
-        }
-    }
+    strcpy(draft, value);
+    game_typing(0);
+    int result = textinput_edit(draft, port ? 7u : 17u, port ? TE_PORT : TE_IPV4, port ? "EDIT PORT" : "EDIT IPv4");
+    if (result == TE_CONFIRM) strcpy(value, draft);
+    game_pressed();  /* don't reuse a key from the editor as a form action */
+    return result < 0;
 }
 
 static int server_row(int y)
@@ -1303,7 +1259,7 @@ static int server_edit(char ip[17], char port[7], struct nn_sockaddr *addr, cons
                     else if (!(addr->port = (uint16_t)parse_port(port))) { field = 1; error = "PORT: 1-65535"; }
                     else { game_typing(0); return 0; }
                 } else {
-                    server_popup(field ? port : ip, field != 0);
+                    if (server_popup(field ? port : ip, field != 0)) error = "NO RAM FOR INPUT";
                     game_mouse_dy();
                     game_typing(GAME_TYPE_SERVER);
                     break;                         /* discard the key that opened it */

@@ -885,12 +885,12 @@ fields available to retry or edit.
 | Select a row | Tab, Up/Down | 2/8 |
 | Open IPv4 or Port editor | Enter on the field, or click the field | 5 on the field |
 | Enter a character | Type digits or dots in the editor | Tap 1–9; hold 2 for 0, 3 for a dot in IPv4 |
-| Delete the last character | Backspace | Hold 1, then 2 |
+| Move the cursor or delete repeatedly | Arrow keys, Backspace, Delete | Hold 1, then 8 (EDIT), or 2 to delete |
 | Keep or discard the draft | Enter or Esc | Hold 1, then 5 or 9 |
 | Connect | Enter on Connect, or click Connect | 5 on Connect |
 | Leave the form | Esc | 9 (tap 1 to interrupt a connection in progress) |
 
-A keypad number used to open a field never enters that number. Edits take
+The fields use the same [nine-key editor](#textinput-enter-text-with-the-board-keypad) as Console, including its cursor controls and grayscale. A keypad number used to open a field never enters that number. Edits take
 effect only on confirmation. The pad recognizes a hold after 500 ms and
 applies it on release.
 

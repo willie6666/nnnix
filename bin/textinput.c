@@ -1,11 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "game.h"
-#include "textedit.h"
+#include "textinput.h"
 #include "../lib/sys.h"
 #include "nnnix.h"
 #include "nngray4.h"
 #include "../lib/string.h"
-static char buf[128];
 static struct textedit edit;
 static int result, dirty, invalid;
 static unsigned first;
@@ -65,7 +64,7 @@ static void draw(const char *title)
     unsigned shown = edit.len - first;
     if (shown > 20) shown = 20;
     char visible[21];
-    memcpy(visible, buf + first, shown);
+    memcpy(visible, edit.buf + first, shown);
     visible[shown] = 0;
     game_big(2, 10, visible);
     int caret = 2 + 6 * (int)(edit.cursor - first);
@@ -95,13 +94,53 @@ static void draw(const char *title)
                     game_pixel(col, row, !game_get(col, row));
         }
     }
-    game_text(1, 56, invalid ? (edit.mode == TE_IPV4 ? "NEED A VALID IPV4 ADDRESS" : "ENTER AT LEAST ONE DIGIT") :
+    game_text(1, 56, invalid ? (edit.mode == TE_IPV4 ? "NEED A VALID IPV4 ADDRESS" : edit.mode == TE_PORT ? "PORT: 1-65535" : "ENTER AT LEAST ONE DIGIT") :
               edit.screen == TE_CURSOR ? "5 DEL / 7 FORWARD DEL" :
               edit.screen == TE_MENU ? "5 OK / 8 EDIT / 9 CANCEL" :
               digits ? "HOLD 1 MENU  > = HOLD" : "HOLD 1 MENU / 8 FOR EDIT");
 }
+int textinput_edit(char *value, unsigned cap, unsigned mode, const char *title)
+{
+    textedit_init(&edit, value, cap, mode);
+    first = edit.len > 20 ? edit.len - 20 : 0;
+    dirty = 1;
+    result = invalid = 0;
+#ifdef VOX_INPUT
+    if (game_editor_frame(1)) return -1;
+    sys_lseek(game_lcd_fd(), 0, SEEK_SET);
+#endif
+    struct nngray4 *gray = sys_alloc(sizeof *gray);
+    if (gray && nngray4_start(gray, game_lcd_fd()) < 0) { sys_free(gray); gray = 0; }
+    game_watch(event);
+    while (!result) {
+        game_poll();
+        if (nn_interrupted()) result = TE_CANCEL;
+        if (result) break;
+        if (dirty && (!gray || gray->phase == 0)) {
+            dirty = 0;
+            draw(title);
+            if (!gray) game_show_until(sys_uptime() + 20);
+        } else if (!gray) game_wait_until(sys_uptime() + 20);
+        if (gray && nngray4_show_pages(gray, textinput_phase_page, game_fb()) < 0) {
+            nngray4_stop(gray);
+            sys_lseek(game_lcd_fd(), 0, SEEK_SET);
+            sys_free(gray);
+            gray = 0;
+            dirty = 1;
+        }
+    }
+    if (gray) { nngray4_stop(gray); sys_free(gray); }
+    game_watch(0);
+#ifdef VOX_INPUT
+    game_editor_frame(0);
+#endif
+    return result;
+}
+
+#ifndef VOX_INPUT
 int cmd_textinput(int argc, char **argv)
 {
+    static char buf[128];
     unsigned mode = TE_TEXT;
     int i = 1;
     const char *title = "Text input";
@@ -127,35 +166,10 @@ int cmd_textinput(int argc, char **argv)
             if (!textedit_accept(mode, *p)) return 2;
         strcpy(buf, argv[i]);
     }
-    textedit_init(&edit, buf, sizeof buf, mode);
-    first = edit.len > 20 ? edit.len - 20 : 0;
-    dirty = 1;
-    result = invalid = 0;
     if (game_open(0)) return 2;
-    struct nngray4 *gray = sys_alloc(sizeof *gray);
-    if (gray && nngray4_start(gray, game_lcd_fd()) < 0) { sys_free(gray); gray = 0; }
-    game_watch(event);
-    while (!result) {
-        game_poll();
-        if (nn_interrupted()) result = TE_CANCEL;
-        if (result) break;
-        if (dirty && (!gray || gray->phase == 0)) {
-            dirty = 0;
-            draw(title);
-            if (!gray) game_show_until(sys_uptime() + 20);
-        } else if (!gray) game_wait_until(sys_uptime() + 20);
-        if (gray && nngray4_show_pages(gray, textinput_phase_page, game_fb()) < 0) {
-            nngray4_stop(gray);
-            sys_lseek(game_lcd_fd(), 0, SEEK_SET);
-            sys_free(gray);
-            gray = 0;
-            dirty = 1;
-        }
-    }
-    if (gray) { nngray4_stop(gray); sys_free(gray); }
-    game_watch(0);
+    int status = textinput_edit(buf, sizeof buf, mode, title);
     game_close();
-    if (result != TE_CONFIRM) return 1;
+    if (status != TE_CONFIRM) return status < 0 ? 2 : 1;
     unsigned total = edit.len + 1;
     for (unsigned n = 0; n < total;) {
         int w = sys_write(1, buf + n, total - n);
@@ -164,3 +178,4 @@ int cmd_textinput(int argc, char **argv)
     }
     return 0;
 }
+#endif

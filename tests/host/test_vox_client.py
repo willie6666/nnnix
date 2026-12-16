@@ -128,7 +128,7 @@ def server_form(folder):
         p = str(port)
         conf.write_text(f'bad {p[:-1]}{(int(p[-1]) + 1) % 10} willow\n')
         commands = ['3', '1', '2', '7', 'hold3', 'hold2', 'hold3', 'hold2', 'hold3', '1',
-                    'hold1', '5', '8', '5', 'hold1', '2', p[-1] if p[-1] != '0' else 'hold2', 'hold1', '5', '8', '5']
+                    'hold1', '5', '8', '5', 'hold1', '2', '1', p[-1] if p[-1] != '0' else 'hold2', 'hold1', '5', '8', '5']
         steps, end = keypad(100, commands)
         return steps + f' {end + 1000}:esc', [], 'willow'
 
@@ -169,18 +169,17 @@ def server_form(folder):
 
     # A digit opens the field editor without modifying it. Cancelling a
     # typed change restores exactly the original displayed IP and port.
-    no_connect('100:shot 200:dy=-24 230:shot 280:pad7 360:shot 450:pad4 580:shot '
+    no_connect('100:shot 200:dy=-24 230:shot 280:+pad7 310:-pad7 410:shot 450:pad4 580:shot '
                '650:esc 740:shot 840:esc', [])
     rows = [(folder / f'{ms:06}.pbm').read_text().splitlines()[2:]
-            for ms in (100, 230, 360, 580, 740)]
+            for ms in (100, 230, 410, 580, 740)]
     assert rows[0][7].count('1') > 100, 'missing inverse title strip'
     assert rows[1][:8] != rows[2][:8], 'digit did not open another screen'
-    assert [r[36:127] for r in rows[1][9:14]] == [r[36:127] for r in rows[2][17:22]], \
-        'the number used to open the editor entered the draft'
-    assert rows[2][16:24] != rows[3][16:24], 'the draft did not change'
+    assert rows[2][8:22] != rows[3][8:22], 'the draft did not change'
     assert rows[1][8:24] == rows[4][8:24], 'cancellation changed a field'
-    no_connect('100:shot 200:dy=-16 260:mouse 330:shot 460:esc 600:esc', [])
-    assert (folder / '000100.pbm').read_bytes() != (folder / '000330.pbm').read_bytes()
+    no_connect('100:shot 200:dy=-24 260:mouse 410:shot 460:esc 600:esc', [])
+    mouse = (folder / '000410.pbm').read_text().splitlines()[2:]
+    assert mouse[8:22] == rows[2][8:22], 'opening with a number inserted it into the draft'
 
     conf.unlink()
     no_connect('', ['-a', '1'], 2)

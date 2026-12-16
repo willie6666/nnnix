@@ -12,7 +12,7 @@
 extern const struct nn_lib *__nn_lib;    /* sdk/crt0.c: the fonts are the firmware's */
 
 #define GAME_FB_SIZE (GAME_W * GAME_H / 8)
-#ifdef SLIDE_FRAME_HEAP
+#if defined(SLIDE_FRAME_HEAP) || defined(VOX_INPUT)
 static uint8_t *fb;                    /* released while Slide waits for its picker */
 #else
 static uint8_t fb[GAME_FB_SIZE];
@@ -32,8 +32,6 @@ static int any;                       /* some key or keypad key was pressed (gam
 static int typing;
 static int knob = -1;
 #ifdef VOX_INPUT
-#include "textedit.h"
-static uint16_t pad_ms;
 static uint8_t edit_pad;
 static char typed[32];
 #else
@@ -41,13 +39,10 @@ static char typed[8];
 #endif
 static unsigned typed_n;
 static uint32_t seed;
-#ifndef VOX_INPUT
 static void (*watch)(const struct nn_input_event *, unsigned, uint32_t);
 void game_watch(void (*fn)(const struct nn_input_event *, unsigned, uint32_t)) { watch = fn; }
 #define WATCH(e, a) do { if (watch) watch((e), (a), sys_uptime()); } while (0)
-#else
-#define WATCH(e, a) ((void)0)
-#endif
+
 
 /* The generic picker uses NULL to keep diagnostics off its stdout pipe. */
 #ifdef SLIDE_FRAME_HEAP
@@ -83,6 +78,18 @@ int game_open(const char *name)
 #undef GAME_OPEN_REPORT
 
 int game_lcd_fd(void) { return lcd; }
+#ifdef VOX_INPUT
+/* Vox draws by page. Allocate the shared editor's full frame only while
+ * editing an address, not during startup, connect or gameplay. */
+int game_editor_frame(int on)
+{
+    if (on) return (fb = sys_alloc(GAME_FB_SIZE)) ? 0 : -1;
+    sys_free(fb);
+    fb = 0;
+    return 0;
+}
+#endif
+
 
 void game_close(void)
 {
@@ -177,34 +184,15 @@ void game_poll(void)
                 else keys_down[e->code >> 3] &= (uint8_t)~(1u << (e->code & 7));
             } else if (e->type == NN_INPUT_PAD && e->code <= 9) {
 #ifdef VOX_INPUT
-                if (typing && e->code) {
+                if (typing == GAME_TYPE_SERVER && e->code) {
                     unsigned k = e->code;
-                    if (typing == GAME_TYPE_SERVER) {
-                        /* On the server form, a pad release navigates or opens the
-                         * editor. It never enters a character into the draft. */
-                        if (!e->value && edit_pad == k && typed_n < sizeof typed) {
-                            typed[typed_n++] = k == 1 || k == 9 ? 27 : k == 2 ? '\v' :
-                                               k == 8 ? '\t' : k == 5 ? '\r' : '0';
-                            edit_pad = 0;
-                        } else if (e->value) edit_pad = (uint8_t)k;
-                        continue;
-                    }
-                    if (e->value) {
-                        if (edit_pad != k) { edit_pad = (uint8_t)k; pad_ms = e->ms; }
-                    } else if (edit_pad == k) {
-                        int hold = textedit_pad_hold((uint16_t)(e->ms - pad_ms));
+                    /* A pad release in the form navigates or opens the
+                     * editor; it is never passed as a digit to the editor. */
+                    if (!e->value && edit_pad == k && typed_n < sizeof typed) {
+                        typed[typed_n++] = k == 1 || k == 9 ? 27 : k == 2 ? '\v' :
+                                           k == 8 ? '\t' : k == 5 ? '\r' : '0';
                         edit_pad = 0;
-                        if (typed_n < sizeof typed) {
-                            int c = 0;   /* refresh the form on mode changes, without editing */
-                            if (hold && k == 1) typing ^= 3;    /* 1 text / 2 actions */
-                            else {
-                                c = typing == 1 ? textedit_pad_digit(k, hold, TE_IPV4) :
-                                    ((const char []){ 0, '\b', 0, 0, '\r', 0, '\t', 0, 27 })[k - 1];
-                                typing = 1;
-                            }
-                            typed[typed_n++] = (char)c;
-                        }
-                    }
+                    } else if (e->value) edit_pad = (uint8_t)k;
                     continue;
                 }
 #endif
@@ -251,10 +239,6 @@ unsigned game_pressed(void)
 }
 
 unsigned game_held(void) { return held_actions(); }
-
-#ifdef VOX_INPUT
-int game_pad_actions(void) { return typing == 2; }
-#endif
 
 void game_typing(int on)
 {

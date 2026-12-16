@@ -55,11 +55,12 @@ static int valid(const struct textedit *e)
         if (d <= 9) {
             ++digits;
             if (e->mode == TE_IPV4 && (digits > 3 || (v = v * 10 + d) > 255)) return 0;
+            if (e->mode == TE_PORT && (digits > 5 || (v = v * 10 + d) > 65535)) return 0;
         } else if (e->mode == TE_IPV4 && e->buf[i] == '.' && digits) {
             ++parts; v = digits = 0;
         } else return 0;
     }
-    return digits && (e->mode != TE_IPV4 || parts == 3);
+    return digits && (e->mode != TE_IPV4 || parts == 3) && (e->mode != TE_PORT || v);
 }
 int textedit_event(struct textedit *e, const struct nn_input_event *ev, uint32_t now)
 {

@@ -17,7 +17,7 @@ static const char *cwd, *input, *destination;
 static char staged[NN_PATH_MAX], output[128];
 static unsigned write_count, renames, unlinks;
 static int fault;
-enum { WRITE_FAIL = 1, CLOSE_FAIL, RENAME_FAIL };
+enum { WRITE_FAIL = 1, CLOSE_FAIL, RENAME_FAIL, READ_FAIL };
 
 uint32_t spiflash_probe_size(void) { return sizeof flash; }
 int spiflash_read(uint32_t addr, void *buf, uint32_t n) { memcpy(buf, flash + addr, n); return 0; }
@@ -71,6 +71,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         ret = lfs_ops.close(&opened);
         return !ret && *staged && fault == CLOSE_FAIL ? SYS_EIO : ret;
     case SYS_READ:
+        if (a != 0 && fault == READ_FAIL) return SYS_EIO;
         if (a != 0) return lfs_ops.read(&opened, (void *)b, (uint32_t)c);
         if (strlen(input) < (size_t)c) c = (intptr_t)strlen(input);
         memcpy((void *)b, input, (size_t)c);
@@ -120,6 +121,11 @@ int main(void)
     if (rootfs_mount(&root)) return 1;
     cwd = "/home";
     CHECK_EQ_INT(edit("test", "/home/test", "a\nold\n.\nw\nQ\n", 0), 0);
+    CHECK(file_is("/home/test", "old\n"));
+    CHECK_EQ_INT(edit("test", "/home/test", "w\nQ\n", READ_FAIL), 1);
+    CHECK(!strcmp(output, "? test: error\n"));
+    CHECK_EQ_INT(renames, 0);
+    CHECK(!*staged);
     CHECK(file_is("/home/test", "old\n"));
     for (int f = WRITE_FAIL; f <= RENAME_FAIL; ++f) {
         CHECK_EQ_INT(edit("./test", "/home/test", replace, f), 1);

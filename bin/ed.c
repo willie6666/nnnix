@@ -71,7 +71,13 @@ int cmd_ed(int argc, char **argv)
         int n = ed_load(&s->ed, argv[i], 0);
         s->ed.dirty = 0;
         if (n == SYS_ENOENT) { if (!silent) printf("%s: new file\n", argv[i]); }
-        else if (n < 0) printf("? %s: %s\n", argv[i], errstr(n));
+        else if (n < 0) {
+            /* Never offer a writable empty buffer for an unreadable file. */
+            printf("? %s: %s\n", argv[i], errstr(n));
+            ed_free_buffer(&s->ed);
+            sys_free(s);
+            return 1;
+        }
         else if (!silent) printf("%d\n", n);
     }
     int ended = 0;

@@ -56,6 +56,7 @@
 #define HEADER_V1 48
 #define HEADER_V2 80
 #define NOTE_BYTES 12
+#define CHART_MAX_MS 2147352575u       /* INT32_MAX minus room for lookahead, preview and lead-in */
 #define BLOW (GAME_A | GAME_LEFT | GAME_RIGHT)
 /* The screens that are not the song are kept out of cmd_slide: inlined, their
  * buffers would stay on the 1 KiB stack under play() (a reset with Bad Apple). */
@@ -87,6 +88,7 @@ _Static_assert(WINDOW <= 32, "one bit for each judged note");
 static unsigned win_first, win_n;      /* a ring of the notes on screen, oldest first */
 /* Each argument is below twice WINDOW, so only one wrap is needed. */
 static unsigned ring(unsigned i) { return i < WINDOW ? i : i - WINDOW; }
+static uint32_t last_start;
 static unsigned loaded;               /* notes read from the file */
 static uint8_t stage[8 * NOTE_BYTES];
 static unsigned stage_at, stage_n;
@@ -194,7 +196,8 @@ SCREEN static int open_chart(const char *path, int quiet)
     }
     int r = sys_read(chart.fd, h, HEADER_V2);
     unsigned size = header_size(h, r);
-    if (!size) {
+    if (!size || !le16(h + 6) || le32(h + 8) > CHART_MAX_MS ||
+        sys_lseek(chart.fd, 0, SEEK_END) != (int)(size + NOTE_BYTES * le16(h + 6))) {
         if (!quiet) printf("slide: %s: not a chart (tools/mkslide.py makes them)\n", path);
         close_chart();
         return 1;
@@ -218,6 +221,7 @@ SCREEN static int open_chart(const char *path, int quiet)
 static void rewind_chart(void)
 {
     win_first = win_n = loaded = stage_at = stage_n = 0;
+    last_start = 0;
     read_error = 0;
     if (sys_lseek(chart.fd, chart.header, SEEK_SET) < 0) read_error = 1;
 }
@@ -234,7 +238,13 @@ static int peek_start(int32_t *start)
         stage_at = 0;
         stage_n = n;
     }
-    *start = (int32_t)le32(stage + stage_at * NOTE_BYTES);
+    const uint8_t *p = stage + stage_at * NOTE_BYTES;
+    uint32_t at = le32(p), len = le16(p + 4);
+    if (at < last_start || at > chart.length || !len || len > chart.length - at) {
+        read_error = 1;
+        return 0;
+    }
+    *start = (int32_t)at;
     return 1;
 }
 
@@ -244,9 +254,8 @@ static void load_note(void)
     const uint8_t *p = stage + stage_at++ * NOTE_BYTES;
     unsigned i = ring(win_first + win_n++);
     struct note *n = &win[i];
-    n->start = le32(p);
+    n->start = last_start = le32(p);
     n->len = (uint16_t)le16(p + 4);
-    if (!n->len) n->len = 1;          /* a damaged file: judge() divides by it */
     n->p0 = (int16_t)clamp_pitch((int16_t)le16(p + 6));
     n->p1 = (int16_t)clamp_pitch((int16_t)le16(p + 8));
     n->hit = 0;
@@ -286,7 +295,11 @@ static void vline(int x, int y0, int y1)
 
 static void draw_note(const struct note *n, int32_t t)
 {
-    int x0 = xpix((int32_t)n->start, t), x1 = xpix((int32_t)(n->start + n->len), t);
+    int32_t start = (int32_t)n->start, end = start + n->len;
+    /* Bound the deltas before xpix multiplies by speed. A visible endpoint
+     * can be at most one note length further away than the screen margins. */
+    if (start > t + chart.ahead || end < t - chart.behind) return;
+    int x0 = xpix(start, t), x1 = xpix(end, t);
     if (x1 < 0 || x0 >= GAME_W) return;
     int prev = -1;
     for (int x = x0 < 0 ? 0 : x0; x <= x1 && x < GAME_W; ++x) {
@@ -538,6 +551,7 @@ SCREEN static void play(struct result *r)
         game_mouse_dy();               /* moves already applied by the watcher */
 
         score_until(t);
+        if (read_error) break;
         int step = held & GAME_UP ? 64 : held & GAME_DOWN ? -64 : 0;
         if (step && (int32_t)(now - live.repeat_at) >= 0) live.repeat_at += KEY_REPEAT;
         else step = 0;
@@ -569,8 +583,7 @@ SCREEN static void play(struct result *r)
             game_text(-1, 0, knob_on ? "KNOB ON" : "KNOB OFF");
         } else if (t < -500) game_text(-1, 0, "READY");
         else if (live.label && (int32_t)(live.label_until - now) > 0) game_text(-1, 0, live.label);
-        if (t > (int32_t)chart.length + 1000 && (loaded == chart.count || read_error) && r->judged == loaded) break;
-        if (read_error && !win_n) break;
+        if (t > (int32_t)chart.length + 1000 && loaded == chart.count && r->judged == loaded) break;
         game_show_until(frame_at += FRAME_MS);
         if ((int32_t)(sys_uptime() - frame_at) > 200) frame_at = sys_uptime();    /* fell behind: no rush */
     }
@@ -1312,14 +1325,15 @@ SCREEN static void report(const struct result *r)
            r->stopped ? "stopped" : grade(r), r->hits, chart.count, r->best_combo, volume, speed);
 }
 
-SCREEN static void play_chart(struct result *r, int from_list)
+SCREEN static int play_chart(struct result *r, int from_list)
 {
     gray_off();
     do {
         play(r);
+        if (read_error) { printf("slide: invalid or incomplete chart\n"); return 1; }
         report(r);
-        if (read_error) { printf("slide: the chart could not be read to its end\n"); break; }
     } while (results(r, from_list));
+    return 0;
 }
 
 int cmd_slide(int argc, char **argv)
@@ -1368,7 +1382,7 @@ int cmd_slide(int argc, char **argv)
     int status = 0;
     for (int kind = menu ? sources() : 2 - is_dir; kind; kind = menu ? sources() : 0) {
         if (kind == 2) {                                 /* a song */
-            if (title_screen()) play_chart(&r, 2 * menu);
+            if (title_screen()) status = play_chart(&r, 2 * menu);
             close_chart();
             continue;
         }

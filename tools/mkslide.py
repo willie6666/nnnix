@@ -56,6 +56,7 @@ UNITS_PER_SEMITONE = 13.75
 PITCH_MAX = 16 * 16                   # 1/16 semitones
 LOOKAHEAD_PX = 108                    # bin/slide.c: from the cursor to the right edge
 WINDOW = 24                           # bin/slide.c: notes it keeps at once
+CHART_MAX_MS = (1 << 31) - 1 - (1 << 17)  # slide.c signed timeline headroom
 
 
 # --- .NET BinaryFormatter (MS-NRBF), as much as the game's files need ---------
@@ -335,6 +336,8 @@ def convert(chart, zoom=1.0):
         raise ValueError('too many notes')
     end = max(n[0] + n[1] for n in notes)
     length = max(end, round(chart['endpoint'] * ms_per_beat))
+    if length > CHART_MAX_MS:
+        raise ValueError('chart too long')
     # Pixels per beat from the chart's own spacing, so dense charts spread out.
     px_per_beat = max(8.0, min(48.0, chart['spacing'] / 8.0)) * zoom
     px_per_10s = max(50, min(65535, round(px_per_beat * tempo / 6.0)))
@@ -376,6 +379,8 @@ def read_nns(data):
     version, hsize, count, length, tempo, speed = struct.unpack('<BBHIHH', data[4:16])
     if (version, hsize) not in ((1, HEADER_V1), (VERSION, HEADER)):
         raise ValueError(f'version {version}, header {hsize}')
+    if not count or not speed or length > CHART_MAX_MS:
+        raise ValueError('invalid chart count, speed or duration')
     if len(data) != hsize + count * NOTE:
         raise ValueError(f'{len(data)} bytes for {count} notes')
     title = data[16:48].split(b'\0')[0].decode('ascii')
@@ -390,7 +395,7 @@ def read_nns(data):
         if b[0] < a[0]:
             raise ValueError('notes out of order')
     for n in notes:
-        if abs(n[2]) > PITCH_MAX or abs(n[3]) > PITCH_MAX or n[1] == 0:
+        if abs(n[2]) > PITCH_MAX or abs(n[3]) > PITCH_MAX or n[1] == 0 or n[0] + n[1] > length:
             raise ValueError(f'bad note {n}')
     return {'title': title, 'length': length, 'tempo': tempo / 10, 'px_per_10s': speed, 'notes': notes,
             'artist': artist, 'difficulty': difficulty, 'year': year, 'version': version}

@@ -225,14 +225,29 @@ check(rc == 0 and 'slide: Steps: score 360, S, 3 of 3 notes,' in out and 'no sou
 rc, out, shots = run('slide', '1000:enter', '1500:+s', '2100:-s', '2200:shot', '2300:q', '3500:q', args=['-q', str(steps)])
 check(rc == 0 and dark(shots[2200], 17, 54, 24, 62) >= 20 and dark(shots[2200], 17, 30, 24, 40) <= 4,
       'slide: Down held repeats to about an octave below')
-# A damaged chart whose second note lasts 0 ms: judged as missed, not as a
-# division by zero (4 billion points).
+# A damaged chart whose second note lasts 0 ms is rejected by playback.
 damaged = Path(chart_dir.name) / 'damaged.nns'
 data = bytearray(steps.read_bytes())
 data[80 + 12 + 4:80 + 12 + 6] = b'\0\0'
 damaged.write_bytes(bytes(data))
 rc, out, _ = run('slide', '1000:enter', '9500:q', args=['-q', str(damaged)])
-check(rc == 0 and 'slide: Steps: score 0, F, 0 of 3 notes,' in out, f'slide: a zero-length note scores nothing: {out!r}')
+check(rc == 1 and 'invalid or incomplete chart' in out, f'slide: a zero-length note is rejected: {out!r}')
+damaged.write_bytes(steps.read_bytes()[:-1])
+rc, out, _ = run('slide', '500:esc', args=['-q', str(damaged)])
+check(rc == 1 and 'not a chart' in out, f'slide: a short chart is rejected at open: {out!r}')
+# A 2-hour chart may have a late first note. Confirm it opens and can quit
+# normally before the first note without playing two hours in the simulator.
+long_chart = Path(chart_dir.name) / 'long.nns'
+data = bytearray(steps.read_bytes())
+length = struct.unpack_from('<I', data, 8)[0]
+offset = 2 * 60 * 60 * 1000
+struct.pack_into('<I', data, 8, length + offset)
+for at in range(80, len(data), 12):
+    struct.pack_into('<I', data, at, struct.unpack_from('<I', data, at)[0] + offset)
+long_chart.write_bytes(data)
+check(mkslide.read_nns(data)['length'] == length + offset, 'mkslide: a late valid first note is still accepted')
+rc, out, _ = run('slide', '1000:enter', '2300:q', '3500:q', args=['-q', str(long_chart)])
+check(rc == 0 and 'stopped,' in out, f'slide: a long chart can open and play: {out!r}')
 rc, out, _ = run('slide', '1000:pad5', '3300:+pad5', '4700:-pad5', '9500:pad1', args=['-q', str(chart)])
 check(rc == 0 and ', 1 of 3 notes,' in out, f'slide from the keypad: {out!r}')
 

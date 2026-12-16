@@ -1125,6 +1125,10 @@ or copy them to the USB drive and play `launch slide /usb/ode.nns`. A chart is
 difficulty and year (format version 2; version 1 files, without the last
 three, still play). Charts and recordings belong to their authors: keep
 converted files out of this repository. The format is in `tools/mkslide.py`.
+Charts must have at least one note, an exact file size, and nondecreasing
+note starts. Every note must have a positive duration and fit within the
+declared chart time (at most 2,147,352,575 ms). Slide validates note timing
+while streaming, without loading the whole chart into RAM.
 Slide can score at most 24 simultaneously active notes. If more than 24
 overlap, excess notes only start earning credit when an earlier note ends;
 they do not receive credit for the time before admission. A crowded display

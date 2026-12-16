@@ -251,12 +251,43 @@ static void dot(struct canvas *c, unsigned x, unsigned y)
     }
 }
 
+/* Fill native LCD pages in column spans; the three gray phases must not
+ * wait for per-pixel clipping and blending when a hover redraws the menu. */
+static void fill_rect(struct canvas *c, int x0, int y0, int x1, int y1)
+{
+    if (x0 < 0) x0 = 0;
+    if (x1 > 128) x1 = 128;
+    if (y0 < 0) y0 = 0;
+    if (y1 > 64) y1 = 64;
+    if (x0 >= x1) return;
+    while (y0 < y1) {
+        unsigned page = (unsigned)y0 >> 3;
+        unsigned end = (page + 1) << 3;
+        if ((unsigned)y1 < end) end = (unsigned)y1;
+        unsigned mask = (255u << (y0 & 7)) & (255u >> ((0u - end) & 7u));
+        for (unsigned k = 0; k < 2; ++k) {
+            uint8_t *p = c->plane[k];
+            if (!p) continue;
+            unsigned ink = c->ink;
+            unsigned keep = ink == INVERT ? 255u : ~mask;
+            unsigned flip = ink == INVERT || (ink >> k & 1u) ? mask : 0;
+            p += page * 128u;
+            for (int x = x0; x < x1; ++x) p[x] = (uint8_t)((p[x] & keep) ^ flip);
+        }
+        y0 = (int)end;
+    }
+}
+
 static void box(struct canvas *c, int x, int y, int w, int h, int radius)
 {
-    for (int i = 0; i < h; i++) {
-        int d = i < h/2 ? i : h-1-i;
-        int skip = d < radius ? radius-d : 0;
-        for (int j = skip; j < w-skip; j++) dot(c, x+j, y+i);
+    if (!c->plane[0] && !c->plane[1]) return;
+    if (radius < 0) radius = 0;
+    for (int i = 0; i < h;) {
+        int d = i < h / 2 ? i : h - 1 - i;
+        int skip = d < radius ? radius - d : 0;
+        int end = skip ? i + 1 : h - radius;
+        fill_rect(c, x + skip, y + i, x + w - skip, y + end);
+        i = end;
     }
 }
 

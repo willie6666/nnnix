@@ -125,8 +125,34 @@ static void test_wheel(void)
     }
 }
 
+/* Reference rounded boxes, including clipping and all plane combinations. */
+static void test_box(void)
+{
+    uint8_t expected[2][LCD_FRAME], actual[2][LCD_FRAME];
+    uint32_t rng = 281u;
+    for (unsigned k = 0; k < 1800; ++k) {
+        rng = rng * 1664525u + 1013904223u;
+        int x = (int)(rng % 178) - 25, y = (int)(rng >> 8 & 127) - 30;
+        int w = (int)(rng >> 16 & 127), h = (int)(rng >> 24 & 63);
+        int radius = (int)(rng >> 20 & 15) - 1;
+        unsigned planes = k % 4, ink = k % 5;
+        struct canvas ref = { .plane = {planes & 1 ? expected[0] : 0, planes & 2 ? expected[1] : 0}, .ink = ink };
+        struct canvas got = { .plane = {planes & 1 ? actual[0] : 0, planes & 2 ? actual[1] : 0}, .ink = ink };
+        memset(expected, (int)k, sizeof expected);
+        memset(actual, (int)k, sizeof actual);
+        for (int i = 0; i < h; ++i) {
+            int d = i < h / 2 ? i : h - 1 - i;
+            int skip = d < radius ? radius - d : 0;
+            for (int j = skip; j < w - skip; ++j) dot(&ref, x + j, y + i);
+        }
+        box(&got, x, y, w, h, radius);
+        CHECK(!memcmp(expected, actual, sizeof actual));
+    }
+}
+
 int main(void)
 {
+    test_box();
     net_config(&config, NN_NET_SET);
     last_op = 0;
     bytes[0] = bytes[LCD_FRAME+1] = 123;

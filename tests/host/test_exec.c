@@ -43,7 +43,8 @@ int vfs_read(int fd, void *buf, uint32_t n)
         } else if (offset == sizeof fixture.h + sizeof relocation_text && n == 4) {
             ++relocation_reads;
             /* Simulate storage that presents different bytes on a second read. */
-            uint32_t off = (relocation_case == 1) == (relocation_reads == 1) ? 4 : 0;
+            uint32_t off = relocation_case == 3 ? ~0u :
+                           (relocation_case == 1) == (relocation_reads == 1) ? 4u : 0u;
             memcpy(buf, &off, n);
         } else return SYS_EIO;
         offset += n;
@@ -205,5 +206,9 @@ int main(void)
     relocation_reads = 0;
     CHECK_EQ_INT(load_text(&file, &rel, 0, 0), SYS_ENOEXEC);
     CHECK_EQ_INT(relocation_reads, 1);
+    relocation_case = 3;
+    off = ~0u;
+    rel.text_crc = ~lfs_crc(lfs_crc(~0u, relocation_text, sizeof relocation_text), &off, 4);
+    CHECK_EQ_INT(load_text(&file, &rel, 0, 0), SYS_ENOEXEC);
     return check_summary("test_exec");
 }

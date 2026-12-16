@@ -70,6 +70,7 @@ static uint32_t next_reloc(struct file_at *f, struct relocs *r, int *e)
 {
     if (r->next == ~0u && r->left) {
         if ((*e = read_at(f, r->pos, &r->next, 4u))) return r->next = ~0u;
+        if (r->next == ~0u) { *e = SYS_ENOEXEC; return ~0u; }  /* internal sentinel, never an offset */
         r->crc = lfs_crc(r->crc, &r->next, 4u);
         r->pos += 4u;
         r->left--;

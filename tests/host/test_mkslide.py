@@ -158,6 +158,22 @@ class Convert(unittest.TestCase):
             with self.assertRaises(SystemExit):                                     # -n names one chart
                 mk.main(['-d', str(Path(d) / 'ws'), '-n', 'Same'] + ids)
 
+    def test_separate_imports_preserve_existing_charts(self):
+        with tempfile.TemporaryDirectory() as d:
+            dest = Path(d) / 'out'
+            dest.mkdir()
+            existing = dest / 'SAME.NNS'
+            existing.write_bytes(b'keep')
+            src = Path(d) / 'same'
+            src.mkdir()
+            for n in range(2):
+                (src / 'song.tmb').write_text(json.dumps({'notes': NOTES, 'tempo': 100, 'name': str(n)}))
+                self.assertEqual(mk.main(['-d', str(dest), str(src)]), 0)
+            self.assertEqual(existing.read_bytes(), b'keep')
+            self.assertEqual(mk.read_nns((dest / 'same_1.nns').read_bytes())['title'], '0')
+            self.assertEqual(mk.read_nns((dest / 'same_2.nns').read_bytes())['title'], '1')
+            self.assertEqual(mk.short_name('中文.nns'), 'chart.nns')
+
     def test_index(self):
         with tempfile.TemporaryDirectory() as d:
             src = Path(d) / 'tracks'

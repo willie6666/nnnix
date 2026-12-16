@@ -411,7 +411,7 @@ def describe(name, info):
 def short_name(path):
     p = Path(path)
     stem = (p.name if p.is_dir() else p.parent.name if p.suffix == '.tmb' else p.stem).lower()
-    stem = ''.join(c for c in stem if c.isalnum())[:8] or 'chart'
+    stem = ''.join(c for c in stem if c.isascii() and c.isalnum())[:8] or 'chart'
     return stem + '.nns'
 
 
@@ -612,7 +612,8 @@ def main(argv):
     if len(a.inputs) > 1 and a.name:
         ap.error('-n names one chart: give one input')
     status = 0
-    used = set()
+    folder = Path(a.dir or '.')
+    used = {p.name.lower() for p in folder.iterdir()} if not a.output and folder.is_dir() else set()
     for src in a.inputs:
         try:
             chart = load_chart(src)
@@ -623,9 +624,26 @@ def main(argv):
             print(f'{src}: {e}', file=sys.stderr)
             status = 1
             continue
-        out = Path(a.output) if a.output else Path(a.dir or '.') / unique_name(short_name(src), used)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_bytes(data)
+        try:
+            if a.output:
+                out = Path(a.output)
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_bytes(data)
+            else:
+                folder.mkdir(parents=True, exist_ok=True)
+                while True:
+                    out = folder / unique_name(short_name(src), used)
+                    try:
+                        stream = out.open('xb')
+                    except FileExistsError:
+                        continue
+                    with stream:
+                        stream.write(data)
+                    break
+        except OSError as e:
+            print(f'{src}: {e}', file=sys.stderr)
+            status = 1
+            continue
         describe(str(out), info)
     return status
 

@@ -15,7 +15,9 @@
 
 /* ---- the model: one UDP socket's receive buffer ---- */
 static uint8_t rx[512];
-static uint32_t rd, wr, reopens;
+static uint32_t rd, wr, reopens, generation;
+static int replace_on_lock, replace_after_error;
+uint32_t w5500_generation(void) { return generation; }
 static int fail_recv = -1, fail_skip;   /* fail_recv: which recv call fails (0: the next), -1 none */
 static int skips, kill_after_skip;
 static int fd_during_io, reconfigure_during_rx, reconfigure_during_tx, config_result, fail_open;
@@ -45,7 +47,11 @@ int w5500_recv(int sn, void *buf, uint16_t n)
     if (n > wr - rd) n = (uint16_t)(wr - rd);
     if (!n) return 0;
     memcpy(buf, rx + rd, n);                  /* read, but the pointer write may fail */
-    if (fail_recv == 0) { fail_recv = -1; return -1; }
+    if (fail_recv == 0) {
+        fail_recv = -1;
+        replace_on_lock = replace_after_error;
+        return -1;
+    }
     if (fail_recv > 0) fail_recv--;
     rd += n;
     return n;
@@ -97,7 +103,16 @@ struct task *task_self(void) { return &me; }
 void *kmalloc(size_t n) { return malloc(n); }
 void kfree(void *p) { free(p); }
 int mutex_trylock(struct mutex *m) { if (m->owner) return 0; m->owner = &me; return 1; }
-void mutex_lock(struct mutex *m) { CHECK(mutex_trylock(m)); }
+void mutex_lock(struct mutex *m)
+{
+    if (replace_on_lock) {
+        replace_on_lock = 0;
+        ++generation;
+        port = 0;
+        rd = wr = 0;
+    }
+    CHECK(mutex_trylock(m));
+}
 int mutex_lock_killable(struct mutex *m) { if (me.killed) return -EINTR_TASK; mutex_lock(m); return 0; }
 void mutex_unlock(struct mutex *m) { CHECK(m->owner == &me); m->owner = 0; }
 int net_send(int sn, const void *b, uint32_t n) { (void)sn; (void)b; return (int)n; }
@@ -191,6 +206,18 @@ int main(void)
     CHECK_EQ_INT(rd_sock(buf, sizeof buf), SYS_EAGAIN);
     datagram(peer, 53, "GOOD");
     CHECK_EQ_INT(rd_sock(buf, sizeof buf), 4);
+    /* The reader waited for a writer while the controller was replaced.
+     * Recovering the old read must not open port 0 on the new controller. */
+    before = reopens;
+    datagram(peer, 53, "RETRY");
+    fail_recv = 0;
+    replace_after_error = 1;
+    CHECK_EQ_INT(rd_sock(buf, sizeof buf), SYS_EIO);
+    CHECK_EQ_INT(generation, 1);
+    CHECK_EQ_INT(reopens, before);
+    replace_after_error = 0;
+    CHECK_EQ_INT(sock_listen(fd, 5353), 0);   /* explicit rebind is fine */
+    CHECK_EQ_INT(sock_connect(fd, &a), 0);
     /* A stream of other senders must not keep cancellation inside read(). */
     rd = wr = 0; skips = 0; kill_after_skip = 1;
     for (int i = 0; i < 8; ++i) datagram(stranger, 53, "BAD");

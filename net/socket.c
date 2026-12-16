@@ -60,31 +60,34 @@ static uint8_t datagram_state(struct sock *s) { return s->proto == NN_SOCK_ICMP 
 
 /* After a failed transfer the read pointer is unknown: reopen in the same
  * mode, dropping queued packets so header bytes cannot be returned as data. */
-static int datagram_resync(struct sock *s)
+static int datagram_resync(struct sock *s, uint32_t gen)
 {
     s->left = 0;
     /* Reopening resets both hardware rings; serialize with send. The
      * caller already holds rlock, matching the configuration lock order. */
     mutex_lock(&s->wlock);
-    (void)w5500_open(s->sn, datagram_mode(s), w5500_port(s->sn));
+    if (gen == w5500_generation())
+        (void)w5500_open(s->sn, datagram_mode(s), w5500_port(s->sn));
     mutex_unlock(&s->wlock);
     return SYS_EIO;
 }
 
 static int datagram_read(struct sock *s, void *buf, uint32_t n)
 {
+    uint32_t gen = w5500_generation();
     int raw = s->proto == NN_SOCK_ICMP;
     uint16_t header = raw ? 6 : 8;
     while (!s->left) {
         if (killed()) return SYS_EINTR;
+        if (gen != w5500_generation()) return SYS_EIO;
         if (w5500_rx_available(s->sn) >= header) {
             uint8_t h[8];
-            if (w5500_recv(s->sn, h, header) != header) return datagram_resync(s);   /* sender address, port, length */
+            if (w5500_recv(s->sn, h, header) != header) return datagram_resync(s, gen);   /* sender address, port, length */
             uint16_t port = raw ? 0 : (uint16_t)(h[4] << 8 | h[5]);
             uint16_t len = raw ? (uint16_t)(h[4] << 8 | h[5]) : (uint16_t)(h[6] << 8 | h[7]);
-            if (len > w5500_rx_available(s->sn)) return datagram_resync(s);
+            if (len > w5500_rx_available(s->sn)) return datagram_resync(s, gen);
             if (s->connected && (memcmp(s->peer, h, 4) || s->peer_port != port)) {
-                if (w5500_skip(s->sn, len)) return datagram_resync(s);   /* not from the peer */
+                if (w5500_skip(s->sn, len)) return datagram_resync(s, gen);   /* not from the peer */
                 if (w5500_rx_available(s->sn) < header) return SYS_EAGAIN;
                 continue;
             }
@@ -104,9 +107,9 @@ static int datagram_read(struct sock *s, void *buf, uint32_t n)
     }
     uint16_t k = n < s->left ? (uint16_t)n : s->left;
     int got = w5500_recv(s->sn, buf, k);
-    if (got != k) return datagram_resync(s);            /* the datagram is all there: less is a failure */
+    if (got != k) return datagram_resync(s, gen);            /* the datagram is all there: less is a failure */
     s->left = (uint16_t)(s->left - got);
-    if (s->left && w5500_skip(s->sn, s->left)) return datagram_resync(s);
+    if (s->left && w5500_skip(s->sn, s->left)) return datagram_resync(s, gen);
     s->left = 0;
     return got;
 }

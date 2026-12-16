@@ -12,6 +12,8 @@ enum { RD_VARINT, RD_FIELD, RD_SKIP, RD_BLOCKS };
 /* Protocol 47 uses a three-byte frame length, enough for ten full columns. */
 #define PACKET_MAX 0x1fffffu
 #define SECTION_BYTES 8192u               /* 16x16x16 block words */
+_Static_assert(VP_BULK_MAX * (10u + 16u * (SECTION_BYTES + 4096u) + 256u) + 4u <= PACKET_MAX,
+               "a maximum bulk packet with skylight must fit");
 
 static uint32_t be32(const uint8_t *b)
 {
@@ -89,7 +91,7 @@ static void fatal(struct vp *p, int why)
 }
 
 /* Include all walkable Q12 coordinates plus the window's fringe. */
-static int chunk_coord_ok(int32_t c) { return c >= INT16_MIN && c <= INT16_MAX; }
+static int chunk_coord_ok(int32_t c) { return c == (int16_t)c; }
 
 static int varint_byte_ok(unsigned shift, uint8_t c) { return shift != 28 || c <= 0x0fu; }
 
@@ -113,7 +115,7 @@ static unsigned sections(uint16_t mask)
 /* Light arrays (block light, and sky light when sent) and the biomes. */
 static uint32_t tail_bytes(const struct vp *p)
 {
-    return sections(p->mask) * (p->colsky ? 4096u : 2048u) + (p->ground ? 256u : 0u);
+    return (sections(p->mask) << (p->colsky ? 12 : 11)) + (p->ground ? 256u : 0u);
 }
 
 static void column(struct vp *p)
@@ -125,7 +127,7 @@ static void column(struct vp *p)
 /* Window 0 has 45 slots, a big chest's 90. Stream one item at a time, skipping its uncompressed
  * NBT before starting the next one. field[0..7] is scratch, the rest holds a
  * bounded nesting stack of (tag type, list count) pairs. No recursion. */
-static void inventory(struct vp *p)
+__attribute__((noinline)) static void inventory(struct vp *p)
 {
     const uint8_t *f = p->field;
     unsigned tag, size;

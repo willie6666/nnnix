@@ -31,10 +31,10 @@ __attribute__((noinline)) static void name(char *path, unsigned i)
     path[sizeof DIR] = "0123456789abcdef"[i];
 }
 
-static int valid(int32_t cx, int32_t cz)
+static int cached_slot(int32_t cx, int32_t cz)
 {
     unsigned i = slot(cx, cz);
-    return (st.valid >> i & 1u) && st.key[i] == key(cx, cz);
+    return (st.valid >> i & 1u) && st.key[i] == key(cx, cz) ? (int)i : -1;
 }
 
 void vs_reset(void)
@@ -56,8 +56,7 @@ void vs_init(void)
     sys_unlink(rewrite);
     /* Budget the 16 full columns, two staging files and littlefs overhead
      * at startup. This is a cache admission check, not a space reservation. */
-    st.off = sys_statfs(DIR, &fs) || !fs.block_size ||
-        fs.free_blocks < (384u * 1024u + fs.block_size - 1u) / fs.block_size;
+    st.off = sys_statfs(DIR, &fs) || fs.free_blocks * fs.block_size < 384u * 1024u;
 }
 
 static unsigned stored_sections(unsigned mask)
@@ -98,16 +97,18 @@ void vs_blocks(int32_t cx, int32_t cz, const uint8_t *le, unsigned count)
 
 void vs_unload(int32_t cx, int32_t cz)
 {
-    if (valid(cx, cz)) st.valid &= (uint16_t)~(1u << slot(cx, cz));
+    int i = cached_slot(cx, cz);
+    if (i >= 0) st.valid &= (uint16_t)~(1u << i);
     if (st.active && cx == st.cx && cz == st.cz) st.active = st.pending = 0;
 }
 
 /* What the window has of column cx, cz, from its file. */
 __attribute__((noinline)) static int load(struct vw *w, int32_t cx, int32_t cz, uint8_t *buf)
 {
-    if (!valid(cx, cz)) return 0;
+    int i = cached_slot(cx, cz);
+    if (i < 0) return 0;
     char path[sizeof DIR + 2];
-    name(path, slot(cx, cz));
+    name(path, (unsigned)i);
     int fd = sys_open(path, O_RDONLY);
     if (fd < 0) return 0;
     unsigned mask = 0, ok = sys_read(fd, buf, 2) == 2;
@@ -138,7 +139,7 @@ __attribute__((noinline)) static int load(struct vw *w, int32_t cx, int32_t cz, 
     return ok;
 }
 
-__attribute__((noinline)) static int publish(void)
+static int publish(void)
 {
     char path[sizeof DIR + 2];
     unsigned i = slot(st.cx, st.cz);
@@ -190,10 +191,10 @@ void vs_dirty(const struct vw *w, int32_t x, int32_t z)
 /* Column cx, cz's file again, with what the window has of it: a copy, then
  * renamed over it (littlefs writes in the middle of a file by copying it
  * anyway). Sections the window overlaps are added if the file lacks them. */
-__attribute__((noinline)) static int save(struct vw *w, int32_t cx, int32_t cz, uint8_t *buf)
+__attribute__((noinline)) static int save(struct vw *w, int32_t cx, int32_t cz, uint8_t *buf, unsigned i)
 {
     char from[sizeof DIR + 2];
-    name(from, slot(cx, cz));
+    name(from, i);
     int in = sys_open(from, O_RDONLY);
     if (in < 0) return 0;
     int out = -1, ok = sys_read(in, buf, 2) == 2;
@@ -227,7 +228,8 @@ void vs_save(struct vw *w, uint8_t *buf)
         int32_t cx = (w->ox >> 4) + (int32_t)(b / 3), cz = (w->oz >> 4) + (int32_t)(b % 3);
         /* The window is about to move: refuse to reload known-stale data if
          * the latest blocks cannot be saved. Do not cancel a replacement in flight. */
-        if (valid(cx, cz) && !save(w, cx, cz, buf)) st.valid &= (uint16_t)~(1u << slot(cx, cz));
+        int i = cached_slot(cx, cz);
+        if (i >= 0 && !save(w, cx, cz, buf, (unsigned)i)) st.valid &= (uint16_t)~(1u << i);
     }
     st.dirty = 0;
 }

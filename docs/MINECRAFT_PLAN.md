@@ -345,7 +345,9 @@ The obsolete `/home/.vox` directory is untouched.
   moves, marked columns are copied to `/home/.vox-v2/new` with the window's
   part, which is then renamed over the old file (littlefs copies a file
   written in the middle anyway). Failed writeback makes the slot invalid.
-  Block changes the server sends for ground
+  An unchanged block class does not mark the column dirty. A delta log
+  would add metadata and recovery work; measure SPI Flash writes before
+  changing the format. Block changes the server sends for ground
   outside the window are not kept (in a test, lava flowing in a cave at
   y 15 while the player was at y 73).
 - **No file work inside the reader's callbacks:** they pack the blocks (16

@@ -193,9 +193,11 @@ build/prog/slide.o build/prog/textinput.o build/prog/textedit.o: PROG_CFLAGS += 
 build/bin/textinput.elf: PROG_LDFLAGS += -Wl,--icf=safe
 build/prog/textedit.o build/prog/textinput.o: PROG_CFLAGS += -fno-jump-tables
 build/prog/slide.o build/prog/picker.o build/prog/textinput.o build/prog/textedit.o: Makefile
-# Keep the client in one XIP slot. Its size flags do not affect other games.
+# Keep Vox alongside textinput in Standard XIP. Leave RAM accesses RWPI,
+# but let mknxe encode absolute read-only references as text relocations:
+# fewer instructions at use sites, paid for in the NXE's relocation table.
 VOX_SMALL = build/prog/vox.o build/prog/vox_proto.o build/prog/vox_store.o build/prog/vox_world.o build/prog/vox_render.o
-$(VOX_SMALL): PROG_CFLAGS += -Oz
+$(VOX_SMALL): PROG_CFLAGS += -Oz -fno-ropi
 $(VOX_SMALL): Makefile
 build/bin/vox.elf: PROG_LDFLAGS += -Wl,--icf=safe
 build/bin/vox.elf: build/prog/vox_game.o Makefile

@@ -960,7 +960,7 @@ static void title(int i)
 }
 
 /* The top line: what is in hand, health and food as bars, frames a second. */
-__attribute__((noinline)) static void hud(void)
+static void hud(void)
 {
     static const uint8_t icon[2][5] = { {12, 30, 60, 30, 12}, {32, 28, 30, 14, 12} };   /* a heart, a drumstick */
     char s[16], id[6];
@@ -1074,7 +1074,7 @@ static int receive(uint32_t ms)
  * middle is level, its ends straight up and down), so a knob left anywhere
  * does not hold the view. Mouse
  * buttons: left breaks, right places (not the jump game.c makes them). */
-__attribute__((noinline)) static void look(unsigned *pressed, unsigned *held)
+static void look(unsigned *pressed, unsigned *held)
 {
     int k = game_knob(), dx = game_mouse_dx(), dy = game_mouse_dy();
     unsigned b = game_mouse_buttons(), down = b & ~(unsigned)me.buttons;

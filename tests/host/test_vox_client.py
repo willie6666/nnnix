@@ -167,6 +167,19 @@ def server_form(folder):
         assert conf.read_text() == before
         assert (folder / '000100.pbm').read_bytes() != (folder / '002600.pbm').read_bytes()
 
+    # Check the actual LCD rather than inferring mode from submitted text:
+    # holding 1 highlights the action row, and a one-shot action clears it.
+    no_connect('100:shot 200:+pad1 800:-pad1 850:shot 950:pad7 1100:shot 1200:esc', [])
+    rows = [(folder / f'{ms:06}.pbm').read_text().splitlines()[2:]
+            for ms in (100, 850, 1100)]
+    assert rows[0][7].count('1') > 100, 'missing inverse title strip'
+    for y in (48, 56):
+        assert rows[0][y].count('0') > 100
+        assert rows[1][y].count('1') > 100, 'action row did not light up'
+        assert rows[2][y].count('0') > 100, 'action row did not reset'
+    assert rows[0][8:24] == rows[1][8:24]
+    assert rows[0][8:24] != rows[2][8:24], 'switch field did not move the field arrow'
+
     conf.unlink()
     no_connect('', ['-a', '1'], 2)
     for port in ('0', '65536', '12xyz'):

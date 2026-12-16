@@ -177,11 +177,14 @@ void game_poll(void)
                     } else if (edit_pad == k) {
                         int hold = textedit_pad_hold((uint16_t)(e->ms - pad_ms));
                         edit_pad = 0;
-                        if (hold && k == 1) typing ^= 3;    /* 1 text / 2 actions */
-                        else if (typed_n < sizeof typed) {
-                            int c = typing == 1 ? textedit_pad_digit(k, hold, TE_IPV4) :
+                        if (typed_n < sizeof typed) {
+                            int c = 0;   /* refresh the form on mode changes, without editing */
+                            if (hold && k == 1) typing ^= 3;    /* 1 text / 2 actions */
+                            else {
+                                c = typing == 1 ? textedit_pad_digit(k, hold, TE_IPV4) :
                                     ((const char []){ 0, '\b', 0, 0, '\r', 0, '\t', 0, 27 })[k - 1];
-                            typing = 1;
+                                typing = 1;
+                            }
                             typed[typed_n++] = (char)c;
                         }
                     }
@@ -231,6 +234,10 @@ unsigned game_pressed(void)
 }
 
 unsigned game_held(void) { return held_actions(); }
+
+#ifdef VOX_INPUT
+int game_pad_actions(void) { return typing == 2; }
+#endif
 
 void game_typing(int on)
 {
@@ -292,10 +299,14 @@ void game_page_text(uint8_t page[GAME_W], int x, const char *s, int big)
     for (; *s; ++s) {
         unsigned ch = (unsigned char)*s - 32u;
         if (ch >= 96) ch = '?' - 32;
-        for (int i = 0; i < step; i++, x++) {
-            if ((unsigned)x >= GAME_W) continue;
-            if (big) page[x] = i < 5 ? __nn_lib->font5x7[ch][i] : 0;
-            else page[x] = (uint8_t)((page[x] & 0x80) | (i < 3 ? (__nn_lib->font3x5[ch] >> (5*i) & 31) << 1 : 0));
+        if (big) {
+            const uint8_t *glyph = __nn_lib->font5x7[ch];
+            for (int i = 0; i < 6; ++i, ++x)
+                if ((unsigned)x < GAME_W) page[x] = i < 5 ? glyph[i] : 0;
+        } else {
+            unsigned glyph = __nn_lib->font3x5[ch];  /* 15 bits; the fourth column is space */
+            for (int i = 0; i < 4; ++i, ++x, glyph >>= 5)
+                if ((unsigned)x < GAME_W) page[x] = (page[x] & 0x80) | ((glyph & 31) << 1);
         }
     }
 }

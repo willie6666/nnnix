@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* remote: the board as a small screen and keyboard for a computer.
- *   remote [-v] IP PORT
+ *   remote [-v] IP PORT | remote [-v] -i
  * Connects to the computer at IP:PORT, shows the NNV stream
  * that arrives on the LCD as it comes (tools/nnscreen.py: the computer's
  * screen), and sends the keyboard, mouse and keypad back on the same
@@ -214,29 +214,86 @@ static int parse_ip(const char *s, uint8_t ip[4])
     return 0;
 }
 
+static unsigned parse_port(const char *s)
+{
+    unsigned port = 0;
+    for (; *s >= '0' && *s <= '9' && port < 65536u; ++s)
+        port = port * 10u + (unsigned)(*s - '0');
+    return *s || port > 65535u ? 0 : port;
+}
+
+/* Textinput writes a single NUL-terminated result and uses exit 1 for cancel.
+ * Do not hold any remote resources while the chooser owns the display. */
+static int prompt(char *mode, char *label, char *buf, unsigned cap)
+{
+    int fds[2], status = 0;
+    int e = sys_pipe(fds);
+    if (e < 0) return e;
+    char *argv[] = { "textinput", mode, "-l", label, 0 };
+    struct nn_exec req = { "/bin/textinput", argv, 4, -1, fds[1] };
+    int pid = sys_exec(&req);
+    sys_close(fds[1]);
+    if (pid < 0) { sys_close(fds[0]); return pid; }
+    unsigned got = 0;
+    while (got < cap) {
+        e = sys_read(fds[0], buf + got, cap - got);
+        if (e <= 0) break;
+        got += (unsigned)e;
+    }
+    if (got == cap) {
+        char extra;
+        e = sys_read(fds[0], &extra, 1);
+        if (e > 0) e = SYS_EINVAL;
+    }
+    sys_close(fds[0]);
+    int waited = sys_wait(pid, &status, NN_FOREVER);
+    if (waited < 0) return waited;
+    if (e < 0) return e;
+    if (status == 1 || status == 130) return 0;
+    return !status && got && buf[got - 1] == 0 && strlen(buf) == got - 1 ? 1 : SYS_EIO;
+}
+
+static int interactive_addr(struct nn_sockaddr *addr)
+{
+    char value[16];
+    int e = prompt("-i", "Remote IPv4", value, sizeof value);
+    if (e <= 0) return e;
+    if (parse_ip(value, addr->ip)) return SYS_EINVAL;
+    e = prompt("-n", "Remote port", value, sizeof value);
+    if (e <= 0) return e;
+    addr->port = (uint16_t)parse_port(value);
+    return addr->port ? 1 : SYS_EINVAL;
+}
+
 int cmd_remote(int argc, char **argv)
 {
-    int verbose = 0, count = 0, bad = 0;
+    int verbose = 0, interactive = 0, count = 0, bad = 0;
     const char *args[2];
     struct nn_sockaddr addr = { .port = 0 };
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "-v")) { verbose = 1; continue; }
+        if (!strcmp(argv[i], "-i")) { interactive = 1; continue; }
         if (count == 2) { bad = 1; break; }
         args[count++] = argv[i];
     }
-    uint32_t port = 0;
-    if (count == 2) {
-        bad |= parse_ip(args[0], addr.ip) != 0;
-        const char *s = args[1];
-        for (; *s >= '0' && *s <= '9' && port < 65536u; ++s)
-            port = port * 10u + (uint32_t)(*s - '0');
-        bad |= *s || s == args[1] || !port || port > 65535u;
+    if (interactive && !count && !bad) {
+        int e = interactive_addr(&addr);
+        if (!e) return 130;
+        if (e < 0) {
+            if (e == SYS_EINVAL) printf("remote: use a valid IPv4 address and a port from 1 to 65535\n");
+            else printf("remote: text input: %s (requires /bin/textinput)\n", errstr(e));
+            return 1;
+        }
+    } else {
+        if (count == 2) {
+            bad |= parse_ip(args[0], addr.ip) != 0;
+            addr.port = (uint16_t)parse_port(args[1]);
+        }
+        if (bad || interactive || count != 2 || !addr.port) {
+            printf("usage: remote [-v] IP PORT | remote [-v] -i   (computer: python3 tools/nnremote.py PORT)\n");
+            return 2;
+        }
     }
-    if (bad || count != 2) {
-        printf("usage: remote [-v] IP PORT   (computer: python3 tools/nnremote.py PORT)\n");
-        return 2;
-    }
-    addr.port = (uint16_t)port;
     struct remote *r = sys_alloc(sizeof *r);
     if (!r) { printf("remote: %s\n", errstr(SYS_ENOMEM)); return 1; }
     memset(r, 0, sizeof *r);

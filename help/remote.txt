@@ -1,3 +1,5 @@
-remote [-v] IP PORT
+remote [-v] IP PORT | remote [-v] -i
 
 Connect to tools/nnremote.py running in a GNOME desktop session on the computer.
+
+Use launch remote -i for interactive IPv4 and port entry with /bin/textinput. Cancel either prompt to leave without connecting.

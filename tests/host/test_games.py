@@ -281,6 +281,25 @@ check(dark(shots[6400], 0, 20, 128, 32) > 20 and row_text(shots[6700], 0) > 400 
       'slide: typing searches a moment later and leaves the matches only')
 check(row_text(shots[9200], 1) == 0 and row_text(shots[9500], 1) > 0, 'slide: the search stays after a song; Esc clears it, then quits')
 check('1 files in' in out and 'were not charts' in out, f'slide tells of files that are not charts: {out!r}')
+# The child syscall shim enforces device release and validates argv. The
+# search continues to work with either imported or USB-typed text afterward.
+os.environ['NNNIX_SIM_FIND_INITIAL'] = ''
+os.environ['NNNIX_SIM_FIND_RESULT'] = 'Ga'
+rc, out, shots = run('slide', '1000:pad6', '1300:shot', '1600:esc', '1800:shot', '2000:esc', args=[str(songs)])
+check(rc == 0 and row_text(shots[1300], 1) == 0 and row_text(shots[1800], 1) > 0,
+      f'slide: keypad Find leaves only Gamma; Esc restores the full list: {out!r}')
+os.environ['NNNIX_SIM_FIND_INITIAL'] = 'ga'
+for label, result in [('cancel', None), ('trailing bytes', 'be'), ('too long', 'a' * 16), ('missing', 'be')]:
+    if result is None: os.environ.pop('NNNIX_SIM_FIND_RESULT', None)
+    else: os.environ['NNNIX_SIM_FIND_RESULT'] = result
+    if label == 'trailing bytes': os.environ['NNNIX_SIM_FIND_TRAILING'] = '1'
+    if label == 'missing': os.environ['NNNIX_SIM_NO_TEXTINPUT'] = '1'
+    rc, out, _ = run('slide', '300:g', '450:a', '1000:pad6', '2800:enter', '3500:esc', '4500:esc',
+                     '5500:esc', '6500:esc', args=[str(songs)])
+    check(rc == 0 and 'slide: Gamma: ' in out, f'slide: keypad Find {label} preserves existing query: {out!r}')
+    os.environ.pop('NNNIX_SIM_FIND_TRAILING', None)
+    os.environ.pop('NNNIX_SIM_NO_TEXTINPUT', None)
+for key in ('NNNIX_SIM_FIND_INITIAL', 'NNNIX_SIM_FIND_RESULT'): os.environ.pop(key, None)
 tones = tones_of(sound)
 check(near(tone_at(tones, 1000), 52325), f'slide previews the chosen chart (Alpha at C4, played as C5): {tones[:6]}')
 check(tone_at(tones, 300) in (None, 0), 'slide waits a moment before the preview')
@@ -480,8 +499,8 @@ check(', 0 of 3 notes,' in out, f'slide: keypad 6 no longer blows: {out!r}')
 _, _, on = run('slide', '300:shot', '400:esc', args=['-q', '-k', str(chart)])
 _, _, off = run('slide', '300:shot', '400:esc', args=['-q', str(chart)])
 check(on[300][:39] == off[300][:39] and on[300][40:47] != off[300][40:47], 'slide: the title says KNOB ON or OFF')
-_, _, shots = run('slide', '300:shot', '400:pad6', '500:shot', '700:esc', args=['-q', str(songs)])
-check(shots[300][:6] != shots[500][:6], 'slide: keypad 6 in the list shows the knob turned on')
+_, _, shots = run('slide', '300:shot', '400:f2', '500:shot', '700:esc', args=['-q', str(songs)])
+check(shots[300][:6] != shots[500][:6], 'slide: F2 in the list shows the knob turned on')
 
 many = Path(chart_dir.name) / 'many'
 many.mkdir()
@@ -532,7 +551,8 @@ with tempfile.TemporaryDirectory() as d:
     track('chart list gray LCD write', 'choose', 'gray_show', 'compose')
     track('source menu drawing', 'sources', 'menu_row', 'game_big', 'draw')
     track('source menu gray LCD write', 'sources', 'gray_show', 'game_write_page')
-    track('folder picker handoff', 'sources', 'pick_path')
+    track('folder picker handoff', 'sources', 'pick_path', 'menu_child')
+    track('song search handoff', 'choose', 'find_song', 'menu_child')
     track('folder picker listing', 'browse', 'picks_load', entry='cmd_picker')
     track('folder picker drawing', 'browse', 'menu_row', 'game_big', 'draw', entry='cmd_picker')
 

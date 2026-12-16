@@ -4,3 +4,5 @@ Play a chart or browse charts in a directory. With no argument, open the saved s
 
 Move the mouse vertically or use Up/Down for pitch. Turn the enabled knob to take over. Space or the action key blows. Esc stops the song or goes back.
 -k starts with the knob on; -r reverses it. -q mutes sound, -v sets volume (0-10), and -x sets scroll speed (1-10).
+Song browser: keypad 6 opens Find (15 characters max); USB typing still
+searches directly. F2 toggles the knob; keypad 6 still toggles it in play.

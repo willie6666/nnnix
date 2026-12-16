@@ -475,6 +475,9 @@ takes its 1 KiB. Its messages go to the terminal, never into the data.
 To show a GNOME computer's screen on the LCD and work that computer from the
 board's keyboard and mouse, first run `python3 tools/nnremote.py PORT` in the
 computer's GNOME desktop session, then `remote COMPUTER-IP PORT` on the board.
+With no USB keyboard, use `launch remote -i` and enter the IPv4 address
+and port in two keypad prompts. Cancelling either prompt leaves without
+connecting; the interactive form does not save the address.
 The board connects to the computer's listening TCP port; one connection carries
 the pictures one way and the input the other (see docs/NNV.md,
 "This computer's screen on the LCD").
@@ -1002,9 +1005,10 @@ Cancelling prints nothing. Programs can use the
 ```sh
 textinput -t "player"       # English letters and digits
 textinput -n 25565          # decimal digits
-textinput -i 172.31.252.1   # IPv4 address
+textinput -i -l "Server IPv4" 172.31.252.1   # IPv4 address with a custom title
 ```
 
+The LCD shows a 3×3 key guide and highlights the held key.
 In letter mode, tap the same key repeatedly to cycle through its letters.
 For example, tap 2 twice to get B; wait briefly or tap 1 to commit it
 before pressing 2 again. When no letter is pending, tapping 1 inserts a
@@ -1118,7 +1122,7 @@ The song list:
 | play | 5 | Enter, Space | click |
 | volume | 3 / 9 | - / = | |
 | sound (wave) | | Tab | |
-| search titles and file names | | type; Backspace | |
+| search titles and file names | 6 opens the shared keypad editor | type; Backspace | |
 | clear the search, then leave | 1 | Esc | right-click |
 
 Rows show the title and level, the chosen one inverted; below it, its artist,
@@ -1127,6 +1131,8 @@ from the first note, 12 s at a time. After a song, Esc goes back to the list.
 The list keeps 20 bytes a chart (name, the title's first six letters for
 sorting, level, length, notes; up to 250) and reads whole titles from the
 files for the rows on screen and while searching (0.25 s after the last key).
+In the song list, key 6 opens `/bin/textinput` with the current search already
+filled in. Cancelling keeps the previous search; F2 still toggles the knob.
 The devices are opened first and 1 KiB of heap is kept for the kernel; with
 less memory than the list needs it holds as many charts as fit and says how
 many were left out (`launch slide` frees the shell's memory).

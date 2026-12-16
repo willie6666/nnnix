@@ -6,20 +6,71 @@
 #include "../lib/string.h"
 static char buf[128];
 static struct textedit edit;
-static int result, dirty;
+static int result, dirty, invalid;
 static void event(const struct nn_input_event *ev, unsigned action, uint32_t now)
 {
     (void)action;
-    if (!result) result = textedit_event(&edit, ev, now);
-    if (ev->type == NN_INPUT_PAD || ev->type == NN_INPUT_KEY) dirty = 1;
+    if (result || (ev->type != NN_INPUT_PAD && (ev->type != NN_INPUT_KEY || !ev->value))) return;
+    int confirm = ev->type == NN_INPUT_KEY ? ev->code == NN_KEY_ENTER
+                : !ev->value && edit.actions && ev->code == 5 && edit.down == 5;
+    result = textedit_event(&edit, ev, now);
+    invalid = confirm && result == TE_EDIT;
+    dirty = 1;
+}
+static void draw(const char *title)
+{
+    static const char upper[8][5] = {"ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ"};
+    static const char *const action[9] = {"BACK", "DEL", "MODE", "", "OK", "", "", "", "EXIT"};
+    unsigned digits = edit.mode != TE_TEXT || edit.layer == 2;
+    game_clear();
+    game_text(1, 1, title);
+    game_text(106, 1, edit.mode == TE_IPV4 ? "IP" : digits ? "123" : edit.layer ? "ABC" : "abc");
+    game_box(0, 7, 128, 15);
+    game_big(2, 10, buf + (edit.len > 20 ? edit.len - 20 : 0));
+    int caret = 2 + 6 * (edit.len > 20 ? 20 : (int)edit.len);
+    game_fill(caret, 18, 4, 1, 1);
+    for (unsigned k = 0; k < 9; ++k) {
+        int x = (int)(k % 3) * 43, y = 24 + (int)(k / 3) * 10;
+        char group[5] = {0};
+        const char *caption = group;
+        if (edit.actions) caption = k == 2 && edit.mode != TE_TEXT ? "" : action[k];
+        else if (digits) caption = k == 0 ? "MENU" : k == 1 ? ">0" : k == 2 && edit.mode == TE_IPV4 ? ">." : "";
+        else if (k == 0) caption = "SPACE";
+        else for (unsigned j = 0; upper[k - 1][j]; ++j)
+            group[j] = (char)(upper[k - 1][j] + (edit.layer ? 0 : 32));
+        char key[2] = {(char)('1' + k), 0};
+        game_box(x, y, 41, 9);
+        game_text(x + 3, y + 2, key);
+        game_text(x + 12, y + 2, caption);
+        if (edit.down == k + 1)
+            for (int col = x + 1; col < x + 40; ++col)
+                for (int row = y + 1; row < y + 8; ++row)
+                    game_pixel(col, row, !game_get(col, row));
+    }
+    game_text(1, 56, invalid ? (edit.mode == TE_IPV4 ? "NEED A VALID IPV4 ADDRESS" : "ENTER AT LEAST ONE DIGIT") :
+              edit.actions ? "5 OK / 9 CANCEL" :
+              digits ? "HOLD 1 MENU  > = HOLD" : "HOLD 1 MENU  USB ENTER / ESC");
 }
 int cmd_textinput(int argc, char **argv)
 {
     unsigned mode = TE_TEXT;
     int i = 1;
-    if (i < argc && !strcmp(argv[i], "-n")) { mode = TE_NUMBER; ++i; }
-    else if (i < argc && !strcmp(argv[i], "-i")) { mode = TE_IPV4; ++i; }
-    else if (i < argc && (!strcmp(argv[i], "-t") || !strcmp(argv[i], "--"))) ++i;
+    const char *title = "Text input";
+    while (i < argc) {
+        if (!strcmp(argv[i], "-n")) mode = TE_NUMBER;
+        else if (!strcmp(argv[i], "-i")) mode = TE_IPV4;
+        else if (!strcmp(argv[i], "-t")) mode = TE_TEXT;
+        else if (!strcmp(argv[i], "-l")) {
+            if (++i == argc || strlen(argv[i]) > 24) return 2;
+            title = argv[i];
+            for (const char *p = title; *p; ++p)
+                if (!textedit_accept(TE_TEXT, *p)) return 2;
+        } else {
+            if (!strcmp(argv[i], "--")) ++i;
+            break;
+        }
+        ++i;
+    }
     if (argc > i + 1 || (i < argc && strlen(argv[i]) >= sizeof buf)) return 2;
     buf[0] = 0;
     if (i < argc) {
@@ -29,7 +80,7 @@ int cmd_textinput(int argc, char **argv)
     }
     textedit_init(&edit, buf, sizeof buf, mode);
     dirty = 1;
-    result = 0;
+    result = invalid = 0;
     if (game_open(0)) return 2;
     game_watch(event);
     while (!result) {
@@ -37,11 +88,7 @@ int cmd_textinput(int argc, char **argv)
         if (nn_interrupted()) result = TE_CANCEL;
         if (dirty && !result) {
             dirty = 0;
-            game_clear();
-            game_text(0, 0, "Text input");
-            game_big(0, 16, buf + (edit.len > 21 ? edit.len - 21 : 0));
-            game_text(0, 41, textedit_reference(&edit));
-            game_text(0, 56, "USB ENTER: OK  ESC: BACK");
+            draw(title);
             game_show_until(sys_uptime() + 20);
         } else if (!result) game_wait_until(sys_uptime() + 20);
     }

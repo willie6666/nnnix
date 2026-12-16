@@ -13,12 +13,34 @@ static uint32_t now, at, length;
 static int sockets, connects, closed, allocated, freed, lcd_open, input_open, frames, events;
 static int mode, polls, interrupted, event_sent;
 static struct nn_sockaddr peer;
+static const char *answer[2];
+static int prompted, reaped, pipe_pos, prompt_failure;
 enum { NORMAL, REFUSED, TIMEOUT, CANCEL, INFO_ERROR, FAST_CLOSE, CUT };
 
 intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
 {
     switch (n) {
-    case SYS_ALLOC: allocated++; return (intptr_t)heap;
+    case SYS_PIPE:
+        ((int *)a)[0] = 6; ((int *)a)[1] = 7; return 0;
+    case SYS_EXEC: {
+        const struct nn_exec *e = (void *)a;
+        CHECK_EQ_INT(allocated + sockets + lcd_open + input_open, 0);
+        CHECK(!strcmp(e->path, "/bin/textinput"));
+        CHECK(!strcmp(e->argv[1], prompted ? "-n" : "-i"));
+        CHECK(!strcmp(e->argv[2], "-l"));
+        CHECK_EQ_INT(e->fd_out, 7);
+        pipe_pos = 0;
+        ++prompted;
+        return prompt_failure ? SYS_ENOENT : 42;
+    }
+    case SYS_WAIT:
+        CHECK_EQ_INT(a, 42);
+        *(int *)b = answer[prompted - 1] ? 0 : 1;
+        ++reaped;
+        return a;
+    case SYS_ALLOC:
+        CHECK_EQ_INT(reaped, prompted);
+        allocated++; return (intptr_t)heap;
     case SYS_FREE: freed++; return 0;
     case SYS_SOCKET: sockets++; return 3;
     case SYS_CONNECT: connects++; peer = *(const struct nn_sockaddr *)b; return 0;
@@ -40,6 +62,12 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         return 0;
     }
     case SYS_READ:
+        if (a == 6) {
+            const char *s = answer[prompted - 1];
+            if (!s || pipe_pos > (int)strlen(s)) return 0;
+            *(char *)b = s[pipe_pos++];
+            return 1;
+        }
         if (a == 5) {
             if (event_sent) return SYS_EAGAIN;
             struct nn_input_event ev = { .type = 1, .code = 4, .value = 1 };
@@ -77,7 +105,7 @@ static int invoke(int test, int argc, char **argv)
 {
     mode = test;
     sockets = connects = closed = allocated = freed = lcd_open = input_open = frames = events = 0;
-    polls = interrupted = event_sent = 0;
+    polls = interrupted = event_sent = prompted = reaped = 0;
     now = at = 0;
     memset(stream, 0, sizeof stream);
     memcpy(stream, "NNV1\x80\0\x40\0", 8);
@@ -126,5 +154,26 @@ int main(void)
     CHECK_EQ_INT(invoke(NORMAL, 4, extra), 2);
     CHECK_EQ_INT(invoke(NORMAL, 1, extra), 2);
     CHECK_EQ_INT(invoke(NORMAL, 2, extra), 2);
+    char *interactive[] = { "remote", "-i" };
+    CHECK_EQ_INT(invoke(NORMAL, 2, interactive), 130);
+    CHECK_EQ_INT(prompted, 1);
+    CHECK_EQ_INT(allocated + sockets, 0);
+    answer[0] = "198.18.0.1";
+    CHECK_EQ_INT(invoke(NORMAL, 2, interactive), 130);
+    CHECK_EQ_INT(prompted, 2);
+    CHECK_EQ_INT(allocated + sockets, 0);
+    answer[1] = "65536";
+    CHECK_EQ_INT(invoke(NORMAL, 2, interactive), 1);
+    CHECK_EQ_INT(allocated + sockets, 0);
+    answer[1] = "4321";
+    CHECK_EQ_INT(invoke(NORMAL, 2, interactive), 0);
+    CHECK_EQ_INT(reaped, 2);
+    CHECK_EQ_INT(connects, 1);
+    CHECK(!memcmp(peer.ip, "\xc6\x12\0\1", 4));
+    CHECK_EQ_INT(peer.port, 4321);
+    prompt_failure = 1;
+    CHECK_EQ_INT(invoke(NORMAL, 2, interactive), 1);
+    CHECK_EQ_INT(closed, (1 << 6) | (1 << 7));
+    CHECK_EQ_INT(allocated + sockets, 0);
     return check_summary("test_remote");
 }

@@ -59,7 +59,10 @@ starting the picker.
 ## Entering text with the board keypad
 
 Run `/bin/textinput` with `-t` for text (the default), `-n` for decimal
-digits, or `-i` for IPv4. An optional final argument prefills the field.
+digits, or `-i` for IPv4. Pass `-l "Field label"` for a short custom title
+(up to 24 printable ASCII characters). An optional final argument prefills
+the field; pass `--` before it if it starts with a hyphen. The editor shows a
+nine-key guide and highlights the key held.
 The editor takes the LCD and input devices, so release them before starting
 the child and reopen them after it exits.
 

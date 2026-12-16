@@ -1159,7 +1159,7 @@ static int parse_ip(const char *s, uint8_t ip[4])
 {
     for (int i = 0; i < 4; ++i) {
         unsigned v = 0, digits = 0;
-        while (*s >= '0' && *s <= '9' && digits < 3) {
+        while ((unsigned)(*s - '0') <= 9 && digits < 3) {
             v = v * 10u + (unsigned)(*s++ - '0');
             ++digits;
         }
@@ -1173,16 +1173,20 @@ static int parse_ip(const char *s, uint8_t ip[4])
 static unsigned parse_port(const char *s)
 {
     unsigned port = 0;
-    for (unsigned i = 0; i < 5 && *s >= '0' && *s <= '9'; ++i)
+    for (unsigned i = 0; i < 5 && (unsigned)(*s - '0') <= 9; ++i)
         port = port * 10u + (unsigned)(*s++ - '0');
     return !*s && port <= 65535u ? port : 0;
 }
 
+int game_pad_actions(void);    /* VOX_INPUT mode in game.c */
+
 static void server_page(int i, const char *left, const char *right)
 {
     memset(rx, 0, sizeof rx);
-    game_page_text(rx, right ? 0 : -1, left, !i);
+    game_page_text(rx, right ? 4 : -1, left, !i);
     if (right) game_page_text(rx, 36, right, 0);
+    if (!i || (i >= 6 && game_pad_actions()))
+        for (unsigned x = 0; x < GAME_W; ++x) rx[x] ^= 255;
     game_write_page(i, rx);
 }
 
@@ -1192,8 +1196,7 @@ static void server_form(const char *ip, const char *port, int field, const char 
     server_page(1, field ? " IPv4" : ">IPv4", ip);
     server_page(2, field ? ">PORT" : " PORT", port);
     server_page(3, error ? error : "", 0);
-    const char *hint = "TAB ENTER ESC\0PAD 1-9 HOLD 2=0 3=.\0HOLD 1: ACTIONS\0"
-                       "2 DEL 5 NEXT/GO 7 TAB 9 BACK";
+    const char *hint = "1-9 HOLD 2=0 3=.\0HOLD 1 MENU\0" "2 DEL 5 GO\0" "7 TAB 9 BACK";
     for (int i = 4; i < 8; ++i) {
         server_page(i, hint, 0);
         hint += strlen(hint) + 1;
@@ -1214,9 +1217,10 @@ static int server_edit(char ip[17], char port[7], struct nn_sockaddr *addr, cons
         char typed[32];
         int n = game_typed(typed, sizeof typed);
         if (!n) continue;
-        error = 0;
         for (int i = 0; i < n; ++i) {
             int c = typed[i];
+            if (!c) continue;
+            error = 0;
             if (c == 27) return 1;
             if (c == '\r') c = field ? '\n' : '\t';
             if (c == '\n') {
@@ -1286,7 +1290,7 @@ static const char no_ram[] = "not enough RAM for the view";
 static const char *connect(const struct nn_sockaddr *a)
 {
     sock = sys_socket(NN_SOCK_TCP);
-    if (sock < 0) return sock == SYS_ENOMEM ? no_ram : "No TCP socket";
+    if (sock < 0) return sock == SYS_ENOMEM ? no_ram : "No socket";
     if (!sys_connect(sock, a)) {
         struct nn_sockinfo i;
         uint32_t start = sys_uptime();
@@ -1316,8 +1320,7 @@ __attribute__((noinline)) static const char *dial(const struct nn_sockaddr *addr
         if (big) return 0;
         error = no_ram;
     }
-    if (sock >= 0) sys_close(sock);
-    sock = -1;
+    if (sock >= 0) { sys_close(sock); sock = -1; }
     return error;
 }
 
@@ -1326,7 +1329,7 @@ int cmd_vox(int argc, char **argv)
     char *word[3] = { 0, "25565", "nnnix" }, host[17], name[VP_NAME_MAX + 1];
     int automatic = argc > 2 && !strcmp(argv[1], "-a");
     if (automatic) {
-        for (const char *s = argv[2]; *s >= '0' && *s <= '9' && me.auto_ms < 3600000u; ++s)
+        for (const char *s = argv[2]; (unsigned)(*s - '0') <= 9 && me.auto_ms < 3600000u; ++s)
             me.auto_ms = me.auto_ms * 10u + (unsigned)(*s - '0') * 1000u;
         argc -= 2;
         argv += 2;
@@ -1338,7 +1341,7 @@ int cmd_vox(int argc, char **argv)
     struct nn_sockaddr addr = { .port = (uint16_t)parse_port(word[1]) };
     int ip_ok = n && !parse_ip(word[0], addr.ip), name_ok = strlen(word[2]) <= VP_NAME_MAX;
     if (!edit && (!ip_ok || !addr.port || !name_ok || n > 3)) {
-        printf("usage: vox [-a SECONDS] [IP [PORT [NAME]]]\n");
+        printf("vox [-a SEC] [IP [PORT [NAME]]]\n");
         return 2;
     }
     strcpy(name, name_ok ? word[2] : "nnnix");            /* out of rx, where the packets are made */

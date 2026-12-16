@@ -114,7 +114,7 @@ pid name prio state stack_used stack_size cpu_ms
   plays a video streamed over the network (all of Bad Apple: 0 frames late); `remote` shows a GNOME
   computer's screen (`tools/nnscreen.py`) and works it with the board's keyboard and mouse
   (`tools/nninput.py`); start `python3 tools/nnremote.py PORT` on the computer,
-  then `remote COMPUTER-IP PORT` on the board; the board's keypad zooms in at the pointer,
+  then `remote COMPUTER-IP PORT` on the board (or `launch remote -i` for keypad entry); the board's keypad zooms in at the pointer,
   and keypad **1** toggles relative mouse motion for programs that lock the pointer (**R** on the LCD)
 - Input for programs (games): `/dev/input` gives one program the USB keyboard and mouse and the board's 1-9
   keypad as press/release events (`sdk/examples/keys.c`); the board's SW_INT button ends the program

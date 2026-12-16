@@ -835,6 +835,7 @@ SCREEN static void draw_list(unsigned sel, unsigned top, const char *note, int s
     nn_snprintf(line, sizeof line, "%u/%u", shown_n ? sel + 1 : 0, shown_n);
     game_text(GAME_W - 4 * (int)strlen(line) - 1, 1, line);
     shade(0, 0, GAME_W, 7, 2, AROUND);                    /* white on a dark gray bar */
+    game_text(102, 58, "6 FIND");
     if (searching) { game_text(-1, 24, "SEARCHING"); return; }
     if (!shown_n) {
         game_text(-1, 24, list_n ? "NO TITLE MATCHES" : "NO .NNS CHARTS HERE");
@@ -893,6 +894,47 @@ static void preview_tick(uint32_t now)
     sound_set(0, 0);
 }
 
+/* The child can write at most a pipe's worth before exiting. Capture one
+ * complete NUL-terminated record; reject excess data and embedded NULs. */
+SCREEN static int menu_child(const char *app, char **argv, int argc, unsigned cap)
+{
+    int pipe[2], status = 1;
+    int e = sys_pipe(pipe);
+    if (e) return e;
+    menu_mouse_stop();
+    gray_off();
+    sound_stop();
+    game_close();
+    struct nn_exec req = { app, argv, argc, -1, pipe[1] };
+    int pid = sys_exec(&req);
+    sys_close(pipe[1]);
+    e = pid < 0 ? pid : sys_wait(pid, &status, NN_FOREVER);
+    if (e >= 0 && !status) {
+        unsigned n = 0;
+        while (n <= cap && (e = sys_read(pipe[0], path + n, cap + 1 - n)) > 0) n += (unsigned)e;
+        if (e >= 0) e = n && n <= cap && !path[n - 1] && strlen(path) == n - 1 ? 1 : SYS_EIO;
+    } else if (e >= 0) e = status == 1 ? 0 : SYS_EIO;
+    sys_close(pipe[0]);
+    if (game_open("slide")) { list_error = SYS_EIO; return SYS_EIO; }
+    sound_start();
+    return e;
+}
+
+#define GAME_FIND 32768u
+SCREEN static int find_song(void)
+{
+    /* Keep the query data pointer out of the NXE read-only segment. */
+    char *argv[] = { "textinput", "-t", "-l", "FIND SONG", "--", 0, 0 };
+    *(char *volatile *)&argv[5] = query;
+    int e = menu_child("/bin/textinput", argv, 6, sizeof query);
+    if (e > 0) {
+        for (const unsigned char *p = (const unsigned char *)path; *p; ++p)
+            if (*p < ' ' || *p > '~') return SYS_EIO;
+        strcpy(query, path);
+    }
+    return e;
+}
+
 /* The list until a chart is chosen (1, open in chart) or Esc (0). */
 SCREEN static int choose(unsigned *selected_entry)
 {
@@ -900,6 +942,7 @@ SCREEN static int choose(unsigned *selected_entry)
     uint32_t repeat_at = 0, since = sys_uptime(), note_until = 0, typed_at = 0;
     int current = -1, previewing = 0, searching = 0;
     char note[24];
+    game_pad_map(6, GAME_FIND);
     game_typing(1);
     menu_mouse_start();
     for (;;) {
@@ -921,6 +964,19 @@ SCREEN static int choose(unsigned *selected_entry)
             typed_at = now;
         }
         int mouse = menu_input();
+        if (pressed & GAME_FIND) {
+            sound_set(0, 0);
+            close_chart();
+            int e = find_song();
+            if (list_error) break;
+            game_typing(1);
+            menu_mouse_start();
+            current = -1;
+            previewing = 0;
+            if (e > 0) searching = 1, typed_at = sys_uptime() - SEARCH_DELAY;
+            if (e < 0) { strcpy(note, "FIND UNAVAILABLE"); note_until = sys_uptime() + 1500u; }
+            continue;
+        }
         if (pressed & GAME_QUIT || mouse & NN_MOUSE_RIGHT) {
             if (!query[0]) break;
             query[0] = 0;                                  /* Esc clears the search first */
@@ -985,6 +1041,7 @@ SCREEN static int choose(unsigned *selected_entry)
             *selected_entry = shown[sel];
             menu_mouse_stop();
             game_typing(0);
+            game_pad_map(6, GAME_KNOB);
             return 1;
         }
         if (chart.fd >= 0 && !previewing && !searching && (int32_t)(now - since) >= (int32_t)PREVIEW_DELAY) {
@@ -1000,6 +1057,7 @@ SCREEN static int choose(unsigned *selected_entry)
     close_chart();
     menu_mouse_stop();
     game_typing(0);
+    game_pad_map(6, GAME_KNOB);
     return 0;
 }
 
@@ -1123,32 +1181,15 @@ static const char *source_name(char *p, unsigned kind)
     return base;
 }
 
-/* /bin/picker chooses a path, not a configuration change. Release all
- * display/input/audio ownership while the child runs. The selected path and
- * NUL are at most NN_PATH_MAX bytes, less than the kernel pipe capacity. */
+/* /bin/picker chooses a path, not a configuration change. */
 SCREEN static int pick_path(void)
 {
-    int pipe[2], status = 1;
-    int e = sys_pipe(pipe);
-    if (e) return e;
-    menu_mouse_stop();
-    gray_off();
-    sound_stop();
-    game_close();
     char *argv[] = { "picker", "-0", "-e", ".nns", "/", 0 };
-    struct nn_exec req = { "/bin/picker", argv, 5, -1, pipe[1] };
-    int pid = sys_exec(&req);
-    sys_close(pipe[1]);
-    e = pid < 0 ? pid : sys_wait(pid, &status, NN_FOREVER);
-    if (e >= 0 && !status) {
-        int size = sys_read(pipe[0], dir, sizeof dir);
-        e = size < 0 ? size : size > 0 && dir[0] == '/' && dir[size - 1] == 0 &&
-            strlen(dir) == (size_t)size - 1 && !strchr(dir, '\r') && !strchr(dir, '\n') ? 1 : SYS_EIO;
-    } else if (e >= 0) e = status == 1 ? 0 : SYS_EIO;
-    sys_close(pipe[0]);
-    if (game_open("slide")) { list_error = SYS_EIO; return SYS_EIO; }
-    game_pad_map(6, GAME_KNOB);
-    sound_start();
+    int e = menu_child("/bin/picker", argv, 5, sizeof dir);
+    if (e > 0) {
+        if (path[0] != '/' || strchr(path, '\r') || strchr(path, '\n')) return SYS_EIO;
+        strcpy(dir, path);
+    }
     return e;
 }
 

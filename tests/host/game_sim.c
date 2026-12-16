@@ -72,7 +72,7 @@ static int sock = -1;                 /* a real TCP connection; while open, time
 
 #ifdef SIM_SLIDE_PARENT
 extern int cmd_picker(int, char **);
-static int lcd_open, input_open, picker_active, picker_argc;
+static int lcd_open, input_open, picker_active, picker_argc, search_child;
 static char *picker_argv[13];
 static uint8_t result_pipe[128];
 static unsigned pipe_used;
@@ -341,8 +341,9 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     }
     case SYS_EXEC: {
         const struct nn_exec *ex = (const struct nn_exec *)a;
-        if (strcmp(ex->path, "/bin/picker") || ex->fd_out != 32) return SYS_ENOENT;
-        if (getenv("NNNIX_SIM_NO_PICKER")) return SYS_ENOENT;
+        search_child = !strcmp(ex->path, "/bin/textinput");
+        if ((!search_child && strcmp(ex->path, "/bin/picker")) || ex->fd_out != 32) return SYS_ENOENT;
+        if (getenv(search_child ? "NNNIX_SIM_NO_TEXTINPUT" : "NNNIX_SIM_NO_PICKER")) return SYS_ENOENT;
         if (lcd_open || input_open || tone) return SYS_EBUSY;
         if (ex->argc < 1 || ex->argc > 12) return SYS_EINVAL;
         picker_argc = ex->argc;
@@ -352,6 +353,21 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     }
     case SYS_WAIT: {
         if (a != 42) return SYS_ECHILD;
+        if (search_child) {
+            const char *result = getenv("NNNIX_SIM_FIND_RESULT");
+            const char *initial = getenv("NNNIX_SIM_FIND_INITIAL");
+            if (picker_argc != 6 || strcmp(picker_argv[0], "textinput") || strcmp(picker_argv[1], "-t") ||
+                strcmp(picker_argv[2], "-l") || strcmp(picker_argv[3], "FIND SONG") ||
+                strcmp(picker_argv[4], "--") || !initial || strcmp(picker_argv[5], initial)) abort();
+            *(int *)b = result ? 0 : 1;
+            if (result) {
+                pipe_used = (unsigned)strlen(result) + 1;
+                if (pipe_used > sizeof result_pipe) abort();
+                memcpy(result_pipe, result, pipe_used);
+                if (getenv("NNNIX_SIM_FIND_TRAILING")) result_pipe[pipe_used++] = 'x';
+            }
+            return 0;
+        }
         picker_active = 1;
         *(int *)b = cmd_picker(picker_argc, picker_argv);
         picker_active = 0;

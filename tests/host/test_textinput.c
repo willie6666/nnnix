@@ -3,6 +3,9 @@
 #include "../../lib/sys.h"
 #include "check.h"
 #include <string.h>
+#include <stdlib.h>
+#include "../../drivers/font3x5.c"
+#include "../../drivers/font5x7.c"
 int cmd_textinput(int argc, char **argv);
 static struct nn_input_event events[48];
 static unsigned n, pos, written;
@@ -24,11 +27,59 @@ void game_poll(void)
     }
     else watch(&(struct nn_input_event){ .type = NN_INPUT_KEY, .code = NN_KEY_ESC, .value = 1 }, 0, now);
 }
-void game_clear(void) {}
-int game_text(int x, int y, const char *s) { (void)x; (void)y; (void)s; return 0; }
-int game_big(int x, int y, const char *s) { return game_text(x, y, s); }
+static uint8_t frame[64][16];
+static unsigned screens;
+static int action_frame, invalid_seen;
+void game_clear(void) { memset(frame, 0, sizeof frame); }
+void game_pixel(int x, int y, int on)
+{
+    if (x < 0 || x >= 128 || y < 0 || y >= 64) return;
+    unsigned bit = 128u >> (x % 8);
+    if (on) frame[y][x / 8] |= bit;
+    else frame[y][x / 8] &= ~bit;
+}
+int game_get(int x, int y) { return !!(frame[y][x / 8] & (128u >> (x % 8))); }
+void game_fill(int x, int y, int w, int h, int on)
+{
+    for (int j = 0; j < h; ++j)
+        for (int i = 0; i < w; ++i) game_pixel(x + i, y + j, on);
+}
+void game_box(int x, int y, int w, int h)
+{
+    game_fill(x,y,w,1,1); game_fill(x,y+h-1,w,1,1);
+    game_fill(x,y,1,h,1); game_fill(x+w-1,y,1,h,1);
+}
+static int draw(int x, int y, const char *s, int big)
+{
+    int stride = big ? 6 : 4;
+    if (y == 56 && strstr(s, "CANCEL")) action_frame = 1;
+    if (y == 56 && strstr(s, "VALID IPV4")) invalid_seen = 1;
+    for (const unsigned char *p = (const unsigned char *)s; *p; ++p, x += stride) {
+        unsigned c = *p - 32u;
+        if (c >= 96) c = '?' - 32u;
+        for (int i = 0; i < stride - 1; ++i)
+            for (int j = 0; j < (big ? 7 : 5); ++j)
+                game_pixel(x+i, y+j, (big ? font5x7[c][i] >> j : font3x5[c] >> (i * 5 + j)) & 1);
+    }
+    return (int)strlen(s) * stride - 1;
+}
+int game_text(int x, int y, const char *s) { return draw(x, y, s, 0); }
+int game_big(int x, int y, const char *s) { return draw(x, y, s, 1); }
 void game_wait_until(uint32_t at) { now = at; }
-void game_show_until(uint32_t at) { game_wait_until(at); }
+void game_show_until(uint32_t at)
+{
+    ++screens;
+    CHECK(game_get(0, 7) && game_get(127, 21));  /* field corners */
+    for (int k = 0; k < 9; ++k) CHECK(game_get(k % 3 * 43, 24 + k / 3 * 10));
+    const char *file = getenv(action_frame ? "TEXTINPUT_ACTION_PBM" : "TEXTINPUT_PBM");
+    if (file) {
+        FILE *f = fopen(file, "wb");
+        CHECK(f);
+        if (f) { fputs("P4\n128 64\n", f); fwrite(frame, 1, sizeof frame, f); fclose(f); }
+    }
+    action_frame = 0;
+    game_wait_until(at);
+}
 intptr_t host_syscall(int op, intptr_t a, intptr_t b, intptr_t c)
 {
     if (op == SYS_UPTIME) return now;
@@ -78,6 +129,14 @@ int main(void)
     run(3, bad, 2, 0);
     key(NN_KEY_ESC, 0); run(1, text, 1, 0);
     open_error = 1; run(1, text, 2, 0); open_error = 0;
+    char *label[] = {"textinput", "-l", "Destination", "-i", "192.168.1.2"};
+    pad(1, 10, 600); key(NN_KEY_ENTER, 0); run(5, label, 0, "192.168.1.2");
+    char *long_label[] = {"textinput", "-l", "1234567890123456789012345"};
+    run(3, long_label, 2, 0);
+    char *incomplete[] = {"textinput", "-i", "192.168"};
+    key(NN_KEY_ENTER, 0); key(NN_KEY_ESC, 0); run(3, incomplete, 1, 0);
+    CHECK(invalid_seen);
+    CHECK(screens > 8);
     write_error = 1; key(NN_KEY_ENTER, 0); run(1, text, 2, 0);
     return check_summary("test_textinput");
 }

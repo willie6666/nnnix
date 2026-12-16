@@ -103,20 +103,34 @@ def server_form(folder):
     def keyboard(port):
         # No config. Attempt an invalid IPv4, then fix the last octet.
         # Tab to the port, replace its default, and confirm.
-        steps = keys(100, ['1', '2', '7', 'dot', '0', 'dot', '0', 'dot', '9', '9', '9', 'enter',
-                           'bs', 'bs', 'bs', '1', 'tab', *(['bs'] * 5), *str(port), 'enter'])
+        steps = keys(100, ['1', 'a', '2', '7', 'dot', '0', 'dot', '0', 'dot', '9', '9', '9', 'enter',
+                           'bs', 'bs', 'bs', '1', 'tab', *(['bs'] * 5), 'dot', 'q', *str(port), 'enter'])
         return steps + ' 4000:esc', [], 'nnnix'
 
     assert run(folder, join(), '', setup=keyboard)
     (folder / 'home/.vox-server').unlink()       # exercise the config-only prefill below
 
+    def keypad(at, commands):
+        steps = []
+        for cmd in commands:
+            k = cmd[-1]
+            if cmd.startswith('hold'):
+                steps.extend((f'{at}:+pad{k}', f'{at + 550}:-pad{k}'))
+                at += 670
+            else:
+                steps.append(f'{at}:pad{k}')
+                at += 90
+        return ' '.join(steps), at
+
     def pad(port):
-        # Load the IP and a nearly-correct port; use only the NUC140 pad
-        # through confirmation, then quit after joining.
+        # No valid configured IP: type the entire address from the board pad,
+        # select the port, deliberately correct its last digit and connect.
         p = str(port)
-        conf.write_text(f'127.0.0.1 {p[:-1]}{(int(p[-1]) + 1) % 10} willow\n')
-        steps = keys(100, ['pad5', 'pad4', *(['pad8'] * int(p[-1])), 'pad6', 'pad5'])
-        return steps + ' 1800:esc', [], 'willow'
+        conf.write_text(f'bad {p[:-1]}{(int(p[-1]) + 1) % 10} willow\n')
+        commands = ['1', '2', '7', 'hold3', 'hold2', 'hold3', 'hold2', 'hold3', '1',
+                    'hold1', '5', 'hold1', '2', p[-1] if p[-1] != '0' else 'hold2', 'hold1', '5']
+        steps, end = keypad(100, commands)
+        return steps + f' {end + 1000}:esc', [], 'willow'
 
     assert run(folder, join(), '', setup=pad)
 
@@ -139,7 +153,8 @@ def server_form(folder):
         p = server.getsockname()[1]
         before = f'127.0.0.1 {p} willow\n'
         conf.write_text(before)
-        no_connect('100:shot 130:pad1', [])
+        cancel, _ = keypad(130, ['hold1', '9'])
+        no_connect('100:shot ' + cancel, [])
         rest = keys(160, [*(['bs'] * len(str(p))), '0', 'enter', 'bs',
                           '6', '5', '5', '3', '6', 'enter', *(['bs'] * 5), '1', '2', '3', '4', '5', '6', 'enter'])
         no_connect('100:tab ' + rest + ' 2600:shot 2700:esc', [])
@@ -192,6 +207,9 @@ def remembered_endpoint(folder):
         closed.bind(('127.0.0.1', 0))
         other.bind(('127.0.0.1', 0))
         port, new = closed.getsockname()[1], other.getsockname()[1]
+        if sys.platform == 'darwin':   # a bound, non-listening port stalls on macOS
+            closed.close()
+            other.close()
         conf.write_text('127.0.0.1 25565 willow\n')
         run_form(enter_port(port) + ' 1700:shot 1800:esc')
         expect_status(folder, 1700, 'Check server IP/port')
@@ -227,6 +245,8 @@ def retry_connection(folder):
     with socket.socket() as closed:
         closed.bind(('127.0.0.1', 0))
         bad_port = str(closed.getsockname()[1])
+        if sys.platform == 'darwin':
+            closed.close()
         conf.write_text(f'127.0.0.1 {bad_port} willow\n')
 
         def repair(port):
@@ -245,7 +265,7 @@ def retry_connection(folder):
                                  capture_output=True, timeout=8)
             assert got.returncode == 0, (got.stdout, got.stderr)
 
-        fail('NNNIX_SIM_LINK_DOWN', '200:enter 320:shot 400:pad1')
+        fail('NNNIX_SIM_LINK_DOWN', '200:enter 320:shot 400:+pad1 950:-pad1 1050:pad9')
         expect_status(folder, 320, 'No Ethernet link')
         fail('NNNIX_SIM_TCP_STALL', '200:enter 5400:shot 5550:esc')
         expect_status(folder, 5400, 'TCP timed out')

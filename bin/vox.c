@@ -14,6 +14,7 @@
  * E pack, T chat, 1..9 select or swap.
  * See docs/USER_ENV.md for the rest of the controls. */
 #include "game.h"
+#include "textedit.h"
 #include "vox_dig.h"
 #include "vox_proto.h"
 #include "vox_render.h"
@@ -1185,18 +1186,18 @@ static void server_page(int i, const char *left, const char *right)
     game_write_page(i, rx);
 }
 
-static void server_form(const char *ip, const char *port, int field, char digit, const char *error)
+static void server_form(const char *ip, const char *port, int field, const char *error)
 {
-    char choice[] = "2/8 [ ] 6 ADD 4 DEL";
-    choice[5] = digit;
     server_page(0, "VOX SERVER", 0);
     server_page(1, field ? " IPv4" : ">IPv4", ip);
     server_page(2, field ? ">PORT" : " PORT", port);
     server_page(3, error ? error : "", 0);
-    server_page(4, "TAB FIELD ENTER CONNECT", 0);
-    server_page(5, choice, 0);
-    server_page(6, "7 FIELD 5 NEXT/GO", 0);
-    server_page(7, "ESC/1 BACK", 0);
+    const char *hint = "TAB ENTER ESC\0PAD 1-9 HOLD 2=0 3=.\0HOLD 1: ACTIONS\0"
+                       "2 DEL 5 NEXT/GO 7 TAB 9 BACK";
+    for (int i = 4; i < 8; ++i) {
+        server_page(i, hint, 0);
+        hint += strlen(hint) + 1;
+    }
 }
 
 /* Show the address before opening a socket. Keyboard edits text; the
@@ -1204,47 +1205,36 @@ static void server_form(const char *ip, const char *port, int field, char digit,
 __attribute__((noinline))
 static int server_edit(char ip[17], char port[7], struct nn_sockaddr *addr, const char *error)
 {
-    const char digits[] = "0123456789.";
-    int field = 0, pick = 0;
-    game_pad_map(5, GAME_BAG);                          /* only the board key can advance */
+    int field = 0;
     game_typing(1);
-    server_form(ip, port, field, digits[pick], error);
+    server_form(ip, port, field, error);
     for (;;) {
         sys_sleep(20);
-        unsigned keys = game_pressed();
-        char typed[33];
-        int n = 1 + game_typed(typed + 1, sizeof typed - 1);
-        if (keys & GAME_QUIT) return 1;
-        if (!keys && n == 1) continue;
-        if (keys & GAME_UP) --pick;
-        if (keys & GAME_DOWN) ++pick;
-        int max = 10 - field;
-        if (pick < 0) pick = max;
-        else if (pick > max) pick = 0;
-        typed[0] = keys & GAME_LEFT ? '\b' : keys & GAME_RIGHT ? digits[pick] :
-                   keys & GAME_FASTER ? '\t' : keys & GAME_BAG ? field ? '\n' : '\t' : 0;
+        game_pressed();
+        char typed[32];
+        int n = game_typed(typed, sizeof typed);
+        if (!n) continue;
         error = 0;
         for (int i = 0; i < n; ++i) {
             int c = typed[i];
             if (c == 27) return 1;
+            if (c == '\r') c = field ? '\n' : '\t';
             if (c == '\n') {
                 if (parse_ip(ip, addr->ip)) { field = 0; error = "INVALID IPv4"; }
                 else if (!(addr->port = (uint16_t)parse_port(port))) { field = 1; error = "PORT: 1-65535"; }
-                else return 0;
-                pick = 0;
+                else { game_typing(0); return 0; }
                 break;
             }
-            if (c == '\t') { field ^= 1; pick = 0; continue; }
-            if (!c) continue;
+            if (c == '\t') { field ^= 1; continue; }
             char *s = field ? port : ip;
             unsigned len = (unsigned)strlen(s);
             if (c == '\b' && len) s[len - 1] = 0;
-            else if (((c >= '0' && c <= '9') || (!field && c == '.')) && len <= (field ? 5u : 15u)) {
+            else if (textedit_accept(field ? TE_NUMBER : TE_IPV4, c) && len <= (field ? 5u : 15u)) {
                 s[len] = (char)c;
                 s[len + 1] = 0;
             }
         }
-        server_form(ip, port, field, digits[pick], error);
+        server_form(ip, port, field, error);
     }
 }
 
@@ -1373,7 +1363,6 @@ int cmd_vox(int argc, char **argv)
         me.end = dial(&addr);
         if (!me.end || !edit) break;
     }
-    game_typing(0);
     game_pad_map(5, GAME_A);
     game_pad_map(1, PLACE);
     game_pad_map(7, GAME_BAG);

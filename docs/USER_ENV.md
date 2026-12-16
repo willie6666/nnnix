@@ -879,11 +879,14 @@ fields available to retry or edit.
 
 | Action | Keyboard | Board keypad |
 | --- | --- | --- |
-| Enter a character | Type digits or dots | 2/8 select a character, 6 adds it |
-| Delete the last character | Backspace | 4 |
-| Switch IP/port field | Tab | 7 |
-| Connect | Enter | 5 advances from IP to port, then connects |
-| Cancel | Esc | 1 |
+| Enter a character | Type digits or dots | Tap 1–9; hold 2 for 0, 3 for a dot |
+| Delete the last character | Backspace | Hold 1, then 2 |
+| Switch IP/port field | Tab | Hold 1, then 7 |
+| Connect | Enter | Hold 1, then 5: advances from IP to port, then connects from the port field |
+| Cancel | Esc | Hold 1, then 9 (tap 1 to interrupt a connection in progress) |
+
+The pad recognizes a hold after 500 ms and applies it on release. Holding 1
+again dismisses the action mode without changing the text.
 
 From a shell you can also specify the server directly and skip the screen:
 
@@ -993,6 +996,27 @@ folder when the mode allows it. Right-click goes up, or cancels at the root;
 A selection prints its absolute path without opening or changing the file.
 Cancelling prints nothing. Programs can use the
 [SDK pipe protocol](../sdk/README.md#choosing-a-file-or-folder).
+
+### textinput: enter text with the board keypad
+
+```sh
+textinput -t "player"       # English letters and digits
+textinput -n 25565          # decimal digits
+textinput -i 172.31.252.1   # IPv4 address
+```
+
+In letter mode, tap the same key repeatedly to cycle through its letters.
+For example, tap 2 twice to get B; wait briefly or tap 1 to commit it
+before pressing 2 again. When no letter is pending, tapping 1 inserts a
+space. In digit mode, tap 1–9 for digits and hold 2 for zero. In IPv4 mode,
+hold 3 for a dot. Hold 1 and release to open the action menu; 2 deletes,
+5 confirms and 9 cancels. In text mode, menu key 3 switches between lowercase,
+uppercase and digits. A USB keyboard works too: Enter confirms, Escape
+cancels and Backspace deletes.
+
+On confirmation the editor writes the text plus a NUL byte to stdout.
+See [the SDK example](../sdk/README.md#entering-text-with-the-board-keypad)
+if calling it from another program.
 
 ### slide: a melody game for a slide instrument
 

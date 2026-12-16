@@ -95,7 +95,7 @@ size-diagnostic: size
 
 .PHONY: compact flash-compact status-compact
 compact: build/compact/nnnix.bin programs
-	$(PYTHON) tools/nnsize.py --require vox --require-group slide,picker $<
+	$(PYTHON) tools/nnsize.py --require vox --require textinput --require-group slide,picker $<
 flash-compact: build/compact/nnnix.bin compact
 	$(PYTHON) tools/flash.py $<
 status-compact: build/compact/nnnix.bin
@@ -126,7 +126,7 @@ status: build/nnnix.bin
 # Both firmware profiles keep these tools out of nsh to free APROM.
 # Install the NXE files into /bin on littlefs before scripts need them.
 MOVED = mkfile sum sysctl netstat nc ntpdate date
-PROGRAMS = play ed wc head tail grep hexdump wget host snake tetris flappy slide picker remote ping vox $(MOVED)
+PROGRAMS = play ed wc head tail grep hexdump wget host snake tetris flappy slide picker textinput remote ping vox $(MOVED)
 PROG_SRCS_play = bin/play.c
 PROG_SRCS_remote = bin/remote.c
 PROG_SRCS_ed = bin/ed.c bin/edcore.c
@@ -150,21 +150,22 @@ PROG_SRCS_tetris = bin/tetris.c bin/game.c
 PROG_SRCS_flappy = bin/flappy.c bin/game.c
 PROG_SRCS_slide = bin/slide.c
 PROG_SRCS_picker = bin/picker.c
+PROG_SRCS_textinput = bin/textinput.c bin/textedit.c
 PROG_SRCS_vox = bin/vox.c bin/vox_proto.c bin/vox_world.c bin/vox_store.c bin/vox_render.c
 PROG_CFLAGS = --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin \
               -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib
 PROG_LDFLAGS = -nostdlib -fuse-ld=lld -Wl,-T,sdk/nxe.ld,--emit-relocs,--gc-sections
 
 programs: $(PROGRAMS:%=build/bin/%.nxe)
-# The two programs can be resident together, but only the LCD owner
-# needs a framebuffer. Both link the same game code with an on-demand buffer.
-build/bin/slide.elf build/bin/picker.elf: build/prog/slide_game.o
+# Link the same UI helpers with an on-demand framebuffer. Concurrent
+# caller/child programs only need a framebuffer while they own the LCD.
+build/bin/slide.elf build/bin/picker.elf build/bin/textinput.elf: build/prog/slide_game.o
 build/prog/slide_game.o: bin/game.c Makefile
 	@mkdir -p $(@D)
 	$(CLANG) $(PROG_CFLAGS) -DSLIDE_FRAME_HEAP -MMD -MP -c $< -o $@
 # Keep Slide within the standard firmware's XIP budget.
-build/prog/slide.o build/prog/picker.o: PROG_CFLAGS += -Oz
-build/prog/slide.o build/prog/picker.o: Makefile
+build/prog/slide.o build/prog/picker.o build/prog/textinput.o build/prog/textedit.o: PROG_CFLAGS += -Oz
+build/prog/slide.o build/prog/picker.o build/prog/textinput.o build/prog/textedit.o: Makefile
 # Keep the client in one XIP slot. Its size flags do not affect other games.
 VOX_SMALL = build/prog/vox.o build/prog/vox_proto.o build/prog/vox_store.o build/prog/vox_world.o build/prog/vox_render.o
 $(VOX_SMALL): PROG_CFLAGS += -Oz
@@ -233,6 +234,7 @@ HOST_TESTS += build/host/test_nngray
 HOST_TESTS += build/host/test_lcd build/host/test_lcdmode
 HOST_TESTS += build/host/test_lcdphase build/host/test_graysync build/host/test_grayshow
 HOST_TESTS += build/host/test_grayfreq build/host/test_menu
+HOST_TESTS += build/host/test_textinput
 HOST_TESTS += build/host/test_vox_proto build/host/test_vox_world build/host/test_vox_store
 HOST_TESTS += build/host/test_sync build/host/test_fwupdate build/host/test_httpd
 HOST_TESTS += build/host/test_exec build/host/test_console_gray build/host/test_ed_save build/host/test_spiflash
@@ -253,6 +255,10 @@ host-vox-fixtures:
 	    test -s "$$tmp/vox.bin"; test -s "$$tmp/vox.events"; \
 	    mv "$$tmp/vox.events" "$$events"; mv "$$tmp/vox.bin" "$$bin"; \
 	fi
+
+build/host/test_textinput: tests/host/test_textinput.c bin/textinput.c bin/textedit.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -iquote sdk/include -iquote lib -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 
 build/host/test_vox_world: tests/host/test_vox_world.c bin/vox_world.c bin/vox_render.c bin/vox_proto.c
 	@mkdir -p build/host

@@ -32,6 +32,9 @@ static int any;                       /* some key or keypad key was pressed (gam
 static int typing;
 static int knob = -1;
 #ifdef VOX_INPUT
+#include "textedit.h"
+static uint16_t pad_ms;
+static uint8_t edit_pad;
 static char typed[32];
 #else
 static char typed[8];
@@ -166,6 +169,25 @@ void game_poll(void)
                 if (e->value) keys_down[e->code >> 3] |= (uint8_t)(1u << (e->code & 7));
                 else keys_down[e->code >> 3] &= (uint8_t)~(1u << (e->code & 7));
             } else if (e->type == NN_INPUT_PAD && e->code <= 9) {
+#ifdef VOX_INPUT
+                if (typing && e->code) {
+                    unsigned k = e->code;
+                    if (e->value) {
+                        if (edit_pad != k) { edit_pad = (uint8_t)k; pad_ms = e->ms; }
+                    } else if (edit_pad == k) {
+                        int hold = textedit_pad_hold((uint16_t)(e->ms - pad_ms));
+                        edit_pad = 0;
+                        if (hold && k == 1) typing ^= 3;    /* 1 text / 2 actions */
+                        else if (typed_n < sizeof typed) {
+                            int c = typing == 1 ? textedit_pad_digit(k, hold, TE_IPV4) :
+                                    ((const char []){ 0, '\b', 0, 0, '\r', 0, '\t', 0, 27 })[k - 1];
+                            typing = 1;
+                            typed[typed_n++] = (char)c;
+                        }
+                    }
+                    continue;
+                }
+#endif
                 a = pad_action(e->code);
                 if (e->value) pad_down |= (uint16_t)(1u << e->code);
                 else pad_down &= (uint16_t)~(1u << e->code);
@@ -213,6 +235,9 @@ unsigned game_held(void) { return held_actions(); }
 void game_typing(int on)
 {
     typing = on;
+#ifdef VOX_INPUT
+    edit_pad = 0;
+#endif
     typed_n = 0;
 }
 

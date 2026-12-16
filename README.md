@@ -76,6 +76,7 @@ pid name prio state stack_used stack_size cpu_ms
 - SDK file fonts: `libnnfont.a` reads Unicode glyph pixels from compact NNF
   files; `fontdemo` displays WenQuanYi Bitmap Song 12×12 text on the LCD
   ([API, font conversion and demo](docs/FONTS.md)).
+- `textinput`: a reusable phone-style editor for English, digits and IPv4 using the nine onboard keys ([usage](docs/USER_ENV.md#textinput-enter-text-with-the-board-keypad), [SDK example](sdk/examples/inputdemo.c))
 - `vox`: a Minecraft 1.8 survival client for the **Standard firmware**. It joins a server on the computer (offline mode, no compression), draws the blocks around the player in 3D on the LCD, and supports mining, a 36-slot inventory including nine hotbar slots, and keyboard chat ([usage](docs/USER_ENV.md#vox-a-minecraft-18-client), [plan and measurements](docs/MINECRAFT_PLAN.md))
 - LCD grayscale experiments: `graydemo` compares three-phase patterns,
   `graycal` adjusts intermediate shades, and `lcdpwm` tests global pixel

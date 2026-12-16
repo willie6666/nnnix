@@ -1,0 +1,7 @@
+textinput [-t|-n|-i] [INITIAL]
+
+Enter English/digits (-t), digits (-n), or IPv4 (-i). Tap 2-9 repeatedly to choose letters. Tap 1 to commit a letter or insert a space. For digits, tap 1-9 and hold 2 for 0. In IPv4 mode, hold 3 for a dot.
+
+Hold 1 for actions: 2 delete, 3 change text mode, 5 OK, 9 cancel. USB Enter/Esc and Backspace also work.
+
+Writes NUL-terminated text on success, nothing on cancel.

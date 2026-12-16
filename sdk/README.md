@@ -56,6 +56,24 @@ caller's working directory. The caller and picker have separate NXE images:
 check their combined XIP usage and release large temporary buffers before
 starting the picker.
 
+## Entering text with the board keypad
+
+Run `/bin/textinput` with `-t` for text (the default), `-n` for decimal
+digits, or `-i` for IPv4. An optional final argument prefills the field.
+The editor takes the LCD and input devices, so release them before starting
+the child and reopen them after it exits.
+
+See [inputdemo](examples/inputdemo.c) for a caller using `sys_exec`. Pass a
+pipe writer for stdout, close the caller's copy, and wait for the child.
+If a development setup has too little RAM beside the console shell,
+`launch inputdemo` releases the shell before loading the editor.
+Status 0 gives a NUL-terminated string (including NUL, at most 128 bytes,
+which fits the pipe); status 1 is cancellation and emits nothing;
+status 2 means an error. Callers still enforce field-specific rules, such
+as the TCP port range. Check that both NXE slots and their RAM needs fit at once;
+the game code and text entry may otherwise need a shared editor rather
+than an extra process.
+
 ## Writing a program
 
 ```c

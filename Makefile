@@ -264,6 +264,7 @@ HOST_TESTS = build/host/test_lib build/host/test_aeabi build/host/test_input bui
              build/host/test_url build/host/test_spi build/host/test_ch376 build/host/test_w5500 build/host/test_inputev build/host/test_audio build/host/test_socket build/host/test_dns build/host/test_dhcp build/host/test_wget build/host/test_remote build/host/test_netcmd build/host/test_shprintf build/host/test_modules
 HOST_TESTS += build/host/test_net build/host/test_vfs_path build/host/test_stdio
 HOST_TESTS += build/host/test_nnfont
+HOST_TESTS += build/host/test_usbedit
 HOST_TESTS += build/host/test_audio_driver
 HOST_TESTS += build/host/test_nngray
 HOST_TESTS += build/host/test_lcd build/host/test_lcdmode build/host/test_rtc
@@ -456,6 +457,10 @@ build/host/test_spi: tests/host/test_spi.c drivers/spi.c
 build/host/test_spiflash: tests/host/test_spiflash.c drivers/spiflash.c drivers/spiflash.h
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $< -o $@
+build/host/test_usbedit: tests/host/test_usbedit.c bin/usbedit.c
+	@mkdir -p $(@D)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
+
 build/host/test_ch376: tests/host/test_ch376.c drivers/ch376.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@

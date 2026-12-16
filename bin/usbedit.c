@@ -182,7 +182,7 @@ static int resume(void)
         if (e < 0) return e;
         if (identify(tx.path) != NEW || identify(bak) != OLD) return SYS_EIO;
         e = sys_unlink(bak);
-        if (e < 0) return e;
+        if (e < 0) return SYS_EAGAIN; /* new file verified; backup cleanup still pending */
     }
     return finish();
 }

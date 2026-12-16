@@ -10,7 +10,8 @@
  * EIO may mean an
  * ambiguous transaction; don't delete or rewrite its files automatically. */
 int usbedit_recover(void);
-int usbedit_save(const char *path, uint32_t old_crc, unsigned old_len,
+/* Media is the boot-local epoch captured when the document was opened. */
+int usbedit_save(const char *path, uint32_t media, uint32_t old_crc, unsigned old_len,
                  const void *edited, unsigned len);
 uint32_t usbedit_crc(uint32_t crc, const void *p, unsigned n);
 #endif

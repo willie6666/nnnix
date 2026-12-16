@@ -22,6 +22,16 @@ static struct file_image {
 static int opened;
 static unsigned pos, medium, tick, nth, cuts_at, updates_at, fail_at, fail_again, fail_cleanup;
 static int cut_after, fail_with;
+static unsigned rev[3], mounted_disk, epoch, switch_at;
+static int fail_pre_create, fail_journal_create, fail_pre_write, collide_pre;
+
+static unsigned epoch_now(void)
+{
+    if (medium != mounted_disk) { mounted_disk = medium; ++epoch; }
+    return epoch;
+}
+
+static unsigned disk_of(const char *p) { return !strncmp(p, "/usb/", 5) ? medium : 0; }
 static jmp_buf restart;
 
 static int usb(const char *p) { return !strncmp(p, "/usb/", 5); }
@@ -54,6 +64,7 @@ static void put(const char *p, const char *data)
     if (i < 0) return;
     file[i].size = (unsigned)strlen(data);
     memcpy(file[i].data, data, file[i].size);
+    ++rev[file[i].disk];
 }
 
 static int has(const char *p, const char *data)
@@ -82,12 +93,50 @@ static void cut(int after)
     longjmp(restart, 1);
 }
 
+static int token(const char *path, struct nn_fileguard *g)
+{
+    int i = lookup(path);
+    if (i < 0 && strcmp(path, "/usb/sub")) return SYS_ENOENT;
+    unsigned disk = disk_of(path);
+    *g = (struct nn_fileguard){.size = i < 0 ? 0 : file[i].size,
+                               .media = disk ? epoch_now() : 0, .revision = rev[disk],
+                               .path_tag = usbedit_crc(0, path, (unsigned)strlen(path))};
+    return 0;
+}
+
 intptr_t host_syscall(int cmd, intptr_t a, intptr_t b, intptr_t c)
 {
     const char *path = (const char *)a;
     int i;
     unsigned n;
     switch (cmd) {
+    case SYS_FILEGUARD: return token(path, (struct nn_fileguard *)b);
+    case SYS_MUTATE: {
+        const struct nn_mutation *r = (const struct nn_mutation *)c;
+        int create = !!(r->flags & NN_MUTATE_CREATE);
+        struct nn_fileguard actual;
+        if (create) {
+            char parent[NN_PATH_MAX];
+            strcpy(parent, path);
+            *strrchr(parent, '/') = 0;
+            if (token(parent, &actual)) return SYS_EBUSY;
+        } else {
+            if (b && nth + 1 == updates_at) {
+                updates_at = 0;
+                put(path, "external edit");
+            }
+            if (b && nth + 1 == switch_at) {
+                switch_at = 0;
+                medium = 2;
+            }
+            if (token(path, &actual)) return SYS_EBUSY;
+        }
+        if (actual.size != r->guard->size || actual.media != r->guard->media ||
+            actual.revision != r->guard->revision || actual.path_tag != r->guard->path_tag)
+            return SYS_EBUSY;
+        if (create) return host_syscall(SYS_OPEN, a, O_WRONLY | O_CREAT | O_EXCL, 0);
+        return host_syscall(b ? SYS_RENAME : SYS_UNLINK, a, b, 0);
+    }
     case SYS_UPTIME: return ++tick;
     case SYS_GETPID: return 8;
     case SYS_STAT:
@@ -97,10 +146,15 @@ intptr_t host_syscall(int cmd, intptr_t a, intptr_t b, intptr_t c)
         return 0;
     case SYS_OPEN:
         if (opened >= 0) return SYS_EBUSY;
+        if (b & O_CREAT) {
+            if (fail_pre_create && suffix(path, ".pre")) return SYS_ENOSPC;
+            if (fail_journal_create && !strncmp(path, "/home/.nn", 9)) return SYS_ENOSPC;
+            if (collide_pre && suffix(path, ".pre")) { put(path, "not ours"); return SYS_EEXIST; }
+        }
         i = lookup(path);
         if (i >= 0 && (b & O_EXCL)) return SYS_EEXIST;
         if (i < 0 && !(b & O_CREAT)) return SYS_ENOENT;
-        if (i < 0) i = new(path);
+        if (i < 0) { i = new(path); if (i >= 0) ++rev[file[i].disk]; }
         if (i < 0) return SYS_ENOSPC;
         opened = i; pos = 0;
         return i + 3;
@@ -114,11 +168,13 @@ intptr_t host_syscall(int cmd, intptr_t a, intptr_t b, intptr_t c)
         return n;
     case SYS_WRITE:
         if (opened < 0 || a != opened + 3) return SYS_EBADF;
+        if (fail_pre_write && pos && suffix(file[opened].path, ".pre")) return SYS_EIO;
         n = (unsigned)c;
         if (n > 5) n = 5;
         if (n + pos > sizeof file[opened].data) return SYS_ENOSPC;
         memcpy(file[opened].data + pos, (void *)b, n); pos += n;
         if (file[opened].size < pos) file[opened].size = pos;
+        ++rev[file[opened].disk];
         return n;
     case SYS_UNLINK:
         i = lookup(path);
@@ -129,8 +185,9 @@ intptr_t host_syscall(int cmd, intptr_t a, intptr_t b, intptr_t c)
             if (nth == cuts_at && !cut_after) cut(0);
             if (nth == fail_at || nth == fail_again) return fail_with;
             file[i].path[0] = 0;
+            ++rev[file[i].disk];
             if (nth == cuts_at) cut(1);
-        } else file[i].path[0] = 0;
+        } else { file[i].path[0] = 0; ++rev[file[i].disk]; }
         return 0;
     case SYS_RENAME: {
         const char *to = (const char *)b;
@@ -142,9 +199,9 @@ intptr_t host_syscall(int cmd, intptr_t a, intptr_t b, intptr_t c)
         ++nth;
         if (nth == cuts_at && !cut_after) cut(0);
         if (nth == fail_at || nth == fail_again) return fail_with;
-        if (nth == updates_at) put(path, "external edit");
         if (dest >= 0) file[dest].path[0] = 0;
         strcpy(file[i].path, to);
+        ++rev[file[i].disk];
         if (nth == cuts_at) cut(1);
         return 0;
     }
@@ -165,15 +222,17 @@ int nn_write_all(int fd, const void *p, size_t n)
 static void initialise(void)
 {
     memset(file, 0, sizeof file);
-    opened = -1; medium = 1;
-    nth = cuts_at = updates_at = fail_at = fail_again = fail_cleanup = 0;
+    opened = -1; mounted_disk = medium = epoch = 1;
+    memset(rev, 0, sizeof rev);
+    nth = cuts_at = updates_at = fail_at = fail_again = fail_cleanup = switch_at = 0;
+    fail_pre_create = fail_journal_create = fail_pre_write = collide_pre = 0;
     cut_after = fail_with = 0;
     put(TARGET, OLD_DATA);
 }
 
 static int save(void)
 {
-    return usbedit_save(TARGET, usbedit_crc(0, OLD_DATA, sizeof OLD_DATA - 1),
+    return usbedit_save(TARGET, 1, usbedit_crc(0, OLD_DATA, sizeof OLD_DATA - 1),
                          sizeof OLD_DATA - 1, NEW_DATA, sizeof NEW_DATA - 1);
 }
 
@@ -247,10 +306,9 @@ int main(void)
     CHECK(extension(".tmp") < 0 && extension(".key") < 0 && lookup(TX) < 0);
 
     initialise();
-    updates_at = 3; /* an external write just before the old file moves */
-    CHECK_EQ_INT(save(), SYS_EIO);
-    int b = extension(".bak");
-    CHECK(b >= 0 && has(file[b].path, "external edit") && lookup(TX) >= 0);
+    updates_at = 3; /* external write before the serialized rename */
+    CHECK_EQ_INT(save(), SYS_EBUSY);
+    CHECK(has(TARGET, "external edit") && extension(".bak") < 0 && lookup(TX) >= 0);
 
     initialise();
     fail_cleanup = 1;
@@ -280,7 +338,58 @@ int main(void)
     }
 
     initialise();
-    CHECK_EQ_INT(usbedit_save(TARGET, usbedit_crc(0, OLD_DATA, sizeof OLD_DATA - 1),
+    medium = 2;
+    put(TARGET, OLD_DATA); /* same name, size, and CRC, different drive */
+    CHECK_EQ_INT(save(), SYS_EBUSY);
+    CHECK(has(TARGET, OLD_DATA) && extension(".key") < 0 && extension(".bak") < 0 && lookup(TX) < 0);
+    medium = 1;
+    CHECK(has(TARGET, OLD_DATA));
+
+    initialise();
+    medium = 2; put(TARGET, OLD_DATA); medium = 1;
+    switch_at = 3; /* connection changes between verification and guarded rename */
+    CHECK_EQ_INT(save(), SYS_EBUSY);
+    CHECK(has(TARGET, OLD_DATA) && extension(".bak") < 0 && extension(".key") < 0);
+    medium = 1;
+    CHECK_EQ_INT(usbedit_recover(), 0);
+    CHECK(has(TARGET, NEW_DATA));
+
+    initialise();
+    fail_cleanup = 1;
+    CHECK_EQ_INT(save(), SYS_EAGAIN);
+    static const char newer[] = "newer draft\n";
+    CHECK_EQ_INT(usbedit_save(TARGET, 1, usbedit_crc(0, NEW_DATA, sizeof NEW_DATA - 1),
+                             sizeof NEW_DATA - 1, newer, sizeof newer - 1), SYS_EBUSY);
+    CHECK(has(TARGET, NEW_DATA) && lookup(TX) >= 0);
+    fail_cleanup = 0;
+    CHECK_EQ_INT(usbedit_save(TARGET, 1, usbedit_crc(0, NEW_DATA, sizeof NEW_DATA - 1),
+                             sizeof NEW_DATA - 1, newer, sizeof newer - 1), 0);
+    CHECK(has(TARGET, newer) && lookup(TX) < 0 && extension(".bak") < 0);
+
+    initialise();
+    fail_pre_create = 1;
+    CHECK_EQ_INT(save(), SYS_ENOSPC);
+    CHECK(has(TARGET, OLD_DATA) && extension(".key") < 0 && extension(".pre") < 0 && lookup(TX) < 0);
+
+    initialise();
+    fail_journal_create = 1;
+    CHECK_EQ_INT(save(), SYS_ENOSPC);
+    CHECK(has(TARGET, OLD_DATA) && extension(".key") < 0 && extension(".tmp") < 0 && lookup(TX) < 0);
+
+    initialise();
+    collide_pre = 1;
+    CHECK_EQ_INT(save(), SYS_EEXIST);
+    int stranger = extension(".pre");
+    CHECK(stranger >= 0 && has(file[stranger].path, "not ours") && extension(".key") < 0);
+    CHECK(has(TARGET, OLD_DATA) && lookup(TX) < 0);
+
+    initialise();
+    fail_pre_write = 1;
+    CHECK_EQ_INT(save(), SYS_EIO);
+    CHECK(has(TARGET, OLD_DATA) && extension(".pre") >= 0 && extension(".tmp") < 0 && lookup(TX) < 0);
+
+    initialise();
+    CHECK_EQ_INT(usbedit_save(TARGET, 1, usbedit_crc(0, OLD_DATA, sizeof OLD_DATA - 1),
                              sizeof OLD_DATA - 1, "", 0), 0);
     CHECK(has(TARGET, ""));
     return check_summary("test_usbedit");

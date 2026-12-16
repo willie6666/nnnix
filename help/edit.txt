@@ -10,5 +10,7 @@ offers 9 Save and exit, 5 Discard, or 1 Back to editing.
 Internal files save atomically. Nothing is written until Save; exiting with
 unsaved edits asks before discarding. USB saves verify a new copy first, then journal the swap. The .BAK is
 deleted only after the replacement is read back. After an interrupted
-save, reconnect the same USB and reopen File Manager (or run edit --recover). Supports
+save, reconnect the same USB and reopen File Manager (or run edit --recover).
+If backup cleanup is pending, Save retries it without discarding your draft.
+A USB removed while editing must be reopened before it can be saved. Supports
 printable ASCII and LF, up to 1024 bytes and 95 characters per line.

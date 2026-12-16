@@ -78,6 +78,9 @@ extern int cmd_picker(int, char **);
 extern int cmd_textinput(int, char **);
 static int editor_status = -1;
 #endif
+#ifdef SIM_VIDEO_PARENT
+static int video_status = -1, input_block;
+#endif
 #if defined(SIM_SLIDE_PARENT) || defined(SIM_VOX_EXTERNAL)
 static int lcd_open, input_open, picker_active, picker_argc, search_child;
 static char *picker_argv[13];
@@ -244,6 +247,9 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         ((struct nn_netcfg *)a)->link = getenv("NNNIX_SIM_LINK_DOWN") ? 0 : 1;
         return 0;
     case SYS_DUP2: return b;
+#ifdef SIM_VIDEO_PARENT
+    case SYS_GETPID: return 18;
+#endif
     case SYS_OPEN: {
         if (!strcmp((const char *)a, "/dev/seg")) return 17;
         char path[512];
@@ -251,6 +257,9 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
 #if defined(SIM_SLIDE_PARENT) || defined(SIM_VOX_EXTERNAL)
             if (input_open) return SYS_EBUSY;
             input_open = 1;
+#endif
+#ifdef SIM_VIDEO_PARENT
+            input_block = !(b & O_NONBLOCK);
 #endif
             return FD_INPUT;
         }
@@ -306,6 +315,9 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         return remove(host_path((const char *)a, path, sizeof path)) ? SYS_ENOENT : 0;
     }
     case SYS_RENAME: {
+#ifdef SIM_VIDEO_PARENT
+        if (getenv("NNNIX_SIM_NO_VIDEO_RENAME") && !strcmp((const char *)b, "/etc/video")) return SYS_EIO;
+#endif
         if (getenv("NNNIX_SIM_NO_VOX_RENAME") && !strcmp((const char *)b, "/home/.vox-server"))
             return SYS_EIO;
         char from[512], to[512];
@@ -359,6 +371,9 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         if (getenv(search_child ? "NNNIX_SIM_NO_TEXTINPUT" : "NNNIX_SIM_NO_PICKER")) return SYS_ENOENT;
         if (lcd_open || input_open || tone) return SYS_EBUSY;
         if (ex->argc < 1 || ex->argc > 12) return SYS_EINVAL;
+#ifdef SIM_VIDEO_PARENT
+        video_status = -1;
+#endif
 #ifdef SIM_VOX_EXTERNAL
         if (!search_child || ex->argc != 6 || strcmp(ex->argv[0],"textinput") ||
             (strcmp(ex->argv[1], "-p") && strcmp(ex->argv[1], "-i")) ||
@@ -372,7 +387,11 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     }
     case SYS_WAIT: {
         if (a != 42) return SYS_ECHILD;
-#ifdef SIM_VOX_EXTERNAL
+#ifdef SIM_VIDEO_PARENT
+        if (video_status < 0) return SYS_ECHILD;
+        *(int *)b = video_status;
+        return 42;
+#elif defined(SIM_VOX_EXTERNAL)
         if (editor_status < 0) return SYS_ECHILD;
         *(int *)b = editor_status;
         editor_status = -1;
@@ -479,7 +498,13 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     case SYS_READ: {
 #if defined(SIM_SLIDE_PARENT) || defined(SIM_VOX_EXTERNAL)
         if (a == 31) {
-#ifdef SIM_VOX_EXTERNAL
+#ifdef SIM_VIDEO_PARENT
+            if (video_status < 0) {
+                picker_active = 1;
+                video_status = cmd_picker(picker_argc, picker_argv);
+                picker_active = 0;
+            }
+#elif defined(SIM_VOX_EXTERNAL)
             /* The hardware child executes concurrently with this blocking
              * read. In the simulator run the real command synchronously. */
             if (editor_status < 0) {
@@ -522,6 +547,12 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
             }
             e[got++] = (struct nn_input_event){ s->type, s->code, s->down, s->down ? s->ch : 0, 0, 0, (uint16_t)s->at };
         }
+#ifdef SIM_VIDEO_PARENT
+        if (!got && input_block && next_step < nsteps) {
+            now = steps[next_step].at;
+            return host_syscall(n, a, b, c);
+        }
+#endif
         return got ? got * 8 : SYS_EAGAIN;
     }
     default:
@@ -612,6 +643,9 @@ int main(int argc, char **argv)
     }
     if (!limit) limit = 60000u;
     char *args[32] = { "game" };
+#ifdef SIM_VIDEO_PARENT
+    if (getenv("NNNIX_SIM_VIDEO_LAUNCHER")) args[0] = "play-browser";
+#endif
     int n = 1;
     for (i = game_args; i < argc && n < 31; ++i) args[n++] = argv[i];
     args[n] = 0;

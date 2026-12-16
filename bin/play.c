@@ -147,10 +147,33 @@ static void wait_local(void)
     if (fd < 0) { sys_sleep(2500); return; }     /* still readable on low RAM */
     struct nn_input_event ev;
     while (sys_read(fd, &ev, sizeof ev) == sizeof ev)
-        if (ev.value && ((ev.type == NN_INPUT_PAD && (ev.code == 5 || ev.code == 1)) ||
+        if ((ev.type == NN_INPUT_MOUSE && (ev.code & (NN_MOUSE_LEFT | NN_MOUSE_RIGHT))) ||
+            (ev.value && ((ev.type == NN_INPUT_PAD && (ev.code == 5 || ev.code == 1)) ||
                          (ev.type == NN_INPUT_KEY && (ev.code == NN_KEY_ENTER || ev.code == NN_KEY_ESC ||
-                                                      ev.code == NN_KEY_SPACE)))) break;
+                                                      ev.code == NN_KEY_SPACE))))) break;
     sys_close(fd);
+}
+
+static int local_back(int fd)
+{
+    struct nn_input_event ev;
+    while (sys_read(fd, &ev, sizeof ev) == sizeof ev)
+        if ((ev.type == NN_INPUT_MOUSE && (ev.code & NN_MOUSE_RIGHT)) ||
+            (ev.value && ((ev.type == NN_INPUT_PAD && ev.code == 1) ||
+                          (ev.type == NN_INPUT_KEY && ev.code == NN_KEY_ESC)))) return 1;
+    return 0;
+}
+
+/* Poll Back while a local frame is on screen, including the last frame.
+ * The shell/piped player still sleeps straight to its deadline. */
+static int wait_frame(uint32_t due, int input)
+{
+    for (;;) {
+        if (input >= 0 && local_back(input)) return 1;
+        int32_t early = (int32_t)(due - sys_uptime());
+        if (early <= 0) return 0;
+        sys_sleep(input >= 0 && early > 20 ? 20u : (uint32_t)early);
+    }
 }
 
 static int run(struct player *p, const char *path, int loop, int wait, int verbose, int sound, int *still_lcd)
@@ -184,8 +207,11 @@ static int run(struct player *p, const char *path, int loop, int wait, int verbo
      * then shown at its time: sound written while waiting keeps playing. */
     int shown = 0, late = 0, pass = 0, r;             /* pass: frames since the start or a rewind */
     int live = !info.frame_ms && !info.frame_frac;   /* no time per frame: show each at once */
+    int input = still_lcd && !local_still ? sys_open("/dev/input", O_RDONLY | O_NONBLOCK) : -1;
+    int stopped = 0;
     uint32_t start = sys_uptime(), due = start, frac = 0;
     for (;;) {
+        if (input >= 0 && local_back(input)) { r = 0; stopped = 1; break; }
         r = next_frame(p);
         if (r == 0 && info.frames && pass != info.frames) r = CUT_SHORT;   /* the header knows how many */
         if (r == 0 && loop && shown) {               /* rewind: the first frame starts from blank */
@@ -197,7 +223,9 @@ static int run(struct player *p, const char *path, int loop, int wait, int verbo
         }
         if (r <= 0) break;
         int32_t early = (int32_t)(due - sys_uptime());
-        if (early > 0) sys_sleep((uint32_t)early);
+        if (early > 0) {
+            if (wait_frame(due, input)) { r = 0; stopped = 1; break; }
+        }
         else if (shown && !live) {
             ++late;
             if (early < -500) due = sys_uptime();   /* far behind (slow drive): don't race to catch up */
@@ -209,11 +237,8 @@ static int run(struct player *p, const char *path, int loop, int wait, int verbo
         due += info.frame_ms + (frac >> 8);
         frac &= 0xffu;
     }
-    if (r == 0) {                                    /* the last frame gets its time too */
-        int32_t left = (int32_t)(due - sys_uptime());
-        if (left > 0) sys_sleep((uint32_t)left);
-        if (wait) wait_enter(from_stdin);
-    }
+    if (r == 0 && !stopped && !wait_frame(due, input) && wait) wait_enter(from_stdin);
+    if (input >= 0) sys_close(input);
     uint32_t took = sys_uptime() - start;
     /* The sound first: it plays out what is queued (little by now), before the
      * LCD's text redraw could leave the device running dry. */
@@ -228,8 +253,34 @@ static int run(struct player *p, const char *path, int loop, int wait, int verbo
     return 0;
 }
 
+static int play_path(const char *path, int loop, int wait, int verbose, int sound, int local)
+{
+    int pipe = !strcmp(path, "-") && sys_lseek(0, 0, SEEK_CUR) < 0;   /* not a file redirected in */
+    uint32_t size = pipe ? BUF_PIPE : BUF_FILE;
+    struct player *p = sys_alloc(sizeof *p + size);
+    if (!p) { printf("play: %s\n", errstr(SYS_ENOMEM)); return 1; }
+    memset(p, 0, sizeof *p);
+    p->size = size;
+    p->fd = p->snd = -1;
+    /* Passing a distinct argv[0] keeps the menu compatible with older
+     * play NXEs: they ignore argv[0] and still play multi-frame video. */
+    int still_lcd = -1;
+    int rc = run(p, path, loop, wait, verbose, sound,
+                 local ? &still_lcd : 0);
+    if (p->snd >= 0) sys_close(p->snd);
+    if (p->fd > 0) sys_close(p->fd);                 /* not standard input */
+    sys_free(p);
+    if (still_lcd >= 0) { wait_local(); sys_close(still_lcd); }
+    return rc;
+}
+
+int video_play_file(const char *path) { return play_path(path, 0, 0, 0, 0, 1); }
+
+int video_browser(void);
 int cmd_play(int argc, char **argv)
 {
+    if (!strcmp(argv[0], "play-browser") || (argc == 2 && !strcmp(argv[1], "--library")))
+        return video_browser();
     int loop = 0, wait = 0, verbose = 0, sound = 0;
     const char *path = 0;
     for (int i = 1; i < argc; ++i) {
@@ -245,21 +296,5 @@ int cmd_play(int argc, char **argv)
         printf("usage: play [-l] [-w] [-s] [-v] [FILE]   (-l only with a FILE; without one, standard input)\n");
         return 2;
     }
-    int pipe = !strcmp(path, "-") && sys_lseek(0, 0, SEEK_CUR) < 0;   /* not a file redirected in */
-    uint32_t size = pipe ? BUF_PIPE : BUF_FILE;
-    struct player *p = sys_alloc(sizeof *p + size);
-    if (!p) { printf("play: %s\n", errstr(SYS_ENOMEM)); return 1; }
-    memset(p, 0, sizeof *p);
-    p->size = size;
-    p->fd = p->snd = -1;
-    /* Passing a distinct argv[0] keeps the menu compatible with older
-     * play NXEs: they ignore argv[0] and still play multi-frame video. */
-    int still_lcd = -1;
-    int rc = run(p, path, loop, wait, verbose, sound,
-                 !strcmp(argv[0], "play-lcd") ? &still_lcd : 0);
-    if (p->snd >= 0) sys_close(p->snd);
-    if (p->fd > 0) sys_close(p->fd);                 /* not standard input */
-    sys_free(p);
-    if (still_lcd >= 0) { wait_local(); sys_close(still_lcd); }
-    return rc;
+    return play_path(path, loop, wait, verbose, sound, !strcmp(argv[0], "play-lcd"));
 }

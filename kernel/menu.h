@@ -5,11 +5,11 @@
 #include <stdint.h>
 #include "../lib/sys.h"
 
-enum { MENU_IDLE, MENU_SHELL, MENU_LOAD, MENU_SCAN, MENU_FONT };
+enum { MENU_IDLE, MENU_SHELL, MENU_LOAD, MENU_FONT };
 struct menu {
     struct task *worker;
     uint32_t refresh;
-    uint8_t page, tile, row, field, busy, count, running, last_key;
+    uint8_t page, tile, row, field, busy, running, last_key;
     uint8_t first;                       /* first visible Games row (of five) */
     uint8_t pointer, buttons;            /* the mouse pointer is shown; its buttons held */
     uint16_t px, py;                     /* pointer position in quarter pixels */
@@ -17,7 +17,6 @@ struct menu {
     union {
         struct nn_netcfg edit;
         struct { uint32_t elapsed, start; } timer;
-        char video[4][NN_NAME_MAX];
     };
 };
 
@@ -26,7 +25,7 @@ int menu_key(struct menu *m, int key);   /* kd, debounced press, returns MENU_* 
  * key a click stands for (5 open, 1 back), or 0. Wheel only scrolls. */
 int menu_mouse(struct menu *m, int buttons, int dx, int dy, int wheel);
 int menu_finish_load(const struct menu *m); /* kd, after joining a successful load */
-void menu_worker(void *arg);             /* short-lived file scan / NXE launcher */
+void menu_worker(void *arg);             /* short-lived NXE launcher */
 /* Pictures in the LCD's layout, four shades in two planes: lo holds bit 0 of
  * each level, hi bit 1 (as nngray4.h). hi alone is a one-bit picture, dark
  * for the two darker shades. */

@@ -33,9 +33,24 @@ nnnix$ play -s /home/clip.nnv      # with its sound on the buzzer (see below)
 
 The console text comes back when `play` ends, however it ends. The files can
 also live on the USB drive (`play /usb/clip.nnv`). The launcher keeps a
-one-frame picture on screen until keypad 5/1 or USB Enter, Space, or Esc.
+one-frame picture on screen until a mouse click, keypad 5/1, or USB Enter, Space, or Esc.
 If the board cannot claim input, it holds the picture for 2.5 seconds
 and returns to the menu.
+
+### Video Player on the LCD
+
+Open **Apps > Video Player** or run `launch play --library`. Click a file
+or folder (or use 2/8 and 5). Opening a folder uses the paged picker to show
+its `.nnv` files; move into subfolders with 5. **Add source** can save a
+file or the current folder. **DEL** on a row (or keypad 4) asks before
+removing its link; the original file or folder stays untouched. Right-click
+or press 1 to go back. Wheel scrolls the visible list. Playback returns to
+the sources at the end or when you right-click, press Esc, or press keypad 1.
+SW_INT stops the entire app.
+
+The library starts with `/usb` and can store up to eight links in
+`/etc/video`. Install the updated `/bin/play` and `/bin/picker` with the
+firmware (the old player cannot open the new launcher screen).
 
 Without a file (or with `-`), `play` reads standard input, so a video can be
 streamed over the network without storing it:

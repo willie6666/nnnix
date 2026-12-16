@@ -21,7 +21,7 @@
 #include "../net/net.h"
 
 enum { HOME, GAMES, APPS, SHELL, NETWORK, DEVICES, SYSTEM,
-       VIDEO, TIMER, KEYS, DETAILS, STATIC_IP, CONFIRM, PINS, ABOUT, SERVICES };
+       TIMER, KEYS, DETAILS, STATIC_IP, CONFIRM, PINS, ABOUT, SERVICES };
 /* Slide from the launcher: audible (slide itself starts silent) and, with
  * no mouse or keyboard attached, VR1 setting the pitch (keypad 6 toggles).
  * Slide opens its own menu of folders and songs, kept in /etc/slide. */
@@ -32,47 +32,24 @@ static const char *const games[] = { "/bin/slide", "/bin/snake", "/bin/tetris", 
 static const char *const devices[] = { "W5500", "CH376S", "CH9350", "Onboard" };
 static const char *const dhcp[] = { "Static", "Seeking", "Request", "Bound", "Renew", "Failed" };
 
-static int scan_videos(struct menu *m)
-{
-    m->count = 0;
-    int fd = vfs_open("/usb", O_RDONLY | O_DIRECTORY);
-    if (fd < 0) return fd;
-    struct nn_dirent d;
-    int r;
-    while ((r = vfs_readdir(fd, &d)) == 1) {
-        size_t n = strlen(d.name);
-        if (d.type != NN_TYPE_FILE || n < 5 || d.name[n-4] != '.' ||
-            (d.name[n-3] | 32) != 'n' || (d.name[n-2] | 32) != 'n' || (d.name[n-1] | 32) != 'v') continue;
-        strcpy(m->video[m->count++], d.name);
-        if (m->count == 4) break;
-    }
-    vfs_close(fd);
-    return r < 0 ? r : 0;
-}
-
 static const char *menu_program(const struct menu *m)
 {
-    return m->page == VIDEO ? "/bin/play" : games[m->row];
+    return m->page == APPS ? "/bin/play" : games[m->row];
 }
 
 void menu_worker(void *arg)
 {
     struct menu *m = arg;
-    task_exit(m->busy == MENU_SCAN ? scan_videos(m) : launch_load(menu_program(m)));
+    task_exit(launch_load(menu_program(m)));
 }
 
 int menu_finish_load(const struct menu *m)
 {
-    char path[NN_PATH_MAX];
     const char *file = menu_program(m);
     char *argv[] = { (char *)file + 5, "-v", "7", "-k", 0 };
     int argc = 1;
-    if (m->page == VIDEO) {
-        nn_snprintf(path, sizeof path, "/usb/%s", m->video[m->field]);
-        argv[0] = "play-lcd";
-        argv[1] = path;
-        argc = 2;
-    } else if (!m->row) argc = 3 + slide_knob;
+    if (m->page == APPS) argv[0] = "play-browser";
+    else if (!m->row) argc = 3 + slide_knob;
     struct nn_exec req = { file, argv, argc, -1, -1 };
     int pid = launch_finish(&req);
     return pid < 0 ? pid : 0;
@@ -130,10 +107,6 @@ int menu_key(struct menu *m, int k)
             m->row = m->first = 0;
         }
         break;
-    case VIDEO:
-        if (m->count && dir) m->field = wrap(m->field, dir, m->count);
-        if (m->count && k == 5) return MENU_LOAD;
-        break;
     case TIMER:
         if (k == 5) {
             if (m->running) m->timer.elapsed += jiffies - m->timer.start;
@@ -186,7 +159,7 @@ int menu_key(struct menu *m, int k)
             break;
         }
         if (m->page == APPS) {
-            if (r == 0) { m->page = VIDEO; m->count = 0; return MENU_SCAN; }
+            if (r == 0) return MENU_LOAD;
             m->page = r == 1 ? TIMER : KEYS;
             m->running = m->last_key = 0;
             m->timer.elapsed = 0;
@@ -545,7 +518,7 @@ size_t menu_render(const struct menu *m, uint8_t *pixels, uint8_t *hi, char *tex
     const char *hint = "2/8 MOVE    5 OPEN    1 BACK";
     if (m->busy || m->error) {
         header(c, "nnnix", m->busy ? "PLEASE WAIT" : "NOTICE");
-        const char *msg = m->busy == MENU_SCAN ? "Reading USB..." : m->busy ? "Opening..." :
+        const char *msg = m->busy ? "Opening..." :
             m->error == SYS_ENOENT ? "File not found" : m->error == SYS_ENODEV ? "No device" :
             m->error == EXEC_XIP_BUSY ? "App space in use" : m->error == SYS_ENOEXEC ? "Invalid program" :
             m->error == SYS_ENOMEM ? "Low memory" : m->error == SYS_EINVAL ? "Invalid IP / mask" : "Open failed";
@@ -572,7 +545,7 @@ size_t menu_render(const struct menu *m, uint8_t *pixels, uint8_t *hi, char *tex
     case GAMES: case APPS: {
         static const char *const list[][5] = {
             { "Slide", "Snake", "Tetris", "Flappy", "Vox" },
-            { "USB video", "Stopwatch", "Key tester" }
+            { "Video Player", "Stopwatch", "Key tester" }
         };
         static const char *const info[][5] = {
             { ".nns", "Arcade", "Blocks", "Arcade", "MC 1.8" },
@@ -589,12 +562,6 @@ size_t menu_render(const struct menu *m, uint8_t *pixels, uint8_t *hi, char *tex
         }
         break;
     }
-    case VIDEO:
-        header(c, "USB video", "/USB  TOP 4");
-        for (int i = 0; i < m->count; ++i) row(c, i, m->field == i, m->video[i], 0);
-        if (!m->count) row(c, 1, 0, "No .nnv in /usb", 0);
-        hint = "5 PLAY   SW_INT STOP   1 BACK";
-        break;
     case TIMER: {
         uint32_t t = (m->timer.elapsed + (m->running ? jiffies - m->timer.start : 0))/100;
         header(c, "Stopwatch", m->running ? "RUNNING" : "PAUSED");

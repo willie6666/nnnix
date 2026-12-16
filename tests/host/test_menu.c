@@ -23,9 +23,8 @@ int launch_finish(const struct nn_exec *req)
         if (req->argc == 4) CHECK_EQ_INT(strcmp(req->argv[3], "-k"), 0);
     }
     if (!strcmp(req->path, "/bin/play")) {
-        CHECK_EQ_INT(req->argc, 2);
-        CHECK(!strcmp(req->argv[0], "play-lcd"));
-        CHECK(!strcmp(req->argv[1], "/usb/pic.nnv"));
+        CHECK_EQ_INT(req->argc, 1);
+        CHECK(!strcmp(req->argv[0], "play-browser"));
     }
     return 1;
 }
@@ -115,9 +114,9 @@ static void test_wheel(void)
     CHECK_EQ_INT(m.row, 1);
     CHECK_EQ_INT(menu_mouse(&m, 0, 0, 0, 9), 0);
     CHECK_EQ_INT(m.first, 0);
-    const unsigned pages[] = {HOME, APPS, STATIC_IP, SERVICES, VIDEO, TIMER, KEYS};
+    const unsigned pages[] = {HOME, APPS, STATIC_IP, SERVICES, TIMER, KEYS};
     for (unsigned i = 0; i < sizeof pages / sizeof pages[0]; ++i) {
-        m = (struct menu){ .page = pages[i], .row = 1, .field = 1, .count = 4, .px = 200, .py = 60 };
+        m = (struct menu){ .page = pages[i], .row = 1, .field = 1, .px = 200, .py = 60 };
         struct menu before = m;
         CHECK_EQ_INT(menu_mouse(&m, 0, 0, 0, 1), 0);
         CHECK_EQ_INT(menu_mouse(&m, 0, 0, 0, -1), 0);
@@ -238,13 +237,11 @@ int main(void)
     press("1885");
     CHECK_EQ_INT(history, 1024);
     press("1845");
-    CHECK_EQ_INT(press("5"), MENU_SCAN);
-    screen("No .nnv");
-    strcpy(m.video[0], "film.NNV");
-    m.count = 1;
-    screen("film.NNV");
     CHECK_EQ_INT(press("5"), MENU_LOAD);
-    press("1855");
+    screen("Video Player");
+    CHECK_EQ_INT(menu_finish_load(&m), 0);
+    CHECK(!strcmp(launch_path, "/bin/play"));
+    press("855");
     jiffies = 12345;
     screen("00:12.3");
     press("9");
@@ -253,7 +250,7 @@ int main(void)
     screen("Key tester");
     CHECK_EQ_INT(m.last_key, 1);
     menu_key(&m, 10);
-    screen("USB video");
+    screen("Video Player");
     /* The mouse: the pointer selects what it is over, clicks and the wheel
      * stand for keys. */
     memset(&m, 0, sizeof m);
@@ -282,8 +279,7 @@ int main(void)
     menu_mouse(&m, 0, 2000, 2000, 0);
     CHECK_EQ_INT(m.px, 511);
     CHECK_EQ_INT(m.py, 255);
-    m = (struct menu){ .page = VIDEO, .count = 1 };
-    strcpy(m.video[0], "pic.nnv");
+    m = (struct menu){ .page = APPS };
     CHECK_EQ_INT(menu_finish_load(&m), 0);
     CHECK(!strcmp(launch_path, "/bin/play"));
     test_cursor();

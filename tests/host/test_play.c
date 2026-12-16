@@ -6,6 +6,7 @@
 #include <string.h>
 
 int cmd_play(int argc, char **argv);
+int video_browser(void) { return 42; }
 
 static uint8_t nnv[NNV_HEADER + 2 * (NNV_RECORD + NNV_FRAME)] =
     {'N', 'N', 'V', '1', 128, 0, 64, 0, 1, 0, 0, 0, NNV_LOOP};
@@ -26,13 +27,16 @@ intptr_t host_syscall(int op, intptr_t a, intptr_t b, intptr_t c)
         if (!strcmp((const char *)a, "/pic.nnv")) { ++file; return 3; }
         if (!strcmp((const char *)a, "/dev/lcd")) { ++lcd; return 4; }
         if (!strcmp((const char *)a, "/dev/input")) {
-            CHECK(lcd && !file && !alloc && shown == 1);
+            CHECK(lcd);
+            if (b & O_NONBLOCK) { CHECK(file && alloc && !shown); ++input; return 7; }
+            CHECK(!file && !alloc && shown == 1);
             ++input;
             return fail_input ? SYS_ENOMEM : 5;
         }
         if (!strcmp((const char *)a, "/dev/tty")) return tty ? 6 : SYS_ENODEV;
         break;
     case SYS_READ:
+        if (a == 7) return SYS_EAGAIN;
         if (a == 5) {
             struct nn_input_event *e = (void *)b;
             *e = (struct nn_input_event){ .type = NN_INPUT_PAD, .code = 5, .value = (uint8_t)reads++ };
@@ -77,7 +81,7 @@ int main(void)
     fail_input = 1;
     play("play-lcd", "/pic.nnv", 1, 1, 0);
     CHECK_EQ_INT(delay, 2500);
-    play("play-lcd", "/pic.nnv", 2, 0, 0);  /* videos return on EOF */
+    play("play-lcd", "/pic.nnv", 2, 1, 0);  /* videos return on EOF */
     play("play", "-", 1, 0, 0);            /* pipe without TTY still doesn't wait */
     tty = 1;
     play("play", "/pic.nnv", 1, 0, 1);      /* preserve shell Enter behavior */

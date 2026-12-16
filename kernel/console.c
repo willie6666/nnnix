@@ -765,7 +765,7 @@ void console_poll(int ready)
     if (k) {
         mutex_lock(&lcd_lock);
         int action = menu_key(menu, k);
-        if (action == MENU_LOAD || action == MENU_SCAN) menu->busy = action;
+        if (action == MENU_LOAD) menu->busy = action;
         mutex_unlock(&lcd_lock);
         if (action == MENU_SHELL) { hide_menu(); start_shell(); return; }
         if (action == MENU_FONT) console_text_size(!small);

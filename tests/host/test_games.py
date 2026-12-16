@@ -552,7 +552,7 @@ with tempfile.TemporaryDirectory() as d:
     track('source menu drawing', 'sources', 'menu_row', 'game_big', 'draw')
     track('source menu gray LCD write', 'sources', 'gray_show', 'game_write_page')
     track('folder picker handoff', 'sources', 'pick_path', 'menu_child')
-    track('song search handoff', 'choose', 'find_song', 'menu_child')
+    track('song search handoff', 'find_song', 'menu_child')
     track('folder picker listing', 'browse', 'picks_load', entry='cmd_picker')
     track('folder picker drawing', 'browse', 'menu_row', 'game_big', 'draw', entry='cmd_picker')
 

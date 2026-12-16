@@ -935,13 +935,15 @@ SCREEN static int find_song(void)
     return e;
 }
 
-/* The list until a chart is chosen (1, open in chart) or Esc (0). */
-SCREEN static int choose(unsigned *selected_entry)
+/* List result: Esc (0), chart opened (1), or launch Find (2). */
+SCREEN static int choose(unsigned *selected_entry, int find_error)
 {
-    unsigned sel = refresh(*selected_entry), top = 0;
+    unsigned sel = refresh(*selected_entry), top = follow_row(0, sel, ROWS);
     uint32_t repeat_at = 0, since = sys_uptime(), note_until = 0, typed_at = 0;
     int current = -1, previewing = 0, searching = 0;
     char note[24];
+    if (find_error) { strcpy(note, "FIND UNAVAILABLE"); note_until = since + 1500u; }
+    int result = 0;
     game_pad_map(6, GAME_FIND);
     game_typing(1);
     menu_mouse_start();
@@ -965,17 +967,9 @@ SCREEN static int choose(unsigned *selected_entry)
         }
         int mouse = menu_input();
         if (pressed & GAME_FIND) {
-            sound_set(0, 0);
-            close_chart();
-            int e = find_song();
-            if (list_error) break;
-            game_typing(1);
-            menu_mouse_start();
-            current = -1;
-            previewing = 0;
-            if (e > 0) searching = 1, typed_at = sys_uptime() - SEARCH_DELAY;
-            if (e < 0) { strcpy(note, "FIND UNAVAILABLE"); note_until = sys_uptime() + 1500u; }
-            continue;
+            *selected_entry = shown_n ? shown[sel] : ~0u;
+            result = 2;
+            break;                    /* unwind before entering the NXE loader */
         }
         if (pressed & GAME_QUIT || mouse & NN_MOUSE_RIGHT) {
             if (!query[0]) break;
@@ -1058,7 +1052,7 @@ SCREEN static int choose(unsigned *selected_entry)
     menu_mouse_stop();
     game_typing(0);
     game_pad_map(6, GAME_KNOB);
-    return 0;
+    return result;
 }
 
 /* --- the sources ------------------------------------------------------------ */
@@ -1372,7 +1366,18 @@ int cmd_slide(int argc, char **argv)
             if (!menu) status = 1;
         } else {
             unsigned selected = ~0u;                     /* none yet: the top of the list */
-            while (choose(&selected)) {
+            int find_error = 0;
+            for (;;) {
+                int choice = choose(&selected, find_error);
+                if (!choice) break;
+                find_error = 0;
+                if (choice == 2) {
+                    int e = find_song();
+                    if (list_error) { status = 1; break; }
+                    search();  /* includes any USB edits queued before Find */
+                    find_error = e < 0;
+                    continue;
+                }
                 play_chart(&r, 1);
                 close_chart();
             }
@@ -1381,6 +1386,7 @@ int cmd_slide(int argc, char **argv)
         }
         if (list) sys_free(list);
         list = 0;
+        if (status && list_error) break;
     }
     gray_off();
     sound_stop();

@@ -39,6 +39,7 @@ struct tty {
 /* Idle logout (sysctl idle_logout): a terminal read with no input for this
  * many seconds returns end of file, so a waiting shell logs out. 0: never.
  * Readers check it every second, so a change also applies to them. */
+#define TTY_IDLE_MAX_SECONDS (7u * 86400u)
 extern volatile uint32_t tty_idle_logout_s;
 
 void tty_init(struct tty *t, const struct tty_ops *ops, void *ctx);

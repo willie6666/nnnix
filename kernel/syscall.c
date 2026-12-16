@@ -241,7 +241,7 @@ static int32_t sys_sysctl_k(int32_t key, int32_t value)
         r = console_mode(value);
         break;
     case NN_CTL_IDLE_LOGOUT:
-        if (value > 7 * 86400) break;
+        if (value > (int32_t)TTY_IDLE_MAX_SECONDS) break;
         if (value >= 0 && (uint32_t)value != tty_idle_logout_s) {
             tty_idle_logout_s = (uint32_t)value;
             kprintf("tty: idle logout %s%d s\n", value ? "after " : "off, ", (int)value);

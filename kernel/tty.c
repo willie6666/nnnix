@@ -103,7 +103,9 @@ int tty_read_owned(struct tty *t, char *buf, size_t n)
     if (take_interrupt(t)) goto interrupted;
     while (t->rpos >= t->rlen) {
         /* Wait at most 1 s at a time, so a changed idle_logout applies to waiting readers too. */
-        uint32_t limit = tty_idle_logout_s * 1000u, idle = jiffies - idle_since, wait = 1000u;
+        uint32_t secs = tty_idle_logout_s, idle = jiffies - idle_since, wait = 1000u;
+        if (secs > TTY_IDLE_MAX_SECONDS) secs = TTY_IDLE_MAX_SECONDS;
+        uint32_t limit = secs * 1000u;
         if (limit && idle >= limit) {                 /* idle: end of file, the shell logs out */
             static const char msg[] = "\r\nidle timeout\r\n";
             out(t, msg, sizeof msg - 1);

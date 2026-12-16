@@ -11,12 +11,19 @@ void mutex_unlock(struct mutex *m) { (void)m; }
 static struct tty tty;
 static const unsigned char *input;
 static char output[256];
+static uint32_t idle_step, last_wait;
 static unsigned calls, interrupt_at, interrupt_byte, poll_hangup, output_len;
 
 static int get(void *ctx, uint32_t timeout)
 {
     (void)ctx;
     ++calls;
+    if (idle_step) {
+        last_wait = timeout;
+        jiffies += idle_step;
+        idle_step = 0;
+        return TTY_TIMEOUT;
+    }
     if (calls == interrupt_at) {
         tty_interrupt(&tty); jiffies += timeout;
         return interrupt_byte && *input ? *input++ : TTY_TIMEOUT;
@@ -39,6 +46,7 @@ static void setup(const char *text)
     tty_init(&tty, &ops, 0);
     input = (const unsigned char *)text;
     calls = interrupt_at = interrupt_byte = poll_hangup = output_len = jiffies = 0;
+    tty_idle_logout_s = idle_step = last_wait = 0;
     output[0] = 0;
 }
 
@@ -197,5 +205,18 @@ int main(void)
     tty_interrupt(&tty);
     CHECK_EQ_INT(tty_interrupted(&tty), 1);
     CHECK_EQ_INT(tty_interrupted(&tty), 0);
+    setup("");
+    jiffies = UINT32_MAX - 300u;
+    tty_idle_logout_s = TTY_IDLE_MAX_SECONDS;
+    idle_step = tty_idle_logout_s * 1000u;
+    CHECK_EQ_INT(tty_read(&tty, buf, sizeof buf), 0);
+    CHECK_EQ_INT(last_wait, 1000);
+    CHECK(strstr(output, "idle timeout"));
+    setup("z\n");
+    tty_idle_logout_s = UINT32_MAX / 1000u + 1u;
+    idle_step = 1000;  /* malformed internal configuration cannot expire early */
+    CHECK_EQ_INT(tty_read(&tty, buf, sizeof buf), 2);
+    CHECK_EQ_INT(last_wait, 1000);
+    CHECK(!memcmp(buf, "z\n", 2));
     return check_summary("test_tty_io");
 }

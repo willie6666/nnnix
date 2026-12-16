@@ -256,7 +256,7 @@ HOST_TESTS += build/host/test_net build/host/test_vfs_path build/host/test_stdio
 HOST_TESTS += build/host/test_nnfont
 HOST_TESTS += build/host/test_audio_driver
 HOST_TESTS += build/host/test_nngray
-HOST_TESTS += build/host/test_lcd build/host/test_lcdmode
+HOST_TESTS += build/host/test_lcd build/host/test_lcdmode build/host/test_rtc
 HOST_TESTS += build/host/test_lcdphase build/host/test_graysync build/host/test_grayshow
 HOST_TESTS += build/host/test_grayfreq build/host/test_menu build/host/test_play
 HOST_TESTS += build/host/test_textinput build/host/test_rescue
@@ -326,6 +326,10 @@ build/host/test_grayshow: tests/host/test_grayshow.c sdk/examples/grayshow.c sdk
 build/host/test_lcd: tests/host/test_lcd.c drivers/lcd.c
 	@mkdir -p build/host
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
+
+build/host/test_rtc: tests/host/test_rtc.c drivers/rtc.c lib/time.c
+	@mkdir -p build/host
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $< lib/time.c -o $@
 
 build/host/test_lcdmode: tests/host/test_lcdmode.c kernel/console.c
 	@mkdir -p build/host

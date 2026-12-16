@@ -9,12 +9,14 @@
 #define ACCESS_KEY 0xa965u
 #define LXT_WAIT_MS 5000u
 
-enum { STARTING, RUNNING, NO_CRYSTAL };
+enum { STARTING, INIT_SENT, ACCESS_SENT, RUNNING, SOFT_ONLY };
 static uint8_t state;
+static uint32_t startup_at;
 static uint32_t soft_base, soft_at;  /* time_now() = soft_base + (jiffies - soft_at) / 1000 */
 
 void rtc_init(void)
 {
+    startup_at = jiffies;
     regs_unlock();
     CLK_PWRCON |= BIT(1);                          /* 32.768 kHz crystal on */
     CLK_APBCLK |= BIT(1);                          /* RTC register clock */
@@ -57,7 +59,7 @@ static void soft_set(uint32_t t)
 
 void rtc_poll(void)
 {
-    if (state != STARTING) {
+    if (state >= RUNNING) {
         /* Fold elapsed seconds in so jiffies wrapping (49 days) does not matter. */
         uint32_t s = irq_save();
         uint32_t secs = (jiffies - soft_at) / 1000u;
@@ -66,25 +68,34 @@ void rtc_poll(void)
         irq_restore(s);
         return;
     }
-    if (CLK_CLKSTATUS & BIT(1)) {
-        if (!(RTC_INIR & 1u)) {                    /* first start since power-on */
-            RTC_INIR = INIT_KEY;
-            for (uint32_t start = jiffies; !(RTC_INIR & 1u) && jiffies - start < 100u;) { }
-        }
-        if (!(RTC_INIR & 1u)) return;
-        if (!(RTC_TSSR & 1u)) {
-            if (access()) return;
-            RTC_TSSR = 1u;                         /* 24-hour mode */
-        }
-        state = RUNNING;
-        soft_set(rtc_read());
-        char buf[20];
-        nn_format_time(soft_base, buf);
-        kprintf("rtc: 32.768 kHz crystal running, %s UTC\n", buf);
-    } else if (jiffies > LXT_WAIT_MS) {
-        state = NO_CRYSTAL;
-        kprintf("rtc: no 32.768 kHz crystal, keeping time with the system timer\n");
+    /* KD polls about once a second. Issue each setup request once and
+     * wait for acknowledgement on a later poll, never busy-wait here. */
+    if (jiffies - startup_at >= LXT_WAIT_MS) {
+        state = SOFT_ONLY;
+        kprintf("rtc: hardware clock did not start, keeping time with the system timer\n");
+        return;
     }
+    if (!(CLK_CLKSTATUS & BIT(1))) return;
+    if (!(RTC_INIR & 1u)) {
+        if (state == STARTING) {
+            RTC_INIR = INIT_KEY;
+            state = INIT_SENT;
+        }
+        return;
+    }
+    if (!(RTC_TSSR & 1u)) {
+        if (state != ACCESS_SENT) {
+            RTC_AER = ACCESS_KEY;
+            state = ACCESS_SENT;
+        }
+        if (!(RTC_AER & BIT(16))) return;
+        RTC_TSSR = 1u;                            /* 24-hour mode */
+    }
+    state = RUNNING;
+    soft_set(rtc_read());
+    char buf[20];
+    nn_format_time(soft_base, buf);
+    kprintf("rtc: 32.768 kHz crystal running, %s UTC\n", buf);
 }
 
 uint32_t time_now(void)

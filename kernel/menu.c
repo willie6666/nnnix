@@ -428,12 +428,18 @@ __attribute__((noinline)) static void pinout(struct canvas *c, unsigned r)
         nn_snprintf(status, sizeof status, "%s  INT %c", device(r), board_module_int(r) ? 'H' : 'L');
         header(c, devices[r], status);
     } else header(c, devices[r], device(r));
-    if (r < 2) {
-        row(c, 0, 0, r ? "SCK / D5" : "SCK", "PC9");
-        row(c, 1, 0, "MISO / MOSI", "PC10/11");
-        row(c, 2, 0, r ? "D3 / INT" : "CS / INT", r ? "PC8/PB14" : "PB10/PB2");
-        row(c, 3, 0, r ? "D7 / D6" : "RESET", r ? "MISO/MOSI" : "PB8");
-    } else if (r == 2) {
+    static const char *const pins[3][4][2] = {
+        { { "SCK", "PC9" }, { "MISO / MOSI", "PC10/11" },
+          { "CS / INT", "PB10/PB2" }, { "RESET", "PB8" } },
+        { { "SCK / D5", "PC9" }, { "MISO / MOSI", "PC10/11" },
+          { "D3 / INT", "PC8/PB14" }, { "D7 / D6", "MISO/MOSI" } },
+        { { "Keypad", "PA0-5" }, { "SW / VR1", "PB15/PA7" },
+          { "LCD", "PD8/9/11" }, { "Flash", "PD0-3" } },
+    };
+    if (r != 2) {
+        const char *const (*page)[2] = pins[r > 2 ? 2 : r];
+        for (unsigned i = 0; i < 4; ++i) row(c, i, 0, page[i][0], page[i][1]);
+    } else {
         struct uart1_stats u;
         uart1_stats(&u);
         char s[16];
@@ -443,11 +449,6 @@ __attribute__((noinline)) static void pinout(struct canvas *c, unsigned r)
         row(c, 2, 0, "RX bytes", s);
         nn_snprintf(s, sizeof s, "%u", (unsigned)(u.errors + u.drops + input_bad_bytes()));
         row(c, 3, 0, "Bad/drop", s);
-    } else {
-        row(c, 0, 0, "Keypad", "PA0-5");
-        row(c, 1, 0, "SW / VR1", "PB15/PA7");
-        row(c, 2, 0, "LCD", "PD8/9/11");
-        row(c, 3, 0, "Flash", "PD0-3");
     }
     footer(c, "EXPECTED PINS  4/6 NEXT  1 BACK");
 }

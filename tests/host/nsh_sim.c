@@ -26,6 +26,7 @@ static FILE *lcd_file;
 static int lcd_busy, lcd_fail_write, lcd_fail_seek, lcd_short_write;
 static int launch_result = SYS_ENOSYS;
 static int model_children, child_status, trace_exec, next_pid = 10;
+static int fail_exec_at, exec_calls;
 static int native_sum, sum_pid, sum_status;
 static FILE *redirected;
 
@@ -80,6 +81,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     case SYS_EXEC: {
         if (!model_children) return SYS_ENOSYS;
         const struct nn_exec *req = (const struct nn_exec *)a;
+        if (++exec_calls == fail_exec_at) return SYS_ENOMEM;
         int loader = (int)host_syscall(SYS_OPEN, (intptr_t)req->path, O_RDONLY, 0);
         if (loader < 0) return loader;
         drop(loader);
@@ -104,8 +106,13 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     }
     case SYS_WAIT:
         if (!model_children) return SYS_ENOSYS;
+        if (fail_exec_at) printf("wait: %d\n", (int)a);
         *(int *)b = a == sum_pid ? sum_status : child_status;
         return a;
+    case SYS_KILL:
+        if (!model_children) return SYS_ENOSYS;
+        if (fail_exec_at) printf("kill: %d\n", (int)a);
+        return 0;
     case SYS_LAUNCH: {
         const struct nn_exec *req = (const struct nn_exec *)a;
         if (req->fd_in != -1 || req->fd_out != -1 || req->argc < 1) abort();
@@ -267,6 +274,7 @@ int main(int argc, char **argv)
         if (!strcmp(argv[i], "--nxe")) nxe = 1;
         else if (!strcmp(argv[i], "--children")) model_children = 1;
         else if (!strcmp(argv[i], "--trace-exec")) trace_exec = 1;
+        else if (!strcmp(argv[i], "--oom-second-exec")) fail_exec_at = 2;
         else if (!strcmp(argv[i], "--native-sum")) native_sum = 1;
         else if (!strcmp(argv[i], "--child-error")) child_status = 1;
         else if (!strcmp(argv[i], "--launch-ok")) launch_result = 23;

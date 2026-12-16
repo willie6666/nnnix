@@ -127,6 +127,20 @@ class ShellTests(unittest.TestCase):
         self.assertNotIn('exec:', out)
         self.assertEqual(dest.read_text(), 'keep this')
 
+    def test_pipeline_second_stage_oom_reaps_first_and_keeps_shell_usable(self):
+        (self.root / 'bin').mkdir()
+        self.file('bin/stage', '')
+        first = self.root / 'first'
+        status = self.run_shell(f'stage > {first} | stage\necho status=$?\necho still-running',
+                                '--children', '--trace-exec', '--oom-second-exec',
+                                '--fs-root', str(self.root))
+        self.assertIn('cannot start', status)
+        self.assertIn('status=1', status)
+        self.assertIn('still-running', status)
+        self.assertEqual(re.findall(r'(kill|wait): (\d+)', status), [('kill', '11'), ('wait', '11')])
+        # A side effect that stage one already made cannot be rolled back.
+        self.assertEqual(first.read_text(), 'child')
+
     def test_tail_alias_uses_head_with_original_arguments(self):
         (self.root / 'bin').mkdir()
         (self.root / 'usr/share/help').mkdir(parents=True)

@@ -86,6 +86,20 @@ uint8_t ch376_close(int update_size)
     return CH376_OK;
 }
 uint8_t ch376_zero_size(const char *name) { (void)name; if (cur < 0) return CH376_TIMEOUT; live = disk[cur].size = 0; return CH376_OK; }
+static unsigned rename_calls;
+static uint8_t rename_error;
+uint8_t ch376_rename_open(const char *from, const char *to)
+{
+    ++rename_calls;
+    if (rename_error) return rename_error;
+    if (cur < 0 || strcmp(strrchr(disk[cur].path, '/') + 1, from)) return CH376_BAD_DATA;
+    char new_path[NN_PATH_MAX];
+    strcpy(new_path, disk[cur].path);
+    strcpy(strrchr(new_path, '/') + 1, to);
+    if (find(new_path) >= 0) return CH376_BAD_DATA;
+    strcpy(disk[cur].path, new_path);
+    return CH376_OK;
+}
 uint8_t ch376_file_size(uint32_t *size) { *size = live; return CH376_OK; }
 uint8_t ch376_byte_locate(uint32_t offset) { ++locates; pos = offset > live ? live : offset; return CH376_OK; }
 uint8_t ch376_write(const void *buf, uint32_t len)
@@ -402,5 +416,38 @@ int main(void)
         CHECK_EQ_INT(commands, before_commands);
         CHECK_EQ_INT(disk[find("/WRAP.TXT")].size, 0);
     }
+    /* Mount operation reached by vfs_rename(): same-parent only, and
+     * suffix/letter case is normalized without replacing anything. */
+    int id = add("/REN.TXT", 0);
+    CHECK(id >= 0);
+    memcpy(disk[id].data, "abc", 3);
+    disk[id].size = 3;
+    CHECK_EQ_INT(usbfs_ops.rename(&usb, "/ren.txt", "/REN.TXT"), 0);
+    CHECK_EQ_INT(rename_calls, 0);
+    CHECK_EQ_INT(usbfs_ops.rename(&usb, "/none.txt", "/NONE.TXT"), SYS_ENOENT);
+    CHECK_EQ_INT(usbfs_ops.rename(&usb, "/ren.txt", "/L/NEW.TXT"), SYS_EXDEV);
+    CHECK_EQ_INT(usbfs_ops.rename(&usb, "/ren.txt", "/L"), SYS_EEXIST);
+    CHECK_EQ_INT(usbfs_ops.rename(&usb, "/L", "/NEW"), SYS_EISDIR);
+    CHECK_EQ_INT(usbfs_ops.rename(&usb, "/ren.txt", "/TOOLONGNAME.TXT"), SYS_ENAMETOOLONG);
+    CHECK_EQ_INT(open_file("/ren.txt", O_RDONLY, &a), 0);
+    CHECK_EQ_INT(usbfs_ops.rename(&usb, "/ren.txt", "/NEW.TXT"), SYS_EBUSY);
+    CHECK_EQ_INT(usbfs_ops.close(&a), 0);
+    CHECK_EQ_INT(rename_calls, 0);
+    rename_error = CH376_UNSUPPORTED;
+    CHECK_EQ_INT(usbfs_ops.rename(&usb, "/ren.txt", "/NEW.TXT"), SYS_ENOTSUP);
+    rename_error = CH376_READONLY;
+    CHECK_EQ_INT(usbfs_ops.rename(&usb, "/ren.txt", "/NEW.TXT"), SYS_EROFS);
+    rename_error = CH376_TIMEOUT;
+    CHECK_EQ_INT(usbfs_ops.rename(&usb, "/ren.txt", "/NEW.TXT"), SYS_EIO);
+    CHECK_EQ_INT(find("/REN.TXT"), id);
+    CHECK_EQ_INT(find("/NEW.TXT"), -1);
+    rename_error = 0;
+    CHECK_EQ_INT(usbfs_ops.rename(&usb, "/ren.txt", "/NEW.TXT"), 0);
+    CHECK_EQ_INT(find("/REN.TXT"), -1);
+    CHECK_EQ_INT(find("/NEW.TXT"), id);
+    CHECK_EQ_INT(open_file("/NEW.TXT", O_RDONLY, &a), 0);
+    CHECK_EQ_INT(usbfs_ops.read(&a, buf, 3), 3);
+    CHECK(!memcmp(buf, "abc", 3));
+    CHECK_EQ_INT(usbfs_ops.close(&a), 0);
     return check_summary("test_usbfs");
 }

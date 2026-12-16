@@ -253,6 +253,16 @@ int main(void)
     screen("Video Player");
     m.row = 3;
     screen("File Manager");
+    screen("Open");
+    /* Selected row: black pixels between the 12-character title and the
+     * right-aligned Open hint. A longer hint would intrude into this gap. */
+    uint8_t app_lo[LCD_FRAME], app_hi[LCD_FRAME];
+    menu_render(&m, app_lo, app_hi, 0, 0);
+    unsigned gap = 1;
+    for (unsigned y = 47; y <= 53; ++y)
+        for (unsigned x = 81; x < 100; ++x)
+            gap &= (app_lo[(y / 8) * 128 + x] & app_hi[(y / 8) * 128 + x]) >> (y % 8) & 1u;
+    CHECK(gap);
     CHECK_EQ_INT(menu_key(&m, 5), MENU_LOAD);
     CHECK_EQ_INT(menu_finish_load(&m), 0);
     CHECK(!strcmp(launch_path, "/bin/picker"));

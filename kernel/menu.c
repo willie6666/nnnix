@@ -552,7 +552,7 @@ size_t menu_render(const struct menu *m, uint8_t *pixels, uint8_t *hi, char *tex
         };
         static const char *const info[][5] = {
             { ".nns", "Arcade", "Blocks", "Arcade", "MC 1.8" },
-            { ".nnv", "Timer", "1-9", ".nnv/.nns" }
+            { ".nnv", "Timer", "1-9", "Open" }
         };
         int i = m->page == APPS, first = i ? 0 : m->first;
         header(c, tiles[m->tile], "QUICK START");

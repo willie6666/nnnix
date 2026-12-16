@@ -7,12 +7,14 @@ Keys 2/8 move, 5 edits, 3 inserts a blank line, 7 deletes a draft line,
 Mouse controls are in the bottom bar. With changes pending, the exit prompt
 offers 9 Save and exit, 5 Discard, or 1 Back to editing.
 
-Internal files save atomically. Nothing is written until Save; exiting with
+Internal files save atomically and refuse to overwrite after a concurrent
+filesystem change. If this happens, exit and reopen the file before
+continuing. Nothing is written until Save; exiting with
 unsaved edits asks before discarding. USB saves verify a new copy first, then journal the swap. The .BAK is
 deleted only after the replacement is read back. After an interrupted
 save, reconnect the same USB and reopen File Manager (or run edit --recover).
 If backup cleanup is pending, Save retries it without discarding your draft.
 A USB removed while editing must be reopened before it can be saved.
 If asked to update firmware, reboot into the installed update before
-editing USB files. Supports
+editing files. Supports
 printable ASCII and LF, up to 1024 bytes and 95 characters per line.

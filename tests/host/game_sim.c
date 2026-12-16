@@ -384,6 +384,34 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         int is_dir;
         return sim_fileguard((const char *)a, (struct nn_fileguard *)b, &is_dir);
     }
+    case SYS_REPLACEFILE: {
+        if (getenv("NNNIX_SIM_OLD_REPLACE")) return SYS_ENOSYS;
+        const char *path = (const char *)a;
+        struct nn_fileguard *want = (struct nn_fileguard *)b, now;
+        const struct nn_filedata *data = (const struct nn_filedata *)c;
+        int is_dir;
+        char full[512];
+        const char *hp = host_path(path, full, sizeof full);
+        if (getenv("NNNIX_SIM_EDIT_CHANGED")) {
+            FILE *other = fopen(hp, "wb");
+            if (!other) return SYS_EIO;
+            fputs("external version\n", other);
+            fclose(other);
+            ++sim_fs_rev;
+        }
+        int e = sim_fileguard(path, &now, &is_dir);
+        if (e < 0) return e;
+        if (is_dir || now.media || data->size > 1024) return SYS_EINVAL;
+        if (want->size != now.size || want->revision != now.revision ||
+            want->media != now.media || want->path_tag != now.path_tag) return SYS_EBUSY;
+        if (getenv("NNNIX_SIM_EDIT_FAIL_SAVE")) return SYS_EIO;
+        FILE *file = fopen(hp, "wb");
+        if (!file) return SYS_EIO;
+        size_t wrote = fwrite(data->data, 1, data->size, file);
+        if (fclose(file) || wrote != data->size) return SYS_EIO;
+        ++sim_fs_rev;
+        return sim_fileguard(path, want, &is_dir);
+    }
     case SYS_MUTATE: {
         if (getenv("NNNIX_SIM_OLD_FS")) return SYS_ENOSYS;
         const char *path = (const char *)a;

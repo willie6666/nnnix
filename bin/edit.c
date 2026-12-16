@@ -9,7 +9,8 @@
 #define LINE_MAX 95u
 static char doc[DOC_MAX + 1], line[LINE_MAX + 2], path[NN_PATH_MAX];
 static unsigned len, final_lf, saved_len;
-static uint32_t saved_crc, usb_media;
+static uint32_t saved_crc;
+static struct nn_fileguard document;
 
 static int open_doc(const char *p)
 {
@@ -19,12 +20,9 @@ static int open_doc(const char *p)
     int e = sys_stat(p, &st);
     if (e < 0) return e;
     if (st.type != NN_TYPE_FILE || st.size > DOC_MAX) return SYS_EINVAL;
-    usb_media = 0;
-    if (usb) {
-        e = sys_fileguard(p, &start);
-        if (e < 0) return e;
-        if (!start.media || start.size != st.size) return SYS_EBUSY;
-    }
+    e = sys_fileguard(p, &start);
+    if (e < 0) return e;
+    if (!!start.media != usb || start.size != st.size) return SYS_EBUSY;
     int fd = sys_open(p, O_RDONLY);
     if (fd < 0) return fd;
     while (len < sizeof doc) {
@@ -36,14 +34,10 @@ static int open_doc(const char *p)
     if (e < 0 || closed < 0) return SYS_EIO;
     if (len > DOC_MAX) return SYS_EINVAL;
     if (len != st.size) return SYS_EIO;
-    if (usb) {
-        struct nn_fileguard now;
-        e = sys_fileguard(p, &now);
-        if (e < 0) return e;
-        if (now.media != start.media || now.revision != start.revision ||
-            now.size != start.size || now.path_tag != start.path_tag) return SYS_EBUSY;
-        usb_media = now.media;
-    }
+    e = sys_fileguard(p, &document);
+    if (e < 0) return e;
+    if (document.media != start.media || document.revision != start.revision ||
+        document.size != start.size || document.path_tag != start.path_tag) return SYS_EBUSY;
     unsigned col = 0;
     for (unsigned i = 0; i < len; ++i) {
         unsigned ch = (uint8_t)doc[i];
@@ -62,19 +56,15 @@ static int save_doc(int usb)
     if (usb) {
         if (final_lf) doc[len] = '\n';
         unsigned n = len + final_lf;
-        int e = usbedit_save(path, usb_media, saved_crc, saved_len, doc, n);
+        int e = usbedit_save(path, document.media, saved_crc, saved_len, doc, n);
         if (!e || e == SYS_EAGAIN) {
             saved_crc = usbedit_crc(0, doc, n);
             saved_len = n;
         }
         return e;
     }
-    char temp[NN_PATH_MAX];
-    int fd = nn_save_open(path, temp);
-    if (fd < 0) return fd;
     if (final_lf) doc[len] = '\n';
-    int e = nn_write_all(fd, doc, len + final_lf);
-    return nn_save_finish(fd, path, temp, e < 0 ? e : 0);
+    return sys_replacefile(path, &document, doc, len + final_lf);
 }
 
 static unsigned count_lines(void)
@@ -196,7 +186,7 @@ int cmd_edit(int argc, char **argv)
     int e = open_doc(path);
     if (e < 0) {
         game_close();
-        if (usb && e == SYS_ENOSYS) { puts("edit: update firmware for USB editing"); return 4; }
+        if (e == SYS_ENOSYS) { puts("edit: update firmware for safe editing"); return 4; }
         printf("edit: expected a readable ASCII/LF file (1 KiB, 95 columns): %s\n", errstr(e));
         return 2;
     }
@@ -271,7 +261,8 @@ save:
             if (exit_save && (!e || (usb && e == SYS_EAGAIN))) break;
             if (!e) { dirty = 0; note = "SAVED"; }
             else if (usb && e == SYS_EAGAIN) { dirty = 0; note = "SAVED; CLEANUP PENDING"; }
-            else if (usb && e == SYS_ENOSYS) note = "UPDATE FIRMWARE";
+            else if (e == SYS_ENOSYS) note = "UPDATE FIRMWARE";
+            else if (!usb && (e == SYS_EBUSY || e == SYS_ENOENT)) note = "FILE CHANGED; NOT SAVED";
             else if (usb && e == SYS_ENOTSUP) note = "USB RENAME REFUSED";
             else if (usb && (e == SYS_EBUSY || e == SYS_ENODEV)) note = "USB CHECK FILE/DRIVE";
             else note = "SAVE FAILED";

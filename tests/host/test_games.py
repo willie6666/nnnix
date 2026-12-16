@@ -604,6 +604,17 @@ check((r.returncode, edit_doc.read_bytes()) == (0, b'first\nupdated\n'),
 r = edit_cmd('100:pad7', '220:pad9', '350:esc', '500:enter', NNNIX_SIM_EDIT_FAIL_SAVE='1')
 check((r.returncode, edit_doc.read_bytes()) == (0, b'first\nupdated\n') and
       not list(edit_doc.parent.glob('.nn*')), f'GUI editor retains original and cleans failed stage: {r}')
+r = edit_cmd('100:pad7', '220:pad9', '350:esc', '500:enter', NNNIX_SIM_EDIT_CHANGED='1')
+check((r.returncode, edit_doc.read_bytes()) == (0, b'external version\n'),
+      f'GUI editor does not overwrite a concurrent version: {r}')
+r = edit_cmd('100:pad7', '220:pad9', '350:esc', '500:enter', NNNIX_SIM_OLD_REPLACE='1')
+check((r.returncode, edit_doc.read_bytes()) == (0, b'external version\n'),
+      f'GUI editor refuses unguarded replacement on older firmware: {r}')
+edit_doc.write_bytes(b'one\ntwo\nthree\n')
+r = edit_cmd('100:pad7', '220:pad9', '350:pad7', '500:pad9', '650:esc')
+check((r.returncode, edit_doc.read_bytes()) == (0, b'three\n'),
+      f'GUI editor can save twice with the guard of its own committed version: {r}')
+
 edit_doc.write_bytes(b'broken\x00tail')
 r = edit_cmd('100:pad9', '220:esc')
 check((r.returncode, edit_doc.read_bytes()) == (2, b'broken\x00tail'),

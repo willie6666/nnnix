@@ -111,24 +111,6 @@ static int32_t sys_uname_k(char *buf, uint32_t len)
     return nn_snprintf(buf, len, "nnnix %s NUC140VE3CN", nnnix_version);
 }
 
-static int32_t sys_open_k(const char *path, int32_t flags) { return vfs_open(path, flags); }
-static int32_t sys_close_k(int32_t fd) { return vfs_close(fd); }
-static int32_t sys_lseek_k(int32_t fd, int32_t off, int32_t whence) { return vfs_lseek(fd, off, whence); }
-static int32_t sys_stat_k(const char *path, struct nn_stat *st) { return vfs_stat(path, st); }
-static int32_t sys_readdir_k(int32_t fd, struct nn_dirent *d) { return vfs_readdir(fd, d); }
-static int32_t sys_mkdir_k(const char *path) { return vfs_mkdir(path); }
-static int32_t sys_fileguard_k(const char *path, struct nn_fileguard *guard) { return vfs_fileguard(path, guard); }
-static int32_t sys_finish_move_k(const char *from, const char *to, const struct nn_moveguards *g)
-{ return vfs_finish_move(from, to, g); }
-static int32_t sys_replacefile_k(const char *path, struct nn_fileguard *guard, const struct nn_filedata *req)
-{ return vfs_replacefile(path, guard, req); }
-static int32_t sys_mutate_k(const char *path, const char *to, const struct nn_mutation *req) { return vfs_mutate(path, to, req); }
-static int32_t sys_unlink_k(const char *path) { return vfs_unlink(path); }
-static int32_t sys_rename_k(const char *from, const char *to) { return vfs_rename(from, to); }
-static int32_t sys_chdir_k(const char *path) { return vfs_chdir(path); }
-static int32_t sys_getcwd_k(char *buf, uint32_t n) { return vfs_getcwd(buf, n); }
-static int32_t sys_statfs_k(const char *path, struct nn_statfs *s) { return vfs_statfs(path, s); }
-static int32_t sys_dup2_k(int32_t fd, int32_t target) { return vfs_dup2(fd, target); }
 static int32_t sys_alloc_k(uint32_t n, uint32_t flags)
 {
     void *p = (flags & NN_ALLOC_LONG) ? kmalloc_high(n) : kmalloc(n);
@@ -196,8 +178,6 @@ int spawn_child(const struct nn_spawn *req, struct loaded_image *image, struct t
 }
 
 static int32_t sys_spawn_k(const struct nn_spawn *req) { return spawn_child(req, 0, 0); }
-static int32_t sys_exec_k(const struct nn_exec *req) { return exec_program(req); }
-static int32_t sys_launch_k(const struct nn_exec *req) { return launch_program(req); }
 static int32_t sys_fwupdate_k(const char *path, int32_t flags, struct nn_fwinfo *info)
 {
     if (!path && !info && !(flags & NN_FW_CANCEL)) return SYS_EINVAL;
@@ -216,7 +196,6 @@ static int32_t sys_kill_k(int32_t pid)
     int r = task_kill((uint16_t)pid);
     return r == -1 ? SYS_EINVAL : r;
 }
-static int32_t sys_pipe_k(int *fds) { return vfs_pipe(fds); }
 static int32_t sys_ttyintr_k(void) { return task_self()->tty ? tty_interrupted(task_self()->tty) : 0; }
 
 static int32_t sys_time_k(void) { return (int32_t)time_now(); }
@@ -230,14 +209,10 @@ static int32_t sys_isatty_k(int32_t fd)
 {
     return fd >= 0 && fd <= 2 && !vfs_fd_is_open(fd) && task_self()->tty ? 1 : 0;
 }
-static int32_t sys_socket_k(int32_t proto) { return sock_create(proto); }
-static int32_t sys_connect_k(int32_t fd, const struct nn_sockaddr *a) { return sock_connect(fd, a); }
 static int32_t sys_listen_k(int32_t fd, uint32_t port)
 {
     return port > UINT16_MAX ? SYS_EINVAL : sock_listen(fd, (uint16_t)port);
 }
-static int32_t sys_sockinfo_k(int32_t fd, struct nn_sockinfo *i) { return sock_info(fd, i); }
-static int32_t sys_netcfg_k(struct nn_netcfg *c, int32_t op) { return net_config(c, op); }
 
 _Static_assert(CONSOLE_OFF == NN_CONSOLE_OFF && CONSOLE_ASK == NN_CONSOLE_ASK && CONSOLE_ON == NN_CONSOLE_ON,
                "console modes differ from the system call interface");
@@ -277,10 +252,11 @@ static int32_t sys_sysctl_k(int32_t key, int32_t value)
     return r == SYS_ENOMEM ? r : r < 0 ? SYS_EINVAL : r;
 }
 
-static int32_t sys_mkfs_k(const char *path) { return vfs_mkfs(path); }
 
 static int32_t sys_invalid_k(void) { return SYS_ENOSYS; }
 
+/* Use subsystem functions directly where their argument and return types
+ * already match the SVC ABI. Keep wrappers where semantics differ. */
 static const uintptr_t table[SYS_COUNT] = {
     [SYS_EXIT] = (uintptr_t)sys_exit_k,
     [SYS_YIELD] = (uintptr_t)sys_yield_k,
@@ -294,42 +270,42 @@ static const uintptr_t table[SYS_COUNT] = {
     [SYS_KLOG] = (uintptr_t)sys_klog_k,
     [SYS_REBOOT] = (uintptr_t)sys_reboot_k,
     [SYS_UNAME] = (uintptr_t)sys_uname_k,
-    [SYS_OPEN] = (uintptr_t)sys_open_k,
-    [SYS_CLOSE] = (uintptr_t)sys_close_k,
-    [SYS_LSEEK] = (uintptr_t)sys_lseek_k,
-    [SYS_STAT] = (uintptr_t)sys_stat_k,
-    [SYS_READDIR] = (uintptr_t)sys_readdir_k,
-    [SYS_MKDIR] = (uintptr_t)sys_mkdir_k,
-    [SYS_FILEGUARD] = (uintptr_t)sys_fileguard_k,
-    [SYS_FINISH_MOVE] = (uintptr_t)sys_finish_move_k,
-    [SYS_REPLACEFILE] = (uintptr_t)sys_replacefile_k,
-    [SYS_MUTATE] = (uintptr_t)sys_mutate_k,
-    [SYS_UNLINK] = (uintptr_t)sys_unlink_k,
-    [SYS_RENAME] = (uintptr_t)sys_rename_k,
-    [SYS_CHDIR] = (uintptr_t)sys_chdir_k,
-    [SYS_GETCWD] = (uintptr_t)sys_getcwd_k,
-    [SYS_STATFS] = (uintptr_t)sys_statfs_k,
-    [SYS_DUP2] = (uintptr_t)sys_dup2_k,
+    [SYS_OPEN] = (uintptr_t)vfs_open,
+    [SYS_CLOSE] = (uintptr_t)vfs_close,
+    [SYS_LSEEK] = (uintptr_t)vfs_lseek,
+    [SYS_STAT] = (uintptr_t)vfs_stat,
+    [SYS_READDIR] = (uintptr_t)vfs_readdir,
+    [SYS_MKDIR] = (uintptr_t)vfs_mkdir,
+    [SYS_FILEGUARD] = (uintptr_t)vfs_fileguard,
+    [SYS_FINISH_MOVE] = (uintptr_t)vfs_finish_move,
+    [SYS_REPLACEFILE] = (uintptr_t)vfs_replacefile,
+    [SYS_MUTATE] = (uintptr_t)vfs_mutate,
+    [SYS_UNLINK] = (uintptr_t)vfs_unlink,
+    [SYS_RENAME] = (uintptr_t)vfs_rename,
+    [SYS_CHDIR] = (uintptr_t)vfs_chdir,
+    [SYS_GETCWD] = (uintptr_t)vfs_getcwd,
+    [SYS_STATFS] = (uintptr_t)vfs_statfs,
+    [SYS_DUP2] = (uintptr_t)vfs_dup2,
     [SYS_ALLOC] = (uintptr_t)sys_alloc_k,
     [SYS_FREE] = (uintptr_t)sys_free_k,
     [SYS_GROW] = (uintptr_t)sys_grow_k,
     [SYS_SPAWN] = (uintptr_t)sys_spawn_k,
     [SYS_WAIT] = (uintptr_t)sys_wait_k,
     [SYS_KILL] = (uintptr_t)sys_kill_k,
-    [SYS_PIPE] = (uintptr_t)sys_pipe_k,
+    [SYS_PIPE] = (uintptr_t)vfs_pipe,
     [SYS_TTYINTR] = (uintptr_t)sys_ttyintr_k,
     [SYS_TIME] = (uintptr_t)sys_time_k,
     [SYS_STIME] = (uintptr_t)sys_stime_k,
     [SYS_ISATTY] = (uintptr_t)sys_isatty_k,
-    [SYS_SOCKET] = (uintptr_t)sys_socket_k,
-    [SYS_CONNECT] = (uintptr_t)sys_connect_k,
+    [SYS_SOCKET] = (uintptr_t)sock_create,
+    [SYS_CONNECT] = (uintptr_t)sock_connect,
     [SYS_LISTEN] = (uintptr_t)sys_listen_k,
-    [SYS_SOCKINFO] = (uintptr_t)sys_sockinfo_k,
-    [SYS_NETCFG] = (uintptr_t)sys_netcfg_k,
+    [SYS_SOCKINFO] = (uintptr_t)sock_info,
+    [SYS_NETCFG] = (uintptr_t)net_config,
     [SYS_SYSCTL] = (uintptr_t)sys_sysctl_k,
-    [SYS_MKFS] = (uintptr_t)sys_mkfs_k,
-    [SYS_EXEC] = (uintptr_t)sys_exec_k,
-    [SYS_LAUNCH] = (uintptr_t)sys_launch_k,
+    [SYS_MKFS] = (uintptr_t)vfs_mkfs,
+    [SYS_EXEC] = (uintptr_t)exec_program,
+    [SYS_LAUNCH] = (uintptr_t)launch_program,
     [SYS_AUDIOGAIN] = (uintptr_t)devfs_audiogain,
     [SYS_LCDMODE] = (uintptr_t)console_lcd_mode,
     [SYS_FWUPDATE] = (uintptr_t)sys_fwupdate_k,

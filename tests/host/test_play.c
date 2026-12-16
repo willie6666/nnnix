@@ -6,6 +6,7 @@
 #include <string.h>
 
 int cmd_play(int argc, char **argv);
+int video_play_file(const char *path);
 int video_browser(void) { return 42; }
 
 static uint8_t nnv[NNV_HEADER + 2 * (NNV_RECORD + NNV_FRAME)] =
@@ -125,6 +126,18 @@ static void check_gain(void)
     }
     CHECK_EQ_INT(gain_values[0], 0);
     CHECK_EQ_INT(gain_values[1], 256);
+    allow_audio = 1;
+    offset = shown = input = reads = delay = allocations = claims = knob_sent = gains = 0;
+    CHECK_EQ_INT(video_play_file("/pic.nnv"), 0);
+    CHECK_EQ_INT(gains, 2);                 /* Apps video library */
+    offset = shown = input = reads = delay = allocations = claims = knob_sent = gains = 0;
+    char *local[] = {"play-lcd", "/pic.nnv", 0};
+    CHECK_EQ_INT(cmd_play(2, local), 0);
+    CHECK_EQ_INT(gains, 2);                 /* File Manager .nnv handler */
+    offset = shown = input = reads = delay = allocations = claims = knob_sent = gains = 0;
+    char *cli[] = {"play", "/pic.nnv", 0};
+    CHECK_EQ_INT(cmd_play(2, cli), 0);
+    CHECK_EQ_INT(gains, 0); CHECK_EQ_INT(input, 0);    /* default CLI stays silent */
     nnv[14] = nnv[15] = 0;
 }
 int main(void)

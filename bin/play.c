@@ -25,6 +25,7 @@
 
 #define AUDIO_RATE 8000u                 /* what /dev/adpcm plays */
 #define DEVICE_IO (-3)
+enum { SOUND_OFF, SOUND_ON, SOUND_AUTO };
 #define CUT_SHORT (-2)                   /* fewer frames than the header says */
 
 #define BUF_FILE 512u                    /* each fsd read, which waits its turn behind other jobs, brings more */
@@ -212,13 +213,13 @@ static int run(struct player *p, const char *path, int loop, int wait, int verbo
         if (lcd < 0) return 1;
         *display = lcd;
     }
-    if (sound && !info.audio_rate) {
-        printf("play: %s has no sound\n", path);
-    } else if (sound && info.audio_rate != AUDIO_RATE) {
-        printf("play: sound at %u Hz, /dev/adpcm plays %u Hz; playing without sound\n", info.audio_rate, AUDIO_RATE);
-    } else if (sound) {
+    if (sound && info.audio_rate == AUDIO_RATE) {
         p->snd = sys_open("/dev/adpcm", O_WRONLY);
         if (p->snd < 0) printf("play: /dev/adpcm: %s; playing without sound\n", errstr(p->snd));
+    } else if (sound == SOUND_ON) {
+        if (!info.audio_rate) printf("play: %s has no sound\n", path);
+        else printf("play: sound at %u Hz, /dev/adpcm plays %u Hz; playing without sound\n",
+                    info.audio_rate, AUDIO_RATE);
     }
 
     /* Each frame is decoded first (queueing the sound that comes before it),
@@ -306,20 +307,21 @@ static int play_path(const char *path, int loop, int wait, int verbose, int soun
     return rc;
 }
 
-int video_play_file(const char *path) { return play_path(path, 0, 0, 0, 0, 1); }
+int video_play_file(const char *path) { return play_path(path, 0, 0, 0, SOUND_AUTO, 1); }
 
 int video_browser(void);
 int cmd_play(int argc, char **argv)
 {
     if (!strcmp(argv[0], "play-browser") || (argc == 2 && !strcmp(argv[1], "--library")))
         return video_browser();
-    int loop = 0, wait = 0, verbose = 0, sound = 0;
+    int local = !strcmp(argv[0], "play-lcd");
+    int loop = 0, wait = 0, verbose = 0, sound = local ? SOUND_AUTO : SOUND_OFF;
     const char *path = 0;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "-l")) loop = 1;
         else if (!strcmp(argv[i], "-w")) wait = 1;
         else if (!strcmp(argv[i], "-v")) verbose = 1;
-        else if (!strcmp(argv[i], "-s")) sound = 1;
+        else if (!strcmp(argv[i], "-s")) sound = SOUND_ON;
         else if ((argv[i][0] != '-' || !strcmp(argv[i], "-")) && !path) path = argv[i];
         else path = 0, argc = 0;
     }
@@ -328,5 +330,5 @@ int cmd_play(int argc, char **argv)
         printf("usage: play [-l] [-w] [-s] [-v] [FILE]   (-l only with a FILE; without one, standard input)\n");
         return 2;
     }
-    return play_path(path, loop, wait, verbose, sound, !strcmp(argv[0], "play-lcd"));
+    return play_path(path, loop, wait, verbose, sound, local);
 }

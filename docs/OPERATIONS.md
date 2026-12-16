@@ -183,3 +183,9 @@ route. The default interface is `eth1`; use
 building with `make diagnostic sdk` to choose another adapter.
 Do not run it on a board or interface in use. Record the image or revision
 and the checks actually run when reporting a partial board smoke test.
+
+Cold NXE loads validate the source before evicting inactive APROM cache
+entries, then validate the bytes streamed during the installation. If the
+backing file becomes unreadable or changes after preflight, the new program
+is not started, but evicted inactive entries may have to be rebuilt from
+their original files. A failed load does not overwrite active images.

@@ -62,7 +62,7 @@ static int header_ok(const struct nxe_header *h)
 /* Text relocations, read one at a time from where they are in the file:
  * with -fropi there are few (pointer tables), and this runs on the caller's
  * stack, under the APROM writes. */
-struct relocs { uint32_t pos, left, next; };
+struct relocs { uint32_t pos, left, next, crc; };
 
 /* The next offset (they ascend), or ~0u after the last or when reading it
  * failed (the error in *e). */
@@ -70,6 +70,7 @@ static uint32_t next_reloc(struct file_at *f, struct relocs *r, int *e)
 {
     if (r->next == ~0u && r->left) {
         if ((*e = read_at(f, r->pos, &r->next, 4u))) return r->next = ~0u;
+        r->crc = lfs_crc(r->crc, &r->next, 4u);
         r->pos += 4u;
         r->left--;
     }
@@ -101,11 +102,17 @@ __attribute__((noinline)) static int load_text(struct file_at *f, const struct n
         done += n;
     }
     if (r.left || r.next != ~0u) return SYS_ENOEXEC;       /* a relocation past the end */
-    for (uint32_t done = 0; done < h->text_relocs;) {        /* the CRC goes on over them */
-        uint32_t k = h->text_relocs - done < CHUNK ? h->text_relocs - done : CHUNK;
-        if ((e = read_at(f, rel_pos + 4u * done, words, 4u * k))) return e;
-        crc = lfs_crc(crc, words, 4u * k);
-        done += k;
+    /* CRC is linear: advance the raw text CRC with zero bytes, then
+     * XOR the relocation CRC (seed zero) accumulated from the exact
+     * entries we applied. Do not read relocation bytes a second time. */
+    if (h->text_relocs) {
+        memset(words, 0, sizeof words);
+        for (uint32_t left = h->text_relocs; left;) {
+            uint32_t k = left < CHUNK ? left : CHUNK;
+            crc = lfs_crc(crc, words, 4u * k);
+            left -= k;
+        }
+        crc ^= r.crc;
     }
     return ~crc == h->text_crc ? 0 : SYS_ENOEXEC;           /* damaged or truncated upload */
 }

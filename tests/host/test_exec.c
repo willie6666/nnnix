@@ -12,6 +12,9 @@ static union {
 } heap;
 static unsigned offset, allocated, locked, closed, probes, fail_alloc, spawns, fail_spawn, fail_fallback, blocked, begins, text_reads, cold_aprom;
 
+static unsigned relocation_case, relocation_reads;
+static uint32_t relocation_text[] = {0x12345678, 0xdeadbeef};
+
 uint32_t lfs_crc(uint32_t crc, const void *buf, size_t n)
 {
     const uint8_t *p = buf;
@@ -34,6 +37,18 @@ int vfs_lseek(int fd, int32_t off, int whence)
 int vfs_read(int fd, void *buf, uint32_t n)
 {
     (void)fd;
+    if (relocation_case) {
+        if (offset == sizeof fixture.h && n == sizeof relocation_text) {
+            memcpy(buf, relocation_text, n);
+        } else if (offset == sizeof fixture.h + sizeof relocation_text && n == 4) {
+            ++relocation_reads;
+            /* Simulate storage that presents different bytes on a second read. */
+            uint32_t off = (relocation_case == 1) == (relocation_reads == 1) ? 4 : 0;
+            memcpy(buf, &off, n);
+        } else return SYS_EIO;
+        offset += n;
+        return (int)n;
+    }
     if (n > sizeof fixture - offset) n = sizeof fixture - offset;
     if (offset == sizeof fixture.h && n == sizeof fixture.text) ++text_reads;
     memcpy(buf, (uint8_t *)&fixture + offset, n);
@@ -177,5 +192,18 @@ int main(void)
     CHECK_EQ_INT(text_reads, 0);     /* true cache hit never reads the NXE text */
     CHECK_EQ_INT(begins, before + 1);
     xip_release(image.block);
+    struct nxe_header rel = { .text = sizeof relocation_text, .text_relocs = 1 };
+    uint32_t off = 4, rendered[2];
+    rel.text_crc = ~lfs_crc(lfs_crc(~0u, relocation_text, sizeof relocation_text), &off, 4);
+    relocation_case = 1;
+    struct file_at file = { 1, ~0u };
+    CHECK_EQ_INT(load_text(&file, &rel, 0x1000, (uint8_t *)rendered), 0);
+    CHECK_EQ_INT(relocation_reads, 1);
+    CHECK_EQ_INT(rendered[0], relocation_text[0]);
+    CHECK_EQ_INT(rendered[1], relocation_text[1] + 0x1000);
+    relocation_case = 2;
+    relocation_reads = 0;
+    CHECK_EQ_INT(load_text(&file, &rel, 0, 0), SYS_ENOEXEC);
+    CHECK_EQ_INT(relocation_reads, 1);
     return check_summary("test_exec");
 }

@@ -430,7 +430,8 @@ __attribute__((noinline)) static void launch_media(void)
     if (pid > 0) {
         int result;
         while ((result = sys_wait(pid, &status, NN_FOREVER)) == SYS_EINTR) sys_kill(pid);
-        if (result < 0 || (status && status != 130)) say(edit ? "CANNOT EDIT TEXT" : "PLAYER EXITED", 1800u);
+        if (result >= 0 && edit && status == 4) say("UPDATE FIRMWARE", 1800u);
+        else if (result < 0 || (status && status != 130)) say(edit ? "CANNOT EDIT TEXT" : "PLAYER EXITED", 1800u);
     } else say(edit ? "CANNOT OPEN EDITOR" : "CANNOT OPEN PLAYER", 1800u);
     dir_up();                         /* back in the folder, not at filesystem root */
 }
@@ -529,7 +530,8 @@ int cmd_picker(int argc, char **argv)
                 while ((result = sys_wait(pid, &status, NN_FOREVER)) == SYS_EINTR) sys_kill(pid);
                 if (result < 0) status = 1;
             } else status = 1;
-            if (status) say(status == 3 ? "RECONNECT ORIGINAL USB" : "USB RECOVERY PENDING", 2500u);
+            if (status) say(status == 4 ? "UPDATE FIRMWARE" :
+                            status == 3 ? "RECONNECT ORIGINAL USB" : "USB RECOVERY PENDING", 2500u);
             else say("USB SAVE RECOVERED", 1800u);
         }
     }

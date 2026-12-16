@@ -610,6 +610,10 @@ check((r.returncode, edit_doc.read_bytes()) == (2, b'broken\x00tail'),
       f'GUI editor rejects unsupported bytes without rewriting them: {r}')
 usb_doc = media / 'slide' / 'README.txt'
 usb_doc.write_bytes(b'usb sample\n')
+r = edit_cmd('100:pad9', '300:esc', path='/usb/slide/README.txt', NNNIX_SIM_OLD_FS='1')
+check(r.returncode == 4 and b'update firmware' in r.stdout and usb_doc.read_bytes() == b'usb sample\n',
+      f'USB editor fails closed on unguarded older firmware: {r}')
+
 (pickerboard / 'home').mkdir(exist_ok=True)
 r = edit_cmd('100:enter', '420:pad9', '650:esc', path='/usb/slide/README.txt',
              NNNIX_SIM_EDIT_INITIAL='usb sample', NNNIX_SIM_EDIT_RESULT='usb updated')

@@ -380,10 +380,12 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         return files[slot] ? FD_FILE + slot : SYS_ENOENT;
     }
     case SYS_FILEGUARD: {
+        if (getenv("NNNIX_SIM_OLD_FS")) return SYS_ENOSYS;
         int is_dir;
         return sim_fileguard((const char *)a, (struct nn_fileguard *)b, &is_dir);
     }
     case SYS_MUTATE: {
+        if (getenv("NNNIX_SIM_OLD_FS")) return SYS_ENOSYS;
         const char *path = (const char *)a;
         const struct nn_mutation *req = (const struct nn_mutation *)c;
         struct nn_fileguard current;

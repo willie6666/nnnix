@@ -161,6 +161,20 @@ static int tone_write(int fd, uint32_t w)
     return sys_write(fd, b, sizeof b) == sizeof b ? 0 : DEVICE_IO;
 }
 
+static int update_tone(struct player *p)
+{
+    if (!p->tone || p->snd < 0 || p->pitch == p->last_pitch) return 0;
+    int r = tone_write(p->snd, p->pitch);
+    if (!r) p->last_pitch = p->pitch;
+    return r;
+}
+
+static void close_sound(struct player *p)
+{
+    if (p->snd >= 0) sys_close(p->snd);
+    p->snd = -1;
+}
+
 static void volume_knob(const struct player *p, const struct nn_input_event *ev)
 {
     if (p && ev->type == NN_INPUT_KNOB && p->snd >= 0) {
@@ -249,11 +263,17 @@ __attribute__((noinline)) static int spatial_frame(int lcd, const struct player 
 
 /* A frame always gets all three phases. Do not write another cycle if its
  * midpoint would miss the next video deadline: deadlines stay cumulative. */
-__attribute__((noinline)) static int gray_frame(struct nngray4 *g, const struct player *frame,
+__attribute__((noinline)) static int gray_frame(struct nngray4 *g, struct player *frame,
                                                  uint32_t due, int input, int still, int back)
 {
     do {
         if (input >= 0 && (still ? still_done(input, frame) : local_back(input, frame, back))) return 1;
+        /* The tone follows the first scan of the new frame. Update just
+         * before page 0's lead time without delaying the phase schedule. */
+        if (!still && frame->tone && frame->snd >= 0 && frame->pitch != frame->last_pitch) {
+            nngray4_until(g->next - NNGRAY4_LEAD_US - 500u);
+            if (update_tone(frame)) return DEVICE_IO;
+        }
         for (unsigned phase = 0; phase < NNGRAY4_PHASES; ++phase)
             if (nngray4_show_pages(g, video_page, (const uint8_t *)frame) < 0) return DEVICE_IO;
     } while ((int32_t)(due - sys_uptime()) > (int32_t)(NNGRAY4_PHASES * NNGRAY4_US / 2000u));
@@ -339,14 +359,10 @@ static int run(struct player *p, const char *path, int loop, int wait, int verbo
         }
         if (r <= 0) break;
         int32_t early = (int32_t)(due - sys_uptime());
-        if ((!gray || p->tone) && early > 0 && wait_frame(due, input, p, back)) {
+        if (!gray && early > 0 && wait_frame(due, input, p, back)) {
             r = 0; stopped = 1; break;
         }
-        if (p->tone && p->snd >= 0 && p->pitch != p->last_pitch) {
-            r = tone_write(p->snd, p->pitch);
-            if (r) break;
-            p->last_pitch = p->pitch;
-        }
+        if (!gray && (r = update_tone(p))) break;
         if (early < 0 && shown && !live) {
             ++late;
             if (early < -500) due = sys_uptime();   /* far behind (slow drive): don't race to catch up */
@@ -365,6 +381,14 @@ static int run(struct player *p, const char *path, int loop, int wait, int verbo
         ++pass;
     }
     if (r == 0 && !stopped && local_still && gray) {
+        /* A tone is latched, not queued like ADPCM. Silence it at the
+         * end of the clip, not when the user eventually dismisses it. */
+        if (p->tone && p->snd >= 0) {
+            /* Leave queued clicks/Enter for still_done(), which does
+             * not share the main playback loop's Back-only predicate. */
+            (void)wait_frame(due, -1, p, 0);
+            close_sound(p);
+        }
         int keys = input >= 0 ? input : sys_open("/dev/input", O_RDONLY | O_NONBLOCK);
         uint32_t end = sys_uptime() + 2500u;
         do {
@@ -382,12 +406,12 @@ static int run(struct player *p, const char *path, int loop, int wait, int verbo
     }
     int finished = r == 0 && !stopped && !wait_frame(due, input, p, back);
     if (input >= 0) sys_close(input);
+    if (p->tone) close_sound(p);
     if (finished && wait) wait_enter(from_stdin);
     uint32_t took = sys_uptime() - start;
     /* The sound first: it plays out what is queued (little by now), before the
      * LCD's text redraw could leave the device running dry. */
-    if (p->snd >= 0) sys_close(p->snd);
-    p->snd = -1;
+    close_sound(p);
     if (r == 0 && local_still && !held_gray) *hold = 1;
     if (verbose) printf("play: %d frames in %u.%03u s, %d late\n", shown, took / 1000u, took % 1000u, late);
     if (r == CUT_SHORT) { printf("play: %s: cut short: %d of %u frames\n", path, pass, info.frames); return 1; }

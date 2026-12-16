@@ -5,6 +5,7 @@ from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
 from subprocess import CompletedProcess
+import struct
 import sys
 import tempfile
 import unittest
@@ -14,6 +15,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
 import mknnv
+import nnvtone
 
 
 class AudioTest(unittest.TestCase):
@@ -90,6 +92,38 @@ class GrayTest(unittest.TestCase):
             mknnv.encode(frames, 80)
         with self.assertRaisesRegex(ValueError, 'cut short'):
             mknnv.decode(packed[:-1])
+
+
+class BuzzerTest(unittest.TestCase):
+    def test_mux_and_info(self):
+        for gray in (False, True):
+            with self.subTest(gray=gray):
+                size = (2 if gray else 1) * mknnv.FRAME
+                frames = [bytes(size), bytes([1]) * size, bytes(size)]
+                source = mknnv.encode(frames, 50, gray4=gray)
+                packed, n, changes = nnvtone.mux(source, [(0.0, 0.10, 44000)])
+                self.assertEqual((n, changes), (3, 2))
+                info = mknnv.decode(packed)
+                self.assertEqual(info['frames'], frames)
+                self.assertEqual(info['tones'], [(0, 44000), (2, 0)])
+                self.assertEqual(info['sound'], b'')
+                with tempfile.TemporaryDirectory() as d:
+                    file = Path(d) / 'melody.nnv'
+                    file.write_bytes(packed)
+                    with patch.object(sys, 'argv', ['mknnv.py', 'info', str(file)]), redirect_stdout(StringIO()) as out:
+                        mknnv.main()
+                    self.assertIn('buzzer track (2 note changes)', out.getvalue())
+
+    def test_flag_selects_record_semantics(self):
+        base = mknnv.encode([bytes(mknnv.FRAME)], 20)
+        for n, pitch in ((3, 9600), (4, 9599), (4, 2000001)):
+            body = struct.pack('<I', pitch)[:n]
+            unknown = struct.pack('<BH', mknnv.TONE, n) + body
+            self.assertEqual(mknnv.decode(base[:16] + unknown + base[16:])['tones'], [])
+            header = bytearray(base[:16])
+            header[12] |= mknnv.BUZZER
+            with self.assertRaisesRegex(ValueError, 'tone'):
+                mknnv.decode(header + unknown + base[16:])
 
 
 if __name__ == '__main__':

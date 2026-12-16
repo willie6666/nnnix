@@ -17,7 +17,8 @@ static unsigned lcd_at, phases, fast, reject_fast, sub_us;
 static uint8_t phase_byte[3];
 static intptr_t alloc_size[5];
 static unsigned audio, knob_sent, gains, gain_values[2];
-static int allow_audio;
+static int allow_audio, expect_silent_wait;
+static unsigned close_after, back_at, phase_n, phase_at[32], still_on_silence, enter_at;
 static unsigned tone_count, tone_opens, tone_value[6], tone_time[6];
 
 volatile uint32_t *host_reg(uint32_t addr)
@@ -92,6 +93,20 @@ intptr_t host_syscall(int op, intptr_t a, intptr_t b, intptr_t c)
         break;
     case SYS_READ:
         if (a == 7) {
+            if (enter_at && delay >= enter_at) {
+                struct nn_input_event *e = (void *)b;
+                *e = (struct nn_input_event){ .type = NN_INPUT_KEY, .code = NN_KEY_ENTER, .value = 1 };
+                enter_at = 0;
+                ++reads;
+                return sizeof *e;
+            }
+            if ((back_at && delay >= back_at) || (still_on_silence && !audio)) {
+                struct nn_input_event *e = (void *)b;
+                *e = (struct nn_input_event){ .type = NN_INPUT_PAD, .code = 1, .value = 1 };
+                back_at = still_on_silence = 0;
+                ++reads;
+                return sizeof *e;
+            }
             if (!audio || knob_sent >= 2) return SYS_EAGAIN;
             struct nn_input_event *e = (void *)b;
             *e = (struct nn_input_event){ .type = NN_INPUT_KNOB, .code = 7,
@@ -104,7 +119,11 @@ intptr_t host_syscall(int op, intptr_t a, intptr_t b, intptr_t c)
             *e = (struct nn_input_event){ .type = NN_INPUT_PAD, .code = 5, .value = (uint8_t)reads++ };
             return sizeof *e;
         }
-        if (a == 6 || (a == 0 && tty)) { ++reads; return 0; }
+        if (a == 6 || (a == 0 && tty)) {
+            if (expect_silent_wait) CHECK_EQ_INT(audio, 0);
+            ++reads;
+            return 0;
+        }
         if (a == 0 || a == 3) {
             unsigned take = (unsigned)c < end - offset ? (unsigned)c : end - offset;
             memcpy((void *)b, nnv + offset, take);
@@ -126,6 +145,7 @@ intptr_t host_syscall(int op, intptr_t a, intptr_t b, intptr_t c)
         CHECK_EQ_INT(a, 4);
         if (c == 128) {
             if (!lcd_at && phases < 3) phase_byte[phases++] = *(const uint8_t *)b;
+            if (!lcd_at && phase_n < sizeof phase_at / sizeof phase_at[0]) phase_at[phase_n++] = delay;
             lcd_at = (lcd_at + 128) % NNV_FRAME;
         } else {
             CHECK_EQ_INT(c, NNV_FRAME);
@@ -136,6 +156,7 @@ intptr_t host_syscall(int op, intptr_t a, intptr_t b, intptr_t c)
         if (a == 3) --file;
         if (a == 4) --lcd;
         if (a == 8 || a == 9) --audio;
+        if (a == 9) close_after = delay;
         return 0;
     }
     CHECK(0);
@@ -209,6 +230,89 @@ static void check_tone(void)
     CHECK_EQ_INT(tone_value[3], 0);
     CHECK_EQ_INT(tone_time[3], 50);
     CHECK_EQ_INT(audio + file + alloc + lcd + gains, 0);
+}
+
+static void start_tone_case(unsigned planes, unsigned count)
+{
+    const uint8_t pattern[] = {
+        NNV_TONE, 4, 0, 0xe0, 0xab, 0, 0, NNV_DELTA, 0, 0,
+        NNV_TONE, 4, 0, 0, 0, 0, 0, NNV_DELTA, 0, 0
+    };
+    nnv[3] = '0' + planes; nnv[8] = count; nnv[10] = 50; nnv[12] = NNV_BUZZER;
+    memcpy(nnv + NNV_HEADER, pattern, sizeof pattern);
+    end = NNV_HEADER + count * 10;
+    offset = shown = input = reads = delay = allocations = claims = knob_sent = gains = 0;
+    tone_count = tone_opens = phase_n = sub_us = close_after = 0;
+    allow_audio = 1;
+}
+
+static void check_tone_completion(void)
+{
+    char *wait[] = {"play", "-s", "-w", "/pic.nnv", 0};
+    tty = expect_silent_wait = 1;
+    start_tone_case(1, 1);
+    CHECK_EQ_INT(cmd_play(4, wait), 0);
+    CHECK_EQ_INT(reads, 1);
+    CHECK_EQ_INT(tone_value[2], 44000);
+    CHECK_EQ_INT(close_after, 50);
+    tty = expect_silent_wait = 0;
+
+    /* The still's simulated dismiss key arrives only after the buzzer
+     * is released. Set a timeout-triggered backup for a regression. */
+    start_tone_case(2, 1);
+    still_on_silence = 1;
+    back_at = 120;
+    CHECK_EQ_INT(video_play_file("/pic.nnv"), 0);
+    CHECK_EQ_INT(reads, 1);
+    CHECK(close_after >= 50 && close_after < 70);
+    CHECK_EQ_INT(audio + fast + alloc + lcd + file, 0);
+
+    start_tone_case(2, 1);
+    enter_at = 45;        /* after the final scan, before the final frame deadline */
+    back_at = 120;        /* escape hatch in case Enter is drained by playback */
+    CHECK_EQ_INT(video_play_file("/pic.nnv"), 0);
+    CHECK_EQ_INT(reads, 1);
+    CHECK(delay >= 50 && delay < 70);
+    back_at = 0;
+
+    start_tone_case(1, 2);
+    back_at = 20;
+    CHECK_EQ_INT(video_play_file("/pic.nnv"), 0);
+    CHECK_EQ_INT(shown, 1);
+    CHECK_EQ_INT(tone_count, 3);  /* volume events + first note, never the next note */
+    CHECK_EQ_INT(close_after, 20);
+    CHECK_EQ_INT(audio + alloc + lcd + file, 0);
+}
+
+static void check_gray_tone_timing(void)
+{
+    unsigned scan_at[32], scans;
+    char *silent[] = {"play", "/pic.nnv", 0};
+    start_tone_case(2, 2);
+    nnv[12] = 0;
+    nnv[10] = 55;
+    CHECK_EQ_INT(cmd_play(2, silent), 0);  /* type 3 is still ignorable without the flag */
+    scans = phase_n;
+    memcpy(scan_at, phase_at, scans * sizeof *scan_at);
+    CHECK(scans >= 6);
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        start_tone_case(2, 2);
+        nnv[10] = 55;
+        allow_audio = attempt != 1;
+        if (attempt == 0) CHECK_EQ_INT(cmd_play(2, silent), 0);
+        else CHECK_EQ_INT(video_play_file("/pic.nnv"), 0);
+        CHECK_EQ_INT(phase_n, scans);
+        for (unsigned i = 0; i < scans && i < phase_n; ++i)
+            CHECK(abs((int)scan_at[i] - (int)phase_at[i]) <= 1);
+        if (attempt == 2) {
+            CHECK_EQ_INT(tone_count, 4);
+            CHECK_EQ_INT(tone_value[2], 44000);
+            CHECK_EQ_INT(tone_value[3], 0);
+            CHECK(abs((int)tone_time[2] - (int)phase_at[0]) <= 1);
+            CHECK(abs((int)tone_time[3] - (int)phase_at[3]) <= 1);
+        }
+        CHECK_EQ_INT(audio + fast + alloc + lcd + file, 0);
+    }
 }
 
 int main(void)
@@ -290,5 +394,7 @@ int main(void)
     CHECK_EQ_INT(gain_values[1], 256);
     CHECK_EQ_INT(audio + fast + alloc + lcd + file, 0);
     check_tone();
+    check_tone_completion();
+    check_gray_tone_timing();
     return check_summary("test_play");
 }

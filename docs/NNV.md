@@ -331,10 +331,13 @@ For a louder melody without the original vocals or accompaniment, use
 and the pitch is Hz × 100. List non-overlapping notes and leave gaps for
 rests. The tool copies video frames unchanged and replaces sampled audio.
 It sets flag bit 1 (0x02), clears the audio rate, and adds type-3 records:
-four bytes of little-endian centihertz, 0 for rest, applied on the next
-frame's deadline until replaced. Playback uses `/dev/tone`, like Slide,
-with the same volume knob. Old viewers can skip these records and still
-display the video silently.
+four bytes of little-endian centihertz (96–20,000 Hz, or 0 for rest).
+The note changes with the following displayed frame (at its first scan
+in temporal grayscale) and stops at the end of playback, even if the
+final image stays on screen. Playback uses `/dev/tone`, like Slide, with
+the same volume knob. `mknnv.py info` validates and reports the buzzer
+track. Old viewers can skip these records and still display the video
+silently.
 
 
 - Writes take unsigned 8-bit mono samples at 8000 Hz, 128 being silence

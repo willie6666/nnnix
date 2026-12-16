@@ -9,7 +9,7 @@
  * one frame. All numbers are little-endian.
  *
  *   header  "NNV1", u16 width (128), u16 height (64), u16 frames (0: unknown),
- *           u16 frame_ms (time per frame), u8 flags (NNV_LOOP),
+ *           u16 frame_ms (time per frame), u8 flags (NNV_LOOP, NNV_BUZZER),
  *           u8 frame_frac (and frame_frac/256 ms more: 30 fps is 33 + 85/256),
  *           u16 audio_rate (samples per second of the audio records; 0: none)
  *   "NNV2" keeps the same header and record types, but each frame has two
@@ -24,6 +24,9 @@
  *                      (length - 3) samples. Records follow one another in
  *                      time; each is placed a little ahead of the frames it
  *                      plays with, so a player can queue it when it comes.
+ *           NNV_TONE   when NNV_BUZZER is set, u32 centihertz (0 is rest).
+ *                      Set the pitch with the following frame, until a new
+ *                      note, stop or end. Audio records are then ignored.
  *           decoders skip records of other types
  *
  * A frame is laid out like the LCD (drivers/lcd.h): byte i holds x = i % 128

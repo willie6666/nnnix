@@ -28,7 +28,8 @@ import numpy as np
 
 W, H = 128, 64
 FRAME = W * H // 8
-RAW, DELTA, AUDIO = 0, 1, 2
+RAW, DELTA, AUDIO, TONE = 0, 1, 2, 3
+BUZZER = 0x02
 RATE = 8000                       # what /dev/audio plays
 BLOCK = 256                       # samples per audio record (32 ms)
 LEAD = 192                        # ms: an audio record comes this much before the frame it plays with (the 2 KiB ring holds 256)
@@ -273,7 +274,7 @@ def decode(data):
         raise ValueError(f'{w}x{h}, not {W}x{H}')
     version = data[3] - ord('0')
     frame_size = FRAME * version
-    frames, sizes, sound = [], [], bytearray()
+    frames, sizes, sound, tones = [], [], bytearray(), []
     prev = bytes(frame_size)
     at = 16
     while at < len(data):
@@ -290,7 +291,15 @@ def decode(data):
             prev = bytes(body)
         elif kind == DELTA:
             prev = apply(prev, body)
-        elif kind == AUDIO:
+        elif kind == TONE and (flags & BUZZER):
+            if n != 4:
+                raise ValueError('tone record must contain four bytes')
+            pitch, = struct.unpack('<I', body)
+            if pitch and not 9600 <= pitch <= 2000000:
+                raise ValueError('tone frequency outside 96–20000 Hz')
+            tones.append((len(frames), pitch))
+            continue
+        elif kind == AUDIO and not (flags & BUZZER):
             if n < 3:
                 raise ValueError('audio record cut short')
             sound += adpcm_decode(body)
@@ -302,7 +311,7 @@ def decode(data):
     if count and count != len(frames):
         raise ValueError(f'header says {count} frames, found {len(frames)}')
     return {'frame_ms': frame_ms, 'flags': flags, 'frames': frames, 'sizes': sizes, 'rate': rate,
-            'sound': bytes(sound), 'version': version}
+            'sound': bytes(sound), 'tones': tones, 'version': version}
 
 
 # ---- input through ffmpeg ----
@@ -557,7 +566,8 @@ def main():
         frames, frame_ms, flags, *audio = DEMOS[a.name]()
         write(a.output, encode(frames, frame_ms, flags, audio[0] if audio else None), frames, a.raw)
     else:
-        data = open(a.file, 'rb').read()
+        with open(a.file, 'rb') as file:
+            data = file.read()
         try:
             v = decode(data)
         except ValueError as e:
@@ -566,6 +576,8 @@ def main():
         sizes = v['sizes']
         kind = 'picture' if n == 1 else f'video, {v["frame_ms"]:.2f} ms per frame, {n * v["frame_ms"] / 1000:.1f} s'
         sound = f', sound {len(v["sound"]) / v["rate"]:.1f} s at {v["rate"]} Hz' if v['sound'] else ''
+        if v['flags'] & BUZZER:
+            sound = f', buzzer track ({len(v["tones"])} note changes)'
         print(f'{a.file}: NNV{v["version"]}, {kind}, {n} frame(s){sound}, {len(data)} bytes'
               f'{", loops" if v["flags"] & LOOP else ""}')
         if n > 1:

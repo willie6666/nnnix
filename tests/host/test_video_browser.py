@@ -47,7 +47,7 @@ def main():
         assert not cfg.exists(), 'browsing alone changed defaults'
 
         # Add /home and its individual photo as separate sources.
-        run('180:down 300:enter 460:down 570:down 680:enter 830:enter 980:esc', launcher=False)
+        run('210:mouse 460:down 570:down 680:enter 830:enter 980:esc', launcher=False)
         assert cfg.read_text() == '/usb\n/home\n'
         run('180:down 280:down 400:enter 570:down 680:down 800:enter '
             '960:down 1080:down 1200:enter 1380:esc')

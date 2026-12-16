@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Bootloader decisions (boot/update.c) against modelled NOR flashes. */
 #include "../../boot/update.h"
+#include "../../boot/wait.h"
 #include "../../lib/fwupdate.h"
 #include "check.h"
 #include <stdlib.h>
@@ -69,6 +70,12 @@ static struct fw_record record(void) { struct fw_record r; memcpy(&r, spi + FW_R
 
 int main(void)
 {
+    volatile uint32_t reg = 3;
+    CHECK_EQ_INT(boot_wait(&reg, 1, 1, 1), 0);
+    CHECK_EQ_INT(boot_wait(&reg, 4, 0, 1), 0);
+    CHECK_EQ_INT(boot_wait(&reg, 2, 0, 5), -1); /* stuck UART TX full */
+    CHECK_EQ_INT(boot_wait(&reg, 4, 4, 5), -1); /* clock / drain never ready */
+    CHECK_EQ_INT(boot_wait(&reg, 1, 1, 0), -1);
     static uint8_t old[4096], img[6000];
     memset(spi, 0xff, sizeof spi);
     memset(aprom, 0xff, sizeof aprom);

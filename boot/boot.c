@@ -5,6 +5,7 @@
  * SPI flash (update.c), then clears BS and resets into APROM; BS keeps its
  * value through that reset. Runs on the 22.1184 MHz internal oscillator. */
 #include "update.h"
+#include "wait.h"
 #include "../arch/nuc140/regs.h"
 
 #define CLK_AHBCLK  REG(0x50000204u)
@@ -26,14 +27,19 @@
 #endif
 
 /* ---- UART0 TX (log on the CP2102) ---- */
+static int uart_failed;
 static void putc0(char c)
 {
-    while (UART_FSR(UART0) & UART_FSR_TX_FULL) { }
+    if (uart_failed) return;
+    if (boot_wait(&UART_FSR(UART0), UART_FSR_TX_FULL, 0, 100000)) {
+        uart_failed = 1;              /* logging must not stall installation */
+        return;
+    }
     UART_DATA(UART0) = (uint8_t)c;
 }
 static void log_text(const char *s)
 {
-    for (; *s; ++s) { if (*s == '\n') putc0('\r'); putc0(*s); }
+    for (; *s && !uart_failed; ++s) { if (*s == '\n') putc0('\r'); putc0(*s); }
 }
 
 /* ---- SPI2: the onboard W25Q16 (CS on PD0) ---- */
@@ -97,11 +103,11 @@ static int ap_read(uint32_t addr, uint32_t *out) { return isp(0x00, addr, 0, out
 static int ap_erase(uint32_t page) { return isp(0x22, page, 0, 0); }
 static int ap_write(uint32_t addr, uint32_t word) { return isp(0x21, addr, word, 0); }
 
-static void init(void)
+static int init(void)
 {
     regs_unlock();
     CLK_PWRCON |= BIT(2);                                           /* HIRC */
-    while (!(CLK_CLKSTATUS & BIT(4))) { }
+    if (boot_wait(&CLK_CLKSTATUS, BIT(4), BIT(4), 1000000)) return -1;
     CLK_CLKSEL0 = (CLK_CLKSEL0 & ~7u) | 7u;                         /* HCLK = HIRC */
     CLK_CLKDIV &= ~(0xfu | (0xfu << 8));
     CLK_CLKSEL1 = (CLK_CLKSEL1 & ~(3u << 24)) | (3u << 24) | BIT(6);  /* UART = HIRC, SPI2 = HCLK */
@@ -121,12 +127,14 @@ static void init(void)
     SPI_SSR(SPI2) = 0;
     cs(1); xfer(0xab); cs(0);                                       /* release power-down */
     for (volatile int i = 0; i < 200; ++i) { }
+    return 0;
 }
 
 __attribute__((noreturn)) static void run_aprom(void)
 {
     log_text("boot: starting APROM\n");
-    while (!(UART_FSR(UART0) & UART_FSR_TE)) { }
+    if (!uart_failed) (void)boot_wait(&UART_FSR(UART0), UART_FSR_TE, UART_FSR_TE, 100000);
+    /* A failed drain drops log bytes; it must not stop a validated boot. */
     FMC_ISPCON = 0;                                                 /* BS = APROM; ISP off for nnnix */
     SCB_AIRCR = 0x05fa0004u;                                        /* system reset: BS is kept */
     for (;;) { }
@@ -135,10 +143,13 @@ __attribute__((noreturn)) static void run_aprom(void)
 __attribute__((noreturn)) void boot_main(void)
 {
     static const struct boot_hw hw = { spi_read, spi_program, ap_read, ap_erase, ap_write, log_text };
-    init();
-    log_text("\nboot: nnnix bootloader " BOOT_VERSION "\n");
-    if (boot_decide(&hw) == BOOT_RUN_APROM) run_aprom();
-    log_text("boot: waiting (program APROM with Nu-Link)\n");
+    /* Without HIRC, leave flash untouched and signal recovery with the LED.
+     * UART and SPI clocks are not configured in that case. */
+    if (!init()) {
+        log_text("\nboot: nnnix bootloader " BOOT_VERSION "\n");
+        if (boot_decide(&hw) == BOOT_RUN_APROM) run_aprom();
+        log_text("boot: waiting (program APROM with Nu-Link)\n");
+    }
     gpio_mode(PORTC, 12, GPIO_OUTPUT);
     for (;;) {                                                      /* blink the LED (PC12) */
         GPIO_DOUT(PORTC) ^= BIT(12);

@@ -1,0 +1,47 @@
+name: Host tests and NUC140 size
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install LLVM 21 and host tools
+        run: |
+          curl --fail --silent --show-error --location https://apt.llvm.org/llvm-snapshot.gpg.key |
+            sudo gpg --dearmor -o /usr/share/keyrings/llvm.gpg
+          echo 'deb [signed-by=/usr/share/keyrings/llvm.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-21 main' |
+            sudo tee /etc/apt/sources.list.d/llvm21.list >/dev/null
+          sudo apt-get update
+          sudo apt-get install -y clang-21 lld-21 llvm-21 python3-numpy ffmpeg
+          echo /usr/lib/llvm-21/bin >> "$GITHUB_PATH"
+      - name: Build ARM profiles and run host regressions
+        run: make -j2 host-test standard diagnostic boot
+      - name: Report flash, SRAM and NXE sizes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          opts=()
+          work="$RUNNER_TEMP/nnnix-base"
+          # Older revisions need not have this workflow or the budget tool.
+          if [[ "$BASE" =~ ^[a-f0-9]{40}$ ]] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            git worktree add --detach "$work" "$BASE"
+            if make -C "$work" -j2 build/compact/nnnix.bin build/nnnix.bin programs boot &&
+              python3 tools/nnbudget.py --build "$work/build" --write "$RUNNER_TEMP/nnnix-base.json"; then
+              opts=(--base "$RUNNER_TEMP/nnnix-base.json")
+            else
+              echo 'Baseline could not be measured; showing current sizes only.' >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          python3 tools/nnbudget.py "${opts[@]}" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -10,11 +10,17 @@ static int fail_command_read, command_read, irq_write, fail_irq_write, write, fa
 static uint8_t irq_bits;
 static uint16_t value;
 static struct task me;
-static unsigned waits;
+static unsigned waits, transactions;
+static int rotate_on_lock;
 volatile uint32_t jiffies;
 struct task *task_self(void) { return &me; }
 int sched_running(void) { return 1; }
-void mutex_lock(struct mutex *m) { CHECK(m->owner == 0); m->owner = &me; }
+void mutex_lock(struct mutex *m)
+{
+    CHECK(m->owner == 0);
+    if (rotate_on_lock) { rotate_on_lock = 0; generation += 2; }
+    m->owner = &me;
+}
 void mutex_unlock(struct mutex *m) { CHECK(m->owner == &me); m->owner = 0; }
 void sem_give(struct sem *s) { ++s->count; }
 int sem_take(struct sem *s, uint32_t ms)
@@ -23,7 +29,7 @@ int sem_take(struct sem *s, uint32_t ms)
     if (power_loss) {
         power_loss = 0;
         w5500_offline();                            /* preempt at the wait boundary */
-        ready = 1;                                 /* simulated reprobe before task resumed */
+        generation |= 1;                                 /* simulated reprobe before task resumed */
         send_pending[5] = 1;                       /* new SEND belongs to the new generation */
         return 0;
     }
@@ -39,7 +45,7 @@ void spi_write(const void *p, size_t n)
         if (!fail_irq_write) irq_bits &= (uint8_t)~*(const uint8_t *)p;
     }
 }
-void spi_select(int device) { (void)device; byte = 0; address = 0; command_read = irq_write = write = 0; }
+void spi_select(int device) { (void)device; ++transactions; byte = 0; address = 0; command_read = irq_write = write = 0; }
 uint8_t spi_xfer8(uint8_t v)
 {
     if (byte < 2) address = (uint16_t)((address << 8) | v);
@@ -125,8 +131,19 @@ int main(void)
     uint32_t before_gen = w5500_generation();
     power_loss = send_pending[5] = 1;
     CHECK_EQ_INT(wait_send_ok(5, 10), -1);
-    CHECK_EQ_INT(w5500_generation(), before_gen + 1u);
+    CHECK_EQ_INT(w5500_generation(), before_gen + 2u);
     CHECK_EQ_INT(send_pending[5], 1);
+
+    const unsigned ntransactions = transactions;
+    const uint8_t ip[4] = {192, 0, 2, 1};
+    uint8_t data[8] = {0};
+    rotate_on_lock = 1;
+    CHECK_EQ_INT(w5500_tcp_connect(5, ip, 5000, 10000), -1);
+    rotate_on_lock = 1;
+    CHECK_EQ_INT(w5500_write(5, data, sizeof data), -1);
+    rotate_on_lock = 1;
+    CHECK_EQ_INT(w5500_recv(5, data, sizeof data), 0);
+    CHECK_EQ_INT(transactions, ntransactions); /* no stale work touched SPI */
 
     /* Killing a sender must interrupt SEND_OK waits, not just TX-room waits. */
     reads = unstable = 0; value = 1;

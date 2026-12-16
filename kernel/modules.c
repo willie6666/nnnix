@@ -96,8 +96,7 @@ void modules_poll(void)
     if (w && !modules.w5500) {
         if (!net_hw_configure()) {                  /* publish only after complete programming */
             board_w5500_irq(1);
-            kprintf("w5500: present, ip %u.%u.%u.%u/%u\n", net_cfg.ip[0], net_cfg.ip[1], net_cfg.ip[2], net_cfg.ip[3],
-                    net_prefix(net_cfg.mask));
+            kprintf("w5500: present\n");
         }
     } else if (!w && modules.w5500) {
         board_w5500_irq(0);

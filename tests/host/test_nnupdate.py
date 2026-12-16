@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Exercise nnupdate's CLI and network requests without contacting a board."""
+"""Exercise nnupdate using local files and a simulated shell and HTTP server."""
 from contextlib import redirect_stderr, redirect_stdout
 import io
 from pathlib import Path
+import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, call, patch
+import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
 SIM = ROOT / 'build/host/sim_nsh'
@@ -17,13 +20,101 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import nnupdate  # noqa: E402
 
 
-class InstallHelp(unittest.TestCase):
+def nxe(payload=b'\0\0\0\0'):
+    head = struct.pack('<IHHIIIIHHII', 0x3145584e, 3, 2, len(payload), 0, 0, 1, 0, 0, 0,
+                       zlib.crc32(payload))
+    return head + struct.pack('<I', zlib.crc32(head)) + payload
+
+
+# Nine bytes exercises the board's erased-value padding for the last word.
+IMAGE = struct.pack('<II', 0x20004000, 9) + b'\0'
+
+
+class Board:
+    def __init__(self, root):
+        self.root = root
+        root.mkdir()
+        (root / 'home').mkdir()
+        (root / 'bin').mkdir()
+        self.status = 0
+        self.corrupt_at = 0
+        self.put_error = 0
+        self.puts = []
+        self.gets = []
+        self.commands = []
+        self.closed = 0
+
+    def read_until(self, _prompt):
+        return ''
+
+    def send(self, line):
+        self.commands.append(line)
+
+    def wait_closed(self):
+        pass
+
+    def close(self):
+        self.closed += 1
+
+    def path(self, name):
+        return self.root / name.lstrip('/')
+
+    def cmd(self, command):
+        self.commands.append(command)
+        if command == 'echo $?':
+            return str(self.status)
+        op, *args = command.split()
+        if op == 'test':
+            flag, name = args
+            found = {'-e': Path.exists, '-f': Path.is_file, '-d': Path.is_dir}[flag](self.path(name))
+            self.status = int(not found)
+            return ''
+        names = list(map(self.path, args))
+        try:
+            if op == 'mkdir':
+                names[0].mkdir()
+            elif op == 'rm':
+                names[0].unlink()
+            elif op == 'cp':
+                shutil.copyfile(*names)
+            elif op == 'mv':
+                names[0].replace(names[1])
+            else:
+                raise AssertionError(command)
+        except OSError as exc:
+            self.status = 1
+            return str(exc)
+        self.status = 0
+        return ''
+
+    def put(self, _host, name, data):
+        self.puts.append((name, data))
+        if not name.startswith(('/home/', '/bin/')):
+            return 403
+        if self.put_error:
+            return self.put_error
+        self.path(name).write_bytes(data)
+        return 201
+
+    def get(self, _host, name):
+        if not name.startswith(('/home/', '/bin/')):
+            raise AssertionError('GET outside the actual HTTP roots')
+        self.gets.append(name)
+        return b'wrong bytes' if len(self.gets) == self.corrupt_at else self.path(name).read_bytes()
+
+
+class Update(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.here = Path(tmp.name)
         self.help_dir = self.here / 'help'
         self.help_dir.mkdir()
+        self.bins = self.here / 'bin'
+        self.bins.mkdir()
+        self.image = self.here / 'image.bin'
+        self.image.write_bytes(IMAGE)
+        self.board = Board(self.here / 'target')
         self.log = io.StringIO()
 
     def run_cli(self, *args):
@@ -31,124 +122,143 @@ class InstallHelp(unittest.TestCase):
             with redirect_stdout(self.log), redirect_stderr(self.log):
                 return nnupdate.main()
 
-    def test_help_only_with_existing_directories(self):
-        (self.help_dir / 'z.txt').write_bytes(b'z\n')
+    def target(self):
+        return patch.multiple(nnupdate, Telnet=Mock(return_value=self.board),
+                              put=self.board.put, get=self.board.get)
+
+    def test_help_stages_only_inside_http_roots_and_leaves_binary_text(self):
+        self.board.path('/usr/share/help').mkdir(parents=True)
+        self.board.path('/usr/share/help/a.txt').write_bytes(b'old help')
         (self.help_dir / 'a.txt').write_bytes(b'$(not-a-command)\n')
-        (self.help_dir / 'ignored.md').write_text('not a topic')
-        (self.help_dir / 'unread-directory.txt').mkdir()
-        with patch.object(nnupdate, 'Telnet') as telnet, patch.object(nnupdate.http.client, 'HTTPConnection') as http:
-            t = telnet.return_value
-            t.cmd.return_value = 'mkdir: File exists'
-            c = http.return_value
-            c.getresponse.side_effect = [Mock(status=201), Mock(status=204)]
-            self.assertEqual(self.run_cli('--help-dir', self.help_dir), 0)
-            self.assertEqual(t.cmd.call_args_list, [
-                call('mkdir /usr'), call('mkdir /usr/share'), call('mkdir /usr/share/help'),
-            ])
-            t.send.assert_called_once_with('exit\r\n')
-            t.close.assert_called_once()
-            self.assertEqual(http.call_args_list, [call('board.test', 8080, timeout=30)] * 2)
-            self.assertEqual(c.request.call_args_list, [
-                call('PUT', '/usr/share/help/a.txt', body=b'$(not-a-command)\n',
-                     headers={'Content-Length': '17'}),
-                call('PUT', '/usr/share/help/z.txt', body=b'z\n',
-                     headers={'Content-Length': '2'}),
-            ])
-        self.assertIn('installed in /usr/share/help: a.txt z.txt', self.log.getvalue())
+        (self.help_dir / 'z.txt').write_bytes(b'z\n')
+        with self.target():
+            self.assertEqual(self.run_cli('--help-dir', self.help_dir), 0, self.log.getvalue())
+        self.assertEqual(self.board.path('/usr/share/help/a.txt').read_bytes(), b'$(not-a-command)\n')
+        self.assertEqual(self.board.path('/usr/share/help/z.txt').read_bytes(), b'z\n')
+        self.assertTrue(all(n.startswith('/home/.help-') for n, _ in self.board.puts))
+        self.assertEqual(len(self.board.gets), 4)
+        self.assertEqual(list(self.board.path('/home').iterdir()), [])
+        self.assertEqual(self.board.closed, 1)
+
+    def test_bad_help_readback_retains_old_content(self):
+        (self.help_dir / 'a.txt').write_bytes(b'new help')
+        path = self.board.path('/usr/share/help/a.txt')
+        path.parent.mkdir(parents=True)
+        for fail_readback in (1, 2):
+            with self.subTest(fail_readback=fail_readback):
+                path.write_bytes(b'old help')
+                self.board.gets.clear()
+                self.board.corrupt_at = fail_readback
+                with self.target():
+                    self.assertEqual(self.run_cli('--help-dir', self.help_dir), 1)
+                self.assertEqual(path.read_bytes(), b'old help')
+                self.assertEqual(list(self.board.path('/home').iterdir()), [])
+        self.assertIn('staged readback differs', self.log.getvalue())
+        self.assertIn('installed readback differs', self.log.getvalue())
+
+    def test_failed_readback_does_not_leave_a_new_help_topic(self):
+        (self.help_dir / 'new.txt').write_bytes(b'new topic')
+        self.board.corrupt_at = 2
+        with self.target():
+            self.assertEqual(self.run_cli('--help-dir', self.help_dir), 1)
+        self.assertFalse(self.board.path('/usr/share/help/new.txt').exists())
 
     @unittest.skipUnless(SIM.is_file(), 'build the nsh simulator for the help round trip')
     def test_repo_topics_install_and_run_in_simulated_shell(self):
-        root = self.here / 'target'
-        root.mkdir()
-
-        def mkdir(command):
-            name = command.removeprefix('mkdir ')
-            (root / name.lstrip('/')).mkdir(exist_ok=True)
-
-        def put(host, name, data):
-            (root / name.lstrip('/')).write_bytes(data)
-            return 201
-
         topics = ROOT / 'help'
-        with patch.object(nnupdate, 'Telnet') as telnet, patch.object(nnupdate, 'put', side_effect=put):
-            telnet.return_value.cmd.side_effect = mkdir
-            self.assertEqual(self.run_cli('--help-dir', topics), 0)
-        dest = root / 'cp-help'
-        p = subprocess.run([SIM, '--fs-root', root],
-                           input=f'help cp > {dest}\necho status=$?\nexit\n',
-                           text=True, capture_output=True, timeout=5, check=True)
-        self.assertIn('status=0', p.stdout)
+        with self.target():
+            self.assertEqual(self.run_cli('--help-dir', topics), 0, self.log.getvalue())
+        dest = self.board.root / 'cp-help'
+        result = subprocess.run([SIM, '--fs-root', self.board.root],
+                                input=f'help cp > {dest}\necho status=$?\nexit\n',
+                                text=True, capture_output=True, timeout=5, check=True)
+        self.assertIn('status=0', result.stdout)
         self.assertEqual(dest.read_bytes(), (topics / 'cp.txt').read_bytes())
 
-    def test_empty_or_invalid_topics_fail_before_network(self):
-        img = self.here / 'image.bin'
-        img.write_bytes(b'firmware')
-        with patch.object(nnupdate, 'update') as update, patch.object(nnupdate, 'Telnet') as telnet:
-            self.assertEqual(self.run_cli(img, '--help-dir', self.help_dir), 1)
+    def test_preflight_never_connects_for_invalid_local_inputs(self):
+        with patch.object(nnupdate, 'Telnet') as telnet, patch.object(nnupdate, 'put') as put:
+            self.assertEqual(self.run_cli(self.image, '--help-dir', self.help_dir), 1)
             self.assertIn('no help topics', self.log.getvalue())
             (self.help_dir / 'topic with spaces.txt').write_text('no')
-            self.assertEqual(self.run_cli(img, '--help-dir', self.help_dir), 1)
+            self.assertEqual(self.run_cli(self.image, '--help-dir', self.help_dir), 1)
             self.assertIn('invalid help topic filename', self.log.getvalue())
-            update.assert_not_called()
+            self.image.write_bytes(b'not an APROM image')
+            self.assertEqual(self.run_cli(self.image), 1)
+            self.assertIn('implausible vector table', self.log.getvalue())
+            self.image.write_bytes(IMAGE)
+            (self.bins / 'date.nxe').write_bytes(nxe())
+            (self.bins / 'nsh.nxe').write_bytes(nxe()[:-1])
+            self.assertEqual(self.run_cli(self.image, '--bin', self.bins), 1)
+            self.assertIn('NXE length differs', self.log.getvalue())
+            damaged = bytearray(nxe())
+            damaged[-1] ^= 1
+            (self.bins / 'nsh.nxe').write_bytes(damaged)
+            self.assertEqual(self.run_cli(self.image, '--bin', self.bins), 1)
+            self.assertIn('NXE checksum mismatch', self.log.getvalue())
             telnet.assert_not_called()
+            put.assert_not_called()
 
     def test_reports_upload_failure(self):
         (self.help_dir / 'test.txt').write_text('test')
-        with patch.object(nnupdate, 'Telnet'), patch.object(nnupdate, 'put', return_value=500):
+        self.board.put_error = 500
+        with self.target():
             self.assertEqual(self.run_cli('--help-dir', self.help_dir), 1)
         self.assertIn('/usr/share/help/test.txt: HTTP 500', self.log.getvalue())
         self.assertNotIn('installed in', self.log.getvalue())
 
-    def test_program_uploads_use_the_command_name_without_nxe_suffix(self):
-        bins = self.here / 'bin'
-        bins.mkdir()
-        names = ('date', 'mkfile', 'nc', 'netstat', 'ntpdate', 'sum', 'sysctl')
+    def test_program_upload_mounts_names_and_installs_shell_last(self):
+        names = 'date mkfile nc netstat ntpdate sum sysctl nsh'.split()
         for name in names:
-            (bins / f'{name}.nxe').write_bytes(name.encode('ascii'))
-        with patch.object(nnupdate, 'Telnet') as telnet, patch.object(nnupdate, 'put', return_value=201) as put:
-            self.assertEqual(self.run_cli('--bin', bins), 0)
-            self.assertIn(call('mkdir /bin'), telnet.return_value.cmd.call_args_list)
-            self.assertEqual(put.call_args_list, [
-                call('board.test', f'/bin/{name}', name.encode('ascii')) for name in names
-            ])
-
-    def test_preinstall_shell_before_update_and_abort_if_upload_fails(self):
-        img = self.here / 'image.bin'
-        img.write_bytes(b'firmware')
-        bins = self.here / 'bin'
-        bins.mkdir()
-        (bins / 'nsh.nxe').write_bytes(b'shell')
-        (bins / 'vox.nxe').write_bytes(b'app')
-        steps = Mock()
-        steps.put.side_effect = [201, 204, 201, 507, 201, 204]
-        steps.get.side_effect = [b'shell', b'corrupt']
-        with (patch.object(nnupdate, 'Telnet'), patch.object(nnupdate, 'put', new=steps.put),
-              patch.object(nnupdate, 'get', new=steps.get), patch.object(nnupdate, 'update', new=steps.update)):
-            self.assertEqual(self.run_cli(img, '--bin', bins), 0)
-            self.assertEqual([c[0] for c in steps.mock_calls], ['put', 'put', 'get', 'update'])
-            self.assertEqual(steps.put.call_args_list, [
-                call('board.test', '/bin/vox', b'app'), call('board.test', '/bin/nsh', b'shell'),
-            ])
-            steps.reset_mock()
-            self.assertEqual(self.run_cli(img, '--bin', bins), 1)
-            steps.update.assert_not_called()
-            self.assertEqual(self.run_cli(img, '--bin', bins), 1)
-            steps.update.assert_not_called()
-        self.assertIn('/bin/nsh: HTTP 507', self.log.getvalue())
-        self.assertIn('/bin/nsh: readback differs', self.log.getvalue())
+            (self.bins / f'{name}.nxe').write_bytes(nxe())
+        with self.target(), patch.object(nnupdate, 'update') as update:
+            self.assertEqual(self.run_cli(self.image, '--bin', self.bins), 0, self.log.getvalue())
+            self.assertEqual(self.board.puts, [(f'/bin/{name}', nxe()) for name in names])
+            update.assert_called_once()
+            update.reset_mock()
+            self.board.gets.clear()
+            self.board.corrupt_at = 1
+            self.assertEqual(self.run_cli(self.image, '--bin', self.bins), 1)
+            update.assert_not_called()
+            self.assertIn('/bin/nsh: readback differs', self.log.getvalue())
 
     def test_combined_order_and_no_implicit_help_install(self):
-        img = self.here / 'image.bin'
-        img.write_bytes(b'firmware')
-        bins = self.here / 'bin'
+        (self.bins / 'date.nxe').write_bytes(nxe())
         (self.help_dir / 'test.txt').write_bytes(b'test')
         steps = Mock()
-        with patch.multiple(nnupdate, update=steps.update, install_programs=steps.bin, install_help=steps.help):
-            self.assertEqual(self.run_cli(img, '--bin', bins, '--help-dir', self.help_dir), 0)
+        with patch.multiple(nnupdate, update=steps.update,
+                            install_programs=steps.bin, install_help=steps.help):
+            self.assertEqual(self.run_cli(self.image, '--bin', self.bins, '--help-dir', self.help_dir), 0)
             self.assertEqual([c[0] for c in steps.mock_calls], ['update', 'bin', 'help'])
             steps.reset_mock()
-            self.assertEqual(self.run_cli('--bin', bins), 0)
+            self.assertEqual(self.run_cli('--bin', self.bins), 0)
             self.assertEqual([c[0] for c in steps.mock_calls], ['bin'])
+
+    def test_update_requires_exact_padded_identity_and_closes_failed_session(self):
+        size, crc = len(IMAGE) + 3, zlib.crc32(IMAGE + b'\xff' * 3)
+        remote = '/home/.fw-123456789abc.bin'
+        for correct in (True, False):
+            with self.subTest(correct=correct):
+                stage = Mock()
+                stage.cmd.return_value = 'nnnix old'
+                retry = Mock()
+                retry.read_until.side_effect = TimeoutError
+                after = Mock()
+                after.cmd.side_effect = ['nnnix new',
+                                         f'update area: installed, {size} bytes, crc {crc ^ (not correct):08x}\r\n',
+                                         '', '0']
+                with self.target(), patch.object(nnupdate, 'Telnet', side_effect=[stage, retry, after]), \
+                        patch.object(nnupdate.time, 'sleep'), patch.object(nnupdate.secrets, 'token_hex',
+                                                                         return_value='123456789abc'):
+                    self.assertEqual(self.run_cli(self.image), int(not correct), self.log.getvalue())
+                stage.send.assert_called_once_with(f'fwupdate {remote}\r\n')
+                stage.close.assert_called_once()
+                retry.close.assert_called_once()
+                after.close.assert_called_once()
+                if correct:
+                    self.assertIn(call(f'rm {remote}'), after.cmd.call_args_list)
+                else:
+                    self.assertNotIn(call(f'rm {remote}'), after.cmd.call_args_list)
+                    self.assertIn('source left at', self.log.getvalue())
 
 
 if __name__ == '__main__':

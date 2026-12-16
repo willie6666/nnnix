@@ -3,9 +3,8 @@
 """Report firmware and NXE XIP capacity (512-byte pages, 32-byte slot headers)."""
 import argparse
 from pathlib import Path
-import struct
 
-from mknxe import NXE_MAGIC, NXE_VERSION
+from mknxe import validate_nxe
 
 
 def main():
@@ -30,15 +29,11 @@ def main():
     for path in sorted(args.programs.glob('*.nxe')):
         if path.stem == 'lcd':          # retired; an old build artifact may remain
             continue
-        data = path.read_bytes()
-        if len(data) < 40:
-            parser.error(f'{path}: truncated NXE')
-        magic, version, _, text = struct.unpack_from('<IHHI', data)
-        if magic != NXE_MAGIC or version != NXE_VERSION or not text or 40 + text > len(data):
-            parser.error(f'{path}: invalid NXE')
-        data_size, bss = struct.unpack_from('<II', data, 12)
-        stack = struct.unpack_from('<I', data, 28)[0] or 1024
-        metrics[path.stem] = text, data_size + bss, stack
+        try:
+            text, ram, stack = validate_nxe(path.read_bytes())
+        except (ValueError, OSError) as exc:
+            parser.error(f'{path}: {exc}')
+        metrics[path.stem] = text, ram, stack
         slots[path.stem] = (32 + text + 511) // 512 * 512
     if not slots:
         parser.error(f'no NXE programs in {args.programs}; build programs first')

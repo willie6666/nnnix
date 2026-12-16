@@ -169,6 +169,38 @@ def convert(data, stack):
             dict(text=len(text), data=len(rw), bss=bss, text_relocs=len(text_relocs), data_relocs=len(data_relocs)))
 
 
+# The board consumes this format without an ELF parser. Tools that ship or
+# size an existing NXE must check the whole container, not only its prefix.
+NXE_HEADER = struct.Struct('<IHHIIIIHHIII')
+
+
+def validate_nxe(data):
+    if len(data) < NXE_HEADER.size:
+        raise ValueError('truncated NXE header')
+    magic, version, abi, text, rw, bss, entry, tr, dr, stack, tcrc, dcrc = NXE_HEADER.unpack_from(data)
+    if magic != NXE_MAGIC or version != NXE_VERSION or abi > LIB_VERSION:
+        raise ValueError('unsupported NXE or library version')
+    if not (0 < text <= TEXT_MAX and rw + bss <= DATA_MAX and not (text | rw | bss) & 3 and
+            entry < text and entry & 1 and tr <= text // 4 and dr <= rw // 4 and
+            (not stack or 512 <= stack <= 4096)):
+        raise ValueError('invalid NXE header')
+    start = NXE_HEADER.size
+    split = start + text + 4 * tr
+    if len(data) != split + rw + 4 * dr:
+        raise ValueError('NXE length differs from header')
+    if zlib.crc32(data[start:split]) != tcrc or zlib.crc32(data[split:], zlib.crc32(data[:start - 4])) != dcrc:
+        raise ValueError('NXE checksum mismatch')
+    last = -1
+    for (off,) in struct.iter_unpack('<I', data[start + text:split]):
+        if off & 3 or not last < off < text:
+            raise ValueError('invalid NXE text relocation')
+        last = off
+    for (off,) in struct.iter_unpack('<I', data[split + rw:]):
+        if off & 2 or (off & ~3) >= rw:
+            raise ValueError('invalid NXE data relocation')
+    return text, rw + bss, stack or 1024
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('elf')

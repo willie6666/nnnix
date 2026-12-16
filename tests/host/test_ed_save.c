@@ -16,6 +16,7 @@ static struct file opened;
 static const char *cwd, *input, *destination;
 static char staged[NN_PATH_MAX], output[128];
 static unsigned write_count, renames, unlinks;
+static size_t input_left;
 static int fault;
 enum { WRITE_FAIL = 1, CLOSE_FAIL, RENAME_FAIL, READ_FAIL };
 
@@ -73,9 +74,10 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     case SYS_READ:
         if (a != 0 && fault == READ_FAIL) return SYS_EIO;
         if (a != 0) return lfs_ops.read(&opened, (void *)b, (uint32_t)c);
-        if (strlen(input) < (size_t)c) c = (intptr_t)strlen(input);
+        if (input_left < (size_t)c) c = (intptr_t)input_left;
         memcpy((void *)b, input, (size_t)c);
         input += c;
+        input_left -= (size_t)c;
         return c;
     case SYS_WRITE:
         if (a == 1) {
@@ -102,15 +104,21 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     }
 }
 
-static int edit(const char *name, const char *canonical, const char *script, int fail)
+static int edit_bytes(const char *name, const char *canonical, const char *script, size_t len, int fail)
 {
     char *argv[] = { "ed", "-s", (char *)name, NULL };
     input = script;
+    input_left = len;
     destination = canonical;
     fault = fail;
     staged[0] = output[0] = 0;
     write_count = renames = unlinks = 0;
     return cmd_ed(3, argv);
+}
+
+static int edit(const char *name, const char *canonical, const char *script, int fail)
+{
+    return edit_bytes(name, canonical, script, strlen(script), fail);
 }
 
 int main(void)
@@ -127,6 +135,24 @@ int main(void)
     CHECK_EQ_INT(renames, 0);
     CHECK(!*staged);
     CHECK(file_is("/home/test", "old\n"));
+    /* Invalid command records must not run their valid-looking prefix. */
+    const char nul_cmd[] = "a\nnew\n.\nw\0ignored\nQ\n";
+    CHECK_EQ_INT(edit_bytes("test", "/home/test", nul_cmd, sizeof nul_cmd - 1, 0), 1);
+    CHECK_EQ_INT(renames, 0);
+    CHECK(file_is("/home/test", "old\n"));
+
+    char script[240];
+    snprintf(script, sizeof script, "a\nnew\n.\nw%160s\nQ\n", "");
+    CHECK_EQ_INT(edit("test", "/home/test", script, 0), 1);
+    CHECK_EQ_INT(renames, 0);
+    CHECK(file_is("/home/test", "old\n"));
+
+    snprintf(script, sizeof script, "a\n%160s\nvalid\n.\nw\nQ", "invalid");
+    CHECK_EQ_INT(edit("append", "/home/append", script, 0), 1);
+    CHECK(file_is("/home/append", "valid\n"));
+    const char nul_append[] = "a\ninvalid\0line\nvalid\n.\nw\nQ";
+    CHECK_EQ_INT(edit_bytes("append-nul", "/home/append-nul", nul_append, sizeof nul_append - 1, 0), 1);
+    CHECK(file_is("/home/append-nul", "valid\n"));
     for (int f = WRITE_FAIL; f <= RENAME_FAIL; ++f) {
         CHECK_EQ_INT(edit("./test", "/home/test", replace, f), 1);
         CHECK(!strcmp(output, "? write error\n"));

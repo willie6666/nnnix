@@ -31,27 +31,30 @@ int ed_save(const char *path, const void *buf, uint32_t n)
 }
 int ed_close(int fd) { return sys_close(fd); }
 
-/* Next input line without its '\n': length, -1 at end of input, -2 on Ctrl-C.
- * Overlong lines are cut. A last line without '\n' counts; one cut short by a
- * read error does not (it could be a command with half a file name). */
+enum { INPUT_END = -1, INPUT_INTR = -2, INPUT_BAD = -3, INPUT_ERROR = -4 };
+
+/* Consume the complete record before executing anything. A final line
+ * without a newline is valid, but neither a NUL nor a truncated prefix is. */
 static int next_line(struct session *s)
 {
-    int n = 0;
+    int n = 0, bad = 0;
     for (;;) {
         if (s->pos == s->len) {
             int r = sys_read(0, s->in, sizeof s->in);
-            if (r == SYS_EINTR) return -2;
-            if (r < 0 || (r == 0 && !n)) return -1;
-            if (r == 0) break;
+            if (r == SYS_EINTR) return INPUT_INTR;
+            if (r < 0) return INPUT_ERROR;
+            if (!r) { if (!n && !bad) return INPUT_END; break; }
             s->pos = 0;
             s->len = (uint16_t)r;
         }
         char c = s->in[s->pos++];
         if (c == '\n') break;
-        if (c != '\r' && n < LINE - 1) s->line[n++] = c;
+        if (c == '\r') continue;
+        if (!c || n == LINE - 1) bad = 1;
+        else s->line[n++] = c;
     }
     s->line[n] = 0;
-    return n;
+    return bad ? INPUT_BAD : n;
 }
 
 int cmd_ed(int argc, char **argv)
@@ -80,12 +83,14 @@ int cmd_ed(int argc, char **argv)
         }
         else if (!silent) printf("%d\n", n);
     }
-    int ended = 0;
+    int ended = 0, bad_input = 0;
     for (;;) {
         if (!silent && s->ed.input_at < 0) sys_write(1, "*", 1);
         int n = next_line(s);
-        if (n == -2) { printf("?\n"); continue; }
-        if (n == -1) {
+        if (n == INPUT_INTR) { printf("?\n"); continue; }
+        if (n == INPUT_BAD) { printf("? invalid input line\n"); bad_input = 1; continue; }
+        if (n == INPUT_ERROR) { printf("? input read error\n"); bad_input = 1; break; }
+        if (n == INPUT_END) {
             if (s->ed.input_at >= 0) { ed_line(&s->ed, "."); continue; }
             if (!silent) printf("\n");
             if (ended++ || ed_line(&s->ed, "q") == ED_QUIT) break;
@@ -93,7 +98,7 @@ int cmd_ed(int argc, char **argv)
         }
         if (ed_line(&s->ed, s->line) == ED_QUIT) break;
     }
-    int rc = s->ed.dirty ? 1 : 0;
+    int rc = s->ed.dirty || bad_input;
     ed_free_buffer(&s->ed);
     sys_free(s);
     return rc;

@@ -1,3 +1,4 @@
 ed [-s] [FILE]
 
 Line editor. Use p to print, a to append, a line containing only . to end input, w to save, and q to quit. -s reduces output.
+Input lines over 127 bytes or containing NUL are rejected, never truncated.

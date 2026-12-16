@@ -173,7 +173,7 @@ static void knob_scan(void)
         int v = adc_read(KNOB_CHANNEL);
         if (v >= 0 && input_knob_event(&knob, (uint16_t)v, KNOB_CHANNEL, now_ms(), &e)) {
             sync();
-            if (inputq_put(&claim->q, &e)) knob.told = -1;
+            inputq_put_knob(&claim->q, &knob, &e);
             struct task *t;
             while ((t = waitq_pop(&claim->readers))) sched_wake(t, 0);
         }

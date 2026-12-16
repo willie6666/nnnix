@@ -73,4 +73,12 @@ void input_knob_reset(struct knob_filter *k);
 /* 1 with the event in *out, else 0. */
 int input_knob_event(struct knob_filter *k, uint16_t sample, uint8_t channel, uint16_t ms, struct nn_input_event *out);
 
+/* A rejected position is eligible again on the next sample. Preserve the
+ * smoothed average when retrying, rather than restarting the filter. */
+static inline void inputq_put_knob(struct input_queue *q, struct knob_filter *k,
+                                  const struct nn_input_event *e)
+{
+    if (inputq_put(q, e)) k->told = -1;
+}
+
 #endif

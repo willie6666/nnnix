@@ -176,8 +176,6 @@ int main(void)
     for (int i = 0; i < 40; ++i) input_knob_event(&kf, 3, 7, 5, &e);
     CHECK_EQ_INT((int)NN_KNOB_POSITION(&e), 0);
     CHECK_EQ_INT(input_knob_event(&kf, 4, 7, 5, &e), 0);          /* still 0: nothing new */
-    kf.told = -1;                                                 /* lost in a full queue: told again */
-    CHECK_EQ_INT(input_knob_event(&kf, 4, 7, 5, &e), 1);
     CHECK_EQ_INT(input_knob_event(&kf, 9000, 7, 5, &e), 1);       /* above 12 bits: taken as 4095 */
     /* In the queue, a newer position replaces one still waiting, after other events. */
     struct input_queue kq = { 0 };
@@ -190,5 +188,26 @@ int main(void)
     CHECK_EQ_INT(inputq_put(&kq, &p1), 0);
     CHECK_EQ_INT(kq.len, 3);
     CHECK(inputq_get(&kq, &e) && NN_KNOB_POSITION(&e) == 276);
+    /* A quiet knob must report again even if its only change was dropped
+     * behind a full queue. Recover the current position, not stale events. */
+    struct input_queue overflow = { 0 };
+    for (int i = 0; i < INPUT_EVENTS; ++i) CHECK_EQ_INT(inputq_put(&overflow, &pad5), 0);
+    input_knob_reset(&kf);
+    CHECK_EQ_INT(input_knob_event(&kf, 1200, 7, 6, &e), 1);
+    inputq_put_knob(&overflow, &kf, &e);
+    CHECK(overflow.resync && overflow.lost == 1 && kf.told < 0 && kf.avg == 1200 * 16);
+    CHECK(inputq_get(&overflow, &e));
+    CHECK_EQ_INT(input_knob_event(&kf, 1200, 7, 7, &e), 1);
+    inputq_put_knob(&overflow, &kf, &e);
+    CHECK(overflow.resync && overflow.lost == 2 && kf.told < 0);
+    struct input_state pad_held = { nothing, 0, 0, 1u << 4 };
+    inputq_sync(&overflow, &pad_held, 8);
+    CHECK(!overflow.resync);
+    CHECK_EQ_INT(input_knob_event(&kf, 1200, 7, 9, &e), 1);
+    inputq_put_knob(&overflow, &kf, &e);
+    for (int i = 0; i < INPUT_EVENTS - 1; ++i) CHECK(inputq_get(&overflow, &e) && e.type == NN_INPUT_PAD);
+    CHECK(inputq_get(&overflow, &e) && e.type == NN_INPUT_KNOB && NN_KNOB_POSITION(&e) == 1200 && e.ms == 9);
+    CHECK(!inputq_get(&overflow, &e));
+    CHECK_EQ_INT(input_knob_event(&kf, 1200, 7, 10, &e), 0);
     return check_summary("test_inputev");
 }

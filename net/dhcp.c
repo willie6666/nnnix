@@ -40,6 +40,11 @@ static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t
 
 static void close_socket(void);
 
+__attribute__((noinline)) static int open_socket(void)
+{
+    return (d.open = !w5500_open(SN, W5500_MODE_UDP, 68));
+}
+
 static int put_zero(uint16_t n)
 {
     static const uint8_t zero[16];
@@ -84,10 +89,11 @@ static int send_request(void)
 
 static void transmit(void)
 {
-    if (!d.open) d.open = !w5500_open(SN, W5500_MODE_UDP, 68);
+    if (!d.open) open_socket();
     if (d.open && send_request()) close_socket();    /* discard any incomplete TX ring */
 
-    d.next = jiffies + (2000u << (d.tries < 2 ? d.tries : 2));
+    /* Every new exchange resets tries, and retries stop at TRIES. */
+    d.next = jiffies + (2000u << d.tries);
     d.tries++;
 }
 
@@ -95,20 +101,17 @@ static void transmit(void)
 static uint16_t left;                /* bytes of the current datagram not read yet */
 static uint8_t rx_failed;            /* an SPI failure leaves the read pointer unknown */
 
-static int get(void *p, uint16_t n)
+__attribute__((noinline)) static int get(void *p, uint16_t n)
 {
     if (n > left) return -1;
-    if (w5500_recv(SN, p, n) != n) { rx_failed = 1; return -1; }
+    if (p ? w5500_recv(SN, p, n) != n : w5500_skip(SN, n)) {
+        rx_failed = 1;
+        return -1;
+    }
     left = (uint16_t)(left - n);
     return 0;
 }
-static int skip(uint16_t n)
-{
-    if (n > left) return -1;
-    if (w5500_skip(SN, n)) { rx_failed = 1; return -1; }
-    left = (uint16_t)(left - n);
-    return 0;
-}
+static int skip(uint16_t n) { return get(0, n); }
 
 __attribute__((noinline)) static int parse(struct reply *r)
 {
@@ -174,8 +177,8 @@ static void bind_lease(const struct reply *r)
 
     d.lease = r->lease ? (r->lease < MAX_LEASE ? r->lease : MAX_LEASE) : 3600u;
     d.bound_at = jiffies;
-    uint32_t renew = d.lease < 2u * 86400u ? d.lease * 500u : 86400000u;
-    d.next = jiffies + renew;
+    uint32_t renew = d.lease < 172800u ? d.lease : 172800u;
+    d.next = d.bound_at + renew * 500u;
     d.lost = 0;
     close_socket();
     memcpy(d.server, r->server, 4);
@@ -218,7 +221,7 @@ static void receive(void)
         int ok = !rx_failed && h[4] == 0 && h[5] == 67 && !parse(&r);
         if (rx_failed || skip(left)) {                /* the read pointer is unknown: start the socket again */
             left = 0;
-            d.open = !w5500_open(SN, W5500_MODE_UDP, 68);
+            open_socket();
             return;
         }
         if (ok) handle(&r);
@@ -228,13 +231,12 @@ static void receive(void)
 
 static void begin(uint8_t state)
 {
-    if (w5500_open(SN, W5500_MODE_UDP, 68)) {
+    if (!open_socket()) {
         kprintf("dhcp: cannot open socket\n");
         d.next = jiffies + 30000u;
         d.state = NN_DHCP_FAILED;
         return;
     }
-    d.open = 1;
     d.xid = d.xid * 1103515245u + 12345u + jiffies + net_cfg.mac[5];
     d.state = state;
     d.tries = 0;

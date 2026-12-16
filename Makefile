@@ -91,12 +91,12 @@ status-standard: status-compact
 status-diagnostic: status
 size-standard: build/compact/nnnix.bin programs
 	$(SIZE) -A build/compact/nnnix.elf
-	$(PYTHON) tools/nnsize.py --group remote,wget --group play,wget --group slide,picker --group slide,textinput --group remote,textinput --group nsh,textinput $<
+	$(PYTHON) tools/nnsize.py --group remote,wget --group play,wget --group slide,picker --group slide,textinput --group remote,textinput --group nsh,textinput --group vox,textinput $<
 size-diagnostic: size
 
 .PHONY: compact flash-compact status-compact
 compact: build/compact/nnnix.bin programs
-	$(PYTHON) tools/nnsize.py --require vox --require textinput --require-group slide,picker --require-group slide,textinput --require-group remote,textinput --require-group nsh,textinput $<
+	$(PYTHON) tools/nnsize.py --require vox --require textinput --require-group slide,picker --require-group slide,textinput --require-group remote,textinput --require-group nsh,textinput --require-group vox,textinput $<
 flash-compact: build/compact/nnnix.bin compact
 	$(PYTHON) tools/flash.py $<
 status-compact: build/compact/nnnix.bin
@@ -153,7 +153,7 @@ PROG_SRCS_flappy = bin/flappy.c bin/game.c
 PROG_SRCS_slide = bin/slide.c
 PROG_SRCS_picker = bin/picker.c
 PROG_SRCS_textinput = bin/textinput.c bin/textedit.c
-PROG_SRCS_vox = bin/textedit.c bin/vox.c bin/vox_proto.c bin/vox_world.c bin/vox_store.c bin/vox_render.c
+PROG_SRCS_vox = bin/vox.c bin/vox_proto.c bin/vox_world.c bin/vox_store.c bin/vox_render.c
 PROG_CFLAGS = --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin \
               -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib
 PROG_LDFLAGS = -nostdlib -fuse-ld=lld -Wl,-T,sdk/nxe.ld,--emit-relocs,--gc-sections
@@ -167,16 +167,16 @@ build/prog/slide_game.o: bin/game.c Makefile
 	$(CLANG) $(PROG_CFLAGS) -DSLIDE_FRAME_HEAP -MMD -MP -c $< -o $@
 # Keep Slide within the standard firmware's XIP budget.
 build/prog/slide.o build/prog/picker.o build/prog/textinput.o build/prog/textedit.o: PROG_CFLAGS += -Oz
+# Fit the standalone editor in six KiB including the XIP header.
+build/bin/textinput.elf: PROG_LDFLAGS += -Wl,--icf=safe
+build/prog/textedit.o build/prog/textinput.o: PROG_CFLAGS += -fno-jump-tables
 build/prog/slide.o build/prog/picker.o build/prog/textinput.o build/prog/textedit.o: Makefile
 # Keep the client in one XIP slot. Its size flags do not affect other games.
 VOX_SMALL = build/prog/vox.o build/prog/vox_proto.o build/prog/vox_store.o build/prog/vox_world.o build/prog/vox_render.o
 $(VOX_SMALL): PROG_CFLAGS += -Oz
 $(VOX_SMALL): Makefile
 build/bin/vox.elf: PROG_LDFLAGS += -Wl,--icf=safe
-build/bin/vox.elf: build/prog/vox_game.o build/prog/vox_textinput.o Makefile
-build/prog/vox_textinput.o: bin/textinput.c Makefile
-	@mkdir -p $(@D)
-	$(CLANG) $(PROG_CFLAGS) -DVOX_INPUT -Oz -MMD -MP -c $< -o $@
+build/bin/vox.elf: build/prog/vox_game.o Makefile
 build/prog/vox_game.o: bin/game.c Makefile
 	@mkdir -p $(@D)
 	$(CLANG) $(PROG_CFLAGS) -DVOX_INPUT -Oz -MMD -MP -c $< -o $@
@@ -400,7 +400,7 @@ build/host/sim_%: tests/host/game_sim.c bin/%.c bin/game.c lib/fmt.c drivers/fon
 # vox in the simulator, with a real connection: build/host/sim_vox -o DIR STEPS -- IP PORT NAME
 build/host/sim_vox: tests/host/game_sim.c bin/textinput.c bin/textedit.c bin/vox.c bin/vox_proto.c bin/vox_world.c bin/vox_store.c bin/vox_render.c bin/game.c lib/fmt.c drivers/font3x5.c drivers/font5x7.c sdk/include/nngray4.h
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -D_DEFAULT_SOURCE -DNNNIX_HOST -DVOX_INPUT -DGAME=cmd_vox -iquote sdk/include -iquote lib -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -D_DEFAULT_SOURCE -DNNNIX_HOST -DVOX_INPUT -DSIM_VOX_EXTERNAL -DGAME=cmd_vox -iquote sdk/include -iquote lib -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_inputev: tests/host/test_inputev.c kernel/inputev.c drivers/hidkey.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@

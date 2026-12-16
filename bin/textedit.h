@@ -25,6 +25,7 @@ static inline int textedit_pad_digit(unsigned key, int hold, unsigned mode)
     if (hold && key == 3 && mode == TE_IPV4) return '.';
     return '0' + (int)key;
 }
+extern const char textedit_letters[8][5];
 extern const char textedit_symbols[8][5];
 void textedit_init(struct textedit *, char *, unsigned, unsigned);
 int textedit_event(struct textedit *, const struct nn_input_event *, uint32_t);

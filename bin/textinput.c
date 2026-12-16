@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "game.h"
-#include "textinput.h"
+#include "textedit.h"
 #include "../lib/sys.h"
 #include "nnnix.h"
 #include "nngray4.h"
@@ -33,12 +33,13 @@ static void textinput_phase_page(uint8_t *out, const uint8_t *base, unsigned pag
     if (page == 0)
         for (unsigned x = 104; x < 127; ++x)
             out[x] |= m[0][x & 7u] & 0x3eu;
-    if (!drawn_key) return;
+    if (!drawn_key || page - 3u > 3u) return;
     unsigned k = drawn_key - 1u, left = k % 3u * 43u + 2u;
-    unsigned top = k / 3u * 10u + 25u;
-    unsigned rows = 0;
-    for (unsigned bit = 0; bit < 8; ++bit)
-        if (8u * page + bit - top < 7u) rows |= 1u << bit;
+    /* The tile interiors occupy y=25..31, 35..41 or 45..51. */
+    static const uint8_t tile_rows[3][4] = {
+        { 0xfe, 0, 0, 0 }, { 0, 0xf8, 0x03, 0 }, { 0, 0, 0xe0, 0x0f }
+    };
+    unsigned rows = tile_rows[k / 3u][page - 3u];
     if (rows)
         for (unsigned x = left; x < left + 37u; ++x)
             out[x] &= (uint8_t)(~rows | m[1][x & 7u]);
@@ -46,7 +47,6 @@ static void textinput_phase_page(uint8_t *out, const uint8_t *base, unsigned pag
 
 static void draw(const char *title)
 {
-    static const char upper[8][5] = {"ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ"};
     static const char *const action[9] = {"BACK", "DEL", "abc", "SYM", "OK", "123", "ABC", "EDIT", "EXIT"};
     static const char *const cursors[9] = {"TYPE", "HOME", "", "<", "DEL", ">", "FWD", "END", "MENU"};
     unsigned digits = edit.mode != TE_TEXT || edit.layer == TE_DIGITS;
@@ -79,8 +79,13 @@ static void draw(const char *title)
         else if (digits) caption = k == 0 ? "MENU" : k == 1 ? ">0" : k == 2 && edit.mode == TE_IPV4 ? ">." : "";
         else if (k == 0) caption = "SPACE";
         else if (edit.layer == TE_SYMBOLS) caption = textedit_symbols[k - 1];
-        else for (unsigned j = 0; upper[k - 1][j]; ++j)
-            group[j] = (char)(upper[k - 1][j] + (edit.layer == TE_UPPER ? 0 : 32));
+        else {
+            caption = textedit_letters[k - 1];
+            if (edit.layer == TE_UPPER) {
+                for (unsigned j = 0; caption[j]; ++j) group[j] = (char)(caption[j] - 32);
+                caption = group;
+            }
+        }
         char key[2] = {(char)('1' + k), 0};
         int down = edit.down == k + 1;
         game_box(x, y, 41, 9);
@@ -99,13 +104,13 @@ static void draw(const char *title)
               edit.screen == TE_MENU ? "5 OK / 8 EDIT / 9 CANCEL" :
               digits ? "HOLD 1 MENU  > = HOLD" : "HOLD 1 MENU / 8 FOR EDIT");
 }
-int textinput_edit(char *value, unsigned cap, unsigned mode, const char *title)
+static int textinput_edit(char *value, unsigned cap, unsigned mode, const char *title)
 {
     textedit_init(&edit, value, cap, mode);
     first = edit.len > 20 ? edit.len - 20 : 0;
     dirty = 1;
     result = invalid = 0;
-#ifdef VOX_INPUT
+#ifdef SIM_VOX_EXTERNAL
     if (game_editor_frame(1)) return -1;
     sys_lseek(game_lcd_fd(), 0, SEEK_SET);
 #endif
@@ -131,13 +136,12 @@ int textinput_edit(char *value, unsigned cap, unsigned mode, const char *title)
     }
     if (gray) { nngray4_stop(gray); sys_free(gray); }
     game_watch(0);
-#ifdef VOX_INPUT
+#ifdef SIM_VOX_EXTERNAL
     game_editor_frame(0);
 #endif
     return result;
 }
 
-#ifndef VOX_INPUT
 int cmd_textinput(int argc, char **argv)
 {
     static char buf[128];
@@ -146,6 +150,7 @@ int cmd_textinput(int argc, char **argv)
     const char *title = "Text input";
     while (i < argc) {
         if (!strcmp(argv[i], "-n")) mode = TE_NUMBER;
+        else if (!strcmp(argv[i], "-p")) mode = TE_PORT;
         else if (!strcmp(argv[i], "-i")) mode = TE_IPV4;
         else if (!strcmp(argv[i], "-t")) mode = TE_TEXT;
         else if (!strcmp(argv[i], "-l")) {
@@ -178,4 +183,3 @@ int cmd_textinput(int argc, char **argv)
     }
     return 0;
 }
-#endif

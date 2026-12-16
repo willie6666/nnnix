@@ -12,7 +12,7 @@
 extern const struct nn_lib *__nn_lib;    /* sdk/crt0.c: the fonts are the firmware's */
 
 #define GAME_FB_SIZE (GAME_W * GAME_H / 8)
-#if defined(SLIDE_FRAME_HEAP) || defined(VOX_INPUT)
+#if defined(SLIDE_FRAME_HEAP) || defined(SIM_VOX_EXTERNAL)
 static uint8_t *fb;                    /* released while Slide waits for its picker */
 #else
 static uint8_t fb[GAME_FB_SIZE];
@@ -39,9 +39,13 @@ static char typed[8];
 #endif
 static unsigned typed_n;
 static uint32_t seed;
+#if !defined(VOX_INPUT) || defined(SIM_VOX_EXTERNAL)
 static void (*watch)(const struct nn_input_event *, unsigned, uint32_t);
 void game_watch(void (*fn)(const struct nn_input_event *, unsigned, uint32_t)) { watch = fn; }
 #define WATCH(e, a) do { if (watch) watch((e), (a), sys_uptime()); } while (0)
+#else
+#define WATCH(e, a) ((void)0)
+#endif
 
 
 /* The generic picker uses NULL to keep diagnostics off its stdout pipe. */
@@ -78,7 +82,7 @@ int game_open(const char *name)
 #undef GAME_OPEN_REPORT
 
 int game_lcd_fd(void) { return lcd; }
-#ifdef VOX_INPUT
+#ifdef SIM_VOX_EXTERNAL
 /* Vox draws by page. Allocate the shared editor's full frame only while
  * editing an address, not during startup, connect or gameplay. */
 int game_editor_frame(int on)

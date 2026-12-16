@@ -890,7 +890,7 @@ fields available to retry or edit.
 | Connect | Enter on Connect, or click Connect | 5 on Connect |
 | Leave the form | Esc | 9 (tap 1 to interrupt a connection in progress) |
 
-The fields use the same [nine-key editor](#textinput-enter-text-with-the-board-keypad) as Console, including its cursor controls and grayscale. A keypad number used to open a field never enters that number. Edits take
+The fields launch the same `/bin/textinput` [nine-key editor](#textinput-enter-text-with-the-board-keypad) as Console, including its cursor controls and grayscale. A keypad number used to open a field never enters that number. Edits take
 effect only on confirmation. The pad recognizes a hold after 500 ms and
 applies it on release.
 
@@ -1007,7 +1007,8 @@ Cancelling prints nothing. Programs can use the
 
 ```sh
 textinput -t "player"       # English letters and digits
-textinput -n 25565          # decimal digits
+textinput -n 12345          # decimal digits
+textinput -p 25565          # TCP port 1–65535
 textinput -i -l "Server IPv4" 172.31.252.1   # IPv4 address with a custom title
 ```
 

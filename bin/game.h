@@ -22,7 +22,9 @@ enum { GAME_LEFT = 1, GAME_RIGHT = 2, GAME_UP = 4, GAME_DOWN = 8, GAME_A = 16, G
 
 int  game_open(const char *name);    /* /dev/input and /dev/lcd: 0, or 1 (said why) */
 void game_close(void);
-int  game_editor_frame(int on);    /* Vox only: temporary full editor frame */
+#ifdef SIM_VOX_EXTERNAL
+int  game_editor_frame(int on);    /* simulator shares a game instance with the child */
+#endif
 int  game_lcd_fd(void);             /* borrowed for a custom display renderer */
 
 /* Input: game_poll reads what has come; pressed returns the actions pressed

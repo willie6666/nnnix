@@ -72,6 +72,13 @@ static int sock = -1;                 /* a real TCP connection; while open, time
 
 #ifdef SIM_SLIDE_PARENT
 extern int cmd_picker(int, char **);
+#endif
+#ifdef SIM_VOX_EXTERNAL
+#include "../../bin/game.h"
+extern int cmd_textinput(int, char **);
+static int editor_status = -1;
+#endif
+#if defined(SIM_SLIDE_PARENT) || defined(SIM_VOX_EXTERNAL)
 static int lcd_open, input_open, picker_active, picker_argc, search_child;
 static char *picker_argv[13];
 static uint8_t result_pipe[128];
@@ -241,14 +248,14 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         if (!strcmp((const char *)a, "/dev/seg")) return 17;
         char path[512];
         if (!strcmp((const char *)a, "/dev/input")) {
-#ifdef SIM_SLIDE_PARENT
+#if defined(SIM_SLIDE_PARENT) || defined(SIM_VOX_EXTERNAL)
             if (input_open) return SYS_EBUSY;
             input_open = 1;
 #endif
             return FD_INPUT;
         }
         if (!strcmp((const char *)a, "/dev/lcd")) {
-#ifdef SIM_SLIDE_PARENT
+#if defined(SIM_SLIDE_PARENT) || defined(SIM_VOX_EXTERNAL)
             if (lcd_open) return SYS_EBUSY;
             lcd_open = 1;
 #endif
@@ -335,7 +342,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     case SYS_LCDMODE: return 0;
     case SYS_ALLOC: return getenv("NNNIX_SIM_NO_ALLOC") ? 0 : (intptr_t)malloc((size_t)a);
     case SYS_FREE: free((void *)a); return 0;
-#ifdef SIM_SLIDE_PARENT
+#if defined(SIM_SLIDE_PARENT) || defined(SIM_VOX_EXTERNAL)
     case SYS_PIPE: {
         int *p = (int *)a;
         p[0] = 31; p[1] = 32;
@@ -349,6 +356,12 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         if (getenv(search_child ? "NNNIX_SIM_NO_TEXTINPUT" : "NNNIX_SIM_NO_PICKER")) return SYS_ENOENT;
         if (lcd_open || input_open || tone) return SYS_EBUSY;
         if (ex->argc < 1 || ex->argc > 12) return SYS_EINVAL;
+#ifdef SIM_VOX_EXTERNAL
+        if (!search_child || ex->argc != 6 || strcmp(ex->argv[0],"textinput") ||
+            (strcmp(ex->argv[1], "-p") && strcmp(ex->argv[1], "-i")) ||
+            strcmp(ex->argv[2], "-l") || strcmp(ex->argv[4], "--")) return SYS_EINVAL;
+        editor_status = -1;
+#endif
         picker_argc = ex->argc;
         for (int i = 0; i < picker_argc; ++i) picker_argv[i] = ex->argv[i];
         picker_argv[picker_argc] = 0;
@@ -356,6 +369,12 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     }
     case SYS_WAIT: {
         if (a != 42) return SYS_ECHILD;
+#ifdef SIM_VOX_EXTERNAL
+        if (editor_status < 0) return SYS_ECHILD;
+        *(int *)b = editor_status;
+        editor_status = -1;
+        return 42;
+#else
         if (search_child) {
             const char *result = getenv("NNNIX_SIM_FIND_RESULT");
             const char *initial = getenv("NNNIX_SIM_FIND_INITIAL");
@@ -375,10 +394,11 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         *(int *)b = cmd_picker(picker_argc, picker_argv);
         picker_active = 0;
         return 0;
+#endif
     }
 #endif
     case SYS_CLOSE:
-#ifdef SIM_SLIDE_PARENT
+#if defined(SIM_SLIDE_PARENT) || defined(SIM_VOX_EXTERNAL)
         if (a == FD_LCD) lcd_open = 0;
         if (a == FD_INPUT) input_open = 0;
 #endif
@@ -393,7 +413,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         if (!file_of(a) || fseek(file_of(a), (long)b, (int)c)) return SYS_EINVAL;
         return (intptr_t)ftell(file_of(a));
     case SYS_WRITE:
-#ifdef SIM_SLIDE_PARENT
+#if defined(SIM_SLIDE_PARENT) || defined(SIM_VOX_EXTERNAL)
         if (a == 1 && picker_active) {
             if ((size_t)c > sizeof result_pipe - pipe_used) return SYS_EIO;
             memcpy(result_pipe + pipe_used, (void *)b, (size_t)c);
@@ -453,8 +473,18 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         fwrite((const void *)b, 1, (size_t)c, a == 2 ? stderr : stdout);
         return c;
     case SYS_READ: {
-#ifdef SIM_SLIDE_PARENT
+#if defined(SIM_SLIDE_PARENT) || defined(SIM_VOX_EXTERNAL)
         if (a == 31) {
+#ifdef SIM_VOX_EXTERNAL
+            /* The hardware child executes concurrently with this blocking
+             * read. In the simulator run the real command synchronously. */
+            if (editor_status < 0) {
+                picker_active = 1;
+                game_typing(0);
+                editor_status = cmd_textinput(picker_argc, picker_argv);
+                picker_active = 0;
+            }
+#endif
             size_t n = (size_t)c < pipe_used ? (size_t)c : pipe_used;
             memcpy((void *)b, result_pipe, n);
             memmove(result_pipe, result_pipe + n, pipe_used - n);

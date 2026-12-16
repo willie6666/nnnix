@@ -2,7 +2,7 @@
 #include "textedit.h"
 #include "../lib/sys.h"
 #include "../lib/string.h"
-static const char keys[8][5] = {"abc","def","ghi","jkl","mno","pqrs","tuv","wxyz"};
+const char textedit_letters[8][5] = {"abc","def","ghi","jkl","mno","pqrs","tuv","wxyz"};
 /* Phone keys 2-9: distinct groups of four, matching the screen labels. */
 const char textedit_symbols[8][5] = {
     "./-_", "\\:@+", "'\"=`", "|&;#", "<>!%", "$*?^", "()[]", "{}~,"
@@ -126,7 +126,7 @@ int textedit_event(struct textedit *e, const struct nn_input_event *ev, uint32_t
         if (!e->pending) insert(e, ' ');
         e->pending = 0;
     } else {
-        const char *group = e->layer == TE_SYMBOLS ? textedit_symbols[k - 2] : keys[k - 2];
+        const char *group = e->layer == TE_SYMBOLS ? textedit_symbols[k - 2] : textedit_letters[k - 2];
         int upper = e->layer == TE_UPPER;
         if (e->pending == k) {
             if (!group[++e->index]) e->index = 0;

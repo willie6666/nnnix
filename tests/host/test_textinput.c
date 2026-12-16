@@ -201,6 +201,12 @@ int main(void)
     char *incomplete[] = {"textinput", "-i", "192.168"};
     key(NN_KEY_ENTER, 0); key(NN_KEY_ESC, 0); run(3, incomplete, 1, 0);
     CHECK(invalid_seen);
+    char *goodport[] = {"textinput", "-p", "65535"};
+    key(NN_KEY_ENTER, 0); run(3, goodport, 0, "65535");
+    char *badport[] = {"textinput", "-p", "65536"};
+    key(NN_KEY_ENTER, 0); key(NN_KEY_ESC, 0); run(3, badport, 1, 0);
+    char *zeroport[] = {"textinput", "-p", "0"};
+    key(NN_KEY_ENTER, 0); key(NN_KEY_ESC, 0); run(3, zeroport, 1, 0);
     CHECK(screens > 8 && pale && dark);
     write_error = 1; key(NN_KEY_ENTER, 0); run(1, text, 2, 0);
     write_error = 0;

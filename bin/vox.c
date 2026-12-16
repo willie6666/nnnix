@@ -14,7 +14,6 @@
  * E pack, T chat, 1..9 select or swap.
  * See docs/USER_ENV.md for the rest of the controls. */
 #include "game.h"
-#include "textinput.h"
 #include "vox_dig.h"
 #include "vox_proto.h"
 #include "vox_render.h"
@@ -1200,18 +1199,45 @@ static void server_form(const char *ip, const char *port, int field, const char 
     server_page(7, "CLICK A FIELD / 9 BACK", 0);
 }
 
-/* Keep the draft separate; only OK updates the field. The shared editor
- * uses Vox's open devices, so there is no child stack or XIP slot to pin. */
+/* The keyboard owns LCD and input while Vox waits. Release those devices
+ * before starting it so their RAM can be reused, then reacquire after reaping. */
 __attribute__((noinline))
-static int server_popup(char *value, int port)
+static const char *server_popup(char *value, int port, int *lost_ui)
 {
-    char draft[17];
-    strcpy(draft, value);
-    game_typing(0);
-    int result = textinput_edit(draft, port ? 7u : 17u, port ? TE_PORT : TE_IPV4, port ? "EDIT PORT" : "EDIT IPv4");
-    if (result == TE_CONFIRM) strcpy(value, draft);
-    game_pressed();  /* don't reuse a key from the editor as a form action */
-    return result < 0;
+    int fds[2], status = 0, cap = port ? 7 : 17, got = 0;
+    char *draft = (char *)rx;   /* no server I/O while the editor owns the LCD */
+    char extra;
+    char *args[] = { "textinput", port ? "-p" : "-i", "-l", port ? "EDIT PORT" : "EDIT IPv4", "--", value, 0 };
+    game_close();
+    int e = sys_pipe(fds), pid = e;
+    if (e >= 0) {
+        struct nn_exec req = { "/bin/textinput", args, 6, -1, fds[1] };
+        pid = sys_exec(&req);
+        sys_close(fds[1]);
+        if (pid > 0) {
+            while (got < cap && (e = sys_read(fds[0], draft + got, cap - got)) > 0) got += e;
+            if (got == cap && sys_read(fds[0], &extra, 1) != 0) e = SYS_EIO;
+        }
+        sys_close(fds[0]);  /* close before waiting, even on an overlong reply */
+        if (pid > 0) {
+            if (e == SYS_EINTR) sys_kill(pid);
+            int waited;
+            while ((waited = sys_wait(pid, &status, NN_FOREVER)) == SYS_EINTR) sys_kill(pid);
+            if (waited < 0) e = waited;
+        }
+    }
+    if (game_open("vox")) { *lost_ui = 1; return 0; }
+    if (pid == SYS_ENOENT) return "INSTALL /bin/textinput";
+    if (pid == SYS_ENOMEM) return "NO RAM FOR INPUT";
+    if (pid < 0 || e < 0) return "INPUT FAILED";
+    if (status == 1 || status == 130) return 0;
+    if (status) return "EDITOR COULD NOT OPEN";
+    uint8_t ip[4];
+    if (!got || draft[got - 1] ||
+        strlen(draft) != (unsigned)got - 1 ||
+        (port ? !parse_port(draft) : parse_ip(draft, ip))) return "INVALID INPUT";
+    strcpy(value, draft);
+    return 0;
 }
 
 static int server_row(int y)
@@ -1220,9 +1246,9 @@ static int server_row(int y)
 }
 
 __attribute__((noinline))
-static int server_edit(char ip[17], char port[7], struct nn_sockaddr *addr, const char *error)
+static int server_edit(const char ip[17], const char port[7], struct nn_sockaddr *addr, int field, const char *error)
 {
-    int field = *ip ? 2 : 0, y = field == 2 ? 36 : 12;
+    int y = field == 0 ? 12 : field == 1 ? 20 : 36;
     game_mouse_dy();
     game_typing(GAME_TYPE_SERVER);
     server_form(ip, port, field, error);
@@ -1259,10 +1285,7 @@ static int server_edit(char ip[17], char port[7], struct nn_sockaddr *addr, cons
                     else if (!(addr->port = (uint16_t)parse_port(port))) { field = 1; error = "PORT: 1-65535"; }
                     else { game_typing(0); return 0; }
                 } else {
-                    if (server_popup(field ? port : ip, field != 0)) error = "NO RAM FOR INPUT";
-                    game_mouse_dy();
-                    game_typing(GAME_TYPE_SERVER);
-                    break;                         /* discard the key that opened it */
+                    return 2 + field;  /* unwind this frame before doing a cold NXE load */
                 }
             }
         }
@@ -1355,6 +1378,66 @@ __attribute__((noinline)) static const char *dial(const struct nn_sockaddr *addr
     return error;
 }
 
+/* Keep gameplay and reporting scratch off the cold editor-loader path. */
+__attribute__((noinline))
+static int finish_session(char *host, const char *name, const struct nn_sockaddr *addr, uint32_t began)
+{
+    game_pad_map(5, GAME_A);
+    game_pad_map(1, PLACE);
+    game_pad_map(7, GAME_BAG);
+    game_pad_map(9, GAME_NEXT);
+    ui.cursor = 9;
+    ui.hp = ui.food = 20;
+    /* stdin is unused. Keep both spare file descriptors free for columns. */
+    int seg = sys_open("/dev/seg", O_WRONLY);
+    if (seg >= 0) { ui.seg = sys_dup2(seg, 0) == 0; sys_close(seg); }
+    me.owe |= OWE_SEG;
+    me.knob = -1;
+    me.step[1] = -1;                                    /* no block asked about yet */
+    if (!me.end) {
+        format_ip(host, addr);
+        sys_lcdmode(NN_LCD_FAST);
+        nngray4_divider(NNGRAY4_DIV);
+        screen();
+        /* Closed chests and each new render page initialize their own data
+         * before a display phase can use the shared workspace. */
+        vp_init(&vp, &sink);
+        begin(0x00);                                    /* Handshake: protocol 47, then login */
+        put_varint(47);
+        put_string(host);
+        put_be(addr->port, 2);
+        put(2);
+        send();
+        begin(0x00);                                    /* Login Start */
+        put_string(name);
+        send();
+        play();
+    }
+    if (sock >= 0) sys_close(sock);
+    if (ui.seg) sys_close(0);
+    gray.pages = gray.ui = 0;
+    if (big) sys_free(big);
+    nngray4_divider(NNGRAY4_KERNEL_DIV);
+    sys_lcdmode(NN_LCD_NORMAL);
+    game_close();
+    uint32_t took = sys_uptime() - began;
+    char *line = (char *)rx;
+    int fd = sys_open("/home/vox.log", O_WRONLY | O_CREAT | O_APPEND);
+    for (int i = 0; i < 2; ++i) {                       /* the run, then where its time went */
+        int len = i ? nn_snprintf(line, sizeof rx, "vox: ms drawing %u, network %u, files %u, %u window moves %u, %u gray restarts\n",
+                                  (unsigned)me.draw_ms, (unsigned)me.net_ms, (unsigned)me.keep_ms, (unsigned)me.moves,
+                                  (unsigned)me.move_ms, (unsigned)me.gray_late)
+                    : nn_snprintf(line, sizeof rx, "vox: %s; %u KiB, %u columns, %u frames in %u s, %u.%u/s\n",
+                                  me.end ? me.end : "ended", (unsigned)(me.bytes >> 10), (unsigned)me.columns,
+                                  (unsigned)me.frames, (unsigned)(took / 1000u), (unsigned)(me.frames * 1000u / (took + 1)),
+                                  (unsigned)(me.frames * 10000u / (took + 1) % 10));
+        printf("%s", line);
+        if (fd >= 0) sys_write(fd, line, (size_t)len);
+    }
+    if (fd >= 0) sys_close(fd);
+    return me.end && strcmp(me.end, "autopilot done") ? 1 : 0;
+}
+
 int cmd_vox(int argc, char **argv)
 {
     char *word[3] = { 0, "25565", "nnnix" }, host[17], name[VP_NAME_MAX + 1];
@@ -1390,65 +1473,19 @@ int cmd_vox(int argc, char **argv)
     nn_snprintf(port, sizeof port, "%u", addr.port ? addr.port : 25565u);
     for (;;) {
         if (edit) {
-            if (server_edit(host, port, &addr, me.end)) { game_close(); return 0; }
+            int field = *host ? 2 : 0, result, lost_ui = 0;
+            const char *error = me.end;
+            while ((result = server_edit(host, port, &addr, field, error)) >= 2) {
+                field = result - 2;
+                error = server_popup(field ? port : host, field != 0, &lost_ui);
+                if (lost_ui) return 1;
+            }
+            if (result) { game_close(); return 0; }
             save_endpoint(&addr, &saved, host, port);
         }
         began = sys_uptime();
         me.end = dial(&addr);
         if (!me.end || !edit) break;
     }
-    game_pad_map(5, GAME_A);
-    game_pad_map(1, PLACE);
-    game_pad_map(7, GAME_BAG);
-    game_pad_map(9, GAME_NEXT);
-    ui.cursor = 9;
-    ui.hp = ui.food = 20;
-    /* stdin is unused. Keep both spare file descriptors free for columns. */
-    int seg = sys_open("/dev/seg", O_WRONLY);
-    if (seg >= 0) { ui.seg = sys_dup2(seg, 0) == 0; sys_close(seg); }
-    me.owe |= OWE_SEG;
-    me.knob = -1;
-    me.step[1] = -1;                                    /* no block asked about yet */
-    if (!me.end) {
-        format_ip(host, &addr);
-        sys_lcdmode(NN_LCD_FAST);
-        nngray4_divider(NNGRAY4_DIV);
-        screen();
-        /* Closed chests and each new render page initialize their own data
-         * before a display phase can use the shared workspace. */
-        vp_init(&vp, &sink);
-        begin(0x00);                                    /* Handshake: protocol 47, then login */
-        put_varint(47);
-        put_string(host);
-        put_be(addr.port, 2);
-        put(2);
-        send();
-        begin(0x00);                                    /* Login Start */
-        put_string(name);
-        send();
-        play();
-    }
-    if (sock >= 0) sys_close(sock);
-    if (ui.seg) sys_close(0);
-    gray.pages = gray.ui = 0;
-    if (big) sys_free(big);
-    nngray4_divider(NNGRAY4_KERNEL_DIV);
-    sys_lcdmode(NN_LCD_NORMAL);
-    game_close();
-    uint32_t took = sys_uptime() - began;
-    char *line = (char *)rx;
-    int fd = sys_open("/home/vox.log", O_WRONLY | O_CREAT | O_APPEND);
-    for (int i = 0; i < 2; ++i) {                       /* the run, then where its time went */
-        int len = i ? nn_snprintf(line, sizeof rx, "vox: ms drawing %u, network %u, files %u, %u window moves %u, %u gray restarts\n",
-                                  (unsigned)me.draw_ms, (unsigned)me.net_ms, (unsigned)me.keep_ms, (unsigned)me.moves,
-                                  (unsigned)me.move_ms, (unsigned)me.gray_late)
-                    : nn_snprintf(line, sizeof rx, "vox: %s; %u KiB, %u columns, %u frames in %u s, %u.%u/s\n",
-                                  me.end ? me.end : "ended", (unsigned)(me.bytes >> 10), (unsigned)me.columns,
-                                  (unsigned)me.frames, (unsigned)(took / 1000u), (unsigned)(me.frames * 1000u / (took + 1)),
-                                  (unsigned)(me.frames * 10000u / (took + 1) % 10));
-        printf("%s", line);
-        if (fd >= 0) sys_write(fd, line, (size_t)len);
-    }
-    if (fd >= 0) sys_close(fd);
-    return me.end && strcmp(me.end, "autopilot done") ? 1 : 0;
+    return finish_session(host, name, &addr, began);
 }

@@ -1,6 +1,6 @@
-textinput [-t|-n|-i] [-l LABEL] [--] [INITIAL]
+textinput [-t|-n|-p|-i] [-l LABEL] [--] [INITIAL]
 
-Enter English/digits (-t), digits (-n), or IPv4 (-i). Tap 2-9 repeatedly to choose letters. Tap 1 to commit a letter or insert a space. For digits, tap 1-9 and hold 2 for 0. In IPv4 mode, hold 3 for a dot.
+Enter English/digits (-t), digits (-n), TCP port (-p), or IPv4 (-i). Tap 2-9 repeatedly to choose letters. Tap 1 to commit a letter or insert a space. For digits, tap 1-9 and hold 2 for 0. In IPv4 mode, hold 3 for a dot.
 
 Hold 1 for menu: 3 abc, 7 ABC, 6 123, 4 SYM, 2 DEL, 5 OK, 8 EDIT, 9 cancel.
 EDIT: 4/6 left/right, 2/8 home/end, 5 DEL left, 7 FWD right, 1 type, 9 menu.

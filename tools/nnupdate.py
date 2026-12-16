@@ -110,6 +110,7 @@ def install_programs(ns, host, programs):
 
 
 HELP_DIR = '/usr/share/help'
+HELP_WRITE_TIMEOUT = 25  # littlefs directory moves can include metadata compaction
 HELP_NAME = re.compile(r'[a-z0-9_-]{1,27}\.txt')
 
 
@@ -123,8 +124,8 @@ def read_help(folder):
     return [(f.name, f.read_bytes()) for f in files]
 
 
-def shell_status(t, command):
-    output = t.cmd(command).strip()
+def shell_status(t, command, timeout=5):
+    output = t.cmd(command, timeout=timeout).strip()
     status = t.cmd('echo $?').strip()
     if not re.fullmatch(r'[0-9]{1,3}', status):
         raise RuntimeError(f'{command}: could not read shell exit status')
@@ -132,7 +133,8 @@ def shell_status(t, command):
 
 
 def checked(t, command):
-    status, output = shell_status(t, command)
+    timeout = HELP_WRITE_TIMEOUT if command.split()[0] in ('mkdir', 'mv', 'cp', 'rm') else 5
+    status, output = shell_status(t, command, timeout)
     if status:
         raise RuntimeError(f'{command}: {output or "exit " + str(status)}')
 
@@ -175,7 +177,7 @@ def install_topic(ns, host, t, path, data):
             checked(t, f'rm {backup}')
     finally:
         try:
-            t.cmd(f'rm {stage}')
+            t.cmd(f'rm {stage}', timeout=HELP_WRITE_TIMEOUT)
         except TRANSFER_ERRORS:
             print(f'nnupdate: could not clean {stage}', file=sys.stderr)
 

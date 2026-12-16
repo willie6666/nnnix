@@ -42,6 +42,7 @@ class Board:
         self.puts = []
         self.gets = []
         self.commands = []
+        self.timeouts = []
         self.closed = 0
 
     def read_until(self, _prompt):
@@ -59,8 +60,9 @@ class Board:
     def path(self, name):
         return self.root / name.lstrip('/')
 
-    def cmd(self, command):
+    def cmd(self, command, timeout=5):
         self.commands.append(command)
+        self.timeouts.append((command, timeout))
         if command == 'echo $?':
             return str(self.status)
         op, *args = command.split()
@@ -139,6 +141,11 @@ class Update(unittest.TestCase):
         self.assertEqual(len(self.board.gets), 4)
         self.assertEqual(list(self.board.path('/home').iterdir()), [])
         self.assertEqual(self.board.closed, 1)
+        moves = [timeout for cmd, timeout in self.board.timeouts if cmd.startswith('mv ')]
+        self.assertTrue(moves)
+        self.assertTrue(all(20 <= timeout <= 30 for timeout in moves))
+        self.assertTrue(all(timeout == 5 for cmd, timeout in self.board.timeouts if cmd.startswith('test ')))
+
 
     def test_bad_help_readback_retains_old_content(self):
         (self.help_dir / 'a.txt').write_bytes(b'new help')
@@ -255,9 +262,9 @@ class Update(unittest.TestCase):
                 retry.close.assert_called_once()
                 after.close.assert_called_once()
                 if correct:
-                    self.assertIn(call(f'rm {remote}'), after.cmd.call_args_list)
+                    self.assertIn(call(f'rm {remote}', timeout=25), after.cmd.call_args_list)
                 else:
-                    self.assertNotIn(call(f'rm {remote}'), after.cmd.call_args_list)
+                    self.assertNotIn(call(f'rm {remote}', timeout=25), after.cmd.call_args_list)
                     self.assertIn('source left at', self.log.getvalue())
 
 

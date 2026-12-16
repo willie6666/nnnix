@@ -149,7 +149,8 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
             return SYS_EBUSY;
         return host_syscall(SYS_UNLINK, a, 0, 0);
     }
-    case SYS_UNLINK: return unlink((const char *)a) ? SYS_EIO : 0;
+    case SYS_MKDIR: return mkdir((const char *)a, 0700) ? SYS_EIO : 0;
+    case SYS_UNLINK: return remove((const char *)a) ? SYS_EIO : 0;
     case SYS_RENAME: {
         const char *src = (const char *)a, *name = strrchr(src, '/');
         /* The simulation models direct mv as a cross-volume copy. Staging

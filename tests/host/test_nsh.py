@@ -417,6 +417,18 @@ class ShellTests(unittest.TestCase):
         self.assertNotIn('cannot rewind', out)
         self.assertEqual(status, 0)
 
+    def test_recovery_file_commands_distinguish_files_and_dirs(self):
+        folder = self.root / 'folder'
+        path = self.root / 'file'
+        out = self.run_shell(f'mkdir {folder}\ntouch {path}\nrm {folder}\nrmdir {path}\n'
+                             f'rm {path}\necho rm=$?\nrmdir {folder}\necho rmdir=$?')
+        self.assertIn(f'rm: {folder}: is a directory', out)
+        self.assertIn(f'rmdir: {path}: not a directory', out)
+        self.assertIn('rm=0', out)
+        self.assertIn('rmdir=0', out)
+        self.assertFalse(folder.exists())
+        self.assertFalse(path.exists())
+
     def test_redirection_close_failure_is_reported(self):
         target = self.root / 'output'
         out, status = self.script(f"printf '%s' data > {target}\necho saved=$?\n", '--fail-close', allow_stderr=True)

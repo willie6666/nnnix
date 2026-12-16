@@ -9,35 +9,52 @@
 #define CHUNK 128
 
 #ifndef NNNIX_PROGRAM                  /* a program has them from sdk/crt0.c */
+/* Scan packed error strings on the slow path, avoiding a switch of pointers. */
+#define ERRORS(X) \
+    X(ENOENT, "no such file or directory") \
+    X(EIO, "I/O error") \
+    X(EBADF, "bad file descriptor") \
+    X(ENOMEM, "out of memory") \
+    X(EEXIST, "file exists") \
+    X(EXDEV, "different file systems") \
+    X(ENODEV, "no device") \
+    X(ENOTDIR, "not a directory") \
+    X(EISDIR, "is a directory") \
+    X(EINVAL, "invalid argument") \
+    X(EMFILE, "too many open files") \
+    X(ENOSPC, "no space left") \
+    X(EROFS, "read-only file system") \
+    X(ENAMETOOLONG, "name too long") \
+    X(ENOSYS, "not supported") \
+    X(ENOTEMPTY, "directory not empty") \
+    X(EINTR, "interrupted") \
+    X(EPIPE, "broken pipe") \
+    X(EBUSY, "busy") \
+    X(EAGAIN, "try again") \
+    X(ESRCH, "no such process") \
+    X(ENOEXEC, "not an executable (NXE) file") \
+    X(ENOTSUP, "operation not supported") \
+    X(ETIMEDOUT, "timed out")
+#define ERR_RANGE(code, msg) _Static_assert(SYS_##code < 0 && -SYS_##code <= UINT8_MAX, "errno range");
+ERRORS(ERR_RANGE)
+#undef ERR_RANGE
+#define ERR_CODE(code, msg) -SYS_##code,
+#define ERR_TEXT(code, msg) msg "\0"
+static const uint8_t errcode[] = { ERRORS(ERR_CODE) };
+static const char errtext[] = ERRORS(ERR_TEXT);
+#undef ERR_CODE
+#undef ERR_TEXT
+#undef ERRORS
+
 const char *errstr(int e)
 {
-    switch (e) {
-    case SYS_ENOENT: return "no such file or directory";
-    case SYS_EIO: return "I/O error";
-    case SYS_EBADF: return "bad file descriptor";
-    case SYS_ENOMEM: return "out of memory";
-    case SYS_ENOTSUP: return "operation not supported";
-    case SYS_EEXIST: return "file exists";
-    case SYS_EXDEV: return "different file systems";
-    case SYS_ENODEV: return "no device";
-    case SYS_ENOTDIR: return "not a directory";
-    case SYS_EISDIR: return "is a directory";
-    case SYS_EINVAL: return "invalid argument";
-    case SYS_EMFILE: return "too many open files";
-    case SYS_ENOSPC: return "no space left";
-    case SYS_EROFS: return "read-only file system";
-    case SYS_ENAMETOOLONG: return "name too long";
-    case SYS_ENOSYS: return "not supported";
-    case SYS_ENOTEMPTY: return "directory not empty";
-    case SYS_EINTR: return "interrupted";
-    case SYS_EPIPE: return "broken pipe";
-    case SYS_EBUSY: return "busy";
-    case SYS_ETIMEDOUT: return "timed out";
-    case SYS_EAGAIN: return "try again";
-    case SYS_ESRCH: return "no such process";
-    case SYS_ENOEXEC: return "not an executable (NXE) file";
-    default: return "error";
+    unsigned code = 0u - (unsigned)e;
+    const char *text = errtext;
+    for (unsigned i = 0; i < sizeof errcode; ++i) {
+        if (errcode[i] == code) return text;
+        text += strlen(text) + 1;
     }
+    return "error";
 }
 
 int nn_interrupted(void) { return sys_ttyintr() > 0; }
@@ -308,48 +325,32 @@ int cmd_mv(int argc, char **argv)
     return e ? fail("mv", argv[1], e) : 0;
 }
 
-int cmd_rm(int argc, char **argv)
+enum path_action { REMOVE_FILE, REMOVE_DIR, MAKE_DIR, TOUCH };
+
+static int change_paths(int argc, char **argv, enum path_action action)
 {
+    static const char *const names[] = { "rm", "rmdir", "mkdir", "touch" };
     int rc = 0;
     for (int i = 1; i < argc; ++i) {
-        if (is_dir(argv[i])) { rc = fail("rm", argv[i], SYS_EISDIR); continue; }
-        int e = sys_unlink(argv[i]);
-        if (e) rc = fail("rm", argv[i], e);
+        const char *path = argv[i];
+        int e;
+        if (action == TOUCH) {
+            e = sys_open(path, O_WRONLY | O_CREAT);
+            if (e >= 0) { sys_close(e); e = 0; }
+        } else if (action == MAKE_DIR) e = sys_mkdir(path);
+        else {
+            int dirs = action == REMOVE_DIR;
+            e = is_dir(path) != dirs ? (dirs ? SYS_ENOTDIR : SYS_EISDIR) : sys_unlink(path);
+        }
+        if (e) rc = fail(names[action], path, e);
     }
     return rc;
 }
 
-int cmd_rmdir(int argc, char **argv)
-{
-    int rc = 0;
-    for (int i = 1; i < argc; ++i) {
-        if (!is_dir(argv[i])) { rc = fail("rmdir", argv[i], SYS_ENOTDIR); continue; }
-        int e = sys_unlink(argv[i]);
-        if (e) rc = fail("rmdir", argv[i], e);
-    }
-    return rc;
-}
-
-int cmd_mkdir(int argc, char **argv)
-{
-    int rc = 0;
-    for (int i = 1; i < argc; ++i) {
-        int e = sys_mkdir(argv[i]);
-        if (e) rc = fail("mkdir", argv[i], e);
-    }
-    return rc;
-}
-
-int cmd_touch(int argc, char **argv)
-{
-    int rc = 0;
-    for (int i = 1; i < argc; ++i) {
-        int fd = sys_open(argv[i], O_WRONLY | O_CREAT);
-        if (fd < 0) rc = fail("touch", argv[i], fd);
-        else sys_close(fd);
-    }
-    return rc;
-}
+int cmd_rm(int argc, char **argv) { return change_paths(argc, argv, REMOVE_FILE); }
+int cmd_rmdir(int argc, char **argv) { return change_paths(argc, argv, REMOVE_DIR); }
+int cmd_mkdir(int argc, char **argv) { return change_paths(argc, argv, MAKE_DIR); }
+int cmd_touch(int argc, char **argv) { return change_paths(argc, argv, TOUCH); }
 
 int cmd_pwd(int argc, char **argv)
 {

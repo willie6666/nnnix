@@ -1062,7 +1062,7 @@ SCREEN static int choose(unsigned *selected_entry, int find_error)
 
 /* The menu's folders and songs, kept in /etc/slide: a path a line, added
  * and removed from the menu (the folder picker adds them). Without the file,
- * the board's own /home and the USB drive. */
+ * the board's own /home and the USB chart folder (or USB root). */
 #define CONF "/etc/slide"
 #define SOURCES_MAX 16
 static char conf[480];                /* the paths, each ended by '\n' */
@@ -1109,7 +1109,14 @@ SCREEN static void conf_load(void)
 {
     int fd = sys_open(CONF, O_RDONLY), r = fd >= 0 ? sys_read(fd, conf, sizeof conf - 2) : -1;
     if (fd >= 0) sys_close(fd);
-    if (r < 0) { strcpy(conf, "/home\n/usb\n"); conf_len = 11; return; }
+    if (r < 0) {
+        struct nn_stat st;
+        const char *defaults = !sys_stat("/usb/slide", &st) && st.type == NN_TYPE_DIR
+                               ? "/home\n/usb/slide\n" : "/home\n/usb\n";
+        strcpy(conf, defaults);
+        conf_len = (unsigned)strlen(defaults);
+        return;
+    }
     conf[r] = '\n';
     unsigned out = 0, n = 0;
     for (unsigned at = 0, len; at < (unsigned)r; at += len + 1) {

@@ -630,5 +630,33 @@ for bad_args in (('-x',), ('-x8',), ('-x', ''), ('-x', '9999999999999'), ('-w', 
 rc, out, _ = run('slide', '500:esc', args=['-q', '-x', '0008', '-w', 'triangle', str(chart)])
 check(rc == 0 and 'usage' not in out, f'slide accepts decimal flags and waveform names: {out!r}')
 
+# A fresh setup prefers the USB chart subdirectory, but an old stick may
+# still have its charts directly at the root. Removing Internal persists
+# the chosen default so we can check it without depending on font pixels.
+with tempfile.TemporaryDirectory() as fresh:
+    root = Path(fresh)
+    (root / 'usb').mkdir()
+    (root / 'home').mkdir()
+    conf = root / 'defaults.conf'
+    oldroot = os.environ.get('NNNIX_SIM_ROOT')
+    oldconf = os.environ.get('NNNIX_SIM_SLIDE_CONF')
+    os.environ.update(NNNIX_SIM_ROOT=str(root), NNNIX_SIM_SLIDE_CONF=str(conf))
+    try:
+        for has_folder in (False, True):
+            if has_folder:
+                (root / 'usb' / 'slide').mkdir()
+            rc, out, _ = run('slide', '200:left', '400:enter', '650:esc')
+            wanted = '/usb/slide\n' if has_folder else '/usb\n'
+            actual = conf.read_text() if conf.exists() else None
+            check(rc == 0 and actual == wanted,
+                  f'slide fresh USB source: expected {wanted!r}, got {actual!r}: {out!r}')
+            conf.unlink(missing_ok=True)
+    finally:
+        for k, v in (('NNNIX_SIM_ROOT', oldroot), ('NNNIX_SIM_SLIDE_CONF', oldconf)):
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
 print(f'test_games: {checks} checks, {failures} failed')
 sys.exit(1 if failures else 0)

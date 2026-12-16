@@ -1113,8 +1113,10 @@ The menu, in four-level gray like the launcher, lists folders and songs.
 Choosing a folder opens its song list, and choosing a song opens it straight
 away. The list is kept in `/etc/slide`, one path a line (lines that do not
 start with `/`, and past 16, are skipped). Without that file the menu shows
-Internal (`/home`) and USB drive (`/usb`). A row that is not there now (a USB
-drive taken out) shows "Not here".
+Internal (`/home`) and the USB chart folder (`/usb/slide`) when it exists,
+or the USB root (`/usb`) otherwise. Existing sources are not changed
+automatically. A row that is not there now (a USB drive taken out) shows
+"Not here".
 
 | | keypad | keyboard | mouse |
 | --- | --- | --- | --- |

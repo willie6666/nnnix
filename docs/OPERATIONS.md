@@ -50,20 +50,58 @@ still enforce the Vox size check.
 
 ## Installing or inspecting
 
-When upgrading from an older image that had those seven commands built in,
-install the new programs while the old firmware is still running, before
-flashing and rebooting. In particular, `/etc/rc` may use `sysctl` or `ntpdate`
-on its first boot. Build with `make standard` (or `make diagnostic`), then run:
+Standard starts in the menu by default, unless the boot script chooses
+a different console mode. Its full shell is the loadable `/bin/nsh`
+on littlefs; Diagnostic still has a built-in shell. Standard runs the
+existing `/etc/rc` through the installed shell; no script migration is
+needed. Keep `/etc/rc` unchanged, and install any commands it uses before
+the first Standard boot. If the shell cannot load, the boot script is
+skipped and the board keeps its default settings.
 
-```sh
-python3 tools/nnupdate.py --host BOARD_IP --bin build/bin
-```
+### First install or upgrade to Standard
 
-This command alone does not flash or reboot. Do not pass the firmware image
-in the same invocation for this migration: a combined update installs
-`--bin` after the reboot. On a fresh littlefs, install the programs after
-first boot. Boot and recovery commands such as `cat`, `dmesg`,
-`ifconfig`, `service`, `mkfs` and `fwupdate` remain available without `/bin`.
+1. Run `make standard` to build the image and current programs. On a fresh
+   board, or if you cannot use Telnet and HTTP on the installed firmware,
+   first boot Diagnostic (`make diagnostic flash-diagnostic`). Leave the
+   littlefs partition intact when recovering existing files.
+2. With the previous working firmware still running, install the package:
+
+   ```sh
+   python3 tools/nnupdate.py --host BOARD_IP --bin build/bin
+   ```
+
+   This installs `nsh.nxe` as `/bin/nsh` (without the suffix), last, and
+   reads it back over HTTP for an exact byte check. The command does not
+   flash or reboot. An older image with a built-in shell keeps using that
+   shell even after the new file is installed.
+3. Run `make flash-standard` only after installation succeeds. Use Console
+   from the menu or connect through Telnet, then run `uname` to check the
+   new image. Start Vox from Games, or use `launch vox` to leave the
+   current shell before loading it. Other open shells still hold their
+   XIP slot. If the menu says “App space in use”, close other Console or
+   Telnet sessions and retry. A deferred launch that fails is shown in
+   the menu and logged; a Telnet user can reconnect and run `dmesg`.
+
+For an LDROM network update, `nnupdate.py build/compact/nnnix.bin --bin build/bin
+--host BOARD_IP` installs the package **before** staging and rebooting when
+the specified directory contains `nsh.nxe`. Never send a Standard image by
+itself unless its matching shell and tools are already installed. If the
+upload fails before reboot, no new firmware has booted; rerun the package
+installation after resolving the failure.
+
+### Recovering the shell
+
+If Standard cannot start `/bin/nsh`, the basic `rescue$` prompt is not
+the full shell: no variables, quoting, redirection or scripts. With a
+prepared USB drive, copy `nsh.nxe` to the drive as `NSH.NXE`, then type
+`mkdir /bin` and `cp /usb/NSH.NXE /bin/nsh` in rescue. Exit and reopen
+Console (or reconnect) to use the full shell; reboot to run the boot
+script. If HTTP is already reachable and `/bin` exists, another option is
+`python3 tools/nncp.py --host BOARD_IP put build/bin/nsh.nxe /bin/nsh`.
+If neither recovery route is available, flash Diagnostic and repeat the
+normal install. Do not format littlefs just to restore the shell.
+
+### Board tools
 
 - `make flash-standard` and `make flash-diagnostic` program APROM over Nu-Link, verify,
   reset and run. They do not program CONFIG0, LDROM or the SPI filesystem.

@@ -240,6 +240,7 @@ Connect the board's **Nu-Link** USB port. No serial adapter or sudo is needed on
 ```sh
 make -j6 standard sdk boot  # Standard kernel, /bin, SDK examples and optional bootloader
 make host-test
+# Install /bin/nsh and programs on the previous firmware first (see below).
 make flash-standard         # APROM only, verify, reset and run
 make status-standard        # reset again, wait six seconds, read log and link/IP through Nu-Link
 python3 tools/board_status.py --standard --command 'echo hello | cat'
@@ -253,13 +254,14 @@ flash or status command with `NNNIX_OPENOCD_NO_SUDO=1` to use those permissions.
 
 **Use Standard for daily use and Vox; use Diagnostic for full board tests.**
 `make standard` builds `build/compact/nnnix.bin` with link-time optimization
-and checks that Vox fits in XIP. Install it with `make flash-standard` and
+and checks that Vox fits in XIP. Standard starts in the menu and loads the full
+shell from `/bin/nsh`. [Install the programs before flashing Standard](docs/OPERATIONS.md#first-install-or-upgrade-to-standard),
+including on a fresh board (boot Diagnostic first). Flash with `make flash-standard` and
 inspect it with `make status-standard`. Diagnostic builds to `build/nnnix.bin`
 and leaves too little space for Vox. Both profiles use the same drivers,
 launcher and program ABI. They also load `mkfile`, `sum`, `sysctl`, `netstat`,
 `nc`, `ntpdate` and `date` from `/bin` on littlefs. When upgrading an existing
-board, [install the tools before flashing](docs/OPERATIONS.md#installing-or-inspecting)
-if `/etc/rc` uses any of them.
+board, keep the existing `/etc/rc`; Standard runs it through the installed shell.
 
 Standard omits diagnostic transfer benchmarks, the raw SPI flash dump,
 scheduler demos and fault injection. It disables TCP diagnostics on port 5000

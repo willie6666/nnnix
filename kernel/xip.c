@@ -58,6 +58,7 @@ static uint32_t base;                        /* the area's first page */
 static uint32_t next_seq, next_at;           /* the next slot's number, and where it goes first */
 static uint32_t room_at, room_end;           /* pages erased for the slot being written */
 static uint32_t slots_written, damaged;
+static uint8_t blocked;                      /* last begin: live XIP prevented a fit */
 static struct loaded_image *images;          /* every image a task uses or is about to */
 
 static const struct slot_header *header(uint32_t a) { return (const struct slot_header *)(const void *)AP(a); }
@@ -128,14 +129,16 @@ static uint32_t in_use_within(uint32_t from, uint32_t to)
     return 0;
 }
 
+int xip_blocked(void) { return blocked; }
+
 uint32_t xip_begin(uint32_t size)
 {
-    room_at = room_end = 0;
+    room_at = room_end = blocked = 0;
     if (base >= AP_END || size > AP_END - base - HEADER) return 0;
     uint32_t need = span(size), at = next_at;
     for (int wrapped = 0;;) {
         if (at + need > AP_END) {
-            if (wrapped++) return 0;
+            if (wrapped++) { blocked = 1; return 0; }
             at = base;
         }
         uint32_t busy = in_use_within(at, at + need);

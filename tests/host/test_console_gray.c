@@ -189,7 +189,9 @@ static void run_worker(void)
 }
 static unsigned input_wakes;
 void sem_give(struct sem *s) { CHECK(s == &input_ready); ++input_wakes; }
+unsigned shell_stack_size(void) { return 1536u; }
 int launch_active(void) { return 0; }
+int launch_take_error(int consume) { (void)consume; return 0; }
 uint32_t scrollback_lines(const struct scrollback *s) { (void)s; abort(); }
 void scrollback_iter(const struct scrollback *s, struct scrollback_iter *i) { (void)s; (void)i; abort(); }
 int scrollback_prev(const struct scrollback *s, struct scrollback_iter *i, char *r, int n)

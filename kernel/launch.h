@@ -12,6 +12,7 @@ int launch_program(const struct nn_exec *req);
 int launch_load(const char *path);
 int launch_finish(const struct nn_exec *req);
 int launch_active(void);
+int launch_take_error(int consume);               /* kd: peek or consume last deferred failure */
 void launch_poll(void);                    /* kd, after console/telnet cleanup */
 void launch_task_reaped(uint16_t pid);      /* task_free, after all frees */
 #endif

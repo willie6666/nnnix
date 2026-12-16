@@ -10,7 +10,7 @@ static union {
     struct loaded_image align;
     uint8_t buf[128];
 } heap;
-static unsigned offset, allocated, locked, closed, probes, fail_alloc, spawns, fail_spawn;
+static unsigned offset, allocated, locked, closed, probes, fail_alloc, spawns, fail_spawn, fail_fallback, blocked;
 
 uint32_t lfs_crc(uint32_t crc, const void *buf, size_t n)
 {
@@ -53,7 +53,7 @@ void xip_unlock(void) { CHECK(locked); locked = 0; }
 void *kmalloc(size_t size)
 {
     CHECK(locked && !allocated && size <= sizeof heap);
-    if (fail_alloc) return 0;
+    if (fail_alloc || (fail_fallback && size > sizeof(struct loaded_image) + 4)) return 0;
     allocated = (unsigned)size;
     return heap.buf;
 }
@@ -61,9 +61,11 @@ void kfree(void *p) { if (p) { CHECK(p == heap.buf && allocated); allocated = 0;
 int kmem_grow(void *p, size_t size)
 {
     CHECK(locked && p == heap.buf && allocated && size <= sizeof heap);
+    if (fail_fallback) return -1;
     allocated = (unsigned)size;
     return 0;
 }
+int xip_blocked(void) { return blocked; }
 uint32_t xip_base(void) { return 0; }
 const uint8_t *xip_find(uint32_t crc, uint32_t size)
 {
@@ -90,6 +92,16 @@ int spawn_child(const struct nn_spawn *r, struct loaded_image *p, struct task **
     if (fail_spawn) return SYS_ENOMEM;
     xip_release(p);
     return 2;
+}
+
+static struct task shell = { .stack_size = 1152 };
+struct task *task_self(void) { return &shell; }
+int arch_call_sb(int (*fn)(int, char **, const void *), int argc, char **argv, void *sb)
+{
+    CHECK(fn && sb && shell.image && shell.image->refs == 1);
+    CHECK_EQ_INT(argc, 2);
+    CHECK(!strcmp(argv[0], "nsh") && !strcmp(argv[1], "--boot") && !argv[2]);
+    return -17;
 }
 
 int main(void)
@@ -123,5 +135,24 @@ int main(void)
     CHECK_EQ_INT(exec_start(&image, &req, 0), SYS_ENOMEM);
     CHECK(!image.block && !allocated);   /* failed child doesn't pin APROM/RAM */
     CHECK_EQ_INT(spawns, 2);
+    fail_fallback = blocked = 1;
+    CHECK_EQ_INT(exec_load(req.path, &image), EXEC_XIP_BUSY);
+    CHECK_EQ_INT(exec_program(&req), SYS_ENOMEM);
+    blocked = 0;
+    CHECK_EQ_INT(exec_load(req.path, &image), SYS_ENOMEM);
+    fail_fallback = 0;
+    CHECK(!allocated && !locked);
+    fixture.h.stack = 1536;
+    fixture.h.data_crc = ~lfs_crc(~0u, &fixture.h, offsetof(struct nxe_header, data_crc));
+    CHECK_EQ_INT(exec_shell(1, 0), SYS_ENOMEM);
+    CHECK(!shell.image && !allocated);
+    fixture.h.stack = 1152;
+    fixture.h.data_crc = ~lfs_crc(~0u, &fixture.h, offsetof(struct nxe_header, data_crc));
+    int status = 0;
+    CHECK_EQ_INT(exec_shell(1, &status), 0);
+    CHECK_EQ_INT(status, -17);
+    CHECK(shell.image && allocated && shell.image->refs == 1);
+    CHECK_EQ_INT(exec_shell(0, 0), SYS_EINVAL);
+    xip_release(shell.image);
     return check_summary("test_exec");
 }

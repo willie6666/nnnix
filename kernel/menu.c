@@ -3,6 +3,7 @@
  * operations run in a throwaway task, so a slow drive cannot stall kd. */
 #include "menu.h"
 #include "console.h"
+#include "exec.h"
 #include "input.h"
 #include "kmem.h"
 #include "launch.h"
@@ -514,9 +515,11 @@ size_t menu_render(const struct menu *m, uint8_t *pixels, uint8_t *hi, char *tex
         header(c, "nnnix", m->busy ? "PLEASE WAIT" : "NOTICE");
         const char *msg = m->busy == MENU_SCAN ? "Reading USB..." : m->busy ? "Opening..." :
             m->error == SYS_ENOENT ? "File not found" : m->error == SYS_ENODEV ? "No device" :
+            m->error == EXEC_XIP_BUSY ? "App space in use" : m->error == SYS_ENOEXEC ? "Invalid program" :
             m->error == SYS_ENOMEM ? "Low memory" : m->error == SYS_EINVAL ? "Invalid IP / mask" : "Open failed";
         row(c, 1, 0, msg, 0);
-        if (m->error) {
+        if (m->error == EXEC_XIP_BUSY) row(c, 2, 0, "Close other shells", 0);
+        else if (m->error) {
             nn_snprintf(s, sizeof s, "Error %d", m->error);
             row(c, 2, 0, s, 0);
         }

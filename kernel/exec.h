@@ -19,10 +19,13 @@ struct exec_image {
     int (*entry)(int, char **);
     uint32_t stack;
 };
+#define EXEC_XIP_BUSY (-26)  /* internal: active executable pins the APROM span */
 int exec_load(const char *path, struct exec_image *out);
 int exec_start(struct exec_image *image, const struct nn_exec *req, struct task **paused);
 /* Load an NXE file (text preferably in APROM) and start it; pid or an error. */
 int exec_program(const struct nn_exec *req);
+/* Run the trusted NXE inside a fresh kernel-owned session task. */
+int exec_shell(int boot, int *status);
 /* Like exec_program, but leave the task paused for the launch manager. */
 int exec_prepare(const struct nn_exec *req, struct task **paused);
 /* pc lies in program text: APROM above the firmware (kernel/xip.c), or RAM

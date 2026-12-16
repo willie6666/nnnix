@@ -112,6 +112,31 @@ class InstallHelp(unittest.TestCase):
                 call('board.test', f'/bin/{name}', name.encode('ascii')) for name in names
             ])
 
+    def test_preinstall_shell_before_update_and_abort_if_upload_fails(self):
+        img = self.here / 'image.bin'
+        img.write_bytes(b'firmware')
+        bins = self.here / 'bin'
+        bins.mkdir()
+        (bins / 'nsh.nxe').write_bytes(b'shell')
+        (bins / 'vox.nxe').write_bytes(b'app')
+        steps = Mock()
+        steps.put.side_effect = [201, 204, 201, 507, 201, 204]
+        steps.get.side_effect = [b'shell', b'corrupt']
+        with (patch.object(nnupdate, 'Telnet'), patch.object(nnupdate, 'put', new=steps.put),
+              patch.object(nnupdate, 'get', new=steps.get), patch.object(nnupdate, 'update', new=steps.update)):
+            self.assertEqual(self.run_cli(img, '--bin', bins), 0)
+            self.assertEqual([c[0] for c in steps.mock_calls], ['put', 'put', 'get', 'update'])
+            self.assertEqual(steps.put.call_args_list, [
+                call('board.test', '/bin/vox', b'app'), call('board.test', '/bin/nsh', b'shell'),
+            ])
+            steps.reset_mock()
+            self.assertEqual(self.run_cli(img, '--bin', bins), 1)
+            steps.update.assert_not_called()
+            self.assertEqual(self.run_cli(img, '--bin', bins), 1)
+            steps.update.assert_not_called()
+        self.assertIn('/bin/nsh: HTTP 507', self.log.getvalue())
+        self.assertIn('/bin/nsh: readback differs', self.log.getvalue())
+
     def test_combined_order_and_no_implicit_help_install(self):
         img = self.here / 'image.bin'
         img.write_bytes(b'firmware')

@@ -191,6 +191,23 @@ class ShellTests(unittest.TestCase):
         self.assertIn('releasing shell', out)
         self.assertNotIn('BAD', out)
 
+    def test_nxe_interactive_and_queued_launch(self):
+        game = self.file('game', '')
+        out = self.run_shell(f'echo normal-shell\nlaunch {game} "two words"\necho BAD',
+                             '--nxe', '--launch-queued')
+        self.assertIn('normal-shell', out)
+        self.assertIn(f'handoff: <{game}> <two words>', out)
+        self.assertIn('releasing shell', out)
+        self.assertNotIn('BAD', out)
+
+    def test_nxe_boot_returns_script_status_without_opening_prompt(self):
+        boot = self.file('rc', 'if true; then\n echo boot-mode\nfi\nfalse\n')
+        p = subprocess.run([SIM, '--nxe', '--boot', boot], input='echo BAD\n', text=True,
+                           capture_output=True, timeout=5)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertEqual(p.stdout, 'boot-mode\n')
+        self.assertFalse(p.stderr, p.stderr)
+
     def test_launch_in_boot_script(self):
         game = self.file('game', '')
         boot = self.file('rc', f'launch {game}\necho BAD-boot\n')

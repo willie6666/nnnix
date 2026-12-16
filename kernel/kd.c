@@ -20,7 +20,7 @@
 #include "../net/net.h"
 #include "../net/telnetd.h"
 #include "../net/http.h"
-#include "../user/nsh.h"
+#include "../user/rescue.h"
 
 #define POLL_MS 50u
 
@@ -35,7 +35,7 @@ static int due(uint32_t at) { return (int32_t)(jiffies - at) >= 0; }
 static int logins_open(void)
 {
     static int forced;
-    if (nsh_boot_done()) return 1;
+    if (shell_boot_done()) return 1;
     if (!forced && jiffies >= 10000u) {
         forced = 1;
         kprintf("kd: /etc/rc still running after 10 s, starting logins\n");

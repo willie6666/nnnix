@@ -12,6 +12,7 @@
 #include "task.h"
 #include "xip.h"
 #include "../fs/vfs.h"
+#include "../arch/nuc140/arch.h"
 #include "../lib/string.h"
 
 #define TEXT_MAX      (64u * 1024u)
@@ -180,7 +181,7 @@ int exec_load(const char *path, struct exec_image *out)
          * an occupied block. Free it before requesting a larger one. */
         kfree(block);
         block = kmalloc(bytes + h.text);
-        if (!block) e = SYS_ENOMEM;
+        if (!block) e = xip_blocked() ? EXEC_XIP_BUSY : SYS_ENOMEM;
     }
     uint8_t *sb = block ? (uint8_t *)(block + 1) : 0;                   /* 8-byte aligned, like the block */
     if (!e) {
@@ -219,7 +220,28 @@ int exec_prepare(const struct nn_exec *req, struct task **paused)
     if (!req || !req->path || !req->argv || req->argc < 1 || req->argc > 12) return SYS_EINVAL;
     struct exec_image image;
     int e = exec_load(req->path, &image);
-    return e ? e : exec_start(&image, req, paused);
+    if (e) return e == EXEC_XIP_BUSY ? SYS_ENOMEM : e;  /* keep sys_exec ABI */
+    return exec_start(&image, req, paused);
 }
 
 int exec_program(const struct nn_exec *req) { return exec_prepare(req, 0); }
+
+
+int exec_shell(int boot, int *status)
+{
+    struct task *self = task_self();
+    if (self->user || self->image) return SYS_EINVAL;
+    struct exec_image image;
+    int e = exec_load("/bin/nsh", &image);
+    if (e) return e;
+    if (image.stack > self->stack_size) { xip_release(image.block); return SYS_ENOMEM; }
+    /* Do not release on return: children can still share the image until
+     * task_exit hangs them up and task_free drops the final reference. */
+    image.block->refs = 1;
+    self->image = image.block;
+    char *args[] = { "nsh", boot ? "--boot" : 0, 0 };
+    e = arch_call_sb((int (*)(int, char **, const void *))(void *)image.entry,
+                     boot ? 2 : 1, args, image.block + 1);
+    if (status) *status = e;
+    return 0;
+}

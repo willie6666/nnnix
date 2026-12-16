@@ -16,7 +16,7 @@
 #include "../drivers/kbd.h"
 #include "../drivers/lcd.h"
 #include "../lib/sys.h"
-#include "../user/nsh.h"
+#include "../user/rescue.h"
 
 #define INPUT_QUEUE 64u
 
@@ -583,7 +583,7 @@ static void shell(void *arg)
 {
     (void)arg;
     task_self()->tty = &tty0;
-    nsh_main();
+    shell_session();
 }
 
 static const char clear[] = "\x1b[2J\x1b[H";
@@ -592,7 +592,7 @@ static void start_shell(void)
 {
     tty_init(&tty0, &console_ops, 0);
     text(clear, sizeof clear - 1);
-    shell_task = task_spawn("nsh", shell, 0, NSH_STACK, 5, TASK_LONG_LIVED);
+    shell_task = task_spawn("nsh", shell, 0, shell_stack_size(), 5, TASK_LONG_LIVED);
     if (shell_task && history(1)) kprintf("console: no memory for the %u-byte scrollback\n", hist_size);
     notice_shown = 0;
 }
@@ -667,7 +667,7 @@ static void menu_start(void)
 {
     gray_stop();
     show_menu();
-    menu->worker = task_spawn("open", menu_worker, menu, NSH_STACK, 5, 0);
+    menu->worker = task_spawn("open", menu_worker, menu, 1152u, 5, 0);
     if (!menu->worker) { menu->busy = 0; menu->error = SYS_ENOMEM; }
 }
 
@@ -730,7 +730,8 @@ void console_poll(int ready)
         notice_shown = 0;
         return;
     }
-    if (mode != CONSOLE_ASK || enter) {
+    int launch_error = launch_take_error(0);
+    if (!launch_error && !(menu && menu->error) && (mode != CONSOLE_ASK || enter)) {
         gray_stop();
         if (menu) hide_menu();
         if (mode != CONSOLE_OFF) start_shell();
@@ -747,6 +748,15 @@ void console_poll(int ready)
         *m = (struct menu){ .refresh = jiffies, .px = 256, .py = 128 };
         menu = m;
     }
+    if (launch_error) {
+        (void)launch_take_error(1);  /* keep it pending if menu allocation failed */
+        mutex_lock(&lcd_lock);
+        menu->error = launch_error;
+        menu->refresh = jiffies;
+        mutex_unlock(&lcd_lock);
+        k = 0;                /* do not dismiss the result with a queued prior key */
+    }
+    if (enter && menu->error && !launch_error) k = 5; /* Enter also dismisses notices */
     if (k) {
         mutex_lock(&lcd_lock);
         int action = menu_key(menu, k);

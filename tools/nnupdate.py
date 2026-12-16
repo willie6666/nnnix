@@ -4,6 +4,8 @@
 and restart through its LDROM bootloader, wait until it is back, show the result.
 With --bin, also (or only) install the programs for /bin (build/bin/*.nxe:
 `play`, `ed`, `grep`... are programs, not part of the firmware).
+If DIR contains nsh.nxe, install /bin before rebooting so the Standard
+firmware can start its shell; the old firmware must still be reachable.
 With --help-dir, also (or only) install text topics in /usr/share/help.
 
   sudo python3 tools/nnupdate.py --iface eth1 build/nnnix.bin --bin build/bin
@@ -56,8 +58,21 @@ def put(host, path, data):
         c.close()
 
 
+def get(host, path):
+    c = http.client.HTTPConnection(host, 8080, timeout=30)
+    try:
+        c.request('GET', path)
+        r = c.getresponse()
+        if r.status != 200:
+            raise RuntimeError(f'GET {path}: HTTP {r.status}')
+        return r.read()
+    finally:
+        c.close()
+
+
 def install_programs(ns, host, folder):
-    files = sorted(f for f in folder.glob('*.nxe') if f.stem != 'lcd')
+    files = sorted((f for f in folder.glob('*.nxe') if f.stem != 'lcd' and f.is_file()),
+                   key=lambda f: (f.stem == 'nsh', f.name))
     if not files:
         raise RuntimeError(f'no programs (*.nxe) in {folder}')
     t = Telnet(ns, host=host)
@@ -66,9 +81,13 @@ def install_programs(ns, host, folder):
     t.cmd('rm /bin/lcd')                            # retired; do not leave an old command installed
     t.send('exit\r\n'); t.wait_closed(); t.close()
     for f in files:
-        status = ns.call(put, host, f'/bin/{f.stem}', f.read_bytes())
+        path = f'/bin/{f.stem}'
+        data = f.read_bytes()
+        status = ns.call(put, host, path, data)
         if status not in (201, 204):
-            raise RuntimeError(f'/bin/{f.stem}: HTTP {status}')
+            raise RuntimeError(f'{path}: HTTP {status}')
+        if f.stem == 'nsh' and ns.call(get, host, path) != data:
+            raise RuntimeError(f'{path}: readback differs from local NXE')
     print(f'installed in /bin: {" ".join(f.stem for f in files)}')
 
 
@@ -144,6 +163,8 @@ def update(ns, host, data):
     t.cmd(f'rm {REMOTE}')
     t.send('exit\r\n'); t.wait_closed(); t.close()
     print(f'back after {time.monotonic() - started:.0f} s: {after}\n{info}')
+    if not after.startswith('nnnix '):
+        raise RuntimeError('unexpected uname after reboot: ' + after)
     if 'installed' not in info:
         raise RuntimeError('the update is not installed')
 
@@ -151,7 +172,7 @@ def update(ns, host, data):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('image', type=Path, nargs='?')
-    parser.add_argument('--bin', type=Path, metavar='DIR', help='install DIR/*.nxe in /bin (after the update)')
+    parser.add_argument('--bin', type=Path, metavar='DIR', help='install DIR/*.nxe in /bin (before reboot if it contains nsh.nxe)')
     parser.add_argument('--help-dir', type=Path, metavar='DIR',
                         help='install DIR/*.txt in /usr/share/help (after the update)')
     parser.add_argument('--host', default='198.18.0.2')
@@ -168,11 +189,14 @@ def main():
         if data is not None and not 8 <= len(data) <= 128 * 1024:
             parser.error('not an APROM image (8 bytes to 128 KiB)')
         help_files = read_help(args.help_dir) if args.help_dir else None
+        before_update = data is not None and args.bin is not None and (args.bin / 'nsh.nxe').is_file()
 
         def run(ns):
+            if before_update:
+                install_programs(ns, args.host, args.bin)
             if data is not None:
                 update(ns, args.host, data)
-            if args.bin:
+            if args.bin and not before_update:
                 install_programs(ns, args.host, args.bin)
             if help_files is not None:
                 install_help(ns, args.host, help_files)

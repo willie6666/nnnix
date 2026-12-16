@@ -144,6 +144,7 @@ int main(void)
     CHECK(!xip_find(0xeeee, 6000));
     CHECK(intact(c, 400, 300) && intact(d, 6000, 400) && intact(g, 6000, 700));
     CHECK_EQ_INT(xip_begin(14000), 0);           /* 28 pages: only by dropping c or d */
+    CHECK(xip_blocked());
     CHECK(xip_find(0xcccc, 400) && xip_find(0xdddd, 6000) && xip_find(0xf0f0, 2000) && xip_find(0x9999, 6000));
     uint32_t addr, size, crc;
     int users = -1, found = 0;
@@ -161,6 +162,7 @@ int main(void)
 
     /* Larger than the area, or a write that fails: no slot. */
     CHECK_EQ_INT(xip_begin(16 * 1024), 0);
+    CHECK(!xip_blocked());                    /* oversize, not a live-slot conflict */
     CHECK(xip_begin(16 * 1024 - XIP_HEADER) != 0);
     fail_writes_after = writes + 3;
     CHECK_EQ_INT(install(100, 0x1234, 1), 0);

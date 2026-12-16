@@ -11,10 +11,9 @@
 #include "../kernel/tty.h"
 #include "../drivers/w5500.h"
 #include "../lib/string.h"
-#include "../user/nsh.h"
+#include "../user/rescue.h"
 
 #define PORT 23
-#define SESSION_STACK NSH_STACK
 #define SESSION_PRIO 5
 
 struct session {
@@ -78,7 +77,7 @@ static void session_main(void *arg)
 {
     struct session *s = arg;
     task_self()->tty = &s->tty;
-    if (net_send(s->sn, telnet_greeting, sizeof telnet_greeting) >= 0) nsh_main();
+    if (net_send(s->sn, telnet_greeting, sizeof telnet_greeting) >= 0) shell_session();
     /* Mark the terminal as hung up before closing; dependent tasks can
      * unwind while this session, not kd, waits for the TCP handshake. */
     s->closing = 1;
@@ -98,7 +97,7 @@ static void start(int i)
         memset(s, 0, sizeof *s);
         s->sn = sn;
         tty_init(&s->tty, &session_ops, s);
-        s->task = task_spawn("nsh", session_main, s, SESSION_STACK, SESSION_PRIO, TASK_LONG_LIVED);
+        s->task = task_spawn("nsh", session_main, s, shell_stack_size(), SESSION_PRIO, TASK_LONG_LIVED);
     }
     if (!s || !s->task) {
         /* No session task to do the graceful close; do not wait in kd. */

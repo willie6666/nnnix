@@ -91,12 +91,12 @@ status-standard: status-compact
 status-diagnostic: status
 size-standard: build/compact/nnnix.bin programs
 	$(SIZE) -A build/compact/nnnix.elf
-	$(PYTHON) tools/nnsize.py --group remote,wget --group play,wget --group slide,picker --group slide,textinput --group remote,textinput $<
+	$(PYTHON) tools/nnsize.py --group remote,wget --group play,wget --group slide,picker --group slide,textinput --group remote,textinput --group nsh,textinput $<
 size-diagnostic: size
 
 .PHONY: compact flash-compact status-compact
 compact: build/compact/nnnix.bin programs
-	$(PYTHON) tools/nnsize.py --require vox --require textinput --require-group slide,picker --require-group slide,textinput --require-group remote,textinput $<
+	$(PYTHON) tools/nnsize.py --require vox --require textinput --require-group slide,picker --require-group slide,textinput --require-group remote,textinput --require-group nsh,textinput $<
 flash-compact: build/compact/nnnix.bin compact
 	$(PYTHON) tools/flash.py $<
 status-compact: build/compact/nnnix.bin
@@ -127,7 +127,8 @@ status: build/nnnix.bin
 # Both firmware profiles keep these tools out of nsh to free APROM.
 # Install the NXE files into /bin on littlefs before scripts need them.
 MOVED = mkfile sum sysctl netstat nc ntpdate date
-PROGRAMS = play ed wc head tail grep hexdump wget host snake tetris flappy slide picker textinput remote ping vox $(MOVED)
+PROGRAMS = nsh play ed wc head tail grep hexdump wget host snake tetris flappy slide picker textinput remote ping vox $(MOVED)
+PROG_SRCS_nsh = user/nsh.c user/shparse.c user/shflow.c user/shtest.c user/shprintf.c
 PROG_SRCS_play = bin/play.c
 PROG_SRCS_remote = bin/remote.c
 PROG_SRCS_ed = bin/ed.c bin/edcore.c
@@ -196,6 +197,20 @@ prog_objs = $(patsubst %.c,build/prog/%.o,$(patsubst bin/%,%,$(PROG_SRCS_$1)))
 build/bin/%.elf: build/prog/crt0.o build/prog/main_%.o $$(call prog_objs,$$*) sdk/nxe.ld
 	@mkdir -p $(dir $@)
 	$(CLANG) $(PROG_CFLAGS) $(PROG_LDFLAGS) $(filter %.o,$^) -o $@
+# Smaller copies for the long-lived shell; other modules retain their
+# normal build flags.
+build/bin/nsh.elf: build/prog/user/nsh_fileutil.o build/prog/user/nsh_netutil.o build/prog/lib/nsh_dns.o
+build/prog/user/nsh_%.o: user/%.c Makefile
+	@mkdir -p $(@D)
+	$(CLANG) $(PROG_CFLAGS) -Oz -DNNNIX_PROGRAM -MMD -MP -c $< -o $@
+build/prog/lib/nsh_dns.o: lib/dns.c Makefile
+	@mkdir -p $(@D)
+	$(CLANG) $(PROG_CFLAGS) -Oz -MMD -MP -c $< -o $@
+# The NXE shell also cold-loads tools from nested calls; keep this at
+# NSH_NXE_STACK in user/rescue.h.
+build/bin/nsh.nxe: build/bin/nsh.elf tools/mknxe.py
+	$(PYTHON) tools/mknxe.py --stack 1536 $< $@
+build/prog/user/nsh.o build/prog/user/shparse.o build/prog/user/shflow.o build/prog/user/shprintf.o build/prog/user/shtest.o: PROG_CFLAGS += -Oz
 build/bin/%.nxe: build/bin/%.elf tools/mknxe.py
 	$(PYTHON) tools/mknxe.py $< $@
 .SECONDARY: $(PROGRAMS:%=build/bin/%.elf) $(PROGRAMS:%=build/prog/main_%.o) $(patsubst bin/%.c,build/prog/%.o,$(wildcard bin/*.c)) $(foreach p,$(PROGRAMS),$(call prog_objs,$(p)))
@@ -235,7 +250,7 @@ HOST_TESTS += build/host/test_nngray
 HOST_TESTS += build/host/test_lcd build/host/test_lcdmode
 HOST_TESTS += build/host/test_lcdphase build/host/test_graysync build/host/test_grayshow
 HOST_TESTS += build/host/test_grayfreq build/host/test_menu
-HOST_TESTS += build/host/test_textinput
+HOST_TESTS += build/host/test_textinput build/host/test_rescue
 HOST_TESTS += build/host/test_vox_proto build/host/test_vox_world build/host/test_vox_store
 HOST_TESTS += build/host/test_sync build/host/test_fwupdate build/host/test_httpd
 HOST_TESTS += build/host/test_exec build/host/test_console_gray build/host/test_ed_save build/host/test_spiflash
@@ -338,6 +353,9 @@ build/host/test_launch: tests/host/test_launch.c kernel/launch.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_tty: tests/host/test_tty.c kernel/ledit.c net/telnet.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
+build/host/test_rescue: tests/host/test_rescue.c user/rescue.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_tty_io: tests/host/test_tty_io.c kernel/tty.c kernel/ledit.c

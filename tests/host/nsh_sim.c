@@ -241,14 +241,19 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
 STUB(date) STUB(ifconfig)
 STUB(dhcp) STUB(service) STUB(netstat) STUB(nc) STUB(ntpdate) STUB(sysctl)
 
+int cmd_nsh(int argc, char **argv);
+
 int main(int argc, char **argv)
 {
+    int nxe = 0, status = 0;
     for (int i = 1; i < argc; ++i) {
-        if (!strcmp(argv[i], "--children")) model_children = 1;
+        if (!strcmp(argv[i], "--nxe")) nxe = 1;
+        else if (!strcmp(argv[i], "--children")) model_children = 1;
         else if (!strcmp(argv[i], "--trace-exec")) trace_exec = 1;
         else if (!strcmp(argv[i], "--native-sum")) native_sum = 1;
         else if (!strcmp(argv[i], "--child-error")) child_status = 1;
         else if (!strcmp(argv[i], "--launch-ok")) launch_result = 23;
+        else if (!strcmp(argv[i], "--launch-queued")) launch_result = 0;
         else if (!strcmp(argv[i], "--launch-oom")) launch_result = SYS_ENOMEM;
         else if (!strcmp(argv[i], "--launch-busy")) launch_result = SYS_EBUSY;
         else if (!strcmp(argv[i], "--boot") && i + 1 < argc) boot_path = argv[++i];
@@ -266,11 +271,14 @@ int main(int argc, char **argv)
         else interrupt_at = (uint32_t)strtoul(argv[i], 0, 10);
     }
     fds[0] = stdin; fds[1] = stdout; fds[2] = stderr;
-    if (boot_path) {
+    if (nxe) {
+        char *args[] = { "nsh", "--boot", 0 };
+        status = cmd_nsh(boot_path ? 2 : 1, args);
+    } else if (boot_path) {
         nsh_boot(0);
         if (!nsh_boot_done()) return 1;
     } else nsh_main();
     for (unsigned i = 0; i < 64; ++i) if (used[i]) { fprintf(stderr, "allocation leaked\n"); return 1; }
     for (int i = 3; i < 8; ++i) if (fds[i] || dirs[i]) { fprintf(stderr, "file descriptor leaked\n"); return 1; }
-    return 0;
+    return status;
 }

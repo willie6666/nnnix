@@ -35,6 +35,8 @@ const uint8_t *xip_find(uint32_t crc, uint32_t size);
  * goes, or 0 when no room can be made (every slot in the way is in use, or the
  * text is larger than the area). Slots in the way are dropped first. */
 uint32_t xip_begin(uint32_t size);
+/* Last begin found no span because live programs pin slots (under lock). */
+int xip_blocked(void);
 /* Write words at addr (inside the room), read back: 0, or -1. */
 int xip_write(uint32_t addr, const uint32_t *words, uint32_t n);
 /* Make the room at text a slot of this program: 0, or -1. */

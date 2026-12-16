@@ -42,8 +42,10 @@ struct shell {
     uint8_t depth, spos, slen, job_error;
     char status_text[12];
 };
+#ifndef NNNIX_PROGRAM
 static volatile int boot_done;
 int nsh_boot_done(void) { return boot_done; }
+#endif
 
 __attribute__((noinline)) static struct script_args *current_script(struct shell *s) { return s->args[s->depth - 1]; }
 
@@ -770,15 +772,15 @@ static void cancel(struct shell *s)
     while (s->depth) pop_script(s);
 }
 
-static void run_shell(int interactive)
+static int run_shell(int interactive)
 {
     struct shell *s = sys_alloc_long(sizeof *s);
-    if (!s) { printf("nsh: out of memory\n"); return; }
+    if (!s) { printf("nsh: out of memory\n"); return 1; }
     memset(s, 0, sizeof *s);
     if (interactive) {
         sys_uname(s->line, sizeof s->line);
         printf("\n%s\nType 'help' for a list of commands.\n", s->line);
-    } else push_script(s, "/etc/rc", 0, 0, 1);
+    } else s->status = push_script(s, "/etc/rc", 0, 0, 1);
     while (interactive || s->depth) {
         int scripted = s->depth > 0;
         uint32_t offset = 0;
@@ -824,9 +826,23 @@ static void run_shell(int interactive)
     }
     while (s->depth) pop_script(s);
     for (int i = 0; i < ENV_MAX; ++i) sys_free(s->env[i]);
+    int status = s->status;
     sys_free(s);
     if (interactive) printf("logout\n");
+    return status;
 }
 
+#if defined(NNNIX_PROGRAM) || defined(NNNIX_HOST)
+int cmd_nsh(int argc, char **argv)
+{
+    if (argc == 1) return run_shell(1);
+    if (argc == 2 && !strcmp(argv[1], "--boot")) return run_shell(0);
+    printf("usage: nsh [--boot]\n");
+    return 2;
+}
+#endif
+
+#ifndef NNNIX_PROGRAM
 void nsh_main(void) { run_shell(1); }
 void nsh_boot(void *arg) { (void)arg; run_shell(0); boot_done = 1; }
+#endif

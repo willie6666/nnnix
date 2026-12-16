@@ -24,6 +24,7 @@ static unsigned pos, medium, tick, nth, cuts_at, updates_at, fail_at, fail_again
 static int cut_after, fail_with;
 static unsigned rev[3], mounted_disk, epoch, switch_at;
 static int fail_pre_create, fail_journal_create, fail_pre_write, collide_pre;
+static int collide_journal, replace_journal_before_remove;
 
 static unsigned epoch_now(void)
 {
@@ -115,6 +116,10 @@ intptr_t host_syscall(int cmd, intptr_t a, intptr_t b, intptr_t c)
         const struct nn_mutation *r = (const struct nn_mutation *)c;
         int create = !!(r->flags & NN_MUTATE_CREATE);
         struct nn_fileguard actual;
+        if (!b && !strcmp(path, TX) && replace_journal_before_remove) {
+            replace_journal_before_remove = 0;
+            put(TX, "new owner");
+        }
         if (create) {
             char parent[NN_PATH_MAX];
             strcpy(parent, path);
@@ -134,6 +139,13 @@ intptr_t host_syscall(int cmd, intptr_t a, intptr_t b, intptr_t c)
         if (actual.size != r->guard->size || actual.media != r->guard->media ||
             actual.revision != r->guard->revision || actual.path_tag != r->guard->path_tag)
             return SYS_EBUSY;
+        if (b && !strcmp((const char *)b, TX) && collide_journal) {
+            /* A pre-existing journal is visible to the serialized
+             * no-clobber destination test. */
+            collide_journal = 0;
+            put(TX, "unrelated journal");
+        }
+        if (b && lookup((const char *)b) >= 0) return SYS_EEXIST;
         if (create) return host_syscall(SYS_OPEN, a, O_WRONLY | O_CREAT | O_EXCL, 0);
         return host_syscall(b ? SYS_RENAME : SYS_UNLINK, a, b, 0);
     }
@@ -226,6 +238,7 @@ static void initialise(void)
     memset(rev, 0, sizeof rev);
     nth = cuts_at = updates_at = fail_at = fail_again = fail_cleanup = switch_at = 0;
     fail_pre_create = fail_journal_create = fail_pre_write = collide_pre = 0;
+    collide_journal = replace_journal_before_remove = 0;
     cut_after = fail_with = 0;
     put(TARGET, OLD_DATA);
 }
@@ -382,6 +395,17 @@ int main(void)
     int stranger = extension(".pre");
     CHECK(stranger >= 0 && has(file[stranger].path, "not ours") && extension(".key") < 0);
     CHECK(has(TARGET, OLD_DATA) && lookup(TX) < 0);
+
+    initialise();
+    collide_journal = 1;
+    CHECK_EQ_INT(save(), SYS_EEXIST);
+    CHECK(has(TARGET, OLD_DATA) && has(TX, "unrelated journal"));
+    CHECK(extension(".tmp") < 0 && extension(".key") < 0 && extension(".bak") < 0);
+
+    initialise();
+    replace_journal_before_remove = 1;
+    CHECK_EQ_INT(save(), SYS_EAGAIN);
+    CHECK(has(TARGET, NEW_DATA) && has(TX, "new owner"));
 
     initialise();
     fail_pre_write = 1;

@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "usbedit.h"
+#include "../lib/fs_private.h"
 #include "../lib/savefile.h"
 #include "../lib/stdio.h"
 
-#define JOURNAL "/home/.usbedit"
 #define USBEDIT_MAGIC 0x3145554eu   /* NUE1 */
 #define USBEDIT_MAX 1024u
 #define ABSENT 0
@@ -191,11 +191,41 @@ static int remove_checked(const char *path, int kind, int original_kind)
     return e < 0 ? e : sys_mutate(path, 0, &g, 0);
 }
 
+/* Both publishing and removal compare the exact closed record and use a
+ * guarded operation. An unrelated writer cannot overwrite, or be unlinked
+ * as, this transaction between validation and the serialized mutation. */
+static int journal_guard(const char *path, struct nn_fileguard *g)
+{
+    int e = sys_fileguard(path, g);
+    if (e < 0) return e;
+    if (g->media || g->size != sizeof tx) return SYS_EBUSY;
+    struct journal copy;
+    e = exact(path, &copy, sizeof copy);
+    return e < 0 ? e : memcmp(&copy, &tx, sizeof tx) ? SYS_EBUSY : 0;
+}
+
+static int publish(void)
+{
+    char stage[NN_PATH_MAX];
+    int fd = nn_save_open(NN_USBEDIT_JOURNAL, stage);
+    if (fd < 0) return fd;
+    int e = nn_write_all(fd, &tx, sizeof tx), closed = sys_close(fd);
+    if (e >= 0) e = closed;
+    struct nn_fileguard g;
+    int checked = journal_guard(stage, &g);
+    if (!e) e = checked ? checked : sys_mutate(stage, NN_USBEDIT_JOURNAL, &g, 0);
+    /* Do not touch an unknown path when a short or ambiguous write failed. */
+    if (e < 0 && !journal_guard(stage, &g)) sys_mutate(stage, 0, &g, 0);
+    return e;
+}
+
 static int finish(void)
 {
     int e = marker();
     if (e < 0) return e;
-    e = sys_unlink(JOURNAL);
+    struct nn_fileguard g;
+    e = journal_guard(NN_USBEDIT_JOURNAL, &g);
+    if (!e) e = sys_mutate(NN_USBEDIT_JOURNAL, 0, &g, 0);
     if (!e) remove_checked(key, 0, 0); /* orphan marker after interruption is harmless */
     return e;
 }
@@ -248,7 +278,7 @@ static int resume(void)
 static int recover(uint32_t expected_media)
 {
     media = expected_media;
-    int e = exact(JOURNAL, &tx, sizeof tx);
+    int e = exact(NN_USBEDIT_JOURNAL, &tx, sizeof tx);
     if (e == SYS_ENOENT) return 0;
     if (e < 0) return e;
     if (tx.magic != USBEDIT_MAGIC || tx.seal != seal() || tx.old_len > USBEDIT_MAX ||
@@ -319,7 +349,7 @@ int usbedit_save(const char *path, uint32_t expected_media, uint32_t old_crc, un
                  const void *edited, unsigned len)
 {
     struct nn_stat st;
-    int e = sys_stat(JOURNAL, &st);
+    int e = sys_stat(NN_USBEDIT_JOURNAL, &st);
     if (!expected_media) return SYS_EBUSY;
     if (!e) {
         e = recover(expected_media);
@@ -366,17 +396,10 @@ int usbedit_save(const char *path, uint32_t expected_media, uint32_t old_crc, un
     if (!e) e = expect_state(tmp, NEW);
     if (!e) e = expect_state(tx.path, OLD);
     if (!e) e = expect_state(bak, ABSENT);
-    if (!e) {
-        char stage[NN_PATH_MAX];
-        int fd = nn_save_open(JOURNAL, stage);
-        e = fd;
-        if (fd >= 0) {
-            e = nn_write_all(fd, &tx, sizeof tx);
-            e = nn_save_finish(fd, JOURNAL, stage, e < 0 ? e : 0);
-        }
-    }
+    if (!e) e = publish();
     if (!e) return resume();
     /* An uncertain journal write could still have published the record. */
-    if (sys_stat(JOURNAL, &st) == SYS_ENOENT) drop_preparation(owned);
+    if (e == SYS_EEXIST || sys_stat(NN_USBEDIT_JOURNAL, &st) == SYS_ENOENT)
+        drop_preparation(owned);
     return e;
 }

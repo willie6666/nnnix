@@ -25,11 +25,13 @@ int main(void)
         "/home/%2e%2e/etc/rc", "/home/./a", "/home//a", "/home/a/", "/home/a?x=1",
         "/home/a#b", "/home/a\\b", "/home/.http-3.tmp", "/home/sub/.http-4.tmp",
         "/home/12345678901234567890123456789012", "/bin", "/bin/", "/bin/../etc/rc", "/binx/a", "/bi/a",
-        "/bin/.http-1.tmp" };
+        "/bin/.http-1.tmp", "/home/.usbedit", "/home/.usbedit/child" };
     for (unsigned i = 0; i < sizeof paths / sizeof paths[0]; ++i) {
         char buf[200]; snprintf(buf, sizeof buf, "GET %s HTTP/1.0", paths[i]);
         reset(); CHECK_EQ_INT(line(buf), -403);
     }
+    reset(); CHECK_EQ_INT(line("PUT /home/.usbedit HTTP/1.0"), -403);
+    reset(); CHECK_EQ_INT(line("GET /home/.usbedit-notes HTTP/1.0"), 0);
     reset(); CHECK_EQ_INT(line("PUT /bin/hello HTTP/1.0"), 0); CHECK(!strcmp(r.path, "/bin/hello"));
     reset(); CHECK_EQ_INT(line("POST /home/a HTTP/1.0"), -405);
     reset(); CHECK_EQ_INT(line("GET /home/a HTTP/2.0"), -400);

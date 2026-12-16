@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "http.h"
+#include "../lib/fs_private.h"
 #include "../lib/string.h"
 
 static int equal(const char *a, const char *b)
@@ -19,6 +20,9 @@ static int path_ok(const char *s)
 {
     size_t skip = !strncmp(s, "/home/", 6) ? 6 : !strncmp(s, "/bin/", 5) ? 5 : 0;
     if (!skip || !s[skip] || strlen(s) >= HTTP_PATH) return 0;
+    const unsigned journal_len = sizeof NN_USBEDIT_JOURNAL - 1;
+    if (!strncmp(s, NN_USBEDIT_JOURNAL, journal_len) &&
+        (!s[journal_len] || s[journal_len] == '/')) return 0;
     for (const char *p = s + skip; *p;) {
         const char *start = p;
         while (*p && *p != '/') {

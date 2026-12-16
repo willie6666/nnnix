@@ -6,8 +6,7 @@
 
 /* --- the folder picker ------------------------------------------------------- */
 
-/* The entries in dir, folders first, each a type byte and its
- * name in one block from sys_alloc; pick_at holds where each starts. */
+/* One bounded page, sorted folders-first; slot numbers preserve the scan order. */
 static char dir[NN_PATH_MAX], cut[NN_NAME_MAX], cut2[24];
 static char note[24];
 static uint32_t note_until;
@@ -20,8 +19,10 @@ static void say(const char *s, uint32_t ms)
 static int lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
 static char *picks;
 static uint16_t *pick_at;
-static unsigned picks_n;
-static int picks_error, picks_truncated;
+static unsigned picks_n, page_first, page_cap;
+static int picks_error, page_more;
+#define PAGE_MAX 64u
+#define PICK_BYTES (NN_NAME_MAX + 2u)
 enum { ALL, FILES, DIRS };
 static unsigned mode, binary;
 static const char *suffix;
@@ -58,57 +59,65 @@ static void picks_free(void)
     picks_n = 0;
 }
 
-/* List dir; at the top, the USB drive even when littlefs does not show it. */
+/* The synthetic mount is the first entry at root, even if /usb is not
+ * shown by littlefs. The index counts only entries accepted by the filter. */
+static int next_entry(int fd, struct nn_dirent *d, unsigned *at)
+{
+    if (!*at && !dir[1]) {
+        d->type = NN_TYPE_DIR;
+        strcpy(d->name, "usb");
+        ++*at;
+        return 1;
+    }
+    int r;
+    while ((r = sys_readdir(fd, d)) == 1) {
+        if ((!dir[1] && !strcmp(d->name, "usb")) || !wanted(d)) continue;
+        ++*at;
+        break;
+    }
+    return r;
+}
+
+/* Directory order supplies page boundaries, then each page is sorted.
+ * Every eligible entry appears once, including at the smallest RAM limit. */
 __attribute__((noinline)) static void picks_load(void)
 {
     struct nn_dirent d;
-    picks_free();
-    picks_error = picks_truncated = 0;
-    int usb = !dir[1], fd = sys_open(dir, O_RDONLY | O_DIRECTORY);
+    picks_n = 0;
+    picks_error = page_more = 0;
+    int fd = sys_open(dir, O_RDONLY | O_DIRECTORY);
     if (fd < 0) { picks_error = fd; return; }
-    unsigned n = usb, bytes = usb ? 5 : 0;
-    int r;
-    while ((r = sys_readdir(fd, &d)) == 1) {
-        if (!wanted(&d)) continue;
-        if (usb && !strcmp(d.name, "usb")) usb = 0, --n, bytes -= 5;
-        if (n == 200) { picks_truncated = 1; break; }
-        ++n;
-        bytes += (unsigned)strlen(d.name) + 2;
-    }
-    sys_close(fd);
-    if (r < 0) { picks_error = r; return; }
-    if (!n) return;
-    void *block;
-    while (!(block = sys_alloc(n * 2u + bytes))) {
-        if (n == 1) { picks_error = SYS_ENOMEM; return; }
-        n = (n + 1) / 2;
-        bytes = (bytes + 1) / 2;
-        /* Even the longest name must fit alongside the synthetic USB row. */
-        if (bytes < NN_NAME_MAX + 2u + 5u) bytes = NN_NAME_MAX + 2u + 5u;
-        picks_truncated = 1;
-    }
-    pick_at = block;
-    picks = (char *)(pick_at + n);
-    unsigned used = 0;
-    if (usb) { memcpy(picks, "\x02usb", 5); pick_at[picks_n++] = 0; used = 5; }
-    fd = sys_open(dir, O_RDONLY | O_DIRECTORY);
-    r = fd < 0 ? fd : 0;
-    while (fd >= 0 && picks_n < n && (r = sys_readdir(fd, &d)) == 1) {
-        unsigned len = (unsigned)strlen(d.name) + 2;
-        if (!wanted(&d) || used + len > bytes) continue;
-        picks[used] = (char)d.type;
-        strcpy(picks + used + 1, d.name);
+    unsigned at = 0;
+    int r = 0;
+    while (at < page_first && (r = next_entry(fd, &d, &at)) == 1) {}
+    while (picks_n < page_cap && (r = next_entry(fd, &d, &at)) == 1) {
+        unsigned off = picks_n * PICK_BYTES;
+        picks[off] = (char)d.type;
+        strcpy(picks + off + 1, d.name);
         unsigned j = picks_n++;
-        pick_at[j] = (uint16_t)used;
-        used += len;
-        while (j && pick_less(j, j - 1)) {                   /* insertion: a few hundred at most */
-            uint16_t t = pick_at[j]; pick_at[j] = pick_at[j - 1]; pick_at[j - 1] = t;
-            --j;
+        pick_at[j] = (uint16_t)off;
+        while (j && pick_less(j, j - 1)) {
+            uint16_t t = pick_at[j];
+            pick_at[j] = pick_at[j - 1];
+            pick_at[--j] = t;
         }
     }
-    if (fd >= 0) sys_close(fd);
-    if (r < 0) { picks_free(); picks_error = r; }
-    else if (!picks_n) picks_error = SYS_ENOMEM;
+    if (picks_n == page_cap) page_more = (r = next_entry(fd, &d, &at)) == 1;
+    sys_close(fd);
+    if (r < 0) { picks_n = 0; picks_error = r; }
+}
+
+/* Restore the parent page and selected folder even when it was far down. */
+__attribute__((noinline)) static unsigned folder_page(const char *name)
+{
+    struct nn_dirent d;
+    int fd = sys_open(dir, O_RDONLY | O_DIRECTORY);
+    if (fd < 0) return 0;
+    unsigned at = 0, first = 0;
+    while (next_entry(fd, &d, &at) == 1)
+        if (!strcmp(name, d.name)) { first = (at - 1) / page_cap * page_cap; break; }
+    sys_close(fd);
+    return first;
 }
 
 /* dir one folder up. */
@@ -125,12 +134,22 @@ __attribute__((noinline)) static int browse(void)
     unsigned sel = 0, top = 0;
     int result = -2;
     note_until = sys_uptime();                              /* the path, not the menu's note */
-    picks_load();
-    if (picks_error) return 2;
+    page_first = 0;
+    for (page_cap = PAGE_MAX; page_cap; page_cap /= 2) {
+        pick_at = sys_alloc(page_cap * (sizeof *pick_at + PICK_BYTES));
+        if (!pick_at) continue;
+        picks = (char *)(pick_at + page_cap);
+        picks_load();
+        if (!picks_error) break;
+        picks_free();
+        if (picks_error != SYS_ENOMEM) return 2;
+    }
+    if (!pick_at) { picks_error = SYS_ENOMEM; return 2; }
     unsigned here = mode != FILES;
     menu_mouse_start();
     while (result == -2) {
-        unsigned extra = here + !!dir[1], n = extra + picks_n;
+        unsigned fixed = here + !!dir[1], prev = !!page_first && !picks_error;
+        unsigned extra = fixed + prev + page_more, n = extra + picks_n;
         unsigned pressed = game_pressed(), go = 0;
         int step = pressed & GAME_UP ? -1 : pressed & GAME_DOWN ? 1 : 0;
         if (pressed & GAME_PAGE) step += 4;
@@ -151,7 +170,8 @@ __attribute__((noinline)) static int browse(void)
         else if ((pressed & GAME_A) && n) {
             if (here && sel == 0) {                                     /* this folder */
                 if (!picks_error) result = 1;
-            } else if (sel < extra) go = 1;
+            } else if (sel < fixed) go = 1;
+            else if (sel < extra) go = prev && sel == fixed ? 3 : 4;
             else {
                 const char *e = picks + pick_at[sel - extra];
                 if (strlen(dir) + strlen(e + 1) + 1 + !!dir[1] > NN_PATH_MAX) say("THE PATH IS TOO LONG", 1500u);
@@ -165,6 +185,13 @@ __attribute__((noinline)) static int browse(void)
             }
         }
         if (go) {
+            if (go == 3 || go == 4) {
+                page_first = go == 3 ? page_first - page_cap : page_first + page_cap;
+                picks_load();
+                if (page_first && !picks_n && !picks_error) { page_first = 0; picks_load(); }
+                sel = top = 0;
+                continue;
+            }
             const char *was = "";
             if (go == 1) {
                 for (const char *c = dir; *c; ++c) if (*c == '/') was = c + 1;
@@ -172,22 +199,25 @@ __attribute__((noinline)) static int browse(void)
                 was = cut;
                 dir_up();
             }
+            page_first = *was ? folder_page(was) : 0;
             picks_load();
             sel = top = 0;
             for (unsigned i = 0; i < picks_n && *was; ++i)       /* back on the folder left */
-                if (!strcmp(picks + pick_at[i] + 1, was)) sel = here + !!dir[1] + i;
+                if (!strcmp(picks + pick_at[i] + 1, was)) sel = here + !!dir[1] + !!page_first + page_more + i;
             top = follow_row(top, sel, 4);
             continue;
         }
         if (result == 1) break;
         menu_clear();
-        if (picks_truncated) nn_snprintf(cut, sizeof cut, "SHOWING %u ENTRIES", picks_n);
+        if (page_first || page_more) nn_snprintf(cut, sizeof cut, "PAGE %u   %u ITEMS", page_first / page_cap + 1, picks_n);
         menu_bar("Pick", (int32_t)(note_until - sys_uptime()) > 0 ? note :
-                 picks_truncated ? cut : fit(cut, dir, 19, 1));
+                 page_first || page_more ? cut : fit(cut, dir, 19, 1));
         for (unsigned r = 0; r < 4 && top + r < n; ++r) {
             unsigned i = top + r;
             if (here && i == 0) menu_row(0, sel == 0, ICON_HERE, "This folder", "Pick");
-            else if (i < extra) menu_row((int)r, sel == i, ICON_UP, "..", "Up");
+            else if (i < fixed) menu_row((int)r, sel == i, ICON_UP, "..", "Up");
+            else if (i < extra) menu_row((int)r, sel == i, ICON_HERE,
+                                          prev && i == fixed ? "Previous page" : "Next page", ">");
             else {
                 const char *e = picks + pick_at[i - extra];
                 menu_row((int)r, sel == i, *e == NN_TYPE_DIR ? ICON_FOLDER : ICON_FILE, fit(cut2, e + 1, 14, 0),
@@ -200,7 +230,8 @@ __attribute__((noinline)) static int browse(void)
         } else if (!picks_n) game_text(13, 12 + 11 * (int)(extra - top) + 3, "NO MATCHING ENTRIES");
         menu_scroll(top, n, 4, 12, 44);
         menu_footer(!n ? "1 CANCEL" : sel < extra ?
-                    (here && !sel ? "5 PICK THIS   1 CANCEL" : "5 GO UP   1 CANCEL") :
+                    (here && !sel ? "5 PICK THIS   1 CANCEL" :
+                     sel < fixed ? "5 GO UP   1 CANCEL" : "5 PAGE   1 CANCEL") :
                     picks[pick_at[sel - extra]] == NN_TYPE_DIR ? "5 OPEN   4 UP   1 CANCEL" : "5 PICK   4 UP   1 CANCEL");
         gray_show();
     }

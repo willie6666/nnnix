@@ -5,3 +5,5 @@ Choose files (-f), folders (-d), or either (default). Start at DIR or the curren
 Left-click or press 5 to open a folder or select a file. This folder selects the current folder when allowed. Right-click goes up (cancels at /); Esc or 1 cancels.
 
 Prints the absolute path (newline, or NUL with -0). Cancel prints nothing.
+
+For large folders, use Next page and Previous page. The picker adjusts page size to available RAM. Each page is sorted; the pages follow directory order.

@@ -390,7 +390,7 @@ for i in range(100):
 rc, out, full = run('picker', '150:shot', '250:esc', args=['/dense'])
 os.environ['NNNIX_SIM_ALLOC_LIMIT'] = '1100'
 try:
-    rc, out, fallback = run('picker', '150:shot', '300:down', '450:down', '600:enter', args=['/dense'])
+    rc, out, fallback = run('picker', '150:shot', '300:down', '400:down', '500:down', '600:enter', args=['/dense'])
 finally:
     del os.environ['NNNIX_SIM_ALLOC_LIMIT']
 check(rc == 0 and out.startswith('/dense/') and fallback[150][:10] != full[150][:10],
@@ -411,6 +411,43 @@ def pick_cmd(*steps, args=(), **settings):
     env = dict(os.environ, NNNIX_SIM_CWD='/files', NNNIX_SIM_NO_TRAILER='1', **settings)
     return subprocess.run([BUILD / 'sim_picker', *steps, '--', *args], env=env, capture_output=True, timeout=5)
 
+
+# Files past the old 200-entry limit are selectable, even when page ordering
+# follows the host's directory scan rather than filenames.
+huge = pickerboard / 'huge'
+huge.mkdir()
+for i in range(225):
+    (huge / f'track-{i:03}.nns').touch()
+order = [entry.name for entry in os.scandir(huge)]
+target = order[220]
+down = sorted(order[192:]).index(target) + 2  # Up, Previous, then the last page
+controls = ['down', 'enter', 'down', 'down', 'enter', 'down', 'down', 'enter']
+steps = [f'{100 * (i + 1)}:{key}'
+         for i, key in enumerate(controls + ['down'] * down + ['enter'])]
+r = pick_cmd(*steps, args=['-0', '-f', '/huge'])
+check((r.returncode, r.stdout) == (0, f'/huge/{target}\0'.encode()),
+      f'picker can select a file beyond the old cap: {r}')
+
+controls = ['down', 'enter', 'down', 'enter', 'down', 'down', 'enter']
+steps = [f'{100 * (i + 1)}:{key}' for i, key in enumerate(controls)]
+r = pick_cmd(*steps, args=['-0', '-f', '/huge'])
+first = sorted(order[:64])[0]
+check((r.returncode, r.stdout) == (0, f'/huge/{first}\0'.encode()),
+      f'picker Previous page returns to the first page: {r}')
+
+directories = pickerboard / 'directories'
+directories.mkdir()
+for i in range(67):
+    (directories / f'dir-{i:03}').mkdir()
+parent_order = [entry.name for entry in os.scandir(directories)]
+later = sorted(parent_order[64:])[0]
+controls = ['down', 'down', 'enter',           # Next page
+            'down', 'down', 'down', 'enter',   # child on page 2
+            'left', 'enter', 'enter']          # up, same child, This folder
+steps = [f'{100 * (i + 1)}:{key}' for i, key in enumerate(controls)]
+r = pick_cmd(*steps, args=['-0', '-d', '/directories'])
+check((r.returncode, r.stdout) == (0, f'/directories/{later}\0'.encode()),
+      f'picker restores the parent page and folder selection: {r}')
 
 go_down_3 = ['100:down', '200:down', '300:down', '420:enter']
 r = pick_cmd(*go_down_3)

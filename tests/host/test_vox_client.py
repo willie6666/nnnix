@@ -342,16 +342,15 @@ def main():
         server_form(Path(path))
     with tempfile.TemporaryDirectory() as path:
         folder = Path(path)
-        # Acknowledge the hotbar swap before the player closes the pack.
-        ack = packet(0x32, pack('>BhB', 0, 1, 1))
-        frames = run(folder, (join(), ack),
+        # ACK the actual click, instead of guessing its time from wall clock.
+        frames = run(folder, join(),
                      '180:2 270:pad7 370:shot 430:pad1 610:pad7 670:pad1 '
                      '710:t 780:q 820:space 870:w 920:bs 980:a 1060:shot '
-                     '1140:enter 1240:shot 1320:+equal 2350:-equal 2500:esc')
+                     '1140:enter 1240:shot 1320:+equal 2350:-equal 2500:esc', ack=True)
         assert (folder / 'seg.txt').read_bytes() == b'0907'
         assert b'\x09\x00\x01' in frames
         assert b'\x0e' + pack('>BhBhBh', 0, 9, 1, 1, 2, -1) in frames
-        assert b'\1' + string('q a') in frames
+        assert b'\1' + string('q a') in frames, frames
         assert any(f.startswith(b'\x08' + b'\xff'*9 + pack('>HBHB', 260, 5, 0, 0)) for f in frames)
         assert not any(f.startswith(b'\x10') for f in frames)
         # Abort (asks what the block is), start, done once dirt is mined.

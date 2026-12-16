@@ -475,8 +475,22 @@ static int u_rename(struct mount *m, const char *from, const char *to)
     if (s == CH376_OPEN_DIR) e = same ? 0 : SYS_EISDIR;
     else if (s != CH376_OK) e = status_error(s);
     else {
-        s = same ? CH376_OK : ch376_rename_open(a, b);
+        uint32_t sector = 0;
+        s = same ? CH376_OK : ch376_rename_open(a, b, &sector);
         uint8_t close = ch376_close(0);
+        if (s == CH376_NEED_PARENT && close == CH376_OK) {
+            s = walk(src, 1);
+            if (s == CH376_OPEN_DIR) s = ch376_check_parent(sector);
+            else if (s == CH376_OK) s = CH376_BAD_DATA;
+            close = ch376_close(0);
+            if (s == CH376_OK && close == CH376_OK) {
+                s = walk(src, 0);
+                if (s == CH376_OK) {
+                    s = ch376_rename_open(a, b, &sector);
+                    close = ch376_close(0);
+                }
+            }
+        }
         if (s == CH376_UNSUPPORTED) e = SYS_ENOTSUP;
         else if (s == CH376_READONLY) e = SYS_EROFS;
         else if (s != CH376_OK || close != CH376_OK) e = SYS_EIO;

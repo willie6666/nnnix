@@ -176,7 +176,77 @@ uint8_t ch376_zero_size(const char *name)
     return entry[28] ? dir_save(28, 0, 4) : CH376_OK;
 }
 
-uint8_t ch376_rename_open(const char *from, const char *to)
+/* CH376DS2: VAR_FAT_DIR_LBA is the sector containing the open entry.
+ * SEC_LOCATE on the parent follows its logical sector/cluster order. Physical
+ * LBA minus one is not the previous sector in a fragmented FAT directory. */
+static uint8_t dir_lba(uint32_t *out)
+{
+    uint32_t v = 0;
+    begin(0x0c);
+    spi_xfer8(0x5c);
+    delay_us(2);
+    for (unsigned i = 0; i < 4; ++i) v |= (uint32_t)spi_xfer8(0) << (8 * i);
+    if (end()) return CH376_SPI_ERROR;
+    if (!v || v == UINT32_MAX) return CH376_BAD_DATA;
+    *out = v;
+    return CH376_OK;
+}
+
+static int live_lfn(uint8_t first, uint8_t attr)
+{
+    return first && first != 0xe5 && attr == 0x0f;
+}
+
+static void le32arg(uint8_t arg[4], uint32_t v)
+{
+    for (unsigned i = 0; i < 4; ++i) arg[i] = (uint8_t)(v >> (8 * i));
+}
+
+/* Raw read only. Drain every packet but retain just the preceding FAT entry's
+ * markers. Never issue a disk write or allocate a whole sector buffer. */
+static uint8_t tail_check(uint32_t lba)
+{
+    uint8_t arg[5], first = 0, attr = 0;
+    le32arg(arg, lba); arg[4] = 1;
+    unsigned pos = 0;
+    uint8_t s = op(0x54, arg, sizeof arg);
+    while (s == CH376_ENTRY_READY && pos < 512) {
+        begin(0x27);
+        unsigned n = spi_xfer8(0);
+        for (unsigned i = 0; i < n; ++i, ++pos) {
+            uint8_t v = spi_xfer8(0);
+            if (pos == 480) first = v;
+            if (pos == 491) attr = v;
+        }
+        if (end()) return CH376_SPI_ERROR;
+        if (!n || n > 64 || pos > 512) return CH376_BAD_DATA;
+        s = op(0x55, 0, 0);
+    }
+    if (s != CH376_OK) return s;
+    if (pos != 512) return CH376_BAD_DATA;
+    return live_lfn(first, attr) ? CH376_UNSUPPORTED : CH376_OK;
+}
+
+uint8_t ch376_check_parent(uint32_t wanted)
+{
+    uint32_t prev = 0;
+    /* FAT has at most 65,536 entries per directory (16 per sector). */
+    for (uint32_t i = 0; i < 4096; ++i) {
+        uint8_t arg[4], value[32];
+        le32arg(arg, i);
+        uint8_t s = op(0x4a, arg, sizeof arg);
+        if (s != CH376_OK) return s;
+        if (ch376_read_entry(value) != 4) return CH376_BAD_DATA;
+        uint32_t here = (uint32_t)value[0] | (uint32_t)value[1] << 8 |
+                        (uint32_t)value[2] << 16 | (uint32_t)value[3] << 24;
+        if (!here || here == UINT32_MAX) break;
+        if (here == wanted) return prev ? tail_check(prev) : CH376_OK;
+        prev = here;
+    }
+    return CH376_BAD_DATA;
+}
+
+uint8_t ch376_rename_open(const char *from, const char *to, uint32_t *sector)
 {
     uint8_t entry[32], source[11], target[11];
     if (!fat_name(from, source) || !fat_name(to, target)) return CH376_BAD_DATA;
@@ -189,15 +259,21 @@ uint8_t ch376_rename_open(const char *from, const char *to)
     delay_us(2);
     uint8_t index = spi_xfer8(0);
     if (end()) return CH376_SPI_ERROR;
-    /* Slot zero has no predecessor in this sector. It may be the alias
-     * of an LFN in the previous sector, so don't change it blindly. */
-    if (!index || index > 15) return CH376_UNSUPPORTED;
+    if (index > 15 || (*sector && index)) return CH376_BAD_DATA;
     s = dir_entry(index, entry);
     if (s != CH376_OK) return s;
     if (!fat_matches(entry, source)) return CH376_BAD_DATA;
-    s = dir_entry((uint8_t)(index - 1), entry);
-    if (s != CH376_OK) return s;
-    if (entry[0] && entry[0] != 0xe5 && entry[11] == 0x0f) return CH376_UNSUPPORTED;
+    if (!index) {
+        uint32_t actual;
+        s = dir_lba(&actual);
+        if (s != CH376_OK) return s;
+        if (!*sector) { *sector = actual; return CH376_NEED_PARENT; }
+        if (actual != *sector) return CH376_BAD_DATA;
+    } else {
+        s = dir_entry((uint8_t)(index - 1), entry);
+        if (s != CH376_OK) return s;
+        if (live_lfn(entry[0], entry[11])) return CH376_UNSUPPORTED;
+    }
     return dir_save(0, target, sizeof target);        /* preserve cluster, size, attributes */
 }
 

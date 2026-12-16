@@ -88,8 +88,10 @@ uint8_t ch376_close(int update_size)
 uint8_t ch376_zero_size(const char *name) { (void)name; if (cur < 0) return CH376_TIMEOUT; live = disk[cur].size = 0; return CH376_OK; }
 static unsigned rename_calls;
 static uint8_t rename_error;
-uint8_t ch376_rename_open(const char *from, const char *to)
+uint8_t ch376_check_parent(uint32_t sector) { (void)sector; return CH376_OK; }
+uint8_t ch376_rename_open(const char *from, const char *to, uint32_t *sector)
 {
+    (void)sector;
     ++rename_calls;
     if (rename_error) return rename_error;
     if (cur < 0 || strcmp(strrchr(disk[cur].path, '/') + 1, from)) return CH376_BAD_DATA;

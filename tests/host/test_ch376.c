@@ -18,7 +18,7 @@ void mutex_unlock(struct mutex *m) { (void)m; }
 void sem_give(struct sem *s) { (void)s; }
 int sem_take(struct sem *s, uint32_t ms) { (void)s; jiffies += ms; return 0; }
 
-static struct transaction { uint8_t cmd, reply, error; } steps[20];
+static struct transaction { uint8_t cmd, reply, error; } steps[64];
 static unsigned count, at, byte, unexpected;
 static uint8_t entry[32] = { 'B','L','A','N','K',' ',' ',' ','T','X','T', [28] = 1 };
 static unsigned dir_index, rename_write;
@@ -45,6 +45,21 @@ uint8_t spi_xfer8(uint8_t v)
         if (byte == 2) CHECK_EQ_INT(v, 0x3b);
         if (byte == 3) return steps[at].reply;
         return 0;
+    }
+    if (steps[at].cmd == 0x0c) {
+        if (byte == 2) CHECK_EQ_INT(v, 0x5c);
+        if (byte == 3) return steps[at].reply;
+        return 0;
+    }
+    if (steps[at].cmd == 0x4a || steps[at].cmd == 0x54) {
+        CHECK_EQ_INT(v, byte == 2 ? steps[at].reply : byte == 6 ? 1 : 0);
+        return 0;
+    }
+    if (steps[at].cmd == 0x27 && steps[at].reply == 4 && byte == 3)
+        return steps[at].error >> 1;
+    if (steps[at].cmd == 0x27 && steps[at].reply == 64 && steps[at].error > 1) {
+        if (byte == 35) return 'T';
+        if (byte == 46) return 0x0f;
     }
     if (steps[at].cmd == 0x27 && steps[at].reply == 32 && byte > 2 && byte <= 34) {
         if (dir_index == 1) return byte == 3 ? 'A' : byte == 14 ? steps[at].error >> 1 : 0;
@@ -104,6 +119,10 @@ int main(void)
         entry[11] = variant == 3 ? 1 : 0x20;
         expect(0x37, 0, 0); expect(0x22, CH376_OK, 0); expect(0x27, 32, 0);
         if (variant != 3) expect(0x0a, variant == 2 ? 0 : 2, 0);
+        if (variant == 2) {
+            expect(0x37, 1, 0); expect(0x22, CH376_OK, 0); expect(0x27, 32, 0);
+            expect(0x0c, 123, 0);
+        }
         if (variant < 2) {
             expect(0x37, 3, 0); expect(0x22, CH376_OK, 0); expect(0x27, 32, 0);
             expect(0x37, 2, 0); expect(0x22, CH376_OK, 0); expect(0x27, 32, variant == 1 ? 30 : 0);
@@ -112,8 +131,47 @@ int main(void)
             expect(0x37, 0, 0); expect(0x22, CH376_OK, 0); expect(0x2e, 0, 0);
             expect(0x38, 0, 0); expect(0x22, CH376_OK, 0);
         }
-        CHECK_EQ_INT(ch376_rename_open("BLANK.TXT", "RENAMED.BIN"),
-                     variant == 3 ? CH376_READONLY : variant ? CH376_UNSUPPORTED : CH376_OK);
+        uint32_t sector = 0;
+        CHECK_EQ_INT(ch376_rename_open("BLANK.TXT", "RENAMED.BIN", &sector),
+                     variant == 3 ? CH376_READONLY : variant == 2 ? CH376_NEED_PARENT :
+                     variant == 1 ? CH376_UNSUPPORTED : CH376_OK);
+        CHECK_EQ_INT(sector, variant == 2 ? 123 : 0);
+        CHECK_EQ_INT(at, count);
+        CHECK_EQ_INT(unexpected, 0);
+    }
+    /* Directory starts at LBA 100, next FAT cluster at LBA 123. Only LBA
+     * 100 is a valid predecessor; reject a long entry that crosses the gap. */
+    for (unsigned mode = 0; mode < 4; ++mode) {
+        reset();
+        expect(0x4a, 0, 0); expect(0x22, CH376_OK, 0); expect(0x27, 4, 200);
+        if (mode) {
+            expect(0x4a, 1, 0); expect(0x22, CH376_OK, 0); expect(0x27, 4, 246);
+            expect(0x54, 100, 0);
+            for (unsigned i = 0; i < (mode == 3 ? 7 : 8); ++i) {
+                expect(0x22, CH376_ENTRY_READY, 0);
+                expect(0x27, 64, mode == 2 && i == 7 ? 2 : 0);
+                expect(0x55, 0, 0);
+            }
+            expect(0x22, CH376_OK, 0);
+        }
+        CHECK_EQ_INT(ch376_check_parent(mode ? 123 : 100),
+                     mode == 2 ? CH376_UNSUPPORTED : mode == 3 ? CH376_BAD_DATA : CH376_OK);
+        CHECK_EQ_INT(at, count);
+        CHECK_EQ_INT(unexpected, 0);
+    }
+    for (unsigned mismatch = 0; mismatch < 2; ++mismatch) {
+        reset(); rename_write = 1; entry[11] = 0x20;
+        expect(0x37, 0, 0); expect(0x22, CH376_OK, 0); expect(0x27, 32, 0);
+        expect(0x0a, 0, 0);
+        expect(0x37, 1, 0); expect(0x22, CH376_OK, 0); expect(0x27, 32, 0);
+        expect(0x0c, mismatch ? 111 : 123, 0);
+        if (!mismatch) {
+            expect(0x37, 0, 0); expect(0x22, CH376_OK, 0); expect(0x2e, 0, 0);
+            expect(0x38, 0, 0); expect(0x22, CH376_OK, 0);
+        }
+        uint32_t sector = 123;
+        CHECK_EQ_INT(ch376_rename_open("BLANK.TXT", "RENAMED.BIN", &sector),
+                     mismatch ? CH376_BAD_DATA : CH376_OK);
         CHECK_EQ_INT(at, count);
         CHECK_EQ_INT(unexpected, 0);
     }

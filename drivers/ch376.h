@@ -13,6 +13,7 @@
 #define CH376_TIMEOUT     0xff
 #define CH376_ENTRY_READY 0x1d
 #define CH376_SPI_ERROR   0xfc       /* ours: the SPI transfer failed (spi.h) */
+#define CH376_NEED_PARENT 0xf9       /* need the preceding logical sector checked */
 #define CH376_UNSUPPORTED 0xfa       /* cannot establish that the short entry is standalone */
 #define CH376_READONLY    0xfb       /* FAT read-only attribute */
 #define CH376_BAD_DATA    0xfd       /* ours: an invalid/no-progress data response */
@@ -29,7 +30,10 @@ uint8_t  ch376_create(const char *path);
 uint8_t  ch376_close(int update_size);
 uint8_t  ch376_erase(const char *path);
 uint8_t  ch376_zero_size(const char *name); /* current, freshly created FAT file */
-uint8_t  ch376_rename_open(const char *from, const char *to); /* current regular file; names 8.3 */
+/* sector starts at zero. NEED_PARENT yields the entry's sector without writing.
+ * With the parent open, check its preceding sector; reopen source before retry. */
+uint8_t  ch376_rename_open(const char *from, const char *to, uint32_t *sector);
+uint8_t  ch376_check_parent(uint32_t sector);
 uint8_t  ch376_file_size(uint32_t *size);     /* of the file open; CH376_OK */
 uint8_t  ch376_write(const void *buf, uint32_t len);            /* CH376_OK when all written */
 uint8_t  ch376_read(void *buf, uint32_t len, uint32_t *got);     /* CH376_OK at end of request */

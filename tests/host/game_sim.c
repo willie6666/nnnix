@@ -81,7 +81,9 @@ static int editor_status = -1;
 #ifdef SIM_VIDEO_PARENT
 static int video_status = -1, input_block;
 #endif
-static int lcd_open, input_open;
+static int lcd_open, input_open, edit_child;
+static const char *edit_pipe_result;
+static size_t edit_pipe_left;
 #if defined(SIM_SLIDE_PARENT) || defined(SIM_VOX_EXTERNAL)
 static int picker_active, picker_argc, search_child;
 static char *picker_argv[13];
@@ -204,14 +206,42 @@ volatile uint32_t *host_reg(uint32_t addr)
 
 intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
 {
+    if (getenv("NNNIX_SIM_EDIT")) {
+        if (n == SYS_GETPID) return 18;
+        if (n == SYS_PIPE) {
+            int *ends = (int *)a;
+            ends[0] = 31; ends[1] = 32;
+            edit_child = 0;
+            edit_pipe_left = 0;
+            return 0;
+        }
+        if (n == SYS_EXEC) {
+            const struct nn_exec *ex = (const struct nn_exec *)a;
+            const char *initial = getenv("NNNIX_SIM_EDIT_INITIAL");
+            if (lcd_open || input_open || tone) return SYS_EBUSY;
+            if (strcmp(ex->path, "/bin/textinput") || ex->fd_out != 32 || ex->argc != 7 ||
+                strcmp(ex->argv[5], "--") || (initial && strcmp(ex->argv[6], initial))) return SYS_EINVAL;
+            edit_pipe_result = getenv("NNNIX_SIM_EDIT_RESULT");
+            if (edit_pipe_result) edit_pipe_left = strlen(edit_pipe_result) + 1;
+            edit_child = 1;
+            return 44;
+        }
+        if (n == SYS_WAIT && a == 44 && edit_child) { *(int *)b = !edit_pipe_result; return 44; }
+        if (n == SYS_READ && a == 31 && edit_child) {
+            size_t nread = (size_t)c < edit_pipe_left ? (size_t)c : edit_pipe_left;
+            if (nread) { memcpy((void *)b, edit_pipe_result, nread); edit_pipe_result += nread; edit_pipe_left -= nread; }
+            return (intptr_t)nread;
+        }
+        if (n == SYS_RENAME && getenv("NNNIX_SIM_EDIT_FAIL_SAVE")) return SYS_EIO;
+    }
     if (n == SYS_EXEC) {
         const struct nn_exec *ex = (const struct nn_exec *)a;
         if (getenv("NNNIX_SIM_MEDIA") &&
-            (!strcmp(ex->path, "/bin/play") || !strcmp(ex->path, "/bin/slide"))) {
+            (!strcmp(ex->path, "/bin/play") || !strcmp(ex->path, "/bin/slide") || !strcmp(ex->path, "/bin/edit"))) {
             if (lcd_open || input_open || tone) return SYS_EBUSY;
             int slide = !strcmp(ex->path, "/bin/slide");
             if (ex->fd_in != -1 || ex->fd_out != -1 || ex->argc != (slide ? 5 : 2) ||
-                strcmp(ex->argv[0], slide ? "slide" : "play-lcd") || !ex->argv[1] || ex->argv[1][0] != '/') return SYS_EINVAL;
+                strcmp(ex->argv[0], slide ? "slide" : ex->path[5] == 'e' ? "edit" : "play-lcd") || !ex->argv[1] || ex->argv[1][0] != '/') return SYS_EINVAL;
             fprintf(stderr, "media %s %s\n", ex->path, ex->argv[1]);
             return 43;
         }

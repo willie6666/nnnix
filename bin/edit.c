@@ -1,0 +1,218 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* A bounded, transactional editor for small plain-text files. */
+#include "list_ui.h"
+#include "../lib/savefile.h"
+#include "../lib/stdio.h"
+
+#define DOC_MAX 1024u
+#define LINE_MAX 95u
+static char doc[DOC_MAX + 1], line[LINE_MAX + 2], path[NN_PATH_MAX];
+static unsigned len, final_lf;
+
+static int open_doc(const char *p)
+{
+    struct nn_stat st;
+    int e = sys_stat(p, &st);
+    if (e < 0) return e;
+    if (st.type != NN_TYPE_FILE || st.size > DOC_MAX) return SYS_EINVAL;
+    int fd = sys_open(p, O_RDONLY);
+    if (fd < 0) return fd;
+    while (len < sizeof doc) {
+        e = sys_read(fd, doc + len, sizeof doc - len);
+        if (e <= 0) break;
+        len += (unsigned)e;
+    }
+    int closed = sys_close(fd);
+    if (e < 0 || closed < 0) return SYS_EIO;
+    if (len > DOC_MAX) return SYS_EINVAL;
+    if (len != st.size) return SYS_EIO;
+    unsigned col = 0;
+    for (unsigned i = 0; i < len; ++i) {
+        unsigned ch = (uint8_t)doc[i];
+        if (ch == '\n') col = 0;
+        else if (ch < ' ' || ch > '~' || ++col > LINE_MAX) return SYS_EINVAL;
+    }
+    final_lf = len && doc[len - 1] == '\n';
+    len -= final_lf;
+    return 0;
+}
+
+static int save_doc(void)
+{
+    char temp[NN_PATH_MAX];
+    int fd = nn_save_open(path, temp);
+    if (fd < 0) return fd;
+    if (final_lf) doc[len] = '\n';
+    int e = nn_write_all(fd, doc, len + final_lf);
+    return nn_save_finish(fd, path, temp, e < 0 ? e : 0);
+}
+
+static unsigned count_lines(void)
+{
+    unsigned n = 1;
+    for (unsigned i = 0; i < len; ++i) n += doc[i] == '\n';
+    return n;
+}
+
+static unsigned line_offset(unsigned row)
+{
+    unsigned i = 0;
+    while (row && i < len) if (doc[i++] == '\n') --row;
+    return i;
+}
+
+static unsigned line_end(unsigned start)
+{
+    while (start < len && doc[start] != '\n') ++start;
+    return start;
+}
+
+/* No edit is applied until the child returned a complete printable record. */
+__attribute__((noinline)) static int edit_line(unsigned from, unsigned to)
+{
+    memcpy(line, doc + from, to - from);
+    line[to - from] = 0;
+    int fds[2], status = 1;
+    int e = sys_pipe(fds);
+    if (e < 0) return e;
+    menu_mouse_stop();
+    gray_off();
+    game_close();
+    char *args[] = { "textinput", "-m", "95", "-l", "EDIT LINE", "--", 0, 0 };
+    args[6] = line;
+    struct nn_exec req = { "/bin/textinput", args, 7, -1, fds[1] };
+    int pid = sys_exec(&req);
+    sys_close(fds[1]);
+    e = pid;
+    if (pid > 0) {
+        while ((e = sys_wait(pid, &status, NN_FOREVER)) == SYS_EINTR) sys_kill(pid);
+        if (e >= 0) e = 0;
+    }
+    unsigned n = 0;
+    if (!e && !status) {
+        while (n < sizeof line && (e = sys_read(fds[0], line + n, sizeof line - n)) > 0) n += (unsigned)e;
+        if (e >= 0) {
+            if (!n || n == sizeof line || line[n - 1]) e = SYS_EIO;
+            else {
+                for (unsigned i = 0; i + 1 < n; ++i)
+                    if ((uint8_t)line[i] < ' ' || (uint8_t)line[i] > '~') e = SYS_EIO;
+            }
+        }
+    }
+    sys_close(fds[0]);
+    if (game_open(0)) return 2;               /* terminal/display could not be restored */
+    menu_mouse_start();
+    if (e < 0) return e;
+    if (status == 1 || status == 130) return 0;   /* cancel, including SW_INT */
+    if (status || !n) return SYS_EIO;
+    unsigned repl = n - 1;
+    if (len - (to - from) + repl + final_lf > DOC_MAX) return SYS_ENOSPC;
+    if (repl == to - from && !memcmp(line, doc + from, repl)) return 0;
+    memmove(doc + from + repl, doc + to, len - to);
+    memcpy(doc + from, line, repl);
+    len = len - (to - from) + repl;
+    return 1;
+}
+
+/* Mouse footer zones mirror keypad actions. */
+static unsigned footer_action(void)
+{
+    unsigned x = (unsigned)mx / 4u;
+    return x < 32 ? GAME_LOUDER : x < 64 ? GAME_FASTER : x < 96 ? GAME_QUIETER : GAME_QUIT;
+}
+
+int cmd_edit(int argc, char **argv)
+{
+    if (argc != 2 || nn_normalize(argv[1], path)) {
+        printf("usage: edit FILE.txt\n");
+        return 2;
+    }
+    (void)error_note;
+    int ro = nn_under_usb(path);
+    if (nn_under_mount(path, "/dev", 4) || nn_under_mount(path, "/proc", 5)) return 2;
+    len = 0;
+    int e = open_doc(path);
+    if (e < 0) {
+        printf("edit: expected a readable ASCII/LF file (1 KiB, 95 columns): %s\n", errstr(e));
+        return 2;
+    }
+    if (game_open("edit")) return 2;
+    unsigned row = 0, top = 0;
+    int dirty = 0, discard = 0;
+    const char *note = ro ? "USB VIEW ONLY" : "";
+    menu_mouse_start();
+    for (;;) {
+        unsigned rows = count_lines(), pressed = game_pressed();
+        if (pressed & GAME_UP && row) { --row; top = follow_row(top, row, 4); }
+        if (pressed & GAME_DOWN && row + 1 < rows) { ++row; top = follow_row(top, row, 4); }
+        int wheel = game_menu_wheel(), mouse = menu_input();
+        top = scroll_top(top, rows, 4, -wheel);
+        if (mouse & NN_MOUSE_RIGHT) pressed |= GAME_QUIT;
+        if (mouse & NN_MOUSE_LEFT) {
+            int hit = click_row(top, rows, 4, 12, 11);
+            if (discard) { if (my / 4 >= 56) pressed |= mx / 4 < 64 ? GAME_A : GAME_QUIT; }
+            else if (my / 4 >= 56) pressed |= footer_action();
+            else if (hit >= 0) { row = (unsigned)hit; pressed |= GAME_A; }
+        }
+        if (discard) {
+            if (pressed & GAME_A) break;
+            if (pressed & GAME_QUIT) { discard = 0; note = ""; }
+        } else if (pressed & GAME_QUIT) {
+            if (!dirty) break;
+            discard = 1;
+            note = "DISCARD CHANGES?";
+        } else if (!ro && pressed & GAME_A) {
+            unsigned pos = line_offset(row);
+            e = edit_line(pos, line_end(pos));
+            if (e == 2) return 2;
+            if (e == 1) dirty = 1;
+            note = e < 0 ? "LINE EDIT FAILED" : "";
+        } else if (!ro && pressed & GAME_LOUDER) {
+            if (len + final_lf == DOC_MAX) note = "FILE FULL";
+            else {
+                unsigned at = line_offset(row);
+                memmove(doc + at + 1, doc + at, len - at);
+                ++len;
+                doc[at] = '\n';
+                dirty = 1; note = ""; ++rows;
+            }
+        } else if (!ro && pressed & GAME_FASTER) {
+            unsigned a = line_offset(row), b = line_end(a);
+            if (b < len) ++b;
+            else if (a) --a;
+            if (b > a || (rows == 1 && final_lf)) {
+                if (rows == 1) final_lf = 0;
+                memmove(doc + a, doc + b, len - b);
+                len -= b - a;
+                dirty = 1; note = "";
+                if (row >= --rows) row = rows ? rows - 1 : 0;
+                if (!rows) rows = 1;
+                top = follow_row(top, row, 4);
+            }
+        } else if (!ro && pressed & GAME_QUIETER) {
+            e = dirty ? save_doc() : 0;
+            if (!e) { dirty = 0; note = "SAVED"; }
+            else note = "SAVE FAILED";
+        }
+        menu_clear();
+        char title[24];
+        menu_bar(dirty ? "EDIT*" : "EDIT", *note ? note : ro ? fit(title, path, 18, 1) : "5 EDIT LINE");
+        unsigned at = line_offset(top);
+        for (unsigned i = 0; i < 4 && top + i < rows; ++i) {
+            unsigned end = line_end(at), n = end - at;
+            if (n > 17) n = 17;
+            memcpy(title, doc + at, n);
+            title[n] = 0;
+            menu_row((int)i, top + i == row, ICON_FILE, title, 0);
+            at = end + 1;
+        }
+        menu_scroll(top, rows, 4, 12, 44);
+        menu_footer(discard ? "5 DISCARD         1 KEEP" : ro ? "USB VIEW ONLY      1 BACK" :
+                    "3+LINE  7-ROW  9SAVE  1EXIT");
+        gray_show();
+    }
+    menu_mouse_stop();
+    gray_off();
+    game_close();
+    return 0;
+}

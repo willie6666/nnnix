@@ -32,6 +32,8 @@ static size_t suffix_len;
 static const char *media_app(const char *name)
 {
     size_t n = strlen(name);
+    if (n >= 4 && name[n - 4] == '.' && lower(name[n - 3]) == 't' &&
+        lower(name[n - 2]) == 'x' && lower(name[n - 1]) == 't') return "/bin/edit";
     if (n < 4 || name[n - 4] != '.' || lower(name[n - 3]) != 'n' ||
         lower(name[n - 2]) != 'n') return 0;
     int kind = lower(name[n - 1]);
@@ -184,7 +186,7 @@ __attribute__((noinline)) static int browse(void)
             else if (sel < extra) go = prev && sel == fixed ? 3 : 4;
             else {
                 const char *e = picks + pick_at[sel - extra];
-                if (opener && *e != NN_TYPE_DIR && !media_app(e + 1)) say("NOT .NNV OR .NNS", 1500u);
+                if (opener && *e != NN_TYPE_DIR && !media_app(e + 1)) say("OPEN .NNV .NNS .TXT", 1500u);
                 else if (strlen(dir) + strlen(e + 1) + 1 + !!dir[1] > NN_PATH_MAX) say("THE PATH IS TOO LONG", 1500u);
                 else {
                     size_t l = strlen(dir);
@@ -266,15 +268,15 @@ __attribute__((noinline)) static void launch_media(void)
 {
     const char *app = media_app(dir);
     if (!app) return;
-    int slide = app[5] == 's';
-    char *argv[] = { slide ? "slide" : "play-lcd", dir, "-v", "7", "-k", 0 };
+    int slide = app[5] == 's', edit = app[5] == 'e';
+    char *argv[] = { slide ? "slide" : edit ? "edit" : "play-lcd", dir, "-v", "7", "-k", 0 };
     struct nn_exec req = { app, argv, slide ? 5 : 2, -1, -1 };
     int pid = sys_exec(&req), status = 0;
     if (pid > 0) {
         int result;
         while ((result = sys_wait(pid, &status, NN_FOREVER)) == SYS_EINTR) sys_kill(pid);
-        if (result < 0 || (status && status != 130)) say("PLAYER EXITED", 1800u);
-    } else say("CANNOT OPEN PLAYER", 1800u);
+        if (result < 0 || (status && status != 130)) say(edit ? "CANNOT EDIT TEXT" : "PLAYER EXITED", 1800u);
+    } else say(edit ? "CANNOT OPEN EDITOR" : "CANNOT OPEN PLAYER", 1800u);
     dir_up();                         /* back in the folder, not at filesystem root */
 }
 

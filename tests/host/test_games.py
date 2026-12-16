@@ -418,7 +418,7 @@ media = pickerboard / 'usb'
 (media / 'slide').mkdir(exist_ok=True)
 (media / 'video' / 'Clip.NnV').touch()
 (media / 'slide' / 'Tune.NNS').touch()
-(media / 'slide' / 'abc.txt').touch()
+(media / 'slide' / 'abc.log').touch()
 for folder, expected in [
     ('video', b'media /bin/play /usb/video/Clip.NnV\n'),
     ('slide', b'media /bin/slide /usb/slide/Tune.NNS\n'),
@@ -439,6 +439,43 @@ r = pick_cmd('100:enter', '200:down', '300:enter', '400:down', '500:enter', '800
              args=['--open'], NNNIX_SIM_ROOT=str(isolated), NNNIX_SIM_MEDIA='1')
 check((r.returncode, r.stdout, r.stderr) == (1, b'', b'media /bin/play /usb/video/Local.nnv\n'),
       f'file manager starts at root and reaches USB via keypad: {r}')
+
+(media / 'slide' / 'README.txt').touch()
+r = pick_cmd('100:down', '200:down', '300:enter', '700:esc', args=['--open', '/usb/slide'], NNNIX_SIM_MEDIA='1')
+check((r.returncode, r.stdout, r.stderr) == (1, b'', b'media /bin/edit /usb/slide/README.txt\n'),
+      f'file manager dispatches .txt to the editor: {r}')
+
+def edit_cmd(*steps, path='/files/test.txt', **settings):
+    env = dict(os.environ, NNNIX_SIM_EDIT='1', NNNIX_SIM_NO_TRAILER='1', **settings)
+    return subprocess.run([BUILD / 'sim_edit', *steps, '--', path], env=env, capture_output=True, timeout=5)
+
+edit_doc = pickerboard / 'files' / 'test.txt'
+edit_doc.write_bytes(b'first\nsecond\n')
+r = edit_cmd('100:down', '200:enter', '500:pad9', '650:esc',
+             NNNIX_SIM_EDIT_INITIAL='second', NNNIX_SIM_EDIT_RESULT='updated')
+check((r.returncode, edit_doc.read_bytes()) == (0, b'first\nupdated\n'),
+      f'GUI editor hands off devices and atomically saves edited text: {r}')
+r = edit_cmd('100:pad3', '220:pad9', '300:esc')
+check((r.returncode, edit_doc.read_bytes()) == (0, b'\nfirst\nupdated\n'),
+      f'GUI editor inserts a blank draft line: {r}')
+r = edit_cmd('100:pad7', '220:pad9', '300:esc')
+check((r.returncode, edit_doc.read_bytes()) == (0, b'first\nupdated\n'),
+      f'GUI editor deletes only the selected draft line: {r}')
+r = edit_cmd('100:pad7', '220:esc', '360:enter')
+check((r.returncode, edit_doc.read_bytes()) == (0, b'first\nupdated\n'),
+      f'GUI editor discards unsaved changes explicitly: {r}')
+r = edit_cmd('100:pad7', '220:pad9', '350:esc', '500:enter', NNNIX_SIM_EDIT_FAIL_SAVE='1')
+check((r.returncode, edit_doc.read_bytes()) == (0, b'first\nupdated\n') and
+      not list(edit_doc.parent.glob('.nn*')), f'GUI editor retains original and cleans failed stage: {r}')
+edit_doc.write_bytes(b'broken\x00tail')
+r = edit_cmd('100:pad9', '220:esc')
+check((r.returncode, edit_doc.read_bytes()) == (2, b'broken\x00tail'),
+      f'GUI editor rejects unsupported bytes without rewriting them: {r}')
+usb_doc = media / 'slide' / 'README.txt'
+usb_doc.write_bytes(b'usb sample\n')
+r = edit_cmd('100:pad7', '220:pad9', '350:esc', path='/usb/slide/README.txt')
+check((r.returncode, usb_doc.read_bytes()) == (0, b'usb sample\n'),
+      f'USB text viewer is read-only: {r}')
 
 # Files past the old 200-entry limit are selectable, even when page ordering
 # follows the host's directory scan rather than filenames.

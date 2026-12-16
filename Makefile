@@ -91,12 +91,12 @@ status-standard: status-compact
 status-diagnostic: status
 size-standard: build/compact/nnnix.bin programs
 	$(SIZE) -A build/compact/nnnix.elf
-	$(PYTHON) tools/nnsize.py --group remote,wget --group play,wget --group slide,picker --group play,picker --group slide,textinput --group remote,textinput --group nsh,textinput --group vox,textinput $<
+	$(PYTHON) tools/nnsize.py --group remote,wget --group play,wget --group slide,picker --group play,picker --group picker,edit,textinput --group slide,textinput --group remote,textinput --group nsh,textinput --group vox,textinput $<
 size-diagnostic: size
 
 .PHONY: compact flash-compact status-compact
 compact: build/compact/nnnix.bin programs
-	$(PYTHON) tools/nnsize.py --require vox --require textinput --require-group slide,picker --require-group play,picker --require-group slide,textinput --require-group remote,textinput --require-group nsh,textinput --require-group vox,textinput $<
+	$(PYTHON) tools/nnsize.py --require vox --require textinput --require-group slide,picker --require-group play,picker --require-group picker,edit,textinput --require-group slide,textinput --require-group remote,textinput --require-group nsh,textinput --require-group vox,textinput $<
 flash-compact: build/compact/nnnix.bin compact
 	$(PYTHON) tools/flash.py $<
 status-compact: build/compact/nnnix.bin
@@ -134,11 +134,12 @@ status: build/nnnix.bin
 # Install the NXE files into /bin on littlefs before scripts need them.
 MOVED = mkfile sum sysctl netstat nc ntpdate date
 # /bin/head serves both head and tail; nsh preserves the invocation name.
-PROGRAMS = nsh play ed wc head grep hexdump wget host snake tetris flappy slide picker textinput remote ping vox $(MOVED)
+PROGRAMS = nsh play ed edit wc head grep hexdump wget host snake tetris flappy slide picker textinput remote ping vox $(MOVED)
 PROG_SRCS_nsh = user/nsh.c user/shparse.c user/shflow.c user/shtest.c user/shprintf.c
 PROG_SRCS_play = bin/play.c bin/video_browser.c
 PROG_SRCS_remote = bin/remote.c
 PROG_SRCS_ed = bin/ed.c bin/edcore.c
+PROG_SRCS_edit = bin/edit.c
 PROG_SRCS_wc = bin/textutil.c
 PROG_SRCS_head = bin/textutil.c
 PROG_SRCS_grep = bin/textutil.c
@@ -171,7 +172,7 @@ programs: $(PROGRAMS:%=build/bin/%.nxe)
 	@rm -f build/bin/tail.nxe  # retired generated artifact; never touch the board
 # Link the same UI helpers with an on-demand framebuffer. Concurrent
 # caller/child programs only need a framebuffer while they own the LCD.
-build/bin/play.elf build/bin/slide.elf build/bin/picker.elf build/bin/textinput.elf: build/prog/slide_game.o
+build/bin/play.elf build/bin/slide.elf build/bin/picker.elf build/bin/textinput.elf build/bin/edit.elf: build/prog/slide_game.o
 build/prog/slide_game.o: bin/game.c Makefile build/.prog-config
 	@mkdir -p $(@D)
 	$(CLANG) $(PROG_CFLAGS) -DSLIDE_FRAME_HEAP -MMD -MP -c $< -o $@
@@ -415,12 +416,12 @@ build/host/test_scrollback: tests/host/test_scrollback.c kernel/scrollback.c
 build/host/test_url: tests/host/test_url.c bin/url.c lib/string.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
-GAMES = snake tetris flappy slide picker play
+GAMES = snake tetris flappy slide picker play edit
 build/host/sim_slide: bin/picker.c
 build/host/sim_play: bin/picker.c bin/video_browser.c
 build/host/sim_%: tests/host/game_sim.c bin/%.c bin/game.c lib/fmt.c drivers/font3x5.c drivers/font5x7.c sdk/include/nngray4.h
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -D_DEFAULT_SOURCE -DNNNIX_HOST -DGAME=cmd_$* $(if $(filter slide play,$*),-DSIM_SLIDE_PARENT) $(if $(filter play,$*),-DSIM_VIDEO_PARENT) $(if $(filter slide picker play,$*),-DSLIDE_FRAME_HEAP) -iquote sdk/include -iquote lib -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -D_DEFAULT_SOURCE -DNNNIX_HOST -DGAME=cmd_$* $(if $(filter slide play,$*),-DSIM_SLIDE_PARENT) $(if $(filter play,$*),-DSIM_VIDEO_PARENT) $(if $(filter slide picker play edit,$*),-DSLIDE_FRAME_HEAP) -iquote sdk/include -iquote lib -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 # vox in the simulator, with a real connection: build/host/sim_vox -o DIR STEPS -- IP PORT NAME
 build/host/sim_vox: tests/host/game_sim.c bin/textinput.c bin/textedit.c bin/vox.c bin/vox_proto.c bin/vox_world.c bin/vox_store.c bin/vox_render.c bin/game.c lib/fmt.c drivers/font3x5.c drivers/font5x7.c sdk/include/nngray4.h
 	@mkdir -p $(dir $@)

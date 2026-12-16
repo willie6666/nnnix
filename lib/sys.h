@@ -67,6 +67,7 @@ enum {
 #define SYS_EIO          (-5)
 #define SYS_EBADF        (-9)
 #define SYS_ENOMEM       (-12)
+#define SYS_EBUSY        (-16)
 #define SYS_EEXIST       (-17)
 #define SYS_EXDEV        (-18)
 #define SYS_ENODEV       (-19)
@@ -79,6 +80,7 @@ enum {
 #define SYS_ENAMETOOLONG (-36)
 #define SYS_ENOSYS       (-38)
 #define SYS_ENOTEMPTY    (-39)
+#define SYS_ENOTSUP      (-95)
 
 #define O_RDONLY    0x0000
 #define O_WRONLY    0x0001
@@ -242,7 +244,6 @@ struct nn_netcfg {
 #define SYS_ESRCH  (-3)
 #define SYS_ECHILD (-10)
 #define SYS_EPIPE  (-32)
-#define SYS_EBUSY  (-16)
 #define SYS_EAGAIN (-11)                   /* a connected UDP socket dropped a stranger's datagram */
 #define SYS_ETIMEDOUT (-110)
 

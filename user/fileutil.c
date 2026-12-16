@@ -16,6 +16,8 @@ const char *errstr(int e)
     case SYS_EIO: return "I/O error";
     case SYS_EBADF: return "bad file descriptor";
     case SYS_ENOMEM: return "out of memory";
+    case SYS_EBUSY: return "file is busy";
+    case SYS_ENOTSUP: return "operation not supported";
     case SYS_EEXIST: return "file exists";
     case SYS_EXDEV: return "different file systems";
     case SYS_ENODEV: return "no device";

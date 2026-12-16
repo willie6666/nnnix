@@ -128,35 +128,77 @@ uint8_t ch376_close(int update_size)
     return op(0x36, &arg, 1);
 }
 
-/* WCH CH376DS1 5.20 / 8.4.8: change the new entry's DIR_FileSize and
- * close without automatic size update. Merely changing VAR_FILE_SIZE
- * and closing does not persist zero on all modules. */
-uint8_t ch376_zero_size(const char *name)
+/* WCH CH376DS1 5.20 / 8.4.8: the directory buffer represents a
+ * single FAT entry. Reload it after reading before applying any changes. */
+static uint8_t dir_entry(uint8_t index, uint8_t entry[32])
 {
-    static const uint8_t current = 0xff;
-    uint8_t entry[32];
-    uint8_t s = op(0x37, &current, 1);                  /* DIR_INFO_READ */
-    if (s != CH376_OK) return s;
-    if (ch376_read_entry(entry) != sizeof entry) return CH376_BAD_DATA;
-    unsigned j = 0;
-    for (unsigned part = 0; part < 2; ++part) {
-        unsigned end_name = part ? 11 : 8;
-        for (; j < end_name; ++j) {
-            uint8_t byte = *name && *name != '.' ? (uint8_t)*name++ : ' ';
-            if (entry[j] != byte) return CH376_BAD_DATA;
-        }
-        if (*name == '.') ++name;
-    }
-    if (*name || (entry[11] & 0x18) || entry[28] > 1 || entry[29] || entry[30] || entry[31])
-        return CH376_BAD_DATA;
-    if (!entry[28]) return CH376_OK;
-    s = op(0x37, &current, 1);
+    uint8_t s = op(0x37, &index, 1);                  /* DIR_INFO_READ */
+    if (s == CH376_OK && entry && ch376_read_entry(entry) != 32) s = CH376_BAD_DATA;
+    return s;
+}
+
+static uint8_t dir_save(uint8_t offset, const uint8_t *buf, uint8_t n)
+{
+    uint8_t s = dir_entry(0xff, 0);
     if (s != CH376_OK) return s;
     begin(0x2e);                                     /* WR_OFS_DATA */
-    spi_xfer8(28); spi_xfer8(4);
-    for (unsigned i = 0; i < 4; ++i) spi_xfer8(0);
+    spi_xfer8(offset); spi_xfer8(n);
+    while (n--) spi_xfer8(buf ? *buf++ : 0);
     if (end()) return CH376_SPI_ERROR;
     return op(0x38, 0, 0);                           /* DIR_INFO_SAVE */
+}
+
+/* Uppercase 8.3 input, previously validated by usbfs. */
+static int fat_name(const char *name, uint8_t out[11])
+{
+    unsigned j = 0;
+    for (unsigned part = 0; part < 2; ++part) {
+        unsigned limit = part ? 11 : 8;
+        for (; j < limit; ++j) out[j] = *name && *name != '.' ? (uint8_t)*name++ : ' ';
+        if (*name == '.') ++name;
+    }
+    return !*name;
+}
+
+static int fat_matches(const uint8_t entry[32], const uint8_t name[11])
+{
+    for (unsigned i = 0; i < 11; ++i) if (entry[i] != name[i]) return 0;
+    return !(entry[11] & 0x18);                       /* no volume label or directory */
+}
+
+uint8_t ch376_zero_size(const char *name)
+{
+    uint8_t entry[32], short_name[11];
+    uint8_t s = dir_entry(0xff, entry);
+    if (s != CH376_OK) return s;
+    if (!fat_name(name, short_name) || !fat_matches(entry, short_name) ||
+        entry[28] > 1 || entry[29] || entry[30] || entry[31]) return CH376_BAD_DATA;
+    return entry[28] ? dir_save(28, 0, 4) : CH376_OK;
+}
+
+uint8_t ch376_rename_open(const char *from, const char *to)
+{
+    uint8_t entry[32], source[11], target[11];
+    if (!fat_name(from, source) || !fat_name(to, target)) return CH376_BAD_DATA;
+    uint8_t s = dir_entry(0xff, entry);
+    if (s != CH376_OK) return s;
+    if (!fat_matches(entry, source)) return CH376_BAD_DATA;
+    if (entry[11] & 1) return CH376_READONLY;
+    begin(0x0a);                                     /* READ_VAR8, CH376DS2 */
+    spi_xfer8(0x3b);                                 /* VAR_FILE_DIR_INDEX */
+    delay_us(2);
+    uint8_t index = spi_xfer8(0);
+    if (end()) return CH376_SPI_ERROR;
+    /* Slot zero has no predecessor in this sector. It may be the alias
+     * of an LFN in the previous sector, so don't change it blindly. */
+    if (!index || index > 15) return CH376_UNSUPPORTED;
+    s = dir_entry(index, entry);
+    if (s != CH376_OK) return s;
+    if (!fat_matches(entry, source)) return CH376_BAD_DATA;
+    s = dir_entry((uint8_t)(index - 1), entry);
+    if (s != CH376_OK) return s;
+    if (entry[0] && entry[0] != 0xe5 && entry[11] == 0x0f) return CH376_UNSUPPORTED;
+    return dir_save(0, target, sizeof target);        /* preserve cluster, size, attributes */
 }
 
 uint8_t ch376_file_size(uint32_t *size)

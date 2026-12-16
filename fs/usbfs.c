@@ -438,6 +438,54 @@ static int u_remove(struct mount *m, const char *path)
     return e;
 }
 
+/* A single FAT entry changes; don't copy, overwrite, or retarget handles.
+ * USB directory moves and moves between parents are intentionally separate. */
+static int u_rename(struct mount *m, const char *from, const char *to)
+{
+    (void)m;
+    char src[NN_PATH_MAX], dst[NN_PATH_MAX];
+    int e = to83(from, src);
+    if (!e) e = to83(to, dst);
+    if (e) return e;
+    const char *a = last_name(src), *b = last_name(dst);
+    if (!*a || !*b) return SYS_EISDIR;
+    if (a - src != b - dst || memcmp(src, dst, (size_t)(a - src))) return SYS_EXDEV;
+    int same = !strcmp(a, b);
+    ch376_lock();
+    e = ensure();
+    if (e) goto done;
+    if (!same) {
+        for (struct ufile *u = opened; u; u = u->next)
+            if (u->gen == mounted && !strcmp(u->path, src)) { e = SYS_EBUSY; goto done; }
+    }
+    deactivate();
+    uint8_t s;
+    if (!same) {
+        s = walk(dst, 0);
+        if (s == CH376_OK) {
+            e = ch376_close(0) == CH376_OK ? SYS_EEXIST : SYS_EIO;
+            goto done;
+        }
+        if (s != CH376_MISS_FILE) {
+            e = s == CH376_OPEN_DIR ? SYS_EEXIST : status_error(s);
+            goto done;
+        }
+    }
+    s = walk(src, 0);
+    if (s == CH376_OPEN_DIR) e = same ? 0 : SYS_EISDIR;
+    else if (s != CH376_OK) e = status_error(s);
+    else {
+        s = same ? CH376_OK : ch376_rename_open(a, b);
+        uint8_t close = ch376_close(0);
+        if (s == CH376_UNSUPPORTED) e = SYS_ENOTSUP;
+        else if (s == CH376_READONLY) e = SYS_EROFS;
+        else if (s != CH376_OK || close != CH376_OK) e = SYS_EIO;
+    }
+done:
+    ch376_unlock();
+    return e;
+}
+
 static int u_statfs(struct mount *m, struct nn_statfs *s)
 {
     (void)m;
@@ -455,5 +503,5 @@ static int u_statfs(struct mount *m, struct nn_statfs *s)
 
 const struct fs_ops usbfs_ops = {
     .open = u_open, .close = u_close, .read = u_read, .write = u_write, .lseek = u_lseek,
-    .readdir = u_readdir, .stat = u_stat, .mkdir = u_mkdir, .remove = u_remove, .statfs = u_statfs,
+    .readdir = u_readdir, .stat = u_stat, .mkdir = u_mkdir, .remove = u_remove, .rename = u_rename, .statfs = u_statfs,
 };

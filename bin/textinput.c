@@ -30,7 +30,8 @@ static void mouse_key(unsigned key, int pad, int hold, uint32_t now)
     /* Do not release a physical keypad press or replace its hold timing. */
     if (edit.down) return;
     struct nn_input_event ev = { .type = pad ? NN_INPUT_PAD : NN_INPUT_KEY,
-                                .code = (uint8_t)key, .value = 1, .ms = (uint16_t)now };
+                                .code = (uint8_t)key, .value = 1,
+                                .ch = !pad && key == NN_KEY_SPACE ? ' ' : 0, .ms = (uint16_t)now };
     if (pad) {
         textedit_event(&edit, &ev, now);
         if (hold) edit.down_ms = now - 500u;
@@ -61,8 +62,12 @@ static void mouse_event(const struct nn_input_event *ev, uint32_t now)
         default: mouse_key(NN_KEY_ESC, 0, 0, now); return;
         }
     }
-    if (y >= 24 && y < 53 && (y - 24) % 10 < 9 && x % 43 < 41)
-        mouse_key((unsigned)(1 + (y - 24) / 10 * 3 + x / 43), 1, 0, now);
+    if (y >= 24 && y < 53 && (y - 24) % 10 < 9 && x % 43 < 41) {
+        unsigned key = (unsigned)(1 + (y - 24) / 10 * 3 + x / 43);
+        if (key == 1 && edit.screen == TE_TYPING && edit.mode == TE_TEXT && edit.layer != TE_DIGITS)
+            mouse_key(NN_KEY_SPACE, 0, 0, now);  /* one click even with a pending letter */
+        else mouse_key(key, 1, 0, now);
+    }
 }
 /* Only the mode badge and focused key are gray. Composite those rectangles
  * into the scan page, using the launcher's three-phase masks. No extra

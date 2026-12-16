@@ -1028,6 +1028,12 @@ character left/right, 2/8 jump to the start/end, 5 deletes to the left
 at the cursor, or 9 to return to the menu. USB arrows, Home/End,
 Backspace and Delete also work; Enter confirms, Escape cancels.
 
+With a mouse, move to reveal the pointer and controls. Click the grid to
+type; click a letter group repeatedly to cycle its characters. Click
+**MENU** or right-click to change layers or open **EDIT**. The bottom
+buttons provide **DEL**, **OK**, and **X** to cancel, plus **0** for digits
+and a dot for IPv4. Clicking **SPACE** inserts a single space.
+
 On confirmation the editor writes the text plus a NUL byte to stdout.
 See [the SDK example](../sdk/README.md#entering-text-with-the-board-keypad)
 if calling it from another program.

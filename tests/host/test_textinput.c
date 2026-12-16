@@ -169,8 +169,9 @@ static void mouse_commands(void)
     CLICK(6, 58); TILE(6); TILE(1);   /* numeric 1 */
     CLICK(6, 58); TILE(4); TILE(2); TILE(2); /* symbol / */
     CLICK(6, 58); TILE(3); TILE(2);   /* lower a */
+    TILE(1); TILE(2);                 /* a single space click commits 'a' and inserts a space */
     CLICK(88, 58);
-    run(1, text, 0, "A1/a");
+    run(1, text, 0, "A1/a a");
     x = 112; y = 3;
     char *draft[] = {"textinput", "abc"};
     CLICK(112, 3); TILE(8); TILE(2); TILE(6); /* menu, EDIT, HOME, right */

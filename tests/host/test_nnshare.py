@@ -108,9 +108,9 @@ for added in (True, False):
 # A timed-out stop must not wait forever on the lock or touch live settings.
 with patch.object(nnshare, 'load_state', return_value=state), \
      patch.object(nnshare, 'is_server', return_value=True), \
-     patch.object(nnshare.os, 'pidfd_open', return_value=99), \
+     patch.object(nnshare.os, 'pidfd_open', return_value=99, create=True), \
      patch.object(nnshare.os, 'close') as close, \
-     patch.object(nnshare.signal, 'pidfd_send_signal') as kill, \
+     patch.object(nnshare.signal, 'pidfd_send_signal', create=True) as kill, \
      patch.object(nnshare.select, 'select', return_value=([], [], [])), \
      patch.object(nnshare, 'take_lock') as lock, patch.object(nnshare, 'tidy') as tidy:
     check(nnshare.stop_sharing() == 1, 'off reports timeout instead of hanging')

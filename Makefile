@@ -34,13 +34,14 @@ OBJS = $(SRCS:%.c=build/%.o)
 .PHONY: all flash status test host-test size clean sdk boot programs fonts
 all: build/nnnix.bin programs
 $(OBJS): build/.kernel-opt
+BUILD_RULES = Makefile tools/toolchain.mk
 
-build/%.o: %.c
+build/%.o: %.c $(BUILD_RULES)
 	@mkdir -p $(dir $@)
 	$(CLANG) $(CFLAGS) -MMD -MP -c $< -o $@
 
 # Upstream code is kept unmodified, so its warnings are not errors here.
-build/third_party/littlefs/lfs.o: third_party/littlefs/lfs.c
+build/third_party/littlefs/lfs.o: third_party/littlefs/lfs.c $(BUILD_RULES)
 	@mkdir -p $(dir $@)
 	$(CLANG) $(CFLAGS) -Wno-error -w -MMD -MP -c $< -o $@
 
@@ -67,14 +68,14 @@ build/compact/kernel/main.o: build/.version
 NO_JUMP_TABLES = kernel/menu.o fs/devfs.o user/shtest.o user/shprintf.o user/shflow.o
 $(NO_JUMP_TABLES:%=build/%) $(NO_JUMP_TABLES:%=build/compact/%): CFLAGS += -fno-jump-tables
 build/compact/third_party/littlefs/lfs.o: CFLAGS += -w
-$(COMPACT_LTO): build/compact/%.o: %.c build/.kernel-opt build/compact/.diag Makefile
+$(COMPACT_LTO): build/compact/%.o: %.c build/.kernel-opt build/compact/.diag $(BUILD_RULES)
 	@mkdir -p $(@D)
 	$(CLANG) $(CFLAGS) $(COMPACT_DEFS) -flto -MMD -MP -c $< -o $@
 
 build/compact/nnnix.elf: LDFLAGS += -Wl,--icf=safe
 build/compact/nnnix.elf: $(COMPACT_OBJS)
 build/nnnix.elf: $(OBJS)
-build/nnnix.elf build/compact/nnnix.elf: arch/nuc140/link.ld
+build/nnnix.elf build/compact/nnnix.elf: arch/nuc140/link.ld $(BUILD_RULES)
 	$(CLANG) $(CFLAGS) $(LDFLAGS) $(filter %.o,$^) -o $@
 	@$(SIZE) $@
 
@@ -181,45 +182,45 @@ build/bin/vox.elf: build/prog/vox_game.o Makefile
 build/prog/vox_game.o: bin/game.c Makefile
 	@mkdir -p $(@D)
 	$(CLANG) $(PROG_CFLAGS) -DVOX_INPUT -Oz -MMD -MP -c $< -o $@
-build/prog/%.o: bin/%.c
+build/prog/%.o: bin/%.c $(BUILD_RULES)
 	@mkdir -p $(dir $@)
 	$(CLANG) $(PROG_CFLAGS) -MMD -MP -c $< -o $@
-build/prog/crt0.o: sdk/crt0.c sdk/include/nnnix.h
+build/prog/crt0.o: sdk/crt0.c sdk/include/nnnix.h $(BUILD_RULES)
 	@mkdir -p $(dir $@)
 	$(CLANG) $(PROG_CFLAGS) -MMD -MP -c $< -o $@
-build/prog/main_%.o: bin/main.c
+build/prog/main_%.o: bin/main.c $(BUILD_RULES)
 	@mkdir -p $(dir $@)
 	$(CLANG) $(PROG_CFLAGS) -DMAIN=cmd_$* -MMD -MP -c $< -o $@
-build/prog/user/%.o: user/%.c
+build/prog/user/%.o: user/%.c $(BUILD_RULES)
 	@mkdir -p $(@D)
 	$(CLANG) $(PROG_CFLAGS) -DNNNIX_PROGRAM -MMD -MP -c $< -o $@
 # The date command still needs text parsing. Calendar conversion and formatting
 # are already in the firmware's nn_lib table, reached through crt0.
 build/prog/lib/time.o: PROG_CFLAGS += -DNNNIX_TIME_PARSE_ONLY
 build/prog/lib/time.o: Makefile
-build/prog/lib/%.o: lib/%.c
+build/prog/lib/%.o: lib/%.c $(BUILD_RULES)
 	@mkdir -p $(dir $@)
 	$(CLANG) $(PROG_CFLAGS) -MMD -MP -c $< -o $@
 prog_objs = $(patsubst %.c,build/prog/%.o,$(patsubst bin/%,%,$(PROG_SRCS_$1)))
 .SECONDEXPANSION:
-build/bin/%.elf: build/prog/crt0.o build/prog/main_%.o $$(call prog_objs,$$*) sdk/nxe.ld
+build/bin/%.elf: build/prog/crt0.o build/prog/main_%.o $$(call prog_objs,$$*) sdk/nxe.ld $(BUILD_RULES)
 	@mkdir -p $(dir $@)
 	$(CLANG) $(PROG_CFLAGS) $(PROG_LDFLAGS) $(filter %.o,$^) -o $@
 # Smaller copies for the long-lived shell; other modules retain their
 # normal build flags.
 build/bin/nsh.elf: build/prog/user/nsh_fileutil.o build/prog/user/nsh_netutil.o build/prog/lib/nsh_dns.o
-build/prog/user/nsh_%.o: user/%.c Makefile
+build/prog/user/nsh_%.o: user/%.c $(BUILD_RULES)
 	@mkdir -p $(@D)
 	$(CLANG) $(PROG_CFLAGS) -Oz -DNNNIX_PROGRAM -MMD -MP -c $< -o $@
-build/prog/lib/nsh_dns.o: lib/dns.c Makefile
+build/prog/lib/nsh_dns.o: lib/dns.c $(BUILD_RULES)
 	@mkdir -p $(@D)
 	$(CLANG) $(PROG_CFLAGS) -Oz -MMD -MP -c $< -o $@
-# The NXE shell also cold-loads tools from nested calls; keep this at
-# NSH_NXE_STACK in user/rescue.h.
-build/bin/nsh.nxe: build/bin/nsh.elf tools/mknxe.py
-	$(PYTHON) tools/mknxe.py --stack 1536 $< $@
+# Use the same stack budget as the firmware task that hosts the external shell.
+NSH_NXE_STACK = $(shell awk '$$1 == "#define" && $$2 == "NSH_NXE_STACK" {sub(/u$$/, "", $$3); print $$3}' user/rescue.h)
+build/bin/nsh.nxe: build/bin/nsh.elf tools/mknxe.py user/rescue.h $(BUILD_RULES)
+	$(PYTHON) tools/mknxe.py --stack $(NSH_NXE_STACK) $< $@
 build/prog/user/nsh.o build/prog/user/shparse.o build/prog/user/shflow.o build/prog/user/shprintf.o build/prog/user/shtest.o: PROG_CFLAGS += -Oz
-build/bin/%.nxe: build/bin/%.elf tools/mknxe.py
+build/bin/%.nxe: build/bin/%.elf tools/mknxe.py $(BUILD_RULES)
 	$(PYTHON) tools/mknxe.py $< $@
 .SECONDARY: $(PROGRAMS:%=build/bin/%.elf) $(PROGRAMS:%=build/prog/main_%.o) $(patsubst bin/%.c,build/prog/%.o,$(wildcard bin/*.c)) $(foreach p,$(PROGRAMS),$(call prog_objs,$(p)))
 

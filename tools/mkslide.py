@@ -41,6 +41,7 @@ import argparse
 import html
 import json
 import math
+import shlex
 import struct
 import sys
 import unicodedata
@@ -546,7 +547,11 @@ def index_page(directory, sources=(), lang='zh-Hant', board_dir='/home/slide'):
         t = {k: v for k, v in t.items() if v not in (None, '')}
         t.update(tracks.get(f.name, {}))
         secs = h['length'] // 1000
-        found.append({'file': f.name, 'command': f'slide {board_dir.rstrip("/")}/{f.name}',
+        target = f'{board_dir.rstrip("/")}/{f.name}'
+        if any(ord(c) < 32 or ord(c) == 127 for c in target):
+            print(f'{f}: cannot represent a control character in an nsh command', file=sys.stderr)
+            continue
+        found.append({'file': f.name, 'command': 'launch slide ' + shlex.quote(target),
                       'title': t.get('title') or h['title'], 'title_lang': t.get('title_lang', ''),
                       'artist': t.get('artist', ''), 'artist_lang': t.get('artist_lang', ''),
                       'year': str(t.get('year', '')), 'genre': t.get('genre', ''), 'difficulty': t.get('difficulty'),

@@ -191,10 +191,17 @@ class Convert(unittest.TestCase):
             self.assertEqual(rows[0]['artist'], 'A & B')
             self.assertEqual(rows[0]['difficulty'], 4)
             self.assertEqual(rows[1]['title'], 'Short')
-            self.assertEqual(rows[1]['command'], 'slide /usb/longname.nns')
+            self.assertEqual(rows[1]['command'], 'launch slide /usb/longname.nns')
             self.assertIn('Caf&lt;e&gt;', page)                 # escaped
             self.assertIn('A &amp; B', page)
             self.assertIn('2 charts', page)
+            weird = charts / "a b's.nns"
+            weird.write_bytes((charts / 'json.nns').read_bytes())
+            _, quoted = mk.index_page(charts, board_dir='/home/My charts')
+            command = next(r['command'] for r in quoted if r['file'] == weird.name)
+            import shlex
+            self.assertEqual(shlex.split(command), ['launch', 'slide', "/home/My charts/a b's.nns"])
+            weird.unlink()
             self.assertEqual(mk.main(['index', str(charts), '-s', str(src), '-o', str(Path(d) / 'i.html')]), 0)
             self.assertTrue((Path(d) / 'i.html').read_text().startswith('<!DOCTYPE html>'))
 

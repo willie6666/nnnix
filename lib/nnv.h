@@ -12,6 +12,9 @@
  *           u16 frame_ms (time per frame), u8 flags (NNV_LOOP),
  *           u8 frame_frac (and frame_frac/256 ms more: 30 fps is 33 + 85/256),
  *           u16 audio_rate (samples per second of the audio records; 0: none)
+ *   "NNV2" keeps the same header and record types, but each frame has two
+ *   consecutive 1024-byte bitplanes (bit 0 followed by bit 1 of darkness).
+ *   Audio is unchanged. Delta addresses span both planes in file order.
  *   record  u8 type, u16 length, length bytes:
  *           NNV_RAW    the 1024-byte frame itself
  *           NNV_DELTA  codes that turn the previous frame into this one (the
@@ -39,27 +42,35 @@
 #define NNV_WIDTH 128u
 #define NNV_HEIGHT 64u
 #define NNV_FRAME 1024u
+#define NNV_GRAY_FRAME (2u * NNV_FRAME)
 #define NNV_HEADER 16u
 #define NNV_RECORD 3u                /* type and length */
 
 enum { NNV_RAW = 0, NNV_DELTA = 1, NNV_AUDIO = 2 };
 #define NNV_LOOP 0x01u
 
-struct nnv_info { uint16_t frames, frame_ms, audio_rate; uint8_t flags, frame_frac; };
+struct nnv_info { uint16_t frames, frame_ms, audio_rate; uint8_t flags, frame_frac, planes; };
 
 static inline uint16_t nnv_u16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
 
 /* 0, or -1 when this is not an NNV file this decoder understands. */
-static inline int nnv_header(const uint8_t h[NNV_HEADER], struct nnv_info *info)
+static inline int nnv_parse_header(const uint8_t h[NNV_HEADER], struct nnv_info *info)
 {
-    if (h[0] != 'N' || h[1] != 'N' || h[2] != 'V' || h[3] != '1') return -1;
+    if (h[0] != 'N' || h[1] != 'N' || h[2] != 'V' || (h[3] != '1' && h[3] != '2')) return -1;
     if (nnv_u16(h + 4) != NNV_WIDTH || nnv_u16(h + 6) != NNV_HEIGHT) return -1;
     info->frames = nnv_u16(h + 8);
     info->frame_ms = nnv_u16(h + 10);
     info->flags = h[12];
     info->frame_frac = h[13];
     info->audio_rate = nnv_u16(h + 14);
+    info->planes = (uint8_t)(h[3] - '0');
     return 0;
+}
+
+/* Monochrome stream consumers (e.g. remote) cannot accept an NNV2 frame. */
+static inline int nnv_header(const uint8_t h[NNV_HEADER], struct nnv_info *info)
+{
+    return nnv_parse_header(h, info) || info->planes != 1 ? -1 : 0;
 }
 
 struct nnv_dec { uint16_t pos; uint8_t op, left; };
@@ -69,25 +80,39 @@ static inline void nnv_start(struct nnv_dec *d) { d->pos = 0; d->op = NNV_CODE; 
 
 /* Apply n more bytes of a delta record to frame. -1 on a code that runs past
  * the end of the frame. */
-static inline int nnv_feed(struct nnv_dec *d, uint8_t *frame, const uint8_t *p, uint32_t n)
+static inline void nnv_pixel_byte(uint8_t *lo, uint8_t *hi, unsigned at, uint8_t byte)
 {
+    if (at < NNV_FRAME) lo[at] = byte;
+    else hi[at - NNV_FRAME] = byte;
+}
+
+/* hi is NULL for NNV1. NNV2 can keep the planes in separate heap holes. */
+static inline int nnv_feed_planes(struct nnv_dec *d, uint8_t *lo, uint8_t *hi,
+                                  const uint8_t *p, uint32_t n)
+{
+    uint32_t capacity = hi ? NNV_GRAY_FRAME : NNV_FRAME;
     for (uint32_t i = 0; i < n; ++i) {
         uint8_t b = p[i];
         if (d->op == NNV_LITERAL) {
-            frame[d->pos++] = b;
+            nnv_pixel_byte(lo, hi, d->pos++, b);
             if (!--d->left) d->op = NNV_CODE;
         } else if (d->op == NNV_FILL) {
-            for (; d->left; --d->left) frame[d->pos++] = b;
+            for (; d->left; --d->left) nnv_pixel_byte(lo, hi, d->pos++, b);
             d->op = NNV_CODE;
         } else {
             uint32_t count = b < 0x80u ? b + 1u : (b & 0x3fu) + 1u;
-            if (d->pos + count > NNV_FRAME) return -1;
+            if (d->pos + count > capacity) return -1;
             if (b < 0x80u) { d->op = NNV_LITERAL; d->left = (uint8_t)count; }
             else if (b < 0xc0u) d->pos = (uint16_t)(d->pos + count);
             else { d->op = NNV_FILL; d->left = (uint8_t)count; }
         }
     }
     return 0;
+}
+
+static inline int nnv_feed(struct nnv_dec *d, uint8_t *frame, const uint8_t *p, uint32_t n)
+{
+    return nnv_feed_planes(d, frame, 0, p, n);
 }
 
 /* The record ended: 0 if it ended between codes. */

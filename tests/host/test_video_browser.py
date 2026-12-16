@@ -87,6 +87,17 @@ def main():
         run('150:enter 300:enter 430:shot 500:mouse2 680:mouse2 850:mouse2')
         assert set(img(430)) == {'1' * 128}, 'saved USB root link was overridden by default'
 
+
+        # A gray still keeps scanning while waiting in the same UI, without
+        # another decode; the mid-gray area actually changes phase.
+        gray = folder / 'home/gray.nnv'
+        gray.write_bytes(struct.pack('<4sHHHHBBH', b'NNV2', 128, 64, 1, 0, 0, 0, 0)
+                         + struct.pack('<BH', 0, 2048) + bytes([255]) * 1024 + bytes(1024))
+        cfg.write_text('/home/gray.nnv\n')
+        run('150:enter 350:shot 361:shot 372:shot 390:shot 480:mouse2 620:mouse2')
+        scan = [''.join(img(t)) for t in (350, 361, 372, 390)]
+        assert all(1000 < phase.count('1') < 5000 for phase in scan), 'gray still left the playback screen'
+        assert len(set(scan)) > 1, 'gray still stopped updating its display'
     print('test_video_browser: mouse playback/back, folder and file links, unlink without deletion passed')
 
 

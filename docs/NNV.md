@@ -8,7 +8,7 @@ sound for the onboard buzzer. A picture is a video of one frame. The pieces:
 | `tools/mknnv.py` | On the build machine: turns pictures and videos into NNV through ffmpeg, makes test files, checks files |
 | `/dev/lcd` | In the kernel: the display as a 1024-byte frame that a program can write |
 | `/dev/audio`, `/dev/adpcm` | In the kernel: the buzzer, playing 8-bit samples at 8 kHz, or NNV sound records that its timer interrupt decodes as it plays them (`drivers/audio.c`) |
-| `play` (`bin/play.c`) | On the board: the program `/bin/play`, which shows an NNV file, with its sound if asked; its code runs from flash (APROM), so it takes about 2.6 KiB of RAM while it plays, its stack and its buffers |
+| `play` (`bin/play.c`) | On the board: the program `/bin/play`, which shows an NNV file with optional sound; its code runs from flash (APROM). NNV2 uses a second 1 KiB display plane |
 | `lib/nnv.h` | The format and its decoders, shared by `play` and the host test |
 | `tools/nnremote.py`, `tools/nnscreen.py`, `tools/nninput.py`, `remote` | On a GNOME computer: its screen as a live NNV stream, and the board's keyboard and mouse working it; on the board, `/bin/remote` (`bin/remote.c`) shows the one and sends the other (see "This computer's screen on the LCD") |
 
@@ -36,6 +36,34 @@ also live on the USB drive (`play /usb/clip.nnv`). The launcher keeps a
 one-frame picture on screen until a mouse click, keypad 5/1, or USB Enter, Space, or Esc.
 If the board cannot claim input, it holds the picture for 2.5 seconds
 and returns to the menu.
+
+### Four shades (NNV2)
+
+```sh
+python3 tools/mknnv.py convert clip.mp4 clip-gray.nnv --gray4 --fps 12
+```
+
+`--gray4` stores four native levels from white to black instead of
+dithering down to one bit. It works with stills and `--sound`, keeps the
+`.nnv` extension, and plays with the current `/bin/play` in Video Player,
+File Manager, or the shell. Original NNV1 files and ordinary conversions
+still use the old 1-bit format; the Remote live protocol stays NNV1.
+
+NNV2 has the same 16-byte header and record format as NNV1 below, with
+magic `NNV2`. The raw frame is 2,048 bytes: the usual LCD-layout 1,024 bytes
+for bit 0 of each pixel's darkness, followed by 1,024 bytes for bit 1.
+Delta records operate across those 2,048 bytes in that order. Audio
+records, little-endian header fields, and flags are unchanged.
+
+On the board the player keeps one decoded frame (two separately allocated
+1 KiB planes), a short read buffer and one 128-byte LCD staging page.
+It shows three mixed scan phases per video frame. Start at 12 fps;
+`--gray4` accepts at most 30 fps, but slow storage, busy firmware or audio
+can lower the delivered rate. If fast scanning is unavailable, playback
+uses a stable spatial pattern instead. A local gray still keeps all three
+phases active until a mouse click, keypad 5/1 or USB Enter/Space/Esc. A
+shell still waiting on terminal Enter shows the final frame as a stable
+spatial pattern for that wait.
 
 ### Video Player on the LCD
 
@@ -295,8 +323,7 @@ samples, and the TIMER0 interrupt (the highest priority, for steady timing)
 loads the next sample 8000 times a second.
 
 How it sounds: rough. On music the buzzer gets the rhythm across, but little
-of the pitch, and the parts run together. So sound is opt-in: `mknnv.py
---sound` keeps it in a file and `play -s` plays it.
+of the pitch, and the parts run together. `mknnv.py convert --sound` keeps the audio track. The LCD Video Player and File Manager play a supported track automatically; at the shell use `play -s`. Turn VR1 during a video with sound to attenuate it, from mute to the original level. This changes electrical gain, not the buzzer's bandwidth.
 
 - Writes take unsigned 8-bit mono samples at 8000 Hz, 128 being silence
   (`cat sound.u8 > /dev/audio` plays a raw file).

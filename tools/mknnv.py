@@ -44,6 +44,14 @@ def pack(dark):
     return bytes((bands * weights).sum(axis=1).astype(np.uint8).reshape(-1))
 
 
+def pack_gray4(gray, invert=False):
+    """Quantize unsigned luminance to 0 (white) ... 3 (black), low plane first."""
+    light = np.asarray(gray, dtype=np.uint16)
+    darkness = light if invert else 255 - light
+    levels = (darkness * 3 + 127) // 255
+    return pack(levels & 1) + pack(levels >> 1)
+
+
 def unpack(frame):
     b = np.frombuffer(frame, dtype=np.uint8).reshape(8, 1, W)
     bits = (b >> np.arange(8, dtype=np.uint8).reshape(1, 8, 1)) & 1
@@ -88,6 +96,9 @@ def dither(gray, method, threshold=128):
 # ---- encoding ----
 def delta(prev, cur):
     """Codes that turn prev into cur (lib/nnv.h)."""
+    if len(prev) != len(cur):
+        raise ValueError("frame size changed")
+    size = len(cur)
     out = bytearray()
     lit = bytearray()
 
@@ -98,11 +109,11 @@ def delta(prev, cur):
             lit.clear()
 
     i = 0
-    while i < FRAME:
+    while i < size:
         j = i
-        while j < FRAME and cur[j] == prev[j]:
+        while j < size and cur[j] == prev[j]:
             j += 1
-        if j == FRAME:                                       # the rest stays: say nothing
+        if j == size:                                       # the rest stays: say nothing
             break
         if j - i >= 2:
             flush()
@@ -111,7 +122,7 @@ def delta(prev, cur):
             i = j
             continue
         j = i
-        while j < FRAME and cur[j] == cur[i]:
+        while j < size and cur[j] == cur[i]:
             j += 1
         if j - i >= 3:
             flush()
@@ -135,7 +146,7 @@ def apply(prev, codes):
         c = codes[i]
         i += 1
         n = c + 1 if c < 0x80 else (c & 0x3f) + 1
-        if pos + n > FRAME:
+        if pos + n > len(f):
             raise ValueError('code runs past the end of the frame')
         if c < 0x80:
             if i + n > len(codes):
@@ -211,12 +222,16 @@ def adpcm_decode(body):
     return bytes(out)
 
 
-def encode(frames, frame_ms, flags=0, audio=None):
+def encode(frames, frame_ms, flags=0, audio=None, gray4=False):
     """frame_ms may have a fraction: the header keeps it in 1/256 ms. audio:
     int16 samples at RATE, interleaved so each record comes LEAD ms ahead."""
     frames = list(frames)
     units = round(frame_ms * 256)
-    out = bytearray(b'NNV1' + struct.pack('<HHHHBBH', W, H, len(frames) if len(frames) < 65536 else 0,
+    frame_size = FRAME * (2 if gray4 else 1)
+    if any(len(f) != frame_size for f in frames):
+        raise ValueError('frame does not match the chosen NNV format')
+    magic = b'NNV2' if gray4 else b'NNV1'
+    out = bytearray(magic + struct.pack('<HHHHBBH', W, H, len(frames) if len(frames) < 65536 else 0,
                                           units >> 8, flags, units & 0xff, RATE if audio is not None else 0))
     blocks = []
     if audio is not None:
@@ -235,12 +250,12 @@ def encode(frames, frame_ms, flags=0, audio=None):
             out.extend(struct.pack('<BH', AUDIO, len(blocks[queued][1])) + blocks[queued][1])
             queued += 1
 
-    prev = bytes(FRAME)
+    prev = bytes(frame_size)
     for k, f in enumerate(frames):
         sound(k * frame_ms + LEAD)
         codes = delta(prev, f)
-        if len(codes) >= FRAME:
-            out += struct.pack('<BH', RAW, FRAME) + f
+        if len(codes) >= frame_size:
+            out += struct.pack('<BH', RAW, frame_size) + f
         else:
             out += struct.pack('<BH', DELTA, len(codes)) + codes
         prev = f
@@ -250,14 +265,16 @@ def encode(frames, frame_ms, flags=0, audio=None):
 
 def decode(data):
     """Header fields and the frames of an NNV file; raises ValueError if damaged."""
-    if len(data) < 16 or data[:4] != b'NNV1':
+    if len(data) < 16 or data[:4] not in (b'NNV1', b'NNV2'):
         raise ValueError('not an NNV file')
     w, h, count, frame_ms, flags, frac, rate = struct.unpack_from('<HHHHBBH', data, 4)
     frame_ms += frac / 256
     if (w, h) != (W, H):
         raise ValueError(f'{w}x{h}, not {W}x{H}')
+    version = data[3] - ord('0')
+    frame_size = FRAME * version
     frames, sizes, sound = [], [], bytearray()
-    prev = bytes(FRAME)
+    prev = bytes(frame_size)
     at = 16
     while at < len(data):
         if at + 3 > len(data):
@@ -268,7 +285,7 @@ def decode(data):
             raise ValueError('record cut short')
         at += 3 + n
         if kind == RAW:
-            if n != FRAME:
+            if n != frame_size:
                 raise ValueError('raw frame of the wrong size')
             prev = bytes(body)
         elif kind == DELTA:
@@ -285,7 +302,7 @@ def decode(data):
     if count and count != len(frames):
         raise ValueError(f'header says {count} frames, found {len(frames)}')
     return {'frame_ms': frame_ms, 'flags': flags, 'frames': frames, 'sizes': sizes, 'rate': rate,
-            'sound': bytes(sound)}
+            'sound': bytes(sound), 'version': version}
 
 
 # ---- input through ffmpeg ----
@@ -437,6 +454,9 @@ DEMOS = {'pattern': demo_pattern, 'bounce': demo_bounce, 'mixed': demo_mixed, 't
 
 
 def ascii_art(frame):
+    if len(frame) == 2 * FRAME:
+        levels = unpack(frame[:FRAME]).astype(np.uint8) + 2 * unpack(frame[FRAME:]).astype(np.uint8)
+        return '\n'.join(''.join(' .+#'[v] for v in row) for row in levels)
     return '\n'.join(''.join('#' if v else '.' for v in row) for row in unpack(frame))
 
 
@@ -476,6 +496,7 @@ def main():
                    help='keep the whole picture (pad), fill the screen (crop), or distort (stretch)')
     c.add_argument('--dither', choices=('auto', 'floyd', 'atkinson', 'bayer', 'threshold'), default='auto')
     c.add_argument('--threshold', type=int, default=128, help='grey level that turns dark (0-255)')
+    c.add_argument('--gray4', action='store_true', help='encode four shades as NNV2 (default: monochrome NNV1)')
     c.add_argument('--invert', action='store_true', help='swap dark and light')
     c.add_argument('--still', action='store_true', help='take one picture even from a video')
     c.add_argument('--start', type=float, help='skip this many seconds of the input')
@@ -502,11 +523,18 @@ def main():
         if not os.path.exists(a.input):
             raise SystemExit(f'mknnv: {a.input}: no such file')
         still = a.still or os.path.splitext(a.input)[1].lower() in STILL
+        if a.gray4 and a.dither != 'auto':
+            c.error('--dither applies only to monochrome video')
+        if not still and a.gray4 and not 0 < a.fps <= 30:
+            c.error('four-shade video needs a frame rate greater than 0 and at most 30')
         method = a.dither if a.dither != 'auto' else ('floyd' if still else 'bayer')
         frames = []
         for gray in ffmpeg_frames(a.input, a.fps, a.fit, still, a.start, a.duration, a.vf, a.background):
-            dark = dither(gray, method, a.threshold)
-            frames.append(pack(~dark if a.invert else dark))
+            if a.gray4:
+                frames.append(pack_gray4(gray, a.invert))
+            else:
+                dark = dither(gray, method, a.threshold)
+                frames.append(pack(~dark if a.invert else dark))
             if len(frames) % 50 == 0:
                 print(f'\r{len(frames)} frames', end='', file=sys.stderr, flush=True)
         if len(frames) >= 50:
@@ -524,7 +552,7 @@ def main():
                 print('mknnv: no audio samples; writing video only', file=sys.stderr)
             if audio is not None:                            # no longer than the picture
                 audio = audio[:round(len(frames) * frame_ms * RATE / 1000)]
-        write(a.output, encode(frames, frame_ms, LOOP if a.loop else 0, audio), frames, a.raw)
+        write(a.output, encode(frames, frame_ms, LOOP if a.loop else 0, audio, gray4=a.gray4), frames, a.raw)
     elif a.cmd == 'demo':
         frames, frame_ms, flags, *audio = DEMOS[a.name]()
         write(a.output, encode(frames, frame_ms, flags, audio[0] if audio else None), frames, a.raw)
@@ -538,7 +566,7 @@ def main():
         sizes = v['sizes']
         kind = 'picture' if n == 1 else f'video, {v["frame_ms"]:.2f} ms per frame, {n * v["frame_ms"] / 1000:.1f} s'
         sound = f', sound {len(v["sound"]) / v["rate"]:.1f} s at {v["rate"]} Hz' if v['sound'] else ''
-        print(f'{a.file}: {kind}, {n} frame(s){sound}, {len(data)} bytes'
+        print(f'{a.file}: NNV{v["version"]}, {kind}, {n} frame(s){sound}, {len(data)} bytes'
               f'{", loops" if v["flags"] & LOOP else ""}')
         if n > 1:
             print(f'record bytes: min {min(sizes)}, mean {sum(sizes) / n:.0f}, max {max(sizes)}')

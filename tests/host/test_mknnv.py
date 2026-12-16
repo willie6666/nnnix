@@ -58,5 +58,39 @@ class AudioTest(unittest.TestCase):
             decode.assert_not_called()
 
 
+class GrayTest(unittest.TestCase):
+    def test_four_levels_and_inversion(self):
+        input = np.tile(np.array([255, 170, 85, 0], dtype=np.uint8), (64, 32))
+        packed = mknnv.pack_gray4(input)
+        self.assertEqual(len(packed), 2048)
+        low = mknnv.unpack(packed[:1024])
+        high = mknnv.unpack(packed[1024:])
+        self.assertEqual((low + 2 * high)[0, :4].tolist(), [0, 1, 2, 3])
+        self.assertEqual(mknnv.pack_gray4(input, invert=True),
+                         bytes(b ^ 255 for b in packed))
+        self.assertTrue(mknnv.ascii_art(packed).startswith(' .+#'))
+
+    def test_raw_delta_and_audio_roundtrip(self):
+        rng = np.random.default_rng(11)
+        raw = rng.integers(0, 256, 2048, dtype=np.uint8).tobytes()
+        edited = bytearray(raw)
+        edited[1023:1026] = b'abc'  # crosses the plane boundary
+        frames = [raw, bytes(edited), bytes(edited)]
+        pcm = np.zeros(mknnv.RATE, dtype=np.int16)
+        packed = mknnv.encode(frames, 1000 / 12, audio=pcm, gray4=True)
+        self.assertEqual(packed[:4], b'NNV2')
+        info = mknnv.decode(packed)
+        self.assertEqual(info['frames'], frames)
+        self.assertEqual(info['version'], 2)
+        self.assertEqual(info['sizes'][0], 2051)
+        self.assertLess(info['sizes'][1], info['sizes'][0])
+        self.assertEqual(info['sizes'][2], 3)
+        self.assertEqual(info['sound'], bytes([128]) * mknnv.RATE)
+        with self.assertRaisesRegex(ValueError, 'chosen NNV format'):
+            mknnv.encode(frames, 80)
+        with self.assertRaisesRegex(ValueError, 'cut short'):
+            mknnv.decode(packed[:-1])
+
+
 if __name__ == '__main__':
     unittest.main()

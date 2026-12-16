@@ -13,9 +13,24 @@ static uint8_t nnv[NNV_HEADER + 2 * (NNV_RECORD + NNV_FRAME)] =
     {'N', 'N', 'V', '1', 128, 0, 64, 0, 1, 0, 0, 0, NNV_LOOP};
 static unsigned end, offset, shown, input, alloc, lcd, file, delay, tty, fail_input, reads;
 static unsigned allocations, claims, cap, needs_lcd, fail_lcd;
-static intptr_t alloc_size[3];
+static unsigned lcd_at, phases, fast, reject_fast, sub_us;
+static uint8_t phase_byte[3];
+static intptr_t alloc_size[5];
 static unsigned audio, knob_sent, gains, gain_values[2];
 static int allow_audio;
+
+volatile uint32_t *host_reg(uint32_t addr)
+{
+    static uint32_t reg;
+    reg = 0;
+    if (addr == 0xe000e014u) reg = 999;
+    if (addr == 0xe000e018u) {
+        sub_us += 125;
+        if (sub_us >= 1000) { sub_us -= 1000; ++delay; }
+        reg = 999 - sub_us;
+    }
+    return &reg;
+}
 
 const char *errstr(int n) { (void)n; return "test error"; }
 
@@ -25,12 +40,18 @@ intptr_t host_syscall(int op, intptr_t a, intptr_t b, intptr_t c)
     case SYS_UPTIME: return delay;
     case SYS_SLEEP: delay += (unsigned)a; return 0;
     case SYS_ISATTY: return tty;
-    case SYS_LSEEK: return SYS_EINVAL;   /* stdin may be a pipe */
+    case SYS_LSEEK:
+        if (a == 4) { lcd_at = (unsigned)b; return b; }
+        return SYS_EINVAL;   /* stdin may be a pipe */
+    case SYS_LCDMODE:
+        if (a == NN_LCD_FAST) { if (reject_fast) return SYS_EINVAL; ++fast; }
+        if (a == NN_LCD_NORMAL) --fast;
+        return 0;
     case SYS_ALLOC:
-        CHECK(allocations < 3);
-        if (allocations < 3) alloc_size[allocations] = a;
+        CHECK(allocations < 5);
+        if (allocations < 5) alloc_size[allocations] = a;
         ++allocations;
-        if ((cap && (unsigned)a > cap) || (needs_lcd && !lcd)) return 0;
+        if (a < NNV_FRAME && ((cap && (unsigned)a > cap) || (needs_lcd && !lcd))) return 0;
         ++alloc;
         return (intptr_t)malloc((size_t)a);
     case SYS_FREE: --alloc; free((void *)a); return 0;
@@ -84,7 +105,16 @@ intptr_t host_syscall(int op, intptr_t a, intptr_t b, intptr_t c)
             return take;
         }
         break;
-    case SYS_WRITE: CHECK_EQ_INT(a, 4); CHECK_EQ_INT(c, NNV_FRAME); ++shown; return c;
+    case SYS_WRITE:
+        CHECK_EQ_INT(a, 4);
+        if (c == 128) {
+            if (!lcd_at && phases < 3) phase_byte[phases++] = *(const uint8_t *)b;
+            lcd_at = (lcd_at + 128) % NNV_FRAME;
+        } else {
+            CHECK_EQ_INT(c, NNV_FRAME);
+            ++shown;
+        }
+        return c;
     case SYS_CLOSE:
         if (a == 3) --file;
         if (a == 4) --lcd;
@@ -151,18 +181,18 @@ int main(void)
     play("play", "-", 1, 0, 0);            /* pipe without TTY still doesn't wait */
     tty = 1;
     play("play", "/pic.nnv", 1, 0, 1);      /* preserve shell Enter behavior */
-    CHECK_EQ_INT(allocations, 1);           /* ordinary files still use the big buffer */
-    cap = 1300;
+    CHECK_EQ_INT(allocations, 2);           /* big buffer plus one NNV1 plane */
+    cap = 400;
     play("play", "/pic.nnv", 2, 0, 0);
-    CHECK_EQ_INT(allocations, 2);
+    CHECK_EQ_INT(allocations, 3);
     CHECK_EQ_INT(alloc_size[0] - alloc_size[1], 384);
     needs_lcd = 1;                        /* simulated pinned console gray pages */
     play("play", "/pic.nnv", 2, 0, 0);
-    CHECK_EQ_INT(allocations, 3);
+    CHECK_EQ_INT(allocations, 4);
     CHECK_EQ_INT(alloc_size[1], alloc_size[2]);
     fail_input = 0;
     play("play-lcd", "/pic.nnv", 1, 1, 2); /* keep the preclaimed display for stills */
-    CHECK_EQ_INT(allocations, 3);
+    CHECK_EQ_INT(allocations, 4);
 
     /* Malformed media and exhausted RAM close the preclaimed display. */
     char *args[] = {"play", "/pic.nnv", 0};
@@ -186,5 +216,37 @@ int main(void)
     CHECK_EQ_INT(alloc + lcd + file, 0);
     cap = needs_lcd = fail_lcd = tty = 0;
     check_gain();
+    tty = 1;
+    /* NNV2 still over a TTY: all three actual temporal phases, then a
+     * stable spatial phase while the terminal waits for Enter. */
+    needs_lcd = cap = fail_lcd = 0;
+    allocations = claims = alloc = lcd = file = offset = reads = phases = 0;
+    nnv[3] = '2'; nnv[8] = 1; nnv[12] = 0; nnv[NNV_HEADER + 2] = 8;
+    end = NNV_HEADER + NNV_RECORD + NNV_GRAY_FRAME;
+    memset(nnv + NNV_HEADER + NNV_RECORD, 0xaa, NNV_FRAME);
+    memset(nnv + NNV_HEADER + NNV_RECORD + NNV_FRAME, 0xcc, NNV_FRAME);
+    CHECK_EQ_INT(cmd_play(2, args), 0);
+    CHECK_EQ_INT(phases, 3);
+    CHECK_EQ_INT(fast + alloc + lcd + file, 0);
+    for (unsigned y = 0; y < 4; ++y)
+        CHECK_EQ_INT(((phase_byte[0] >> y) & 1) + ((phase_byte[1] >> y) & 1) +
+                     ((phase_byte[2] >> y) & 1), y);
+    CHECK_EQ_INT(reads, 1);
+    reject_fast = 1;
+    allocations = claims = offset = reads = phases = 0;
+    CHECK_EQ_INT(cmd_play(2, args), 0);
+    CHECK_EQ_INT(phases, 1);   /* one spatial phase, no fast mode */
+    CHECK_EQ_INT(fast + alloc + lcd + file, 0);
+
+    /* Audio-enabled NNV2 must still poll the knob during gray refresh. */
+    reject_fast = 0;
+    offset = shown = reads = phases = allocations = claims = knob_sent = gains = 0;
+    nnv[14] = 0x40; nnv[15] = 0x1f;
+    char *gray_audio[] = {"play", "-s", "/pic.nnv", 0};
+    CHECK_EQ_INT(cmd_play(3, gray_audio), 0);
+    CHECK_EQ_INT(gains, 2);
+    CHECK_EQ_INT(gain_values[0], 0);
+    CHECK_EQ_INT(gain_values[1], 256);
+    CHECK_EQ_INT(audio + fast + alloc + lcd + file, 0);
     return check_summary("test_play");
 }

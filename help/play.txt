@@ -6,6 +6,8 @@ Video Player: use Apps > Video Player or launch play --library. Add or remove fi
 
 The default source is /usb/video when present, otherwise /usb. Saved folders show only their own videos.
 
+NNV1 monochrome and NNV2 four-shade files both play. Convert with tools/mknnv.py convert INPUT OUT.nnv --gray4 (start at 12 fps).
+
 The LCD Video Player and File Manager automatically play supported NNV
 sound. At the shell, pass -s to enable sound. With supported sound playing, turn VR1 to adjust volume. Fully down
 mutes the buzzer; fully up is the original level. If input is busy, playback

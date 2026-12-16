@@ -22,6 +22,7 @@
 #include "../lib/string.h"
 #include "../lib/sys.h"
 #include "../lib/nnv.h"
+#include "nngray4.h"
 
 #define AUDIO_RATE 8000u                 /* what /dev/adpcm plays */
 #define DEVICE_IO (-3)
@@ -32,7 +33,7 @@ enum { SOUND_OFF, SOUND_ON, SOUND_AUTO };
 #define BUF_PIPE 128u                    /* a pipe never holds more (fs/pipe.c): RAM for the sound instead */
 
 struct player {
-    uint8_t frame[NNV_FRAME];
+    uint8_t *lo, *hi;                    /* hi is NULL for monochrome */
     uint32_t have, at, size;             /* size: of buf */
     int fd, snd;
     uint8_t buf[];
@@ -76,7 +77,7 @@ static int delta(struct player *p, uint32_t len)
     while (len) {
         if (fill(p)) return -1;
         uint32_t k = p->have - p->at < len ? p->have - p->at : len;
-        if (nnv_feed(&d, p->frame, p->buf + p->at, k)) return -1;
+        if (nnv_feed_planes(&d, p->lo, p->hi, p->buf + p->at, k)) return -1;
         p->at += k;
         len -= k;
     }
@@ -124,7 +125,12 @@ static int next_frame(struct player *p)
         if (r == 0) return 0;
         if (r != NNV_RECORD) return -1;
         uint32_t len = nnv_u16(rec + 1);
-        if (rec[0] == NNV_RAW) return len == NNV_FRAME && get(p, p->frame, NNV_FRAME) == NNV_FRAME ? 1 : -1;
+        if (rec[0] == NNV_RAW) {
+            if (len != (p->hi ? NNV_GRAY_FRAME : NNV_FRAME) ||
+                get(p, p->lo, NNV_FRAME) != NNV_FRAME ||
+                (p->hi && get(p, p->hi, NNV_FRAME) != NNV_FRAME)) return -1;
+            return 1;
+        }
         if (rec[0] == NNV_DELTA) return delta(p, len) ? -1 : 1;
         r = rec[0] == NNV_AUDIO ? audio(p, rec, len) : skip(p, len);
         if (r) return r;
@@ -140,18 +146,35 @@ static void wait_enter(int from_stdin)
     if (from_stdin && fd >= 0) sys_close(fd);
 }
 
+static void volume_knob(int snd, const struct nn_input_event *ev)
+{
+    if (ev->type == NN_INPUT_KNOB && snd >= 0) {
+        /* Round ADC 0..4095 to Q8. Both endpoints are reachable. */
+        unsigned gain = (NN_KNOB_POSITION(ev) + 8u) >> 4;
+        sys_audiogain(snd, gain);   /* older kernels leave normal full volume */
+    }
+}
+
+static int still_done(int fd, int snd)
+{
+    struct nn_input_event ev;
+    while (sys_read(fd, &ev, sizeof ev) == sizeof ev) {
+        volume_knob(snd, &ev);
+        if ((ev.type == NN_INPUT_MOUSE && (ev.code & (NN_MOUSE_LEFT | NN_MOUSE_RIGHT))) ||
+            (ev.value && ((ev.type == NN_INPUT_PAD && (ev.code == 5 || ev.code == 1)) ||
+                          (ev.type == NN_INPUT_KEY && (ev.code == NN_KEY_ENTER || ev.code == NN_KEY_ESC ||
+                                                      ev.code == NN_KEY_SPACE))))) return 1;
+    }
+    return 0;
+}
+
 /* The launcher has no TTY. Keep the LCD claimed while waiting for a
  * fresh keypad/USB press, after releasing the movie and audio buffers. */
 static void wait_local(void)
 {
     int fd = sys_open("/dev/input", O_RDONLY);
     if (fd < 0) { sys_sleep(2500); return; }     /* still readable on low RAM */
-    struct nn_input_event ev;
-    while (sys_read(fd, &ev, sizeof ev) == sizeof ev)
-        if ((ev.type == NN_INPUT_MOUSE && (ev.code & (NN_MOUSE_LEFT | NN_MOUSE_RIGHT))) ||
-            (ev.value && ((ev.type == NN_INPUT_PAD && (ev.code == 5 || ev.code == 1)) ||
-                         (ev.type == NN_INPUT_KEY && (ev.code == NN_KEY_ENTER || ev.code == NN_KEY_ESC ||
-                                                      ev.code == NN_KEY_SPACE))))) break;
+    (void)still_done(fd, -1);
     sys_close(fd);
 }
 
@@ -159,11 +182,7 @@ static int local_back(int fd, int snd, int back)
 {
     struct nn_input_event ev;
     while (sys_read(fd, &ev, sizeof ev) == sizeof ev) {
-        if (ev.type == NN_INPUT_KNOB && snd >= 0) {
-            /* Round ADC 0..4095 to Q8. Both endpoints are reachable. */
-            unsigned gain = (NN_KNOB_POSITION(&ev) + 8u) >> 4;
-            sys_audiogain(snd, gain);   /* older kernels leave normal full volume */
-        }
+        volume_knob(snd, &ev);
         if (back && ((ev.type == NN_INPUT_MOUSE && (ev.code & NN_MOUSE_RIGHT)) ||
             (ev.value && ((ev.type == NN_INPUT_PAD && ev.code == 1) ||
                           (ev.type == NN_INPUT_KEY && ev.code == NN_KEY_ESC))))) return 1;
@@ -183,6 +202,45 @@ static int wait_frame(uint32_t due, int input, int snd, int back)
     }
 }
 
+/* The display helper takes an opaque frame pointer; the decoded planes
+ * need not share one allocation. */
+static void video_page(uint8_t *out, const uint8_t *frame, unsigned page, unsigned phase)
+{
+    const struct player *p = (const struct player *)(const void *)frame;
+    const uint8_t (*m)[8] = nngray4_phase_masks[phase];
+    const uint8_t *lo = p->lo + page * 128u, *hi = p->hi + page * 128u;
+    for (unsigned x = 0; x < 128; ++x) {
+        uint8_t l = lo[x], h = hi[x];
+        out[x] = (uint8_t)((l & h) | (l & m[0][x & 7]) | (h & m[1][x & 7]));
+    }
+}
+
+/* Spatial fallback on a display that cannot run the fast scan. Use a
+ * single mixed phase, not a threshold, so both mids remain distinguishable. */
+__attribute__((noinline)) static int spatial_frame(int lcd, const struct player *frame)
+{
+    uint8_t row[128];
+    if (sys_lseek(lcd, 0, SEEK_SET) < 0) return DEVICE_IO;
+    for (unsigned p = 0; p < 8; ++p) {
+        video_page(row, (const uint8_t *)frame, p, 0);
+        if (sys_write(lcd, row, sizeof row) != (int)sizeof row) return DEVICE_IO;
+    }
+    return 0;
+}
+
+/* A frame always gets all three phases. Do not write another cycle if its
+ * midpoint would miss the next video deadline: deadlines stay cumulative. */
+__attribute__((noinline)) static int gray_frame(struct nngray4 *g, const struct player *frame,
+                                                 uint32_t due, int input, int still, int back)
+{
+    do {
+        if (input >= 0 && (still ? still_done(input, frame->snd) : local_back(input, frame->snd, back))) return 1;
+        for (unsigned phase = 0; phase < NNGRAY4_PHASES; ++phase)
+            if (nngray4_show_pages(g, video_page, (const uint8_t *)frame) < 0) return DEVICE_IO;
+    } while ((int32_t)(due - sys_uptime()) > (int32_t)(NNGRAY4_PHASES * NNGRAY4_US / 2000u));
+    return 0;
+}
+
 static int open_lcd(void)
 {
     int fd = sys_open("/dev/lcd", O_WRONLY);
@@ -199,7 +257,7 @@ static int run(struct player *p, const char *path, int loop, int wait, int verbo
     if (from_stdin) path = "standard input";
     uint8_t h[NNV_HEADER];
     struct nnv_info info;
-    if (get(p, h, NNV_HEADER) != NNV_HEADER || nnv_header(h, &info)) {
+    if (get(p, h, NNV_HEADER) != NNV_HEADER || nnv_parse_header(h, &info)) {
         printf("play: %s: not an NNV file\n", path);
         return 1;
     }
@@ -212,6 +270,19 @@ static int run(struct player *p, const char *path, int loop, int wait, int verbo
         lcd = open_lcd();
         if (lcd < 0) return 1;
         *display = lcd;
+    }
+    p->lo = sys_alloc(NNV_FRAME);
+    if (!p->lo || (info.planes == 2 && !(p->hi = sys_alloc(NNV_FRAME)))) {
+        printf("play: not enough memory for the video frame\n");
+        return 1;
+    }
+    memset(p->lo, 0, NNV_FRAME);
+    if (p->hi) memset(p->hi, 0, NNV_FRAME);
+    struct nngray4 *gray = 0;
+    if (info.planes == 2) {
+        gray = sys_alloc(sizeof *gray);
+        if (gray && nngray4_start(gray, lcd) < 0) { sys_free(gray); gray = 0; }
+        if (!gray) printf("play: using spatial grayscale\n");
     }
     if (sound && info.audio_rate == AUDIO_RATE) {
         p->snd = sys_open("/dev/adpcm", O_WRONLY);
@@ -238,24 +309,45 @@ static int run(struct player *p, const char *path, int loop, int wait, int verbo
             if (sys_lseek(p->fd, NNV_HEADER, SEEK_SET) < 0) { r = -1; break; }
             p->have = p->at = 0;
             pass = 0;
-            memset(p->frame, 0, sizeof p->frame);
+            memset(p->lo, 0, NNV_FRAME);
+            if (p->hi) memset(p->hi, 0, NNV_FRAME);
             continue;
         }
         if (r <= 0) break;
         int32_t early = (int32_t)(due - sys_uptime());
-        if (early > 0) {
-            if (wait_frame(due, input, p->snd, back)) { r = 0; stopped = 1; break; }
-        }
-        else if (shown && !live) {
+        if (!gray && early > 0 && wait_frame(due, input, p->snd, back)) { r = 0; stopped = 1; break; }
+        if (early < 0 && shown && !live) {
             ++late;
             if (early < -500) due = sys_uptime();   /* far behind (slow drive): don't race to catch up */
         }
-        if (sys_write(lcd, p->frame, NNV_FRAME) != (int)NNV_FRAME) { r = DEVICE_IO; break; }
-        ++shown;
-        ++pass;
-        frac += info.frame_frac;                     /* 1/256 ms */
+        frac += info.frame_frac;
         due += info.frame_ms + (frac >> 8);
         frac &= 0xffu;
+        if (gray) {
+            r = gray_frame(gray, p, due, input, 0, back);
+            if (r) { if (r > 0) { r = 0; stopped = 1; } break; }
+        } else if (info.planes == 2) {
+            r = spatial_frame(lcd, p);
+            if (r) break;
+        } else if (sys_write(lcd, p->lo, NNV_FRAME) != (int)NNV_FRAME) { r = DEVICE_IO; break; }
+        ++shown;
+        ++pass;
+    }
+    if (r == 0 && !stopped && local_still && gray) {
+        int keys = input >= 0 ? input : sys_open("/dev/input", O_RDONLY | O_NONBLOCK);
+        uint32_t end = sys_uptime() + 2500u;
+        do {
+            r = gray_frame(gray, p, sys_uptime(), keys, 1, 0);
+        } while (!r && (keys >= 0 || (int32_t)(end - sys_uptime()) > 0));
+        if (r > 0) r = 0;
+        if (keys >= 0 && keys != input) sys_close(keys);
+    }
+    int held_gray = local_still && gray;
+    if (gray) {
+        nngray4_stop(gray);
+        sys_free(gray);
+        /* The TTY Enter read blocks, so leave a stable spatial picture. */
+        if (r == 0 && !stopped && wait) r = spatial_frame(lcd, p);
     }
     int finished = r == 0 && !stopped && !wait_frame(due, input, p->snd, back);
     if (input >= 0) sys_close(input);
@@ -265,7 +357,7 @@ static int run(struct player *p, const char *path, int loop, int wait, int verbo
      * LCD's text redraw could leave the device running dry. */
     if (p->snd >= 0) sys_close(p->snd);
     p->snd = -1;
-    if (r == 0 && local_still) *hold = 1;
+    if (r == 0 && local_still && !held_gray) *hold = 1;
     if (verbose) printf("play: %d frames in %u.%03u s, %d late\n", shown, took / 1000u, took % 1000u, late);
     if (r == CUT_SHORT) { printf("play: %s: cut short: %d of %u frames\n", path, pass, info.frames); return 1; }
     if (r == DEVICE_IO) { printf("play: %s: display or audio write failed\n", path); return 1; }
@@ -301,6 +393,8 @@ static int play_path(const char *path, int loop, int wait, int verbose, int soun
     int rc = run(p, path, loop, wait, verbose, sound, &lcd, local ? &hold : 0);
     if (p->snd >= 0) sys_close(p->snd);
     if (p->fd > 0) sys_close(p->fd);                 /* not standard input */
+    if (p->hi) sys_free(p->hi);
+    if (p->lo) sys_free(p->lo);
     sys_free(p);
     if (hold) wait_local();
     if (lcd >= 0) sys_close(lcd);

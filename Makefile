@@ -305,9 +305,9 @@ build/host/test_vox_proto: tests/host/test_vox_proto.c bin/vox_proto.c bin/vox_p
 	@mkdir -p build/host
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined,address -fno-sanitize-recover=undefined $< -o $@
 
-build/host/test_play: tests/host/test_play.c bin/play.c lib/nnv.h
+build/host/test_play: tests/host/test_play.c bin/play.c lib/nnv.h sdk/include/nngray4.h
 	@mkdir -p $(@D)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -iquote sdk/include -iquote lib -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 
 build/host/test_menu: tests/host/test_menu.c kernel/menu.c kernel/menu.h net/netcfg.c lib/fmt.c drivers/font5x7.c drivers/font3x5.c
 	@mkdir -p build/host

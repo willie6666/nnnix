@@ -12,7 +12,11 @@ Large folders show 3 PREV and 9 NEXT at the bottom only when another page exists
 
 Apps > File Manager (picker --open [DIR]) browses files and opens .nnv
 with Video Player, .nns with Slide, or .txt with Editor. It returns to
-the same folder. It does not delete files.
+the same folder.
+
+File Manager only: highlight a regular file, then press 6, press Delete
+on a USB keyboard, or click DEL. Confirm with 5 DELETE, or cancel with
+1 CANCEL/Esc. Deletion is permanent. Folders cannot be deleted here.
 
 File Manager only: press 7 or click NEW to add a file or folder in
 the current directory. Select a type, then enter its name in textinput.

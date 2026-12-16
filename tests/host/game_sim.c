@@ -244,6 +244,8 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     }
     if (n == SYS_EXEC) {
         const struct nn_exec *ex = (const struct nn_exec *)a;
+        if (getenv("NNNIX_SIM_RECOVERY_PENDING") && !strcmp(ex->path, "/bin/edit") &&
+            ex->argc == 2 && !strcmp(ex->argv[1], "--recover")) return SYS_ENOENT;
         if (getenv("NNNIX_SIM_MEDIA") &&
             (!strcmp(ex->path, "/bin/play") || !strcmp(ex->path, "/bin/slide") || !strcmp(ex->path, "/bin/edit"))) {
             if (lcd_open || input_open || tone) return SYS_EBUSY;
@@ -359,6 +361,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         return mkdir(host_path((const char *)a, path, sizeof path), 0755) ? SYS_EEXIST : 0;
     }
     case SYS_UNLINK: {
+        if (getenv("NNNIX_SIM_DELETE_RO")) return SYS_EROFS;
         char path[512];
         return remove(host_path((const char *)a, path, sizeof path)) ? SYS_ENOENT : 0;
     }

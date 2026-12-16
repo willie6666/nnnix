@@ -165,6 +165,88 @@ static int new_menu(void)
     }
 }
 
+enum { FM_BACK = 28, FM_NEW = 53, FM_DEL = 77, FM_NEXT = 101 };
+static unsigned fm_delete_key;
+
+static void fm_watch(const struct nn_input_event *ev, unsigned action, uint32_t at)
+{
+    (void)action; (void)at;
+    if (ev->type == NN_INPUT_KEY && ev->value &&
+        (ev->code == NN_KEY_DELETE || ev->code == NN_KEY_1 + 5 || ev->code == 0x5e))
+        fm_delete_key = 1;
+}
+
+static int delete_menu(const char *name)
+{
+    /* Use all 124 text pixels so a maximum-length name is not abbreviated. */
+    char label[NN_NAME_MAX];
+    unsigned n = 0;
+    for (; name[n] && n + 1 < sizeof label; ++n) {
+        unsigned c = (unsigned char)name[n];
+        label[n] = c >= ' ' && c <= '~' ? (char)c : '?';
+    }
+    label[n] = 0;
+    for (;;) {
+        unsigned key = game_pressed();
+        int mouse = menu_input();
+        int button = mx >= 32 * 4 && mx < 96 * 4 && my >= 42 * 4 && my < 55 * 4;
+        if ((key & (GAME_QUIT | GAME_LEFT)) || (mouse & NN_MOUSE_RIGHT) ||
+            ((mouse & NN_MOUSE_LEFT) && my >= 56 * 4)) return 0;
+        if ((key & GAME_A) || ((mouse & NN_MOUSE_LEFT) && button)) return 1;
+        menu_clear();
+        menu_bar("Delete file?", 0);
+        game_text(2, 22, label);
+        game_text(2, 34, "This cannot be undone.");
+        game_text(48, 47, "5 DELETE");
+        shade(32, 42, 96, 55, button ? 2 : 1, AROUND);
+        menu_footer(" 1 CANCEL");
+        gray_show();
+    }
+}
+
+/* Never delete directories, device nodes, or the USB recovery journal. A
+ * directory handle guards against an unplug/remount during confirmation. */
+__attribute__((noinline)) static int delete_selected(const char *name)
+{
+    char path[NN_PATH_MAX];
+    unsigned len = (unsigned)strlen(dir), n = (unsigned)strlen(name);
+    if (len + !!dir[1] + n >= sizeof path) return SYS_ENAMETOOLONG;
+    if (!n || strchr(name, '/') || !strcmp(name, ".") || !strcmp(name, "..")) return SYS_EINVAL;
+    memcpy(path, dir, len);
+    if (dir[1]) path[len++] = '/';
+    memcpy(path + len, name, n + 1);
+    if (!strcmp(path, "/home/.usbedit") || nn_under_mount(path, "/dev", 4) ||
+        nn_under_mount(path, "/proc", 5)) return SYS_EROFS;
+    int usb = nn_under_usb(path), fd = -1;
+    struct nn_stat old, now;
+    int e = sys_stat(path, &old);
+    if (e < 0) return e;
+    if (old.type != NN_TYPE_FILE) return SYS_EISDIR;
+    if (usb) {
+        fd = sys_open(dir, O_RDONLY | O_DIRECTORY);
+        if (fd < 0) return fd;
+    }
+    if (delete_menu(name)) {
+        if (usb) {
+            struct nn_dirent first;
+            e = sys_readdir(fd, &first);
+            if (e >= 0) {
+                /* Do not delete any part of a pending USB save. */
+                int j = sys_stat("/home/.usbedit", &now);
+                e = j == SYS_ENOENT ? 0 : j < 0 ? j : SYS_EBUSY;
+            }
+        }
+        if (!e) e = sys_stat(path, &now);
+        if (!e && (now.type != NN_TYPE_FILE || now.size != old.size)) e = SYS_EBUSY;
+        if (!e) {
+            e = sys_unlink(path);
+            if (!e) e = 1;
+        }
+    }
+    if (fd >= 0) sys_close(fd);
+    return e;
+}
+
 /* Including New, return only after releasing the listing. */
 __attribute__((noinline)) static int browse(void)
 {
@@ -185,6 +267,8 @@ __attribute__((noinline)) static int browse(void)
     if (page_first && !picks_n && !picks_error) { page_first = 0; picks_load(); }
     unsigned here = !opener && mode != FILES;
     menu_mouse_start();
+    fm_delete_key = 0;
+    if (opener) game_watch(fm_watch);
     while (result == -2) {
         unsigned fixed = here + (!flat && !!dir[1]), prev = !!page_first;
         unsigned n = fixed + picks_n;
@@ -206,8 +290,26 @@ __attribute__((noinline)) static int browse(void)
         int back = (pressed & GAME_LEFT) || (mouse & NN_MOUSE_RIGHT);
         if (pressed & GAME_QUIT || (back && flat) || (mouse & NN_MOUSE_RIGHT && !dir[1])) break;
         int footer = (mouse & NN_MOUSE_LEFT) && my >= 56 * 4;
-        if (opener && footer && mx >= 40 * 4 && mx < 64 * 4) break;
-        if (opener && ((pressed & GAME_FASTER) || (footer && mx >= 64 * 4 && mx < 88 * 4))) {
+        int fx = mx / 4;
+        int can_delete = opener && sel >= fixed && sel < n && picks[pick_at[sel - fixed]] == NN_TYPE_FILE;
+        if (opener && footer && fx >= FM_BACK && fx < FM_NEW) break;
+        int del = (pressed & GAME_NEXT) || fm_delete_key || (footer && fx >= FM_DEL && fx < FM_NEXT);
+        fm_delete_key = 0;
+        if (can_delete && del) {
+            int e = delete_selected(picks + pick_at[sel - fixed] + 1);
+            if (e == SYS_EBUSY && nn_under_usb(dir)) say("CHECK USB OR RECOVERY", 1800u);
+            else if (e < 0) { error_note(cut2, e); say(cut2, 1800u); }
+            else if (e) {
+                say("FILE DELETED", 1800u);
+                picks_load();
+                if (page_first && !picks_n && !picks_error) { page_first -= page_cap; picks_load(); }
+                sel = (unsigned)clamp((int)sel, (int)(fixed + picks_n) - 1);
+                top = follow_row(scroll_top(top, fixed + picks_n, 4, 0), sel, 4);
+            }
+            fm_delete_key = 0;
+            continue;
+        }
+        if (opener && ((pressed & GAME_FASTER) || (footer && fx >= FM_NEW && fx < FM_DEL))) {
             int action = new_menu();
             if (!action) continue;
             picks_free();
@@ -215,8 +317,8 @@ __attribute__((noinline)) static int browse(void)
             return action;
         }
         if (back && dir[1]) go = 1;
-        else if (prev && ((pressed & GAME_LOUDER) || (footer && mx < 40 * 4))) go = 3;  /* keypad 3 */
-        else if (page_more && ((pressed & GAME_QUIETER) || (footer && mx >= 88 * 4))) go = 4;  /* keypad 9 */
+        else if (prev && ((pressed & GAME_LOUDER) || (footer && fx < (opener ? FM_BACK : 40)))) go = 3;  /* keypad 3 */
+        else if (page_more && ((pressed & GAME_QUIETER) || (footer && fx >= (opener ? FM_NEXT : 88)))) go = 4;  /* keypad 9 */
         else if ((pressed & GAME_A) && n) {
             if (here && sel == 0) {                                     /* this folder */
                 if (!picks_error) result = 1;
@@ -280,11 +382,18 @@ __attribute__((noinline)) static int browse(void)
         if (prev || page_more || opener) {
             menu_footer(opener ? "" : "1 BACK");
             if (opener) {
-                game_text(40, 58, "1 BACK");
-                game_text(65, 58, "7 NEW");
+                game_text(29, 58, "1 BACK");
+                game_text(55, 58, "7 NEW");
+                if (can_delete) game_text(78, 58, "6 DEL");
             }
-            if (prev) { game_text(3, 58, "3 PREV"); game_fill(39, 57, 1, 6, 1); }
-            if (page_more) { game_text(101, 58, "9 NEXT"); game_fill(88, 57, 1, 6, 1); }
+            if (prev) {
+                game_text(opener ? 1 : 3, 58, "3 PREV");
+                game_fill(opener ? FM_BACK - 1 : 39, 57, 1, 6, 1);
+            }
+            if (page_more) {
+                game_text(opener ? 103 : 101, 58, "9 NEXT");
+                game_fill(opener ? FM_NEXT - 1 : 88, 57, 1, 6, 1);
+            }
         } else menu_footer(flat ? (n ? "5 OPEN   1 BACK" : "1 BACK") :
                            !n ? "1 CANCEL" : sel < fixed ?
                            (here && !sel ? "5 PICK THIS   1 CANCEL" : "5 GO UP   1 CANCEL") :
@@ -425,7 +534,9 @@ int cmd_picker(int argc, char **argv)
     page_first = 0;
     for (;;) {
         if (game_open(0)) return error("picker: cannot open input/display");
+        if (opener) game_pad_map(6, GAME_NEXT);
         int status = browse();
+        if (opener) { game_pad_map(6, GAME_RIGHT); game_watch(0); }
         gray_off();
         game_close();
         if (status == BROWSE_ERROR) return error(errstr(picks_error));

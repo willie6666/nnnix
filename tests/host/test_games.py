@@ -487,6 +487,62 @@ r = pick_cmd('100:dy=112', '160:dx=40', '250:mouse', '400:dy=-122', '510:mouse',
 check(r.returncode == 1 and (create_dir / 'mouse folder').is_dir(), f'File Manager mouse create: {r}')
 
 
+# Delete is File Manager only and requires a separate affirmative action.
+delete_dir = pickerboard / 'remove'
+delete_dir.mkdir()
+delete_target = delete_dir / 'a.txt'
+delete_target.write_bytes(b'only delete me')
+delete_neighbour = delete_dir / 'b.bin'
+delete_neighbour.write_bytes(b'keep')
+delete_args = ['--open', '/remove']
+for cancel in ('pad1', 'esc', 'mouse2'):
+    r = pick_cmd('100:pad8', '230:pad6', f'430:{cancel}', '660:esc', args=delete_args)
+    check(r.returncode == 1 and delete_target.read_bytes() == b'only delete me',
+          f'File Manager delete cancel ({cancel}) does not change the file: {r}')
+r = pick_cmd('100:pad8', '230:pad6', '430:pad5', '660:esc', args=delete_args,
+             NNNIX_SIM_DELETE_RO='1')
+check(r.returncode == 1 and delete_target.read_bytes() == b'only delete me',
+      f'File Manager leaves a file in place on a failed unlink: {r}')
+r = pick_cmd('100:pad8', '230:6', '430:pad5', '660:esc', args=delete_args)
+check(r.returncode == 1 and not delete_target.exists() and delete_neighbour.read_bytes() == b'keep',
+      f'File Manager confirms and deletes only the selected file: {r}')
+r = pick_cmd('100:pad8', '220:pad6', '430:pad5', args=['-f', '/remove'])
+check((r.returncode, r.stdout) == (0, b'/remove/b.bin\n') and delete_neighbour.is_file(),
+      f'Generic picker does not delete and still selects files: {r}')
+
+usb_delete = media / 'remove'
+usb_delete.mkdir()
+usb_target = usb_delete / 'only.bin'
+usb_target.write_bytes(b'stays until confirmed')
+usb_dir = usb_delete / 'dir'
+usb_dir.mkdir()
+args = ['--open', '/usb/remove']
+r = pick_cmd('100:pad8', '230:pad6', '660:esc', args=args)
+check(r.returncode == 1 and usb_dir.is_dir() and usb_target.is_file(),
+      f'Delete is not available for directories: {r}')
+# Hover the file from the centre, move down/right to DEL, then click the
+# confirmation at the bottom right. A row click would open, not delete.
+del_mouse = ('100:dy=16', '160:dx=112', '240:dy=107', '350:mouse')
+r = pick_cmd(*del_mouse, '650:mouse', '850:esc', args=args)
+check(r.returncode == 1 and usb_target.is_file(),
+      f'A second click on the same footer button never confirms deletion: {r}')
+r = pick_cmd(*del_mouse, '550:dy=-54', '660:mouse', '850:esc', args=args)
+check(r.returncode == 1 and not usb_target.exists() and usb_dir.is_dir(),
+      f'File Manager can confirm deletion with the mouse on USB: {r}')
+usb_target.write_bytes(b'needed by journal')
+home = pickerboard / 'home'
+home.mkdir(exist_ok=True)
+journal = home / '.usbedit'
+journal.write_bytes(b'pending')
+with_journal = dict(os.environ, NNNIX_SIM_NO_TRAILER='1', NNNIX_SIM_RECOVERY_PENDING='1')
+protected = subprocess.run([BUILD / 'sim_picker', '-o', pickerboard, '100:pad8', '200:pad8',
+                            '360:pad6', '540:pad5', '750:esc', '--', *args],
+                           env=with_journal, capture_output=True, timeout=5)
+check(protected.returncode == 1 and usb_target.read_bytes() == b'needed by journal' and
+      journal.read_bytes() == b'pending', f'Pending recovery blocks USB deletes: {protected}')
+journal.unlink()
+
+
 def edit_cmd(*steps, path='/files/test.txt', **settings):
     env = dict(os.environ, NNNIX_SIM_EDIT='1', NNNIX_SIM_NO_TRAILER='1', **settings)
     return subprocess.run([BUILD / 'sim_edit', *steps, '--', path], env=env, capture_output=True, timeout=5)

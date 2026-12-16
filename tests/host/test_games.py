@@ -487,6 +487,19 @@ r = pick_cmd('100:dy=112', '160:dx=40', '250:mouse', '400:dy=-122', '510:mouse',
 check(r.returncode == 1 and (create_dir / 'mouse folder').is_dir(), f'File Manager mouse create: {r}')
 
 
+# The footer advertises separate, clickable actions in the New submenu.
+r = pick_cmd('100:pad7', '160:dy=112', '220:dx=-100', '350:mouse', '690:esc',
+             args=create_args, NNNIX_SIM_CREATE='1', NNNIX_SIM_EDIT_RESULT='footer.txt')
+check(r.returncode == 1 and (create_dir / 'footer.txt').is_file(),
+      f'New footer CREATE button opens text input: {r}')
+r = pick_cmd('100:pad7', '160:dy=112', '220:dx=100', '350:mouse', '690:esc',
+             args=create_args, NNNIX_SIM_CREATE='1', NNNIX_SIM_EDIT_RESULT='back.txt')
+check(r.returncode == 1 and not (create_dir / 'back.txt').exists(),
+      f'New footer BACK button does not create a file: {r}')
+create_entry('swapped.txt', args=['--open', '/usb/slide'], NNNIX_SIM_USB_SWAP_MS='200')
+check(not (media / 'slide' / 'swapped.txt').exists(),
+      'File Manager does not create on a USB drive changed since listing')
+
 # Delete is File Manager only and requires a separate affirmative action.
 delete_dir = pickerboard / 'remove'
 delete_dir.mkdir()
@@ -520,6 +533,16 @@ args = ['--open', '/usb/remove']
 r = pick_cmd('100:pad8', '230:pad6', '660:esc', args=args)
 check(r.returncode == 1 and usb_dir.is_dir() and usb_target.is_file(),
       f'Delete is not available for directories: {r}')
+for swap_at in ('300', '470'):
+    r = pick_cmd('100:pad8', '200:pad8', '360:pad6', '540:pad5', '750:esc',
+                 args=args, NNNIX_SIM_USB_SWAP_MS=swap_at)
+    check(r.returncode == 1 and usb_target.read_bytes() == b'stays until confirmed',
+          f'File Manager refuses deletion on a USB epoch changed at {swap_at} ms: {r}')
+rc, _, delete_shots = run('picker', '100:pad8', '200:pad8', '360:pad6',
+                          '460:shot', '550:pad1', '750:esc', args=args)
+check(rc == 1 and 460 in delete_shots and dark(delete_shots[460], 100, 43, 125, 54) == 0,
+      'The shaded delete button does not paint outside its hitbox')
+
 # Hover the file from the centre, move down/right to DEL, then click the
 # confirmation at the bottom right. A row click would open, not delete.
 del_mouse = ('100:dy=16', '160:dx=112', '240:dy=107', '350:mouse')
@@ -541,6 +564,22 @@ protected = subprocess.run([BUILD / 'sim_picker', '-o', pickerboard, '100:pad8',
 check(protected.returncode == 1 and usb_target.read_bytes() == b'needed by journal' and
       journal.read_bytes() == b'pending', f'Pending recovery blocks USB deletes: {protected}')
 journal.unlink()
+for folder in (False, True):
+    env = dict(os.environ, NNNIX_SIM_NO_TRAILER='1', NNNIX_SIM_CREATE='1',
+               NNNIX_SIM_EDIT_RESULT='.usbedit')
+    steps = ['100:pad7'] + (['200:pad8'] if folder else []) + ['360:pad5', '750:esc']
+    r = subprocess.run([BUILD / 'sim_picker', '-o', pickerboard, *steps,
+                        '--', '--open', '/home'], env=env, capture_output=True, timeout=5)
+    check(r.returncode == 1 and not journal.exists(), f'USB journal name is reserved: {r}')
+
+nonascii = pickerboard / 'unshown'
+nonascii.mkdir()
+illegible = nonascii / '測試.bin'
+illegible.write_bytes(b'keep unshown name')
+r = pick_cmd('100:pad8', '230:pad6', '430:pad5', '660:esc', args=['--open', '/unshown'])
+check(r.returncode == 1 and illegible.read_bytes() == b'keep unshown name',
+      f'File Manager will not delete a filename it cannot show losslessly: {r}')
+
 
 
 def edit_cmd(*steps, path='/files/test.txt', **settings):

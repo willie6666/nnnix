@@ -204,6 +204,29 @@ volatile uint32_t *host_reg(uint32_t addr)
     return &reg;
 }
 
+/* A host filesystem has no removable-media epoch. Model it separately so
+ * the UI must pass the guard that preceded confirmation or text entry. */
+static uint32_t sim_fs_rev = 1;
+static uint32_t sim_media_epoch(const char *path)
+{
+    if (strncmp(path, "/usb", 4) || (path[4] && path[4] != '/')) return 0;
+    const char *swap = getenv("NNNIX_SIM_USB_SWAP_MS");
+    return swap && now >= strtoul(swap, 0, 10) ? 2 : 1;
+}
+
+static int sim_fileguard(const char *path, struct nn_fileguard *guard, int *dir_guard)
+{
+    struct stat st;
+    char full[512];
+    if (stat(host_path(path, full, sizeof full), &st)) return SYS_ENOENT;
+    *dir_guard = S_ISDIR(st.st_mode);
+    uint32_t tag = 2166136261u;
+    for (const char *p = path; *p; ++p) tag = (tag ^ (unsigned char)*p) * 16777619u;
+    *guard = (struct nn_fileguard){ .size = (uint32_t)st.st_size, .revision = sim_fs_rev,
+                                  .media = sim_media_epoch(path), .path_tag = tag };
+    return 0;
+}
+
 intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
 {
     int create = getenv("NNNIX_SIM_CREATE") != 0;
@@ -355,6 +378,44 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
                          : b & O_TRUNC || !there ? ((b & O_ACCMODE) == O_RDWR ? "w+b" : "wb") : "r+b";
         files[slot] = fopen(hp, mode);
         return files[slot] ? FD_FILE + slot : SYS_ENOENT;
+    }
+    case SYS_FILEGUARD: {
+        int is_dir;
+        return sim_fileguard((const char *)a, (struct nn_fileguard *)b, &is_dir);
+    }
+    case SYS_MUTATE: {
+        const char *path = (const char *)a;
+        const struct nn_mutation *req = (const struct nn_mutation *)c;
+        struct nn_fileguard current;
+        int is_dir, creating = req->flags & (NN_MUTATE_CREATE | NN_MUTATE_MKDIR);
+        char parent[NN_PATH_MAX];
+        const char *guarded = path;
+        if (creating) {
+            const char *slash = strrchr(path, '/');
+            size_t len = slash == path ? 1 : slash ? (size_t)(slash - path) : 0;
+            if (!len || len >= sizeof parent) return SYS_EINVAL;
+            memcpy(parent, path, len);
+            parent[len] = 0;
+            guarded = parent;
+        }
+        int e = sim_fileguard(guarded, &current, &is_dir);
+        if (e < 0) return e;
+        if (current.size != req->guard->size || current.revision != req->guard->revision ||
+            current.media != req->guard->media || current.path_tag != req->guard->path_tag)
+            return SYS_EBUSY;
+        if (!!creating != is_dir) return creating ? SYS_ENOTDIR : SYS_EISDIR;
+        if ((req->flags & NN_MUTATE_NO_JOURNAL) && current.media) {
+            struct stat journal;
+            char full[512];
+            if (!stat(host_path("/home/.usbedit", full, sizeof full), &journal)) return SYS_EBUSY;
+        }
+        intptr_t result;
+        if (req->flags & NN_MUTATE_MKDIR) result = host_syscall(SYS_MKDIR, a, 0, 0);
+        else if (req->flags & NN_MUTATE_CREATE) result = host_syscall(SYS_OPEN, a, O_WRONLY | O_CREAT | O_EXCL, 0);
+        else if (b) result = host_syscall(SYS_RENAME, a, b, 0);
+        else result = host_syscall(SYS_UNLINK, a, 0, 0);
+        if (result >= 0) ++sim_fs_rev;
+        return result;
     }
     case SYS_MKDIR: {
         char path[512];

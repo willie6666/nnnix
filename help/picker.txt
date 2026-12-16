@@ -16,8 +16,11 @@ the same folder.
 
 File Manager only: highlight a regular file, then press 6, press Delete
 on a USB keyboard, or click DEL. Confirm with 5 DELETE, or cancel with
-1 CANCEL/Esc. Deletion is permanent. Folders cannot be deleted here.
+1 CANCEL/Esc. Deletion is permanent. Folders and filenames that cannot be
+shown exactly cannot be deleted here. If the folder or USB changes, check
+the refreshed listing before selecting a file again.
 
 File Manager only: press 7 or click NEW to add a file or folder in
 the current directory. Select a type, then enter its name in textinput.
-Existing entries are never replaced. USB names use FAT 8.3 (e.g. NOTES.TXT).
+Existing entries are never replaced. Creating or deleting requires firmware
+with guarded file operations. USB names use FAT 8.3 (e.g. NOTES.TXT).

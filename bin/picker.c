@@ -21,6 +21,8 @@ static char *picks;
 static uint16_t *pick_at;
 static unsigned picks_n, page_first, page_cap;
 static int picks_error, page_more;
+static struct nn_fileguard listed_dir;
+static int listing_guard_error;
 #define PAGE_MAX 64u
 #define PICK_BYTES (NN_NAME_MAX + 2u)
 enum { ALL, FILES, DIRS };
@@ -97,6 +99,7 @@ __attribute__((noinline)) static void picks_load(void)
     struct nn_dirent d;
     picks_n = 0;
     picks_error = page_more = 0;
+    if (opener) listing_guard_error = sys_fileguard(dir, &listed_dir);
     int fd = sys_open(dir, O_RDONLY | O_DIRECTORY);
     if (fd < 0) { picks_error = fd; return; }
     unsigned at = 0;
@@ -117,6 +120,13 @@ __attribute__((noinline)) static void picks_load(void)
     if (picks_n == page_cap) page_more = (r = next_entry(fd, &d, &at)) == 1;
     sys_close(fd);
     if (r < 0) { picks_n = 0; picks_error = r; }
+    if (opener && !listing_guard_error) {
+        struct nn_fileguard after;
+        listing_guard_error = sys_fileguard(dir, &after);
+        if (!listing_guard_error && (listed_dir.revision != after.revision ||
+            listed_dir.media != after.media || listed_dir.path_tag != after.path_tag ||
+            listed_dir.size != after.size)) listing_guard_error = SYS_EBUSY;
+    }
 }
 
 /* Restore the parent page and selected folder even when it was far down. */
@@ -152,21 +162,31 @@ static int new_menu(void)
         if (hit >= 0) choice = (unsigned)hit;
         if (key & GAME_UP) choice = 0;
         if (key & GAME_DOWN) choice = 1;
+        int footer = (mouse & NN_MOUSE_LEFT) && my >= 56 * 4;
         if ((key & (GAME_QUIT | GAME_LEFT)) || (mouse & NN_MOUSE_RIGHT) ||
-            ((mouse & NN_MOUSE_LEFT) && my >= 56 * 4)) return 0;
-        if ((key & GAME_A) || ((mouse & NN_MOUSE_LEFT) && hit >= 0))
+            (footer && mx >= 64 * 4)) return 0;
+        if ((key & GAME_A) || ((mouse & NN_MOUSE_LEFT) && hit >= 0) || footer)
             return choice ? NEW_FOLDER : NEW_FILE;
         menu_clear();
         menu_bar("New", 0);
         menu_row(0, !choice, ICON_FILE, "File", 0);
         menu_row(1, choice, ICON_FOLDER, "Folder", 0);
-        menu_footer("5 CREATE       1 BACK");
+        menu_footer("");
+        game_text(4, 58, "5 CREATE");
+        game_text(80, 58, "1 BACK");
         gray_show();
     }
 }
 
 enum { FM_BACK = 28, FM_NEW = 53, FM_DEL = 77, FM_NEXT = 101 };
 static unsigned fm_delete_key;
+
+static int displayable_name(const char *name)
+{
+    for (; *name; ++name)
+        if ((unsigned char)*name < ' ' || (unsigned char)*name > '~') return 0;
+    return 1;
+}
 
 static void fm_watch(const struct nn_input_event *ev, unsigned action, uint32_t at)
 {
@@ -178,36 +198,31 @@ static void fm_watch(const struct nn_input_event *ev, unsigned action, uint32_t 
 
 static int delete_menu(const char *name)
 {
-    /* Use all 124 text pixels so a maximum-length name is not abbreviated. */
-    char label[NN_NAME_MAX];
-    unsigned n = 0;
-    for (; name[n] && n + 1 < sizeof label; ++n) {
-        unsigned c = (unsigned char)name[n];
-        label[n] = c >= ' ' && c <= '~' ? (char)c : '?';
-    }
-    label[n] = 0;
+    enum { DELETE_X = 32, DELETE_Y = 42, DELETE_W = 64, DELETE_H = 13 };
     for (;;) {
         unsigned key = game_pressed();
         int mouse = menu_input();
-        int button = mx >= 32 * 4 && mx < 96 * 4 && my >= 42 * 4 && my < 55 * 4;
+        int button = mx >= DELETE_X * 4 && mx < (DELETE_X + DELETE_W) * 4 &&
+                     my >= DELETE_Y * 4 && my < (DELETE_Y + DELETE_H) * 4;
         if ((key & (GAME_QUIT | GAME_LEFT)) || (mouse & NN_MOUSE_RIGHT) ||
             ((mouse & NN_MOUSE_LEFT) && my >= 56 * 4)) return 0;
         if ((key & GAME_A) || ((mouse & NN_MOUSE_LEFT) && button)) return 1;
         menu_clear();
         menu_bar("Delete file?", 0);
-        game_text(2, 22, label);
+        game_text(2, 22, name);
         game_text(2, 34, "This cannot be undone.");
         game_text(48, 47, "5 DELETE");
-        shade(32, 42, 96, 55, button ? 2 : 1, AROUND);
+        shade(DELETE_X, DELETE_Y, DELETE_W, DELETE_H, button ? 2 : 1, AROUND);
         menu_footer(" 1 CANCEL");
         gray_show();
     }
 }
 
-/* Never delete directories, device nodes, or the USB recovery journal. A
- * directory handle guards against an unplug/remount during confirmation. */
+/* The kernel compares the guard and deletes only a regular file in one
+ * filesystem request. The listing must still represent that same media. */
 __attribute__((noinline)) static int delete_selected(const char *name)
 {
+    if (listing_guard_error) return listing_guard_error;
     char path[NN_PATH_MAX];
     unsigned len = (unsigned)strlen(dir), n = (unsigned)strlen(name);
     if (len + !!dir[1] + n >= sizeof path) return SYS_ENAMETOOLONG;
@@ -217,34 +232,20 @@ __attribute__((noinline)) static int delete_selected(const char *name)
     memcpy(path + len, name, n + 1);
     if (!strcmp(path, "/home/.usbedit") || nn_under_mount(path, "/dev", 4) ||
         nn_under_mount(path, "/proc", 5)) return SYS_EROFS;
-    int usb = nn_under_usb(path), fd = -1;
-    struct nn_stat old, now;
-    int e = sys_stat(path, &old);
+    struct nn_fileguard file;
+    int e = sys_fileguard(path, &file);
     if (e < 0) return e;
-    if (old.type != NN_TYPE_FILE) return SYS_EISDIR;
-    if (usb) {
-        fd = sys_open(dir, O_RDONLY | O_DIRECTORY);
-        if (fd < 0) return fd;
-    }
-    if (delete_menu(name)) {
-        if (usb) {
-            struct nn_dirent first;
-            e = sys_readdir(fd, &first);
-            if (e >= 0) {
-                /* Do not delete any part of a pending USB save. */
-                int j = sys_stat("/home/.usbedit", &now);
-                e = j == SYS_ENOENT ? 0 : j < 0 ? j : SYS_EBUSY;
-            }
-        }
-        if (!e) e = sys_stat(path, &now);
-        if (!e && (now.type != NN_TYPE_FILE || now.size != old.size)) e = SYS_EBUSY;
-        if (!e) {
-            e = sys_unlink(path);
-            if (!e) e = 1;
-        }
-    }
-    if (fd >= 0) sys_close(fd);
-    return e;
+    if (file.revision != listed_dir.revision || file.media != listed_dir.media) return SYS_EBUSY;
+    if (!delete_menu(name)) return 0;
+    e = sys_mutate(path, 0, &file, nn_under_usb(path) ? NN_MUTATE_NO_JOURNAL : 0);
+    return e < 0 ? e : 1;
+}
+
+static void mutation_error(int e)
+{
+    if (e == SYS_ENOSYS) say("UPDATE FIRMWARE", 1800u);
+    else if (e == SYS_EBUSY) say("RECHECK FOLDER OR USB", 1800u);
+    else { error_note(cut2, e); say(cut2, 1800u); }
 }
 
 /* Including New, return only after releasing the listing. */
@@ -296,11 +297,13 @@ __attribute__((noinline)) static int browse(void)
         int del = (pressed & GAME_NEXT) || fm_delete_key || (footer && fx >= FM_DEL && fx < FM_NEXT);
         fm_delete_key = 0;
         if (can_delete && del) {
-            int e = delete_selected(picks + pick_at[sel - fixed] + 1);
-            if (e == SYS_EBUSY && nn_under_usb(dir)) say("CHECK USB OR RECOVERY", 1800u);
-            else if (e < 0) { error_note(cut2, e); say(cut2, 1800u); }
-            else if (e) {
-                say("FILE DELETED", 1800u);
+            const char *name = picks + pick_at[sel - fixed] + 1;
+            if (!displayable_name(name)) { say("NAME NOT DISPLAYABLE", 1800u); continue; }
+            int e = delete_selected(name);
+            if (e < 0) mutation_error(e);
+            if (e == SYS_EBUSY || e == SYS_ENOENT || e > 0) {
+                if (e > 0) say("FILE DELETED", 1800u);
+                else sel = top = 0;
                 picks_load();
                 if (page_first && !picks_n && !picks_error) { page_first -= page_cap; picks_load(); }
                 sel = (unsigned)clamp((int)sel, (int)(fixed + picks_n) - 1);
@@ -436,6 +439,7 @@ __attribute__((noinline)) static void launch_media(void)
  * bounded result fits in one pipe; read one extra byte to reject overflow. */
 __attribute__((noinline)) static int create_entry(int folder)
 {
+    if (listing_guard_error) return listing_guard_error;
     int ends[2], status = 0;
     int e = sys_pipe(ends);
     if (e < 0) return e;
@@ -475,12 +479,10 @@ __attribute__((noinline)) static int create_entry(int folder)
     memcpy(path, dir, len);
     if (slash) path[len++] = '/';
     memcpy(path + len, name, n);
+    if (!strcmp(path, "/home/.usbedit")) return SYS_EROFS;
     /* The USB driver checks FAT 8.3 names and case. */
-    if (folder) e = sys_mkdir(path);
-    else {
-        e = sys_open(path, O_WRONLY | O_CREAT | O_EXCL);
-        if (e >= 0) e = sys_close(e);
-    }
+    e = sys_mutate(path, 0, &listed_dir, folder ? NN_MUTATE_MKDIR : NN_MUTATE_CREATE);
+    if (!folder && e >= 0) e = sys_close(e);
     if ((e == SYS_ENAMETOOLONG || e == SYS_EINVAL) &&
         (!strcmp(dir, "/usb") || !strncmp(dir, "/usb/", 5))) {
         say("USB NEEDS 8.3 NAME", 1800u);
@@ -542,7 +544,7 @@ int cmd_picker(int argc, char **argv)
         if (status == BROWSE_ERROR) return error(errstr(picks_error));
         if (status == NEW_FILE || status == NEW_FOLDER) {
             int e = create_entry(status == NEW_FOLDER);
-            if (e < 0) { error_note(cut2, e); say(cut2, 1800u); }
+            if (e < 0) mutation_error(e);
             else if (e) say(status == NEW_FOLDER ? "FOLDER CREATED" : "FILE CREATED", 1800u);
             continue;
         }

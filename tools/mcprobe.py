@@ -384,7 +384,7 @@ def synth():
     out += packet(0x21, struct.pack('>ii?H', 3, -4, False, 0x0010) + string(column(0x0010, False, True, noise)))
     out += packet(0x21, struct.pack('>ii?H', -7, -7, True, 0) + string(b''))
     heads, data = b'', b''
-    cols = [(10, 10, 1), (-10, 11, 3), (12, -2147483648, 0x8000), (2147483647, 0, 1)]
+    cols = [(10, 10, 1), (-10, 11, 3), (12, -32768, 0x8000), (32767, 0, 1)]
     for cx, cz, mask in cols:
         heads += struct.pack('>iiH', cx, cz, mask)
         data += column(mask, True, True, noise)

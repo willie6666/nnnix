@@ -143,10 +143,10 @@ PROG_SRCS_ping = bin/ping.c lib/dns.c
 PROG_SRCS_mkfile = user/fileutil.c
 PROG_SRCS_sum = user/fileutil.c
 PROG_SRCS_sysctl = user/sysctl.c
-PROG_SRCS_netstat = user/netutil.c lib/time.c lib/dns.c
-PROG_SRCS_nc = user/netutil.c lib/time.c lib/dns.c
-PROG_SRCS_ntpdate = user/netutil.c lib/time.c lib/dns.c
-PROG_SRCS_date = user/netutil.c lib/time.c lib/dns.c
+PROG_SRCS_netstat = user/netutil.c lib/dns.c
+PROG_SRCS_nc = user/netutil.c lib/dns.c
+PROG_SRCS_ntpdate = user/netutil.c lib/dns.c
+PROG_SRCS_date = user/netutil.c lib/time.c
 PROG_SRCS_snake = bin/snake.c bin/game.c
 PROG_SRCS_tetris = bin/tetris.c bin/game.c
 PROG_SRCS_flappy = bin/flappy.c bin/game.c
@@ -192,6 +192,10 @@ build/prog/main_%.o: bin/main.c
 build/prog/user/%.o: user/%.c
 	@mkdir -p $(@D)
 	$(CLANG) $(PROG_CFLAGS) -DNNNIX_PROGRAM -MMD -MP -c $< -o $@
+# The date command still needs text parsing. Calendar conversion and formatting
+# are already in the firmware's nn_lib table, reached through crt0.
+build/prog/lib/time.o: PROG_CFLAGS += -DNNNIX_TIME_PARSE_ONLY
+build/prog/lib/time.o: Makefile
 build/prog/lib/%.o: lib/%.c
 	@mkdir -p $(dir $@)
 	$(CLANG) $(PROG_CFLAGS) -MMD -MP -c $< -o $@

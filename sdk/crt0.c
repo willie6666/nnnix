@@ -67,6 +67,9 @@ int strncmp(const char *a, const char *b, size_t n) { return __nn_lib->strncmp(a
 char *strcpy(char *d, const char *s) { return __nn_lib->strcpy(d, s); }
 char *strchr(const char *s, int c) { return __nn_lib->strchr(s, c); }
 const char *errstr(int e) { return __nn_lib->errstr(e); }
+uint32_t nn_mktime(const struct nn_tm *t) { return __nn_lib->mktime(t); }
+void nn_gmtime(uint32_t t, struct nn_tm *out) { __nn_lib->gmtime(t, out); }
+void nn_format_time(uint32_t t, char *buf) { __nn_lib->format_time(t, buf); }
 void *malloc(size_t n) { return sys_alloc(n); }
 void free(void *p) { if (p) sys_free(p); }
 void exit(int code) { sys_exit(code); }

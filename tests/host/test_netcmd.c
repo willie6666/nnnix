@@ -5,6 +5,7 @@
 #include "../../lib/sys.h"
 #include "check.h"
 
+int cmd_date(int argc, char **argv);
 int cmd_nc(int argc, char **argv);
 int cmd_ping(int argc, char **argv);
 int cmd_ntpdate(int argc, char **argv);
@@ -160,6 +161,13 @@ int main(void)
         char *args[] = { "ping", "-c", (char *)bad[j], "198.18.0.1" };
         CHECK_EQ_INT(invoke(0, OK, 4, args), 2); CHECK_EQ_INT(sockets, 0);
     }
+    char *date[] = { "date", "-u", "-s", "2030-01-02T03:04:05" };
+    CHECK_EQ_INT(cmd_date(2, date), 0);    /* print current UTC time */
+    CHECK_EQ_INT(cmd_date(4, date), 0);
+    CHECK_EQ_INT(clock_set, 1893553445u);
+    date[3] = "2030-02-29T03:04:05";
+    CHECK_EQ_INT(cmd_date(4, date), 1);
+    CHECK_EQ_INT(clock_set, 1893553445u); /* invalid date leaves RTC alone */
     char *ntp[] = { "ntpdate", "web.test" };
     CHECK_EQ_INT(invoke(1, FORGED, 2, ntp), 0);
     CHECK_EQ_INT(clock_set, 1893553445u); CHECK_EQ_INT(queries, 1); CHECK_EQ_INT(writes, 1);

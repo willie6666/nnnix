@@ -2,6 +2,8 @@
 /* Civil date <-> day number after Howard Hinnant's public-domain algorithms. */
 #include "time.h"
 
+#ifndef NNNIX_TIME_PARSE_ONLY
+
 static uint32_t days_from_civil(uint32_t y, uint32_t m, uint32_t d)
 {
     y -= m <= 2;
@@ -33,6 +35,8 @@ void nn_gmtime(uint32_t t, struct nn_tm *out)
     out->mon = (uint8_t)(mp < 10u ? mp + 3u : mp - 9u);
     out->year = (uint16_t)(yoe + era * 400u + (out->mon <= 2u));
 }
+
+#endif
 
 static const char *number(const char *s, unsigned digits, unsigned *out)
 {
@@ -68,6 +72,7 @@ int nn_parse_time(const char *s, uint32_t *out)
     return 0;
 }
 
+#ifndef NNNIX_TIME_PARSE_ONLY
 __attribute__((noinline)) static char *two(char *p, unsigned v) { p[0] = (char)('0' + v / 10u); p[1] = (char)('0' + v % 10u); return p + 2; }
 
 void nn_format_time(uint32_t t, char *buf)
@@ -82,3 +87,4 @@ void nn_format_time(uint32_t t, char *buf)
     *p++ = ':'; p = two(p, tm.sec);
     *p = 0;
 }
+#endif

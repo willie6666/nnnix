@@ -16,6 +16,7 @@ static void (*entry)(void *);
 static void *arg;
 static const char request[] = "PUT /home/result HTTP/1.0\r\nContent-Length: 2\r\n\r\nOK";
 static char reserved[32];
+static int fail_spawn, fast_close;
 static int attempts, do_close, renamed, responded;
 void *kmalloc(size_t n) { return malloc(n); }
 void kfree(void *p) { free(p); }
@@ -35,6 +36,7 @@ struct task *task_spawn(const char *name, void (*fn)(void *), void *a,
                         uint32_t stack, uint8_t prio, int flags)
 {
     (void)name; (void)stack; (void)prio; (void)flags;
+    if (fail_spawn) return 0;
     entry = fn; arg = a; return &worker;
 }
 int task_join(struct task *t, uint32_t *ms) { (void)t; (void)ms; return 0; }
@@ -51,7 +53,8 @@ int net_send(int sn, const void *p, uint32_t n)
     ++responded;
     return (int)n;
 }
-void net_close(int sn) { CHECK_EQ_INT(sn, NET_SOCK_HTTP); }
+void net_close(int sn) { CHECK(!fail_spawn); CHECK_EQ_INT(sn, NET_SOCK_HTTP); }
+void w5500_close(int sn) { CHECK_EQ_INT(sn, NET_SOCK_HTTP); ++fast_close; }
 int w5500_tcp_listen(int sn, uint16_t port)
 {
     CHECK_EQ_INT(sn, NET_SOCK_HTTP);
@@ -68,6 +71,7 @@ int vfs_open(const char *path, int flags)
     strcpy(reserved, path);
     return 4;
 }
+int vfs_lseek(int fd, int32_t off, int whence) { (void)fd; (void)off; (void)whence; CHECK(0); return SYS_EIO; }
 int vfs_read(int fd, void *p, uint32_t n) { (void)fd; (void)p; (void)n; CHECK(0); return SYS_EIO; }
 int vfs_write(int fd, const void *p, uint32_t n)
 {
@@ -87,6 +91,10 @@ int vfs_rename(const char *from, const char *to)
 }
 int main(void)
 {
+    fail_spawn = 1;
+    httpd_poll();
+    CHECK_EQ_INT(fast_close, 1);
+    fail_spawn = 0;
     httpd_poll();
     CHECK(entry != 0);
     if (entry) entry(arg);

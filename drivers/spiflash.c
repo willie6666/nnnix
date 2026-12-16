@@ -31,9 +31,10 @@ static int finished(void)
 
 static uint8_t xfer(uint8_t v)
 {
+    if (timed_out) return 0;
     SPI_TX0(SPI2_BASE) = v;
     SPI_CNTRL(SPI2_BASE) = BIT(2) | (8u << 3) | 1u;
-    finished();
+    if (!finished()) return 0;
     return (uint8_t)SPI_RX0(SPI2_BASE);
 }
 
@@ -51,10 +52,12 @@ static int wait_ready(uint32_t timeout_ms)
 {
     uint32_t start = jiffies;
     for (;;) {
+        if (timed_out) return -1;
         cs(1);
         xfer(CMD_READ_STATUS);
         uint8_t status = xfer(0);
         cs(0);
+        if (timed_out) return -1;
         if (!(status & 1u)) return 0;           /* BUSY clear */
         if (jiffies - start > timeout_ms) return -1;
         if (timeout_ms > 10u) msleep(1);        /* erases take tens of ms: let others run */
@@ -119,14 +122,17 @@ int spiflash_read(uint32_t addr, void *buf, uint32_t n)
     timed_out = 0;
     cs(1);
     command_addr(CMD_READ, addr);
-    for (; n >= 4u; n -= 4u, p += 4) {
+    for (; !timed_out && n >= 4u; n -= 4u, p += 4) {
         SPI_TX0(SPI2_BASE) = 0;
         SPI_CNTRL(SPI2_BASE) = BIT(2) | 1u;
-        finished();
+        if (!finished()) break;
         uint32_t w = SPI_RX0(SPI2_BASE);
         p[0] = (uint8_t)(w >> 24); p[1] = (uint8_t)(w >> 16); p[2] = (uint8_t)(w >> 8); p[3] = (uint8_t)w;
     }
-    while (n--) *p++ = xfer(0);
+    while (!timed_out && n--) {
+        uint8_t v = xfer(0);
+        if (!timed_out) *p++ = v;
+    }
     cs(0);
     return timed_out ? -1 : 0;
 }
@@ -140,7 +146,7 @@ int spiflash_program(uint32_t addr, const void *buf, uint32_t n)
         simple(CMD_WRITE_ENABLE);
         cs(1);
         command_addr(CMD_PAGE_PROGRAM, addr);
-        for (uint32_t i = 0; i < chunk; ++i) xfer(p[i]);
+        for (uint32_t i = 0; i < chunk && !timed_out; ++i) xfer(p[i]);
         cs(0);
         if (wait_ready(10) || timed_out) return -1;   /* page program: 0.7 ms typical, 3 ms max */
         addr += chunk; p += chunk; n -= chunk;

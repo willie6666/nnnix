@@ -424,7 +424,7 @@ void diag_poll(void)
     }
     if (listener_poll(&listener, 1) && w5500_rx_available(SOCK) >= 6) {
         worker = task_spawn("diag", diag_worker, 0, 1152, 3, 0);   /* peak 768 B measured */
-        if (!worker) { kprintf("diag: no task slot\n"); w5500_disconnect(SOCK, 500); }
+        if (!worker) { kprintf("diag: no task slot\n"); w5500_close(SOCK); }
     }
 }
 

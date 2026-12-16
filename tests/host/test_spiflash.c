@@ -44,7 +44,7 @@ int main(void)
 {
     stalled = 1;
     spiflash_init();
-    CHECK_EQ_INT(spiflash_timeouts(), 5);
+    CHECK_EQ_INT(spiflash_timeouts(), 1);
     CHECK_EQ_INT(spiflash_size(), 0);
     CHECK_EQ_INT(spiflash_jedec_id(), 0);
     CHECK_EQ_INT(probes, 0);
@@ -62,6 +62,15 @@ int main(void)
     CHECK_EQ_INT(spiflash_jedec_id(), 0xef4015u);
     CHECK_EQ_INT(spiflash_probe_size(), spiflash_size());
     CHECK_EQ_INT(probes, 2);
+    CHECK_EQ_INT(select, 1);
+    uint8_t buf[64];
+    stalled = 1;
+    CHECK_EQ_INT(spiflash_read(0, buf, sizeof buf), -1);
+    CHECK_EQ_INT(spiflash_timeouts(), 2);
+    CHECK_EQ_INT(spiflash_program(0, buf, sizeof buf), -1);
+    CHECK_EQ_INT(spiflash_timeouts(), 3);
+    CHECK_EQ_INT(spiflash_erase_sector(0), -1);
+    CHECK_EQ_INT(spiflash_timeouts(), 4);
     CHECK_EQ_INT(select, 1);
     return check_summary("test_spiflash");
 }

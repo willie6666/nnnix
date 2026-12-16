@@ -91,7 +91,11 @@ static void download(struct transfer *t)
     if (e || st.type != NN_TYPE_FILE) { response(e ? file_error(e) : 403, 0); return; }
     int fd = vfs_open(t->req.path, O_RDONLY);
     if (fd < 0) { response(file_error(fd), 0); return; }
-    uint32_t left = st.size;
+    int end = vfs_lseek(fd, 0, SEEK_END);
+    if (end < 0 || vfs_lseek(fd, 0, SEEK_SET) != 0) {
+        vfs_close(fd); response(500, 0); return;
+    }
+    uint32_t left = (uint32_t)end;
     if (response(200, left) >= 0) while (left) {
         uint32_t n = left < sizeof t->rx ? left : sizeof t->rx;
         e = vfs_read(fd, t->rx, n);
@@ -168,5 +172,5 @@ void httpd_poll(void)
         memset(t, 0, sizeof *t);
         worker = task_spawn("httpd", serve, t, 1152, 5, 0);   /* peak below 840 B measured */
     }
-    if (!worker) { kfree(t); net_close(HTTP_SOCKET); }
+    if (!worker) { kfree(t); w5500_close(HTTP_SOCKET); }
 }

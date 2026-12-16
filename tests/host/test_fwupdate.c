@@ -30,6 +30,9 @@ int vfs_read(int fd, void *buf, uint32_t n)
     return n;
 }
 int vfs_in_fsd(int (*fn)(void *), void *ctx) { return fn(ctx); }
+static uint32_t capacity = FW_IMAGE_ADDR + FW_IMAGE_MAX;
+uint32_t spiflash_probe_size(void) { return capacity; }
+int rootfs_legacy(void) { return 0; }
 int spiflash_erase_sector(uint32_t addr)
 {
     memset(slot + addr - FW_RECORD_ADDR, 0xff, SPIFLASH_SECTOR);
@@ -72,6 +75,10 @@ int main(void)
     CHECK_EQ_INT(erases, 0);
     CHECK_EQ_INT(slot[0], 0x55);
     short_read = 0;
+    capacity = FW_IMAGE_ADDR;
+    CHECK_EQ_INT(stage("/home/update.bin", buf), SYS_ENOSPC);
+    CHECK_EQ_INT(erases, 0);
+    capacity = FW_IMAGE_ADDR + FW_IMAGE_MAX;
     CHECK_EQ_INT(stage("/home/update.bin", buf), 0);
     CHECK_EQ_INT(erases, 2);
     memcpy(&r, slot, sizeof r);

@@ -99,7 +99,8 @@ int rootfs_mount(struct mount *m)
     if (!e) { mounted_now(fs_bytes(size)); return 0; }
     cfg.block_count = 0;                             /* whatever the superblock says */
     if (!lfs_mount(&lfs, &cfg)) {
-        if (lfs.block_count * SPIFLASH_SECTOR > fs_bytes(size)) {
+        if (lfs.block_count > fs_bytes(size) / SPIFLASH_SECTOR &&
+            lfs.block_count <= size / SPIFLASH_SECTOR) {
             legacy = 1;
             kprintf("rootfs: this file system covers the firmware update area; back up files, then mkfs /\n");
             mounted_now(lfs.block_count * SPIFLASH_SECTOR);

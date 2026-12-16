@@ -25,6 +25,10 @@ struct job { int op; uint32_t addr; void *buf; uint32_t n; };
 static int flash_job(void *ctx)
 {
     struct job *j = ctx;
+    uint32_t size = spiflash_probe_size();
+    if (!size) return SYS_ENODEV;
+    if (j->addr > size || j->n > size - j->addr ||
+        (j->op != READ && rootfs_legacy())) return SYS_ENOSPC;
     switch (j->op) {
     case ERASE:
         for (uint32_t a = j->addr; a < j->addr + j->n; a += SPIFLASH_SECTOR)

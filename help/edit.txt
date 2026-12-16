@@ -10,5 +10,7 @@ offers 9 Save and exit, 5 Discard, or 1 Back to editing.
 Internal files save atomically. Nothing is written until Save; exiting with
 unsaved edits asks before discarding. USB saves verify a new copy first, then journal the swap. The .BAK is
 deleted only after the replacement is read back. After an interrupted
-save, reconnect the same USB and reopen File Manager (or run edit --recover). Supports
-printable ASCII and LF, up to 1024 bytes and 95 characters per line.
+save, reconnect the same USB and reopen File Manager (or run edit --recover).
+If USB RENAME REFUSED appears, press 6 COPY /HOME to save and open a new
+internal /home/editNN.txt without replacing the USB file or another copy.
+Supports printable ASCII and LF, up to 1024 bytes and 95 characters per line.

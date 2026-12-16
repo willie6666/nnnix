@@ -241,6 +241,8 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         if (create && (n == SYS_MKDIR || (n == SYS_OPEN && (b & O_CREAT))) &&
             getenv("NNNIX_SIM_CREATE_RO")) return SYS_EROFS;
         if (n == SYS_RENAME && getenv("NNNIX_SIM_EDIT_FAIL_SAVE")) return SYS_EIO;
+        if (n == SYS_RENAME && getenv("NNNIX_SIM_EDIT_REFUSE_SOURCE") && !strcmp((const char *)a, "/usb/slide/README.txt"))
+            return SYS_ENOTSUP;
     }
     if (n == SYS_EXEC) {
         const struct nn_exec *ex = (const struct nn_exec *)a;

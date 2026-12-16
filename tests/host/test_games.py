@@ -489,7 +489,7 @@ check(r.returncode == 1 and (create_dir / 'mouse folder').is_dir(), f'File Manag
 
 def edit_cmd(*steps, path='/files/test.txt', **settings):
     env = dict(os.environ, NNNIX_SIM_EDIT='1', NNNIX_SIM_NO_TRAILER='1', **settings)
-    return subprocess.run([BUILD / 'sim_edit', *steps, '--', path], env=env, capture_output=True, timeout=5)
+    return subprocess.run([BUILD / 'sim_edit', '-o', pickerboard, *steps, '--', path], env=env, capture_output=True, timeout=5)
 
 edit_doc = pickerboard / 'files' / 'test.txt'
 edit_doc.write_bytes(b'first\nsecond\n')
@@ -538,6 +538,26 @@ r = edit_cmd('100:enter', '330:dy=112', '380:dx=68', '470:mouse', '650:pad1',
              NNNIX_SIM_EDIT_RESULT='mouse saved')
 check((r.returncode, usb_doc.read_bytes()) == (0, b'mouse saved\n'),
       f'clicking the centered Save button stores USB text: {r}')
+
+
+# A refused rename never overwrites USB or a previously saved copy.
+prior_copy = pickerboard / 'home' / 'edit00.txt'
+prior_copy.write_bytes(b'keep prior copy')
+new_copy = pickerboard / 'home' / 'edit01.txt'
+refused = dict(path='/usb/slide/README.txt', NNNIX_SIM_EDIT_REFUSE_SOURCE='1',
+               NNNIX_SIM_EDIT_INITIAL='mouse saved', NNNIX_SIM_EDIT_RESULT='save copy')
+r = edit_cmd('100:enter', '350:pad1', '500:pad9', '750:pad1', '950:pad1', '1100:pad5', **refused)
+check(r.returncode == 0 and not new_copy.exists() and usb_doc.read_bytes() == b'mouse saved\n',
+      f'Going back from a refused overwrite retains the original and makes no copy: {r}')
+r = edit_cmd('100:enter', '350:pad1', '500:pad9', '750:pad6', '950:pad1', **refused)
+check(r.returncode == 0 and new_copy.exists() and new_copy.read_bytes() == b'save copy\n' and
+      prior_copy.read_bytes() == b'keep prior copy' and usb_doc.read_bytes() == b'mouse saved\n' and
+      not (pickerboard / 'home' / '.usbedit').exists(),
+      f'A refused overwrite can save and switch to a fresh internal copy using keypad 6: {r}')
+mouse_copy = pickerboard / 'home' / 'edit02.txt'
+r = edit_cmd('100:enter', '400:pad9', '550:dy=112', '600:dx=68', '710:mouse', '950:pad1', **refused)
+check(r.returncode == 0 and mouse_copy.exists() and mouse_copy.read_bytes() == b'save copy\n' and usb_doc.read_bytes() == b'mouse saved\n',
+      f'A refused overwrite can save and switch to a fresh internal copy using mouse: {r}')
 
 
 # Files past the old 200-entry limit are selectable, even when page ordering

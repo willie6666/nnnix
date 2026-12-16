@@ -224,6 +224,22 @@ int main(void)
     CHECK(extension(".bak") >= 0 && lookup(TX) >= 0);
 
     initialise();
+    power_cut(4, 1);
+    put(TARGET, "changed after installation");
+    CHECK_EQ_INT(usbedit_recover(), SYS_EIO);
+    CHECK(has(TARGET, "changed after installation"));
+    CHECK(extension(".bak") >= 0 && lookup(TX) >= 0);
+
+    initialise();
+    power_cut(4, 1);
+    int owner = extension(".key");
+    CHECK(owner >= 0);
+    if (owner >= 0) file[owner].data[0] ^= 1;
+    CHECK_EQ_INT(usbedit_recover(), SYS_EBUSY);
+    CHECK(has(TARGET, NEW_DATA));
+    CHECK(extension(".bak") >= 0 && lookup(TX) >= 0);
+
+    initialise();
     put(TARGET, "changed before save");
     CHECK_EQ_INT(save(), SYS_EBUSY);
     CHECK(has(TARGET, "changed before save"));

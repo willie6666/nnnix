@@ -34,7 +34,7 @@ static const char *const dhcp[] = { "Static", "Seeking", "Request", "Bound", "Re
 
 static const char *menu_program(const struct menu *m)
 {
-    return m->page == APPS ? "/bin/play" : games[m->row];
+    return m->page == APPS ? (m->row == 3 ? "/bin/picker" : "/bin/play") : games[m->row];
 }
 
 void menu_worker(void *arg)
@@ -48,7 +48,10 @@ int menu_finish_load(const struct menu *m)
     const char *file = menu_program(m);
     char *argv[] = { (char *)file + 5, "-v", "7", "-k", 0 };
     int argc = 1;
-    if (m->page == APPS) argv[0] = "play-browser";
+    if (m->page == APPS) {
+        if (m->row == 3) { argv[1] = "--open"; argv[2] = "/"; argc = 3; }
+        else argv[0] = "play-browser";
+    }
     else if (!m->row) argc = 3 + slide_knob;
     struct nn_exec req = { file, argv, argc, -1, -1 };
     int pid = launch_finish(&req);
@@ -81,7 +84,7 @@ static int valid_ip(const struct nn_netcfg *c)
 
 static unsigned entries(unsigned page)
 {
-    return page == GAMES ? 5 : page == APPS ? 3 : 4;
+    return page == GAMES ? 5 : 4;
 }
 
 int menu_key(struct menu *m, int k)
@@ -159,7 +162,7 @@ int menu_key(struct menu *m, int k)
             break;
         }
         if (m->page == APPS) {
-            if (r == 0) return MENU_LOAD;
+            if (r == 0 || r == 3) return MENU_LOAD;
             m->page = r == 1 ? TIMER : KEYS;
             m->running = m->last_key = 0;
             m->timer.elapsed = 0;
@@ -545,15 +548,15 @@ size_t menu_render(const struct menu *m, uint8_t *pixels, uint8_t *hi, char *tex
     case GAMES: case APPS: {
         static const char *const list[][5] = {
             { "Slide", "Snake", "Tetris", "Flappy", "Vox" },
-            { "Video Player", "Stopwatch", "Key tester" }
+            { "Video Player", "Stopwatch", "Key tester", "File Manager" }
         };
         static const char *const info[][5] = {
             { ".nns", "Arcade", "Blocks", "Arcade", "MC 1.8" },
-            { ".nnv", "Timer", "1-9" }
+            { ".nnv", "Timer", "1-9", ".nnv/.nns" }
         };
         int i = m->page == APPS, first = i ? 0 : m->first;
         header(c, tiles[m->tile], "QUICK START");
-        for (int j = 0; j < 4 - i; j++) row(c, j, first + j == (int)r, list[i][first + j], info[i][first + j]);
+        for (int j = 0; j < 4; j++) row(c, j, first + j == (int)r, list[i][first + j], info[i][first + j]);
         if (!i) {                     /* five games, four rows: a scroll bar */
             c->ink = LIGHT;
             box(c, 126, 12, 2, 44, 0);

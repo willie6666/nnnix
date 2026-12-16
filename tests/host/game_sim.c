@@ -81,8 +81,9 @@ static int editor_status = -1;
 #ifdef SIM_VIDEO_PARENT
 static int video_status = -1, input_block;
 #endif
+static int lcd_open, input_open;
 #if defined(SIM_SLIDE_PARENT) || defined(SIM_VOX_EXTERNAL)
-static int lcd_open, input_open, picker_active, picker_argc, search_child;
+static int picker_active, picker_argc, search_child;
 static char *picker_argv[13];
 static uint8_t result_pipe[128];
 static unsigned pipe_used;
@@ -203,6 +204,19 @@ volatile uint32_t *host_reg(uint32_t addr)
 
 intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
 {
+    if (n == SYS_EXEC) {
+        const struct nn_exec *ex = (const struct nn_exec *)a;
+        if (getenv("NNNIX_SIM_MEDIA") &&
+            (!strcmp(ex->path, "/bin/play") || !strcmp(ex->path, "/bin/slide"))) {
+            if (lcd_open || input_open || tone) return SYS_EBUSY;
+            int slide = !strcmp(ex->path, "/bin/slide");
+            if (ex->fd_in != -1 || ex->fd_out != -1 || ex->argc != (slide ? 5 : 2) ||
+                strcmp(ex->argv[0], slide ? "slide" : "play-lcd") || !ex->argv[1] || ex->argv[1][0] != '/') return SYS_EINVAL;
+            fprintf(stderr, "media %s %s\n", ex->path, ex->argv[1]);
+            return 43;
+        }
+    }
+    if (n == SYS_WAIT && a == 43 && getenv("NNNIX_SIM_MEDIA")) { *(int *)b = 0; return 43; }
     switch (n) {
     case SYS_UPTIME:
         if (sock >= 0) {                     /* real time: the server does not wait */
@@ -254,20 +268,16 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         if (!strcmp((const char *)a, "/dev/seg")) return 17;
         char path[512];
         if (!strcmp((const char *)a, "/dev/input")) {
-#if defined(SIM_SLIDE_PARENT) || defined(SIM_VOX_EXTERNAL)
             if (input_open) return SYS_EBUSY;
             input_open = 1;
-#endif
 #ifdef SIM_VIDEO_PARENT
             input_block = !(b & O_NONBLOCK);
 #endif
             return FD_INPUT;
         }
         if (!strcmp((const char *)a, "/dev/lcd")) {
-#if defined(SIM_SLIDE_PARENT) || defined(SIM_VOX_EXTERNAL)
             if (lcd_open) return SYS_EBUSY;
             lcd_open = 1;
-#endif
             lcd_pos = 0; return FD_LCD;
         }
         if (!strcmp((const char *)a, "/dev/audio")) {
@@ -421,10 +431,8 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     }
 #endif
     case SYS_CLOSE:
-#if defined(SIM_SLIDE_PARENT) || defined(SIM_VOX_EXTERNAL)
         if (a == FD_LCD) lcd_open = 0;
         if (a == FD_INPUT) input_open = 0;
-#endif
         if (file_of(a)) { fclose(files[a - FD_FILE]); files[a - FD_FILE] = 0; }
         if (a == FD_DIR && dirp) { closedir(dirp); dirp = 0; }
         if (a == FD_AUDIO && audio) { fclose(audio); fclose(audio_log); audio = audio_log = 0; }

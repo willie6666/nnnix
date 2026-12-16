@@ -251,6 +251,12 @@ int main(void)
     CHECK_EQ_INT(m.last_key, 1);
     menu_key(&m, 10);
     screen("Video Player");
+    m.row = 3;
+    screen("File Manager");
+    CHECK_EQ_INT(menu_key(&m, 5), MENU_LOAD);
+    CHECK_EQ_INT(menu_finish_load(&m), 0);
+    CHECK(!strcmp(launch_path, "/bin/picker"));
+    CHECK_EQ_INT(launch_argc, 3);
     /* The mouse: the pointer selects what it is over, clicks and the wheel
      * stand for keys. */
     memset(&m, 0, sizeof m);

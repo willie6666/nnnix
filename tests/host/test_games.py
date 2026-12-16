@@ -412,6 +412,34 @@ def pick_cmd(*steps, args=(), **settings):
     return subprocess.run([BUILD / 'sim_picker', *steps, '--', *args], env=env, capture_output=True, timeout=5)
 
 
+# Refuse overlapping ownership and reopen the same folder after each child.
+media = pickerboard / 'usb'
+(media / 'video').mkdir(parents=True, exist_ok=True)
+(media / 'slide').mkdir(exist_ok=True)
+(media / 'video' / 'Clip.NnV').touch()
+(media / 'slide' / 'Tune.NNS').touch()
+(media / 'slide' / 'abc.txt').touch()
+for folder, expected in [
+    ('video', b'media /bin/play /usb/video/Clip.NnV\n'),
+    ('slide', b'media /bin/slide /usb/slide/Tune.NNS\n'),
+]:
+    steps = ['100:down', '200:enter']
+    if folder == 'slide': steps += ['300:down', '400:enter']
+    steps += ['500:down', '600:enter']
+    if folder == 'slide': steps += ['660:down', '720:enter']
+    steps += ['900:esc']
+    r = pick_cmd(*steps, args=['--open', f'/usb/{folder}'], NNNIX_SIM_MEDIA='1')
+    check((r.returncode, r.stdout, r.stderr) == (1, b'', expected * 2),
+          f'file manager launches and returns to {folder}: {r}')
+
+isolated = pickerboard / 'isolated'
+(isolated / 'usb' / 'video').mkdir(parents=True, exist_ok=True)
+(isolated / 'usb' / 'video' / 'Local.nnv').touch()
+r = pick_cmd('100:enter', '200:down', '300:enter', '400:down', '500:enter', '800:esc',
+             args=['--open'], NNNIX_SIM_ROOT=str(isolated), NNNIX_SIM_MEDIA='1')
+check((r.returncode, r.stdout, r.stderr) == (1, b'', b'media /bin/play /usb/video/Local.nnv\n'),
+      f'file manager starts at root and reaches USB via keypad: {r}')
+
 # Files past the old 200-entry limit are selectable, even when page ordering
 # follows the host's directory scan rather than filenames.
 huge = pickerboard / 'huge'

@@ -9,3 +9,7 @@ Prints the absolute path (newline, or NUL with -0). Cancel prints nothing.
 For large folders, use Next page and Previous page. The picker adjusts page size to available RAM. Each page is sorted; the pages follow directory order.
 
 --flat lists only files directly inside the given directory, without navigation to other directories.
+
+Apps > File Manager (picker --open [DIR]) browses files and opens .nnv
+with Video Player or .nns with Slide. It returns to the same folder and
+does not change or delete files.

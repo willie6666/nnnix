@@ -24,9 +24,19 @@ static int picks_error, page_more;
 #define PAGE_MAX 64u
 #define PICK_BYTES (NN_NAME_MAX + 2u)
 enum { ALL, FILES, DIRS };
-static unsigned mode, binary, flat;
+static unsigned mode, binary, flat, opener;
 static const char *suffix;
 static size_t suffix_len;
+
+/* File manager opens only the project's native media formats. */
+static const char *media_app(const char *name)
+{
+    size_t n = strlen(name);
+    if (n < 4 || name[n - 4] != '.' || lower(name[n - 3]) != 'n' ||
+        lower(name[n - 2]) != 'n') return 0;
+    int kind = lower(name[n - 1]);
+    return kind == 'v' ? "/bin/play" : kind == 's' ? "/bin/slide" : 0;
+}
 
 static int wanted(const struct nn_dirent *d)
 {
@@ -133,7 +143,6 @@ __attribute__((noinline)) static int browse(void)
 {
     unsigned sel = 0, top = 0;
     int result = -2;
-    note_until = sys_uptime();                              /* the path, not the menu's note */
     page_first = 0;
     for (page_cap = PAGE_MAX; page_cap; page_cap /= 2) {
         pick_at = sys_alloc(page_cap * (sizeof *pick_at + PICK_BYTES));
@@ -145,7 +154,7 @@ __attribute__((noinline)) static int browse(void)
         if (picks_error != SYS_ENOMEM) return 2;
     }
     if (!pick_at) { picks_error = SYS_ENOMEM; return 2; }
-    unsigned here = mode != FILES;
+    unsigned here = !opener && mode != FILES;
     menu_mouse_start();
     while (result == -2) {
         unsigned fixed = here + (!flat && !!dir[1]), prev = !!page_first && !picks_error;
@@ -175,7 +184,8 @@ __attribute__((noinline)) static int browse(void)
             else if (sel < extra) go = prev && sel == fixed ? 3 : 4;
             else {
                 const char *e = picks + pick_at[sel - extra];
-                if (strlen(dir) + strlen(e + 1) + 1 + !!dir[1] > NN_PATH_MAX) say("THE PATH IS TOO LONG", 1500u);
+                if (opener && *e != NN_TYPE_DIR && !media_app(e + 1)) say("NOT .NNV OR .NNS", 1500u);
+                else if (strlen(dir) + strlen(e + 1) + 1 + !!dir[1] > NN_PATH_MAX) say("THE PATH IS TOO LONG", 1500u);
                 else {
                     size_t l = strlen(dir);
                     if (dir[1]) dir[l++] = '/';
@@ -211,7 +221,7 @@ __attribute__((noinline)) static int browse(void)
         if (result == 1) break;
         menu_clear();
         if (page_first || page_more) nn_snprintf(cut, sizeof cut, "PAGE %u   %u ITEMS", page_first / page_cap + 1, picks_n);
-        menu_bar(flat ? "Files" : "Pick", (int32_t)(note_until - sys_uptime()) > 0 ? note :
+        menu_bar(flat || opener ? "Files" : "Pick", (int32_t)(note_until - sys_uptime()) > 0 ? note :
                  page_first || page_more ? cut : fit(cut, dir, 19, 1));
         for (unsigned r = 0; r < 4 && top + r < n; ++r) {
             unsigned i = top + r;
@@ -222,7 +232,7 @@ __attribute__((noinline)) static int browse(void)
             else {
                 const char *e = picks + pick_at[i - extra];
                 menu_row((int)r, sel == i, *e == NN_TYPE_DIR ? ICON_FOLDER : ICON_FILE, fit(cut2, e + 1, 14, 0),
-                         *e == NN_TYPE_DIR ? ">" : "Pick");
+                         *e == NN_TYPE_DIR ? ">" : opener ? "Open" : "Pick");
             }
         }
         if (picks_error) {
@@ -234,7 +244,7 @@ __attribute__((noinline)) static int browse(void)
                     !n ? "1 CANCEL" : sel < extra ?
                     (here && !sel ? "5 PICK THIS   1 CANCEL" :
                      sel < fixed ? "5 GO UP   1 CANCEL" : "5 PAGE   1 CANCEL") :
-                    picks[pick_at[sel - extra]] == NN_TYPE_DIR ? "5 OPEN   4 UP   1 CANCEL" : "5 PICK   4 UP   1 CANCEL");
+                    picks[pick_at[sel - extra]] == NN_TYPE_DIR || opener ? "5 OPEN   4 UP   1 CANCEL" : "5 PICK   4 UP   1 CANCEL");
         gray_show();
     }
     picks_free();
@@ -250,16 +260,35 @@ static int error(const char *s)
     return 2;
 }
 
+/* The browser has already released its listing, input, LCD and framebuffer.
+ * Retain only the path and its small image while the child owns the devices. */
+__attribute__((noinline)) static void launch_media(void)
+{
+    const char *app = media_app(dir);
+    if (!app) return;
+    int slide = app[5] == 's';
+    char *argv[] = { slide ? "slide" : "play-lcd", dir, "-v", "7", "-k", 0 };
+    struct nn_exec req = { app, argv, slide ? 5 : 2, -1, -1 };
+    int pid = sys_exec(&req), status = 0;
+    if (pid > 0) {
+        int result;
+        while ((result = sys_wait(pid, &status, NN_FOREVER)) == SYS_EINTR) sys_kill(pid);
+        if (result < 0 || (status && status != 130)) say("PLAYER EXITED", 1800u);
+    } else say("CANNOT OPEN PLAYER", 1800u);
+    dir_up();                         /* back in the folder, not at filesystem root */
+}
+
 int cmd_picker(int argc, char **argv)
 {
     const char *start = 0;
     int options = 1;
     mode = ALL;
-    binary = flat = 0;
+    binary = flat = opener = 0;
     suffix_len = 0;
     for (int i = 1; i < argc; ++i) {
         const char *opt = argv[i];
         if (options && !strcmp(opt, "--")) options = 0;
+        else if (options && !strcmp(opt, "--open")) opener = 1;
         else if (options && !strcmp(opt, "-0")) binary = 1;
         else if (options && !strcmp(opt, "-f") && mode != DIRS) mode = FILES;
         else if (options && !strcmp(opt, "--flat") && mode != DIRS) { mode = FILES; flat = 1; }
@@ -271,18 +300,26 @@ int cmd_picker(int argc, char **argv)
         } else if (start || (options && opt[0] == '-')) goto usage;
         else { start = opt; options = 0; }
     }
-    if (nn_normalize(start ? start : ".", dir) ||
+    if (opener && (binary || mode != ALL || suffix_len)) goto usage;
+    if (nn_normalize(start ? start : opener ? "/" : ".", dir) ||
         (!binary && (strchr(dir, '\r') || strchr(dir, '\n'))))
         return error("picker: invalid starting directory");
-    if (game_open(0)) return error("picker: cannot open input/display");
-    int status = browse();
-    gray_off();
-    game_close();
-    if (status == 2) return error(errstr(picks_error));
-    if (status) return status;
+    note_until = sys_uptime();
+    for (;;) {
+        if (game_open(0)) return error("picker: cannot open input/display");
+        int status = browse();
+        gray_off();
+        game_close();
+        if (status == 2) return error(errstr(picks_error));
+        if (status || !opener) {
+            if (status) return status;
+            break;
+        }
+        launch_media();
+    }
     size_t len = strlen(dir);
     if (!binary) dir[len] = '\n';
     return nn_write_all(1, dir, len + 1) < 0 ? 2 : 0;
 usage:
-    return error("usage: picker [-0] [-f|-d|--flat] [-e SUFFIX] [DIR]");
+    return error("usage: picker [-0] [-f|-d|--flat] [-e SUFFIX] [DIR] | picker --open [DIR]");
 }

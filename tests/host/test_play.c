@@ -11,6 +11,8 @@ int video_browser(void) { return 42; }
 static uint8_t nnv[NNV_HEADER + 2 * (NNV_RECORD + NNV_FRAME)] =
     {'N', 'N', 'V', '1', 128, 0, 64, 0, 1, 0, 0, 0, NNV_LOOP};
 static unsigned end, offset, shown, input, alloc, lcd, file, delay, tty, fail_input, reads;
+static unsigned allocations, claims, cap, needs_lcd, fail_lcd;
+static intptr_t alloc_size[3];
 
 const char *errstr(int n) { (void)n; return "test error"; }
 
@@ -21,11 +23,23 @@ intptr_t host_syscall(int op, intptr_t a, intptr_t b, intptr_t c)
     case SYS_SLEEP: delay += (unsigned)a; return 0;
     case SYS_ISATTY: return tty;
     case SYS_LSEEK: return SYS_EINVAL;   /* stdin may be a pipe */
-    case SYS_ALLOC: ++alloc; return (intptr_t)malloc((size_t)a);
+    case SYS_ALLOC:
+        CHECK(allocations < 3);
+        if (allocations < 3) alloc_size[allocations] = a;
+        ++allocations;
+        if ((cap && (unsigned)a > cap) || (needs_lcd && !lcd)) return 0;
+        ++alloc;
+        return (intptr_t)malloc((size_t)a);
     case SYS_FREE: --alloc; free((void *)a); return 0;
     case SYS_OPEN:
         if (!strcmp((const char *)a, "/pic.nnv")) { ++file; return 3; }
-        if (!strcmp((const char *)a, "/dev/lcd")) { ++lcd; return 4; }
+        if (!strcmp((const char *)a, "/dev/lcd")) {
+            CHECK(!lcd);
+            ++claims;
+            if (fail_lcd) return SYS_EBUSY;
+            ++lcd;
+            return 4;
+        }
         if (!strcmp((const char *)a, "/dev/input")) {
             CHECK(lcd);
             if (b & O_NONBLOCK) { CHECK(file && alloc && !shown); ++input; return 7; }
@@ -62,7 +76,7 @@ intptr_t host_syscall(int op, intptr_t a, intptr_t b, intptr_t c)
 
 static void play(const char *name, const char *path, unsigned count, unsigned claim, unsigned waited)
 {
-    offset = shown = input = reads = delay = 0;
+    offset = shown = input = reads = delay = allocations = claims = 0;
     nnv[8] = (uint8_t)count;
     nnv[12] = count == 1 && claim ? NNV_LOOP : 0;
     end = NNV_HEADER + count * (NNV_RECORD + NNV_FRAME);
@@ -72,6 +86,7 @@ static void play(const char *name, const char *path, unsigned count, unsigned cl
     CHECK_EQ_INT(input, claim);
     CHECK_EQ_INT(reads, waited);
     CHECK_EQ_INT(alloc + lcd + file, 0);
+    CHECK_EQ_INT(claims, 1);
 }
 
 int main(void)
@@ -85,5 +100,38 @@ int main(void)
     play("play", "-", 1, 0, 0);            /* pipe without TTY still doesn't wait */
     tty = 1;
     play("play", "/pic.nnv", 1, 0, 1);      /* preserve shell Enter behavior */
+    CHECK_EQ_INT(allocations, 1);           /* ordinary files still use the big buffer */
+    cap = 1300;
+    play("play", "/pic.nnv", 2, 0, 0);
+    CHECK_EQ_INT(allocations, 2);
+    CHECK_EQ_INT(alloc_size[0] - alloc_size[1], 384);
+    needs_lcd = 1;                        /* simulated pinned console gray pages */
+    play("play", "/pic.nnv", 2, 0, 0);
+    CHECK_EQ_INT(allocations, 3);
+    CHECK_EQ_INT(alloc_size[1], alloc_size[2]);
+    fail_input = 0;
+    play("play-lcd", "/pic.nnv", 1, 1, 2); /* keep the preclaimed display for stills */
+    CHECK_EQ_INT(allocations, 3);
+
+    /* Malformed media and exhausted RAM close the preclaimed display. */
+    char *args[] = {"play", "/pic.nnv", 0};
+    nnv[0] = 'X';
+    offset = allocations = claims = shown = 0;
+    CHECK_EQ_INT(cmd_play(2, args), 1);
+    CHECK_EQ_INT(alloc + lcd + file + shown, 0);
+    CHECK_EQ_INT(claims, 1);
+    nnv[0] = 'N';
+    cap = 1;
+    allocations = claims = 0;
+    CHECK_EQ_INT(cmd_play(2, args), 1);
+    CHECK_EQ_INT(allocations, 3);
+    CHECK_EQ_INT(claims, 1);
+    CHECK_EQ_INT(alloc + lcd + file, 0);
+    fail_lcd = 1;
+    allocations = claims = 0;
+    CHECK_EQ_INT(cmd_play(2, args), 1);
+    CHECK_EQ_INT(allocations, 2);
+    CHECK_EQ_INT(claims, 1);
+    CHECK_EQ_INT(alloc + lcd + file, 0);
     return check_summary("test_play");
 }

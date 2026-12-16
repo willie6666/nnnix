@@ -176,7 +176,15 @@ static int wait_frame(uint32_t due, int input)
     }
 }
 
-static int run(struct player *p, const char *path, int loop, int wait, int verbose, int sound, int *still_lcd)
+static int open_lcd(void)
+{
+    int fd = sys_open("/dev/lcd", O_WRONLY);
+    if (fd < 0) printf("play: /dev/lcd: %s\n", errstr(fd));
+    return fd;
+}
+
+static int run(struct player *p, const char *path, int loop, int wait, int verbose, int sound,
+               int *display, int *hold)
 {
     int from_stdin = !strcmp(path, "-");
     p->fd = from_stdin ? 0 : sys_open(path, O_RDONLY);
@@ -189,11 +197,15 @@ static int run(struct player *p, const char *path, int loop, int wait, int verbo
         return 1;
     }
     if (info.flags & NNV_LOOP && !from_stdin) loop = 1;
-    int local_still = still_lcd && info.frames == 1 && !from_stdin;
+    int local_still = hold && info.frames == 1 && !from_stdin;
     if (local_still) loop = 0;
     if (info.frames == 1) wait = !local_still;
-    int lcd = sys_open("/dev/lcd", O_WRONLY);
-    if (lcd < 0) { printf("play: /dev/lcd: %s\n", errstr(lcd)); return 1; }
+    int lcd = *display;
+    if (lcd < 0) {
+        lcd = open_lcd();
+        if (lcd < 0) return 1;
+        *display = lcd;
+    }
     if (sound && !info.audio_rate) {
         printf("play: %s has no sound\n", path);
     } else if (sound && info.audio_rate != AUDIO_RATE) {
@@ -207,7 +219,7 @@ static int run(struct player *p, const char *path, int loop, int wait, int verbo
      * then shown at its time: sound written while waiting keeps playing. */
     int shown = 0, late = 0, pass = 0, r;             /* pass: frames since the start or a rewind */
     int live = !info.frame_ms && !info.frame_frac;   /* no time per frame: show each at once */
-    int input = still_lcd && !local_still ? sys_open("/dev/input", O_RDONLY | O_NONBLOCK) : -1;
+    int input = hold && !local_still ? sys_open("/dev/input", O_RDONLY | O_NONBLOCK) : -1;
     int stopped = 0;
     uint32_t start = sys_uptime(), due = start, frac = 0;
     for (;;) {
@@ -244,8 +256,7 @@ static int run(struct player *p, const char *path, int loop, int wait, int verbo
      * LCD's text redraw could leave the device running dry. */
     if (p->snd >= 0) sys_close(p->snd);
     p->snd = -1;
-    if (r == 0 && local_still) *still_lcd = lcd;
-    else sys_close(lcd);
+    if (r == 0 && local_still) *hold = 1;
     if (verbose) printf("play: %d frames in %u.%03u s, %d late\n", shown, took / 1000u, took % 1000u, late);
     if (r == CUT_SHORT) { printf("play: %s: cut short: %d of %u frames\n", path, pass, info.frames); return 1; }
     if (r == DEVICE_IO) { printf("play: %s: display or audio write failed\n", path); return 1; }
@@ -258,19 +269,32 @@ static int play_path(const char *path, int loop, int wait, int verbose, int soun
     int pipe = !strcmp(path, "-") && sys_lseek(0, 0, SEEK_CUR) < 0;   /* not a file redirected in */
     uint32_t size = pipe ? BUF_PIPE : BUF_FILE;
     struct player *p = sys_alloc(sizeof *p + size);
-    if (!p) { printf("play: %s\n", errstr(SYS_ENOMEM)); return 1; }
+    if (!p && size > BUF_PIPE) {
+        size = BUF_PIPE;
+        p = sys_alloc(sizeof *p + size);
+    }
+    int lcd = -1, hold = 0;
+    if (!p) {
+        /* An idle console can hold gray planes. Claim the LCD first only
+         * under memory pressure; the claim waits for those planes to free. */
+        lcd = open_lcd();
+        if (lcd < 0) return 1;
+        p = sys_alloc(sizeof *p + size);
+        if (!p) {
+            sys_close(lcd);
+            printf("play: %s\n", errstr(SYS_ENOMEM));
+            return 1;
+        }
+    }
     memset(p, 0, sizeof *p);
     p->size = size;
     p->fd = p->snd = -1;
-    /* Passing a distinct argv[0] keeps the menu compatible with older
-     * play NXEs: they ignore argv[0] and still play multi-frame video. */
-    int still_lcd = -1;
-    int rc = run(p, path, loop, wait, verbose, sound,
-                 local ? &still_lcd : 0);
+    int rc = run(p, path, loop, wait, verbose, sound, &lcd, local ? &hold : 0);
     if (p->snd >= 0) sys_close(p->snd);
     if (p->fd > 0) sys_close(p->fd);                 /* not standard input */
     sys_free(p);
-    if (still_lcd >= 0) { wait_local(); sys_close(still_lcd); }
+    if (hold) wait_local();
+    if (lcd >= 0) sys_close(lcd);
     return rc;
 }
 

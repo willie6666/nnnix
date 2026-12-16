@@ -646,11 +646,18 @@ change a setting. The pointer hides when a key is pressed.
 | Tile | Actions |
 | --- | --- |
 | Games | Launch Slide (its own menu of folders and songs), Snake, Tetris, Flappy or Vox (the list scrolls to its fifth row; Vox opens a server connection screen). Slide starts at volume 7 (keypad 3/9 change it) with VR1 setting the pitch (keypad 6 toggles it). Use 1 to leave a game or go back through Slide's screens. SW_INT stops the running game. |
-| Apps | Video Player opens a mouse- and keypad-friendly library of `.nnv` files and folders (each lists only its own videos). The default source is `/usb/video` if present, otherwise `/usb`; add sources or remove links without deleting the media. **File Manager** starts at `/`; open `usb`, then `video` or `slide`. It opens `.nnv` in Video Player and `.nns` in Slide, returning to the same folder afterward, and cannot delete files. Stopwatch uses 5 to start/pause and 9 to reset. Key tester highlights the last key pressed, including 1, so use SW_INT to go back. |
+| Apps | Video Player opens a mouse- and keypad-friendly library of `.nnv` files and folders (each lists only its own videos). The default source is `/usb/video` if present, otherwise `/usb`; add sources or remove links without deleting the media. **File Manager** starts at `/`; open `usb`, then `video` or `slide`. It opens `.nnv` in Video Player and `.nns` in Slide, returning to the same folder afterward, and cannot delete files. It also opens `.txt` in the graphical text editor. Stopwatch uses 5 to start/pause and 9 to reset. Key tester highlights the last key pressed, including 1, so use SW_INT to go back. |
 | Console | Open `nsh`. At the local prompt, 5 opens text entry and 9 submits the line. Enter on a USB keyboard opens Console. Type `exit` or press SW_INT at an empty prompt to return. |
 | Network | Select IP and use 4/6 for addresses, MAC and lease details. DHCP requests a lease. Set static IP edits the IP, mask, gateway and DNS. Services toggles Telnet and HTTP. Only enable them on a trusted LAN. |
 | Devices | View module responses. Press 5 for the expected pins and 4/6 to change devices. |
 | System | Check uptime, clock, free heap and SPI flash. Change console font or scrollback (0/512/1024 bytes), or toggle VR1 pitch control (on by default) for the next Slide launch. |
+
+The graphical editor accepts printable ASCII with LF line endings, up to 1 KiB and
+95 columns per line. Use 2/8 or the wheel to move, 5 or click a line to edit using
+the keypad editor, 3 to insert a blank line, 7 to remove the selected line from
+the draft, 9 to save, or 1 to exit. These actions also appear in the mouse footer.
+Unsaved changes require confirmation before discarding. Saves replace internal
+littlefs files atomically; USB text files open for viewing only.
 
 In the static IP editor, **4/6** move between octets. **2/8** add or subtract one,
 and **3/9** add or subtract ten. Press **5** to review, then **5** again to apply.

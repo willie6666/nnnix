@@ -33,6 +33,7 @@ static uint16_t rx;
 static unsigned listen_calls;
 uint8_t w5500_status(int sn) { (void)sn; return status; }
 uint16_t w5500_rx_available(int sn) { (void)sn; return rx; }
+int w5500_recv(int sn, void *p, uint16_t n) { (void)sn; (void)p; (void)n; return 0; }
 void w5500_close(int sn) { (void)sn; status = W5500_SOCK_CLOSED; }
 int w5500_tcp_listen(int sn, uint16_t port)
 {
@@ -44,6 +45,20 @@ void kprintf(const char *fmt, ...) { (void)fmt; }
 int main(void)
 {
     char buf[16] = {0};
+    /* A short wait is not rounded up to a 100 ms event poll, including
+     * when the remaining deadline crosses tick rollover. */
+    status = W5500_SOCK_ESTABLISHED;
+    waits = 0;
+    jiffies = UINT32_MAX - 20u;
+    CHECK_EQ_INT(net_recv(5, buf, sizeof buf, 101), -ETIMEDOUT);
+    CHECK_EQ_INT(jiffies, 80);
+    CHECK_EQ_INT(waits, 2);
+    CHECK_EQ_INT(net_recv(5, buf, sizeof buf, 1), -ETIMEDOUT);
+    CHECK_EQ_INT(jiffies, 81);
+    me.killed = 0;
+    waits = 0;
+    jiffies = 0;
+    status = W5500_SOCK_CLOSE_WAIT;
     CHECK_EQ_INT(net_send(5, buf, sizeof buf), -EINTR_TASK);
     CHECK_EQ_INT(waits, 3);
     CHECK(jiffies < 100);

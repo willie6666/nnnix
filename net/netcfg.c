@@ -6,6 +6,7 @@
 #include "../arch/nuc140/arch.h"
 #include "../kernel/klog.h"
 #include "../kernel/modules.h"
+#include "../kernel/sync.h"
 #include "../lib/string.h"
 
 /* The NanoPi test peer is 198.18.0.1/30. */
@@ -26,9 +27,54 @@ unsigned net_prefix(const uint8_t mask[4])
     return n < 32 && (m << n) ? 33u : n;
 }
 
-void net_apply(void)
+/* Successful configuration is published as a unit. If SPI failed part
+ * way through a write, reinstall the last committed configuration before
+ * treating the interface as configured again. */
+static struct mutex config;
+static uint8_t dirty;
+static uint32_t retry_at;
+
+int net_hw_configure(void)
 {
-    if (modules.w5500) w5500_set_addr(&net_cfg);
+    if (!mutex_trylock(&config)) return -1;
+    int e = w5500_configure(&net_cfg, net_buffers_kib);
+    if (!e) {
+        dirty = 0;
+        modules.w5500 = 1;
+    }
+    mutex_unlock(&config);
+    return e;
+}
+
+void net_poll(void)
+{
+    if (!mutex_trylock(&config)) return;
+    if (dirty && (int32_t)(jiffies - retry_at) >= 0) {
+        dirty = w5500_set_addr(&net_cfg) != 0;
+        retry_at = jiffies + 1000u;
+    }
+    if (!dirty) dhcp_poll();
+    mutex_unlock(&config);
+}
+
+static int set_addr(const uint8_t ip[4], const uint8_t mask[4], const uint8_t gw[4], const uint8_t dns[4])
+{
+    struct w5500_netcfg cfg = net_cfg;
+    memcpy(cfg.ip, ip, 4);
+    memcpy(cfg.mask, mask, 4);
+    memcpy(cfg.gateway, gw, 4);
+    uint32_t generation = w5500_generation();
+    if (modules.w5500 && (w5500_set_addr(&cfg) || generation != w5500_generation())) {
+        retry_at = jiffies + 1000u;
+        dirty = 1;
+        return SYS_EIO;
+    }
+    uint32_t irq = irq_save();
+    net_cfg = cfg;
+    if (dns != net_dns) memcpy(net_dns, dns, 4);
+    dirty = 0;
+    irq_restore(irq);
+    return 0;
 }
 
 static void log_addr(const char *who)
@@ -41,7 +87,8 @@ static void log_addr(const char *who)
 int net_config(struct nn_netcfg *c, int op)
 {
     switch (op) {
-    case NN_NET_GET:
+    case NN_NET_GET: {
+        uint32_t irq = irq_save();
         memset(c, 0, sizeof *c);
         memcpy(c->mac, net_cfg.mac, 6);
         memcpy(c->ip, net_cfg.ip, 4);
@@ -49,25 +96,27 @@ int net_config(struct nn_netcfg *c, int op)
         memcpy(c->gw, net_cfg.gateway, 4);
         memcpy(c->dns, net_dns, 4);
         c->services = net_services;
-        c->link = modules.link;
+        c->link = dirty ? 0 : modules.link;
         dhcp_status(c);
+        if (dirty && c->dhcp == NN_DHCP_BOUND) c->dhcp = NN_DHCP_FAILED;
+        irq_restore(irq);
         return 0;
+    }
     case NN_NET_SET:
-        if (net_prefix(c->mask) > 32) return SYS_EINVAL;
-        dhcp_stop();
-        uint32_t s = irq_save();
-        memcpy(net_cfg.ip, c->ip, 4);
-        memcpy(net_cfg.mask, c->mask, 4);
-        memcpy(net_cfg.gateway, c->gw, 4);
-        memcpy(net_dns, c->dns, 4);
-        irq_restore(s);
-        net_apply();
-        log_addr("net");
-        return 0;
-    case NN_NET_DHCP:
-        if (!modules.w5500) return SYS_ENODEV;
-        dhcp_start();
-        return 0;
+    case NN_NET_DHCP: {
+        int e = mutex_lock_killable(&config);
+        if (e) return e;
+        if (op == NN_NET_SET) {
+            e = net_prefix(c->mask) > 32 ? SYS_EINVAL : set_addr(c->ip, c->mask, c->gw, c->dns);
+            if (!e) {
+                dhcp_stop();
+                log_addr("net");
+            }
+        } else if (!modules.w5500) e = SYS_ENODEV;
+        else dhcp_start();
+        mutex_unlock(&config);
+        return e;
+    }
     case NN_NET_SERVICES:
         if (c->services & ~(NN_SVC_TELNETD | NN_SVC_HTTPD)) return SYS_EINVAL;
         if (c->services != net_services)
@@ -80,15 +129,9 @@ int net_config(struct nn_netcfg *c, int op)
     }
 }
 
-/* Used by the DHCP client when a lease arrives. */
-void net_set_lease(const uint8_t ip[4], const uint8_t mask[4], const uint8_t gw[4], const uint8_t dns[4])
+/* The DHCP client runs under config, and must not publish an unapplied lease. */
+int net_set_lease(const uint8_t ip[4], const uint8_t mask[4], const uint8_t gw[4], const uint8_t dns[4])
 {
-    uint32_t s = irq_save();
-    memcpy(net_cfg.ip, ip, 4);
-    memcpy(net_cfg.mask, mask, 4);
-    memcpy(net_cfg.gateway, gw, 4);
-    memcpy(net_dns, dns, 4);
-    irq_restore(s);
-    net_apply();
-    log_addr("dhcp");
+    if (!modules.w5500) return SYS_ENODEV;
+    return set_addr(ip, mask, gw, dns);
 }

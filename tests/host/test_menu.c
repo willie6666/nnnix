@@ -2,6 +2,7 @@
 /* The renderer and button state machine, with simulated device reports. */
 #include "../../kernel/menu.c"
 #include "check.h"
+#include "../../kernel/sync.h"
 #include <string.h>
 
 volatile uint32_t jiffies;
@@ -40,7 +41,10 @@ void kprintf(const char *s, ...) { (void)s; }
 void dhcp_start(void) { last_op = NN_NET_DHCP; }
 void dhcp_stop(void) { last_op = NN_NET_SET; }
 void dhcp_status(struct nn_netcfg *c) { c->dhcp = NN_DHCP_BOUND; }
-void w5500_set_addr(const struct w5500_netcfg *n) { (void)n; }
+int w5500_set_addr(const struct w5500_netcfg *n) { (void)n; return 0; }
+uint32_t w5500_generation(void) { return 0; }
+int mutex_lock_killable(struct mutex *m) { (void)m; return 0; }
+void mutex_unlock(struct mutex *m) { (void)m; }
 
 static struct menu m;
 static uint8_t bytes[LCD_FRAME+2];

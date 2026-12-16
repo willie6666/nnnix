@@ -146,8 +146,8 @@ static int datagram_write(struct sock *s, const void *buf, uint32_t n)
     if (w5500_status(s->sn) != datagram_state(s)) return SYS_EBADF;
     if (n > net_buffers_kib[s->sn] * 1024u) return SYS_EINVAL;
     if (w5500_flush(s->sn, 3000)) return SYS_EIO;     /* the previous datagram has left */
-    w5500_set_peer(s->sn, peer, port);
-    if (w5500_write(s->sn, buf, (uint16_t)n) || w5500_push(s->sn)) return SYS_EIO;
+    if (w5500_set_peer(s->sn, peer, port) || w5500_write(s->sn, buf, (uint16_t)n) ||
+        w5500_push(s->sn)) return SYS_EIO;
     /* Wait for SEND_OK so an unreachable address (no ARP answer) is reported. */
     return w5500_flush(s->sn, 3000) ? SYS_EIO : (int)n;
 }

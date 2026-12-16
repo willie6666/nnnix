@@ -26,28 +26,32 @@ enum { DISCOVER = 1, OFFER = 2, REQUEST = 3, ACK = 5, NAK = 6 };
 static struct {
     volatile uint8_t state, start;
     uint8_t tries, open;
+    uint8_t revoked;                 /* NAK or expiry: remove address before more requests */
     uint8_t lost;                    /* the leased address was removed: keep trying */
-    uint32_t xid, next, bound_at, lease;
+    uint32_t xid, next, bound_at, lease, generation;
     uint8_t server[4], offered[4];
 } d;
 
-struct reply { uint8_t type, yiaddr[4], server[4], mask[4], router[4], dns[4]; uint32_t lease; };
+enum { HAS_MASK = 1, HAS_ROUTER = 2, HAS_DNS = 4, HAS_LEASE = 8, HAS_SERVER = 16 };
+struct reply { uint8_t type, seen, yiaddr[4], server[4], mask[4], router[4], dns[4]; uint32_t lease; };
 
 __attribute__((noinline)) static int due(uint32_t at) { return (int32_t)(jiffies - at) >= 0; }
 static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 
-static void put(const void *p, uint16_t n) { (void)w5500_write(SN, p, n); }
-static void put_zero(uint16_t n)
+static void close_socket(void);
+
+static int put_zero(uint16_t n)
 {
     static const uint8_t zero[16];
     while (n) {
         uint16_t k = n < sizeof zero ? n : (uint16_t)sizeof zero;
-        put(zero, k);
+        if (w5500_write(SN, zero, k)) return -1;
         n = (uint16_t)(n - k);
     }
+    return 0;
 }
 
-static void transmit(void)
+static int send_request(void)
 {
     static const uint8_t bcast[4] = { 255, 255, 255, 255 };
     uint8_t type = d.state == NN_DHCP_SELECTING ? DISCOVER : REQUEST;
@@ -57,10 +61,9 @@ static void transmit(void)
     for (int i = 0; i < 4; ++i) b[4 + i] = (uint8_t)(d.xid >> (24 - 8 * i));
     b[10] = 0x80;                                      /* broadcast replies */
     if (d.state == NN_DHCP_RENEWING) memcpy(b + 12, net_cfg.ip, 4);    /* ciaddr */
-    w5500_set_peer(SN, bcast, 67);
-    put(b, 28);
-    put(net_cfg.mac, 6);
-    put_zero(10 + 64 + 128);                           /* chaddr padding, sname, file */
+    if (w5500_flush(SN, 500) || w5500_set_peer(SN, bcast, 67) ||
+        w5500_write(SN, b, 28) || w5500_write(SN, net_cfg.mac, 6) ||
+        put_zero(10 + 64 + 128)) return -1;            /* chaddr padding, sname, file */
     uint16_t n = 0;
     static const uint8_t head[] = { 99, 130, 83, 99, 53, 1 };
     memcpy(b, head, sizeof head);
@@ -75,9 +78,15 @@ static void transmit(void)
     static const uint8_t tail[] = { 55, 4, 1, 3, 6, 51, 12, 5, 'n', 'n', 'n', 'i', 'x', 255 };
     memcpy(b + n, tail, sizeof tail);
     n += sizeof tail;
-    put(b, n);
-    if (236u + n < 300u) put_zero((uint16_t)(300u - 236u - n));     /* BOOTP minimum size */
-    (void)w5500_push(SN);
+    if (w5500_write(SN, b, n) || put_zero((uint16_t)(300u - 236u - n))) return -1;  /* BOOTP minimum */
+    return w5500_push(SN);
+}
+
+static void transmit(void)
+{
+    if (!d.open) d.open = !w5500_open(SN, W5500_MODE_UDP, 68);
+    if (d.open && send_request()) close_socket();    /* discard any incomplete TX ring */
+
     d.next = jiffies + (2000u << (d.tries < 2 ? d.tries : 2));
     d.tries++;
 }
@@ -101,6 +110,11 @@ static int skip(uint16_t n)
     return 0;
 }
 
+static int unicast(const uint8_t ip[4])
+{
+    return ip[0] && ip[0] != 127 && ip[0] < 224;
+}
+
 __attribute__((noinline)) static int parse(struct reply *r)
 {
     uint8_t b[8];
@@ -111,29 +125,40 @@ __attribute__((noinline)) static int parse(struct reply *r)
     if (get(b, 6) || memcmp(b, net_cfg.mac, 6)) return -1;
     if (skip(10 + 192)) return -1;                       /* chaddr padding, sname, file */
     if (get(b, 4) || be32(b) != 0x63825363u) return -1;
-    int server_seen = 0;
     for (;;) {
         uint8_t code, len, v[4] = { 0 };
         if (get(&code, 1)) return -1;
-        if (code == 255) return r->type && server_seen ? 0 : -1;
+        if (code == 255) return r->type && (r->seen & HAS_SERVER) ? 0 : -1;
         if (!code) continue;
         if (get(&len, 1) || len > left) return -1;
         if ((code == 53 && (len != 1 || r->type)) ||
-            (code == 54 && (len != 4 || server_seen)) ||
+            (code == 54 && len != 4) ||
             ((code == 1 || code == 51) && len != 4) ||
             ((code == 3 || code == 6) && (!len || len % 4))) return -1;
         uint8_t k = len < 4 ? len : 4;
         if (get(v, k) || skip((uint16_t)(len - k))) return -1;
+        uint8_t flag = 0;
         switch (code) {
         case 53: r->type = v[0]; break;
         case 54:
-            if (!(v[0] | v[1] | v[2] | v[3])) return -1;
-            memcpy(r->server, v, 4); server_seen = 1; break;
-        case 1: memcpy(r->mask, v, 4); break;
-        case 3: memcpy(r->router, v, 4); break;
-        case 6: memcpy(r->dns, v, 4); break;
-        case 51: r->lease = be32(v); break;
+            if (!unicast(v)) return -1;
+            memcpy(r->server, v, 4); flag = HAS_SERVER; break;
+        case 1:
+            if (net_prefix(v) > 32) return -1;
+            memcpy(r->mask, v, 4); flag = HAS_MASK; break;
+        case 3:
+            if (!unicast(v)) return -1;
+            memcpy(r->router, v, 4); flag = HAS_ROUTER; break;
+        case 6:
+            if (!unicast(v)) return -1;
+            memcpy(r->dns, v, 4); flag = HAS_DNS; break;
+        case 51:
+            r->lease = be32(v);
+            if (!r->lease) return -1;
+            flag = HAS_LEASE; break;
         }
+        if (flag & r->seen) return -1; /* only one value/list for each option we use */
+        r->seen |= flag;
     }
 }
 
@@ -145,31 +170,29 @@ static void close_socket(void)
 
 static void bind_lease(const struct reply *r)
 {
+    static const uint8_t class_c[4] = { 255, 255, 255, 0 };
+    int renewing = d.state == NN_DHCP_RENEWING;
+    const uint8_t *mask = r->seen & HAS_MASK ? r->mask : renewing ? net_cfg.mask : class_c;
+    uint32_t host = be32(r->yiaddr) & ~be32(mask), hostmask = ~be32(mask);
+    if (!unicast(r->yiaddr) || (hostmask > 1 && (!host || host == hostmask))) return;
+    const uint8_t *gw = renewing && !(r->seen & HAS_ROUTER) ? net_cfg.gateway : r->router;
+    const uint8_t *dns = renewing && !(r->seen & HAS_DNS) ? net_dns : r->dns;
+    if (net_set_lease(r->yiaddr, mask, gw, dns)) return;    /* retry without declaring the lease bound */
+
     d.lease = r->lease ? (r->lease < MAX_LEASE ? r->lease : MAX_LEASE) : 3600u;
     d.bound_at = jiffies;
-    uint32_t renew = d.lease / 2u < 86400u ? d.lease / 2u : 86400u;
-    d.next = jiffies + renew * 1000u;
-    d.state = NN_DHCP_BOUND;
+    uint32_t renew = d.lease < 2u * 86400u ? d.lease * 500u : 86400000u;
+    d.next = jiffies + renew;
     d.lost = 0;
     close_socket();
-    if (r->server[0]) memcpy(d.server, r->server, 4);
-    static const uint8_t class_c[4] = { 255, 255, 255, 0 };
-    net_set_lease(r->yiaddr, r->mask[0] ? r->mask : class_c, r->router, r->dns);
+    memcpy(d.server, r->server, 4);
+    d.state = NN_DHCP_BOUND;
     kprintf("dhcp: lease %u s from %u.%u.%u.%u\n", d.lease, d.server[0], d.server[1], d.server[2], d.server[3]);
-}
-
-static void drop_address(const char *why)
-{
-    static const uint8_t none[4];
-    kprintf("dhcp: %s, address removed\n", why);
-    net_set_lease(none, none, none, none);
-    d.lease = 0;
-    d.lost = 1;
 }
 
 static void handle(const struct reply *r)
 {
-    if (d.state == NN_DHCP_SELECTING && r->type == OFFER) {
+    if (d.state == NN_DHCP_SELECTING && r->type == OFFER && unicast(r->yiaddr)) {
         memcpy(d.offered, r->yiaddr, 4);
         memcpy(d.server, r->server, 4);
         d.state = NN_DHCP_REQUESTING;
@@ -177,10 +200,12 @@ static void handle(const struct reply *r)
         transmit();
     } else if (d.state == NN_DHCP_REQUESTING || d.state == NN_DHCP_RENEWING) {
         if (d.state == NN_DHCP_REQUESTING && memcmp(r->server, d.server, 4)) return;
-        if (r->type == ACK) bind_lease(r);
-        else if (r->type == NAK) {
-            if (d.state == NN_DHCP_RENEWING) drop_address("renewal refused");
-            else kprintf("dhcp: refused, starting over\n");
+        if (r->type == ACK) {
+            if (!memcmp(r->yiaddr, d.state == NN_DHCP_REQUESTING ? d.offered : net_cfg.ip, 4))
+                bind_lease(r);
+        } else if (r->type == NAK) {
+            if (d.state == NN_DHCP_RENEWING) { d.revoked = 1; d.next = jiffies; return; }
+            kprintf("dhcp: refused, starting over\n");
             d.state = NN_DHCP_SELECTING;
             d.tries = 0;
             transmit();
@@ -200,10 +225,11 @@ static void receive(void)
         int ok = !rx_failed && h[4] == 0 && h[5] == 67 && !parse(&r);
         if (rx_failed || skip(left)) {                /* the read pointer is unknown: start the socket again */
             left = 0;
-            (void)w5500_open(SN, W5500_MODE_UDP, 68);
+            d.open = !w5500_open(SN, W5500_MODE_UDP, 68);
             return;
         }
         if (ok) handle(&r);
+        if (d.revoked) return;
     }
 }
 
@@ -229,13 +255,13 @@ void dhcp_start(void)
     kd_notify();
 }
 
-void dhcp_stop(void) { d.lease = 0; d.start = 0; d.lost = 0; d.state = NN_DHCP_OFF; }
+void dhcp_stop(void) { d.lease = 0; d.start = d.lost = d.revoked = 0; d.state = NN_DHCP_OFF; }
 
 void dhcp_status(struct nn_netcfg *c)
 {
     c->dhcp = d.state;
     memcpy(c->server, d.server, 4);
-    if (d.lease) {
+    if (d.lease && !d.revoked) {
         uint32_t used = (jiffies - d.bound_at) / 1000u;
         c->lease = used < d.lease ? d.lease - used : 0;
     }
@@ -245,10 +271,23 @@ static int lease_over(void) { return due(d.bound_at + d.lease * 1000u); }
 
 void dhcp_poll(void)
 {
-    /* Lease ownership survives a manual restart and failed socket opens. */
-    if (d.lease && lease_over()) {
-        drop_address("lease expired");
-        d.start = 1;
+    uint32_t generation = w5500_generation();
+    if (d.generation != generation) {       /* rings from before a power loss are gone */
+        d.generation = generation;
+        d.open = 0;
+        if (d.state != NN_DHCP_OFF) d.start = 1;
+    }
+    /* Lease ownership survives a failed hardware clear; don't turn that
+     * failure into a reported valid lease or issue requests with it. */
+    if (!d.revoked && d.lease && lease_over()) { d.revoked = 1; d.next = jiffies; }
+    if (d.revoked) {
+        static const uint8_t none[4];
+        if (!due(d.next)) return;
+        if (net_set_lease(none, none, none, none)) { d.next = jiffies + 1000u; return; }
+        kprintf("dhcp: address removed\n");
+        d.lease = 0;
+        d.revoked = 0;
+        d.lost = d.start = 1;
     }
     if (d.start) {
         d.start = 0;
@@ -260,7 +299,7 @@ void dhcp_poll(void)
     case NN_DHCP_REQUESTING:
     case NN_DHCP_RENEWING:
         receive();
-        if (d.state == NN_DHCP_BOUND || !due(d.next)) break;
+        if (d.revoked || d.state == NN_DHCP_BOUND || !due(d.next)) break;
         if (d.tries < TRIES) { transmit(); break; }
         close_socket();
         if (d.state == NN_DHCP_RENEWING) {             /* keep the address, try again later */

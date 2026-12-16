@@ -77,7 +77,7 @@ static void kd_main(void *arg)
             task_reap_detached();
             if (modules.w5500) {
                 diag_poll();
-                dhcp_poll();
+                net_poll();
                 httpd_poll();
                 if (logins_open()) telnetd_poll();
             }

@@ -22,12 +22,13 @@ extern const uint8_t net_buffers_kib[8];
 extern struct w5500_netcfg net_cfg;
 extern uint8_t net_dns[4];
 extern volatile uint8_t net_services;    /* NN_SVC_* */
-void net_apply(void);                     /* write the addresses to the chip, if present */
+int  net_hw_configure(void);             /* publish W5500 only after initialization */
+void net_poll(void);                     /* restore dirty addresses, then run DHCP */
 int  net_config(struct nn_netcfg *c, int op);
 unsigned net_prefix(const uint8_t mask[4]);   /* 0-32, or 33 for a non-contiguous mask */
 
 /* DHCP client (dhcp.c): any task starts it, the kernel daemon runs it. */
-void net_set_lease(const uint8_t ip[4], const uint8_t mask[4], const uint8_t gw[4], const uint8_t dns[4]);
+int net_set_lease(const uint8_t ip[4], const uint8_t mask[4], const uint8_t gw[4], const uint8_t dns[4]);
 void dhcp_start(void);
 void dhcp_stop(void);
 void dhcp_poll(void);

@@ -450,7 +450,7 @@ build/host/test_inputev: tests/host/test_inputev.c kernel/inputev.c drivers/hidk
 build/host/test_socket: tests/host/test_socket.c net/socket.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
-build/host/test_dhcp: tests/host/test_dhcp.c net/dhcp.c
+build/host/test_dhcp: tests/host/test_dhcp.c net/dhcp.c net/netcfg.c net/net.h drivers/w5500.h
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_dns: tests/host/test_dns.c lib/dns.c lib/string.c

@@ -67,10 +67,16 @@ void w5500_peer(int sn, uint8_t ip[4], uint16_t *p) { (void)sn; memset(ip, 0, 4)
 uint16_t w5500_tx_room(int sn) { (void)sn; return 0; }
 int w5500_wait(int sn, uint32_t ms) { (void)sn; (void)ms; return 0; }
 int w5500_can_send(int sn) { (void)sn; return 0; }
+static int fail_peer, pushes;
 void w5500_close(int sn) { (void)sn; }
 int w5500_flush(int sn, uint32_t ms) { (void)sn; (void)ms; return 0; }
-void w5500_set_peer(int sn, const uint8_t ip[4], uint16_t p) { (void)sn; memcpy(last_peer, ip, 4); last_port = p; }
-int w5500_push(int sn) { (void)sn; return 0; }
+
+int w5500_set_peer(int sn, const uint8_t ip[4], uint16_t p)
+{
+    (void)sn; memcpy(last_peer, ip, 4); last_port = p;
+    return fail_peer;
+}
+int w5500_push(int sn) { (void)sn; ++pushes; return 0; }
 int w5500_write(int sn, const void *b, uint16_t n)
 {
     (void)sn; (void)b; (void)n;
@@ -129,6 +135,11 @@ int main(void)
     CHECK_EQ_INT(files[fd]->mnt->ops->write(files[fd], "x", 1), 1);
     CHECK_EQ_INT(config_result, SYS_EBUSY);
     CHECK(!memcmp(last_peer, peer, 4));
+    int before_push = pushes;
+    fail_peer = -1;
+    CHECK_EQ_INT(files[fd]->mnt->ops->write(files[fd], "x", 1), SYS_EIO);
+    CHECK_EQ_INT(pushes, before_push);
+    fail_peer = 0;
     CHECK_EQ_INT(last_port, 53);
     fail_open = 1;
     CHECK_EQ_INT(sock_listen(fd, 5151), SYS_EIO);

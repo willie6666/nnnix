@@ -19,6 +19,8 @@
 #define CH376_BAD_DATA    0xfd       /* ours: an invalid/no-progress data response */
 
 /* Multi-step operations (mount, open, read/write, close) must hold the device lock. */
+/* Consume pending media/uncertain-command events only at a locked boundary. */
+int      ch376_media_event(void);
 void     ch376_lock(void);
 int      ch376_trylock(void);
 void     ch376_unlock(void);

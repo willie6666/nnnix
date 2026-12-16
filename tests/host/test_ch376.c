@@ -175,5 +175,20 @@ int main(void)
         CHECK_EQ_INT(at, count);
         CHECK_EQ_INT(unexpected, 0);
     }
+    /* A raw read with a zero-length packet must be abandoned; the next
+     * filesystem boundary consumes the media/transport-uncertain flag. */
+    reset();
+    expect(0x4a, 0, 0); expect(0x22, CH376_OK, 0); expect(0x27, 4, 200);
+    expect(0x4a, 1, 0); expect(0x22, CH376_OK, 0); expect(0x27, 4, 246);
+    expect(0x54, 100, 0); expect(0x22, CH376_ENTRY_READY, 0); expect(0x27, 0, 0);
+    CHECK_EQ_INT(ch376_check_parent(123), CH376_BAD_DATA);
+    pins = 1u << 14; /* no pending interrupt, test only the latched flag */
+    CHECK_EQ_INT(ch376_media_event(), 1);
+    CHECK_EQ_INT(ch376_media_event(), 0);
+    pins = 0; /* unsolicited disconnect arrives while chip remains present */
+    expect(0x22, 0x16, 0);
+    CHECK_EQ_INT(ch376_media_event(), 1);
+    CHECK_EQ_INT(at, count);
+    CHECK_EQ_INT(unexpected, 0);
     return check_summary("test_ch376");
 }

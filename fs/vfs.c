@@ -103,6 +103,9 @@ static void fsd_main(void *arg)
 
 static int run(struct vreq *r)
 {
+#ifdef NNNIX_VFS_SYNC_TEST
+    return r->fn(r);                 /* one test thread stands in for fsd */
+#endif
     if (!r->m->serialized) return r->fn(r);
     r->done = (struct sem){ 0 };
     r->next = 0;
@@ -122,16 +125,21 @@ void vfs_init(void)
 
 /* ---- operations, executed by run() ---- */
 #define OPS(r) ((r)->m->ops)
-static int do_open(struct vreq *r) { return OPS(r)->open ? OPS(r)->open(r->m, r->path, r->arg, r->f) : SYS_ENOSYS; }
-static int do_close(struct vreq *r) { return OPS(r)->close ? OPS(r)->close(r->f) : 0; }
-static int do_read(struct vreq *r) { return OPS(r)->read ? OPS(r)->read(r->f, r->buf, r->n) : SYS_EINVAL; }
-static int do_write(struct vreq *r) { return OPS(r)->write ? OPS(r)->write(r->f, r->buf, r->n) : SYS_EROFS; }
-static int do_lseek(struct vreq *r) { return OPS(r)->lseek ? OPS(r)->lseek(r->f, r->off, r->arg) : SYS_EINVAL; }
+/* fsd owns this clock, including potential partial mutations on failure. */
+static uint32_t fs_revision;
+static void mutated(struct vreq *r) { if (r->m->serialized) ++fs_revision; }
+static int do_open(struct vreq *r) { if (r->arg & (O_CREAT | O_TRUNC)) mutated(r); return OPS(r)->open ? OPS(r)->open(r->m, r->path, r->arg, r->f) : SYS_ENOSYS; }
+/* littlefs can flush buffered writes on a writable fd's read/seek/close. */
+static void maybe_flush(struct vreq *r) { if ((r->f->flags & O_ACCMODE) != O_RDONLY) mutated(r); }
+static int do_close(struct vreq *r) { maybe_flush(r); return OPS(r)->close ? OPS(r)->close(r->f) : 0; }
+static int do_read(struct vreq *r) { maybe_flush(r); return OPS(r)->read ? OPS(r)->read(r->f, r->buf, r->n) : SYS_EINVAL; }
+static int do_write(struct vreq *r) { mutated(r); return OPS(r)->write ? OPS(r)->write(r->f, r->buf, r->n) : SYS_EROFS; }
+static int do_lseek(struct vreq *r) { maybe_flush(r); return OPS(r)->lseek ? OPS(r)->lseek(r->f, r->off, r->arg) : SYS_EINVAL; }
 static int do_readdir(struct vreq *r) { return OPS(r)->readdir ? OPS(r)->readdir(r->f, r->buf) : SYS_ENOTDIR; }
 static int do_stat(struct vreq *r) { return OPS(r)->stat ? OPS(r)->stat(r->m, r->path, r->buf) : SYS_ENOSYS; }
-static int do_mkdir(struct vreq *r) { return OPS(r)->mkdir ? OPS(r)->mkdir(r->m, r->path) : SYS_EROFS; }
-static int do_remove(struct vreq *r) { return OPS(r)->remove ? OPS(r)->remove(r->m, r->path) : SYS_EROFS; }
-static int do_rename(struct vreq *r) { return OPS(r)->rename ? OPS(r)->rename(r->m, r->path, r->path2) : SYS_ENOSYS; }
+static int do_mkdir(struct vreq *r) { mutated(r); return OPS(r)->mkdir ? OPS(r)->mkdir(r->m, r->path) : SYS_EROFS; }
+static int do_remove(struct vreq *r) { mutated(r); return OPS(r)->remove ? OPS(r)->remove(r->m, r->path) : SYS_EROFS; }
+static int do_rename(struct vreq *r) { mutated(r); return OPS(r)->rename ? OPS(r)->rename(r->m, r->path, r->path2) : SYS_ENOSYS; }
 static int do_statfs(struct vreq *r) { return OPS(r)->statfs ? OPS(r)->statfs(r->m, r->buf) : SYS_ENOSYS; }
 
 /* Resolve a user path; returns the mount and fills r->path (inside abs). */
@@ -162,24 +170,28 @@ int vfs_install(struct file *f)
 
 struct file *vfs_get(int fd) { return fd_file(fd); }
 
-int vfs_open(const char *path, int flags)
+static int open_req(struct vreq *r, int flags)
 {
-    char abs[NN_PATH_MAX];
-    struct vreq r = { .fn = do_open, .arg = flags };
-    int e = resolve(path, abs, &r);
-    if (e) return e;
     struct task *t = task_self();
     int fd = 3;                      /* 0-2 stay with the terminal unless dup2'd */
     while (fd < TASK_FDS && t->fds[fd]) ++fd;
     if (fd == TASK_FDS) return SYS_EMFILE;
     struct file *f = kmalloc(sizeof *f);
     if (!f) return SYS_ENOMEM;
-    *f = (struct file){ .mnt = r.m, .flags = (uint16_t)flags, .refs = 1 };
-    r.f = f;
-    e = run(&r);
+    *f = (struct file){ .mnt = r->m, .flags = (uint16_t)flags, .refs = 1 };
+    r->f = f;
+    int e = run(r);
     if (e < 0) { kfree(f); return e; }
     t->fds[fd] = f;
     return fd;
+}
+
+int vfs_open(const char *path, int flags)
+{
+    char abs[NN_PATH_MAX];
+    struct vreq r = { .fn = do_open, .arg = flags };
+    int e = resolve(path, abs, &r);
+    return e ? e : open_req(&r, flags);
 }
 
 /* Files are shared between tasks (spawn, dup2): reference counts change only
@@ -309,7 +321,109 @@ int vfs_rename(const char *from, const char *to)
     return run(&r);
 }
 
-static int do_mkfs(struct vreq *r) { return rootfs_format(r->m); }
+static int is_usb(const struct vreq *r) { return r->m == &mounts[0]; }
+
+static uint32_t path_tag(const char *path)
+{
+    uint32_t hash = 2166136261u;
+    for (; *path; ++path) hash = (hash ^ (uint8_t)*path) * 16777619u;
+    return hash;
+}
+
+static int snapshot(struct vreq *r, const char *path, struct nn_fileguard *guard, struct nn_stat *st)
+{
+    uint32_t before = 0, after = 0;
+    int e = is_usb(r) ? usbfs_epoch(&before) : 0;
+    if (!e) e = OPS(r)->stat(r->m, path, st);
+    if (!e && is_usb(r)) e = usbfs_epoch(&after);
+    if (!e && before != after) e = SYS_EBUSY;
+    if (!e && st->type != NN_TYPE_FILE && st->type != NN_TYPE_DIR) e = SYS_EINVAL;
+    if (!e) *guard = (struct nn_fileguard){ st->size, fs_revision, before, path_tag(path) };
+    return e;
+}
+
+static int do_fileguard(struct vreq *r)
+{
+    struct nn_stat st;
+    return snapshot(r, r->path, r->buf, &st);
+}
+
+int vfs_fileguard(const char *path, struct nn_fileguard *g)
+{
+    if (!g) return SYS_EINVAL;
+    char abs[NN_PATH_MAX];
+    struct vreq r = { .fn = do_fileguard, .buf = g };
+    int e = resolve(path, abs, &r);
+    if (!e && !r.m->serialized) e = SYS_EROFS;
+    return e ? e : run(&r);
+}
+
+static int do_mutate(struct vreq *r)
+{
+    const struct nn_fileguard *want = r->buf;
+    unsigned create = r->n & (NN_MUTATE_CREATE | NN_MUTATE_MKDIR);
+    const char *path = r->path;
+    char parent[NN_PATH_MAX];
+    if (create) {
+        const char *slash = path;
+        for (const char *c = path; *c; ++c) if (*c == '/') slash = c;
+        unsigned n = slash == path ? 1u : (unsigned)(slash - path);
+        memcpy(parent, path, n);
+        parent[n] = 0;
+        path = parent;
+    }
+    if (want->revision != fs_revision || want->path_tag != path_tag(path) ||
+        (!!want->media != is_usb(r))) return SYS_EBUSY;
+    struct nn_stat st;
+    struct nn_fileguard got;
+    /* Any remount from here on fails closed, even between checks and ops. */
+    if (is_usb(r)) usbfs_expect(want->media);
+    int e = snapshot(r, path, &got, &st);
+    if (!e && (want->media != got.media || want->size != got.size ||
+               (st.type != (create ? NN_TYPE_DIR : NN_TYPE_FILE)))) e = SYS_EBUSY;
+    if (!e && is_usb(r) && (r->n & NN_MUTATE_NO_JOURNAL)) {
+        struct mount *root = &mounts[MOUNTS - 1];
+        e = root->ops->stat(root, "/home/.usbedit", &st);
+        e = e == SYS_ENOENT ? 0 : e < 0 ? e : SYS_EBUSY;
+    }
+    if (!e && r->path2) {
+        e = OPS(r)->stat(r->m, r->path2, &st);
+        e = e == SYS_ENOENT ? 0 : e < 0 ? e : SYS_EEXIST;
+    }
+    if (!e) {
+        if (create == NN_MUTATE_CREATE) e = do_open(r);
+        else if (create == NN_MUTATE_MKDIR) e = do_mkdir(r);
+        else if (r->path2) e = do_rename(r);
+        else if (is_usb(r)) { mutated(r); e = usbfs_remove_regular(r->m, r->path); }
+        else e = do_remove(r);
+    }
+    if (is_usb(r)) usbfs_expect(0);
+    return e;
+}
+
+int vfs_mutate(const char *path, const char *to, const struct nn_mutation *req)
+{
+    if (!req || !req->guard) return SYS_EINVAL;
+    unsigned flags = req->flags, create = flags & (NN_MUTATE_CREATE | NN_MUTATE_MKDIR);
+    if (flags & ~(NN_MUTATE_NO_JOURNAL | NN_MUTATE_CREATE | NN_MUTATE_MKDIR) ||
+        (create && (to || create == (NN_MUTATE_CREATE | NN_MUTATE_MKDIR)))) return SYS_EINVAL;
+    struct nn_fileguard guard = *req->guard;
+    char abs[NN_PATH_MAX], abs2[NN_PATH_MAX];
+    struct vreq r = { .fn = do_mutate, .buf = &guard, .n = flags, .arg = O_WRONLY | O_CREAT | O_EXCL };
+    int e = resolve(path, abs, &r);
+    if (e) return e;
+    if (!r.m->serialized) return SYS_EROFS;
+    if (!strcmp(r.path, "/")) return SYS_EINVAL;
+    if (to) {
+        e = vfs_abspath(task_self()->cwd, to, abs2, sizeof abs2);
+        if (e < 0) return e;
+        if (lookup(abs2, &r.path2) != r.m) return SYS_EXDEV;
+        if (!strcmp(r.path2, "/")) return SYS_EINVAL;
+    }
+    return create == NN_MUTATE_CREATE ? open_req(&r, r.arg) : run(&r);
+}
+
+static int do_mkfs(struct vreq *r) { mutated(r); return rootfs_format(r->m); }
 static int do_call(struct vreq *r) { return r->call(r->buf); }
 
 int vfs_in_fsd(int (*fn)(void *ctx), void *ctx)

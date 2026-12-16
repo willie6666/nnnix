@@ -24,6 +24,8 @@ void kfree(void *p) { free(p); }
 void kprintf(const char *fmt, ...) { (void)fmt; }
 void ch376_lock(void) { }
 void ch376_unlock(void) { }
+static int mock_media_event;
+int ch376_media_event(void) { int e = mock_media_event; mock_media_event = 0; return e; }
 static int mounts, chip_mounted = 1;   /* the chip forgets its mount when its power goes */
 static uint8_t enum_fail;              /* a status the listing gives instead (0: none) */
 static int entry_length = 32;
@@ -86,13 +88,21 @@ uint8_t ch376_close(int update_size)
     return CH376_OK;
 }
 uint8_t ch376_zero_size(const char *name) { (void)name; if (cur < 0) return CH376_TIMEOUT; live = disk[cur].size = 0; return CH376_OK; }
-static unsigned rename_calls;
-static uint8_t rename_error;
-uint8_t ch376_check_parent(uint32_t sector) { (void)sector; return CH376_OK; }
+static unsigned rename_calls, need_parent, parent_seen, parent_drop;
+static uint8_t rename_error, parent_status;
+uint8_t ch376_check_parent(uint32_t sector)
+{
+    CHECK_EQ_INT(sector, 123);
+    CHECK(cur < 0);
+    ++parent_seen;
+    if (parent_drop) mock_media_event = 1;
+    return parent_status;
+}
 uint8_t ch376_rename_open(const char *from, const char *to, uint32_t *sector)
 {
-    (void)sector;
     ++rename_calls;
+    if (need_parent && !*sector) { *sector = 123; return CH376_NEED_PARENT; }
+    if (need_parent) { CHECK_EQ_INT(*sector, 123); CHECK(parent_seen); }
     if (rename_error) return rename_error;
     if (cur < 0 || strcmp(strrchr(disk[cur].path, '/') + 1, from)) return CH376_BAD_DATA;
     char new_path[NN_PATH_MAX];
@@ -248,18 +258,18 @@ int main(void)
     CHECK_EQ_INT(usbfs_ops.close(&a), 0);
 
     /* R35: before the diag bench resets the chip, the open file is written
-     * back; afterwards its handles carry on (a remount and reopen). */
+     * back; old handles are not allowed to assume continuity across reset. */
     CHECK_EQ_INT(open_file("/D.TXT", O_WRONLY | O_CREAT, &a), 0);
     CHECK_EQ_INT(open_file("/LOG.TXT", O_RDONLY, &b), 0);
     CHECK_EQ_INT(usbfs_ops.write(&a, "dirty", 5), 5);
     CHECK_EQ_INT(usbfs_release(), 0);
     ch376_mount();                                    /* the bench */
     CHECK_EQ_INT(disk[find("/D.TXT")].size, 5);
-    CHECK_EQ_INT(usbfs_ops.read(&b, buf, sizeof buf), 3);
-    CHECK_EQ_INT(usbfs_ops.write(&a, "!", 1), 1);
+    CHECK_EQ_INT(usbfs_ops.read(&b, buf, sizeof buf), SYS_EIO);
+    CHECK_EQ_INT(usbfs_ops.write(&a, "!", 1), SYS_EIO);
     CHECK_EQ_INT(usbfs_ops.close(&a), 0);
     CHECK_EQ_INT(usbfs_ops.close(&b), 0);
-    CHECK_EQ_INT(disk[find("/D.TXT")].size, 6);
+    CHECK_EQ_INT(disk[find("/D.TXT")].size, 5);
     /* A failed write-back stops the bench and is reported by close too. */
     CHECK_EQ_INT(open_file("/E.TXT", O_WRONLY | O_CREAT, &a), 0);
     CHECK_EQ_INT(usbfs_ops.write(&a, "data", 4), 4);
@@ -451,5 +461,38 @@ int main(void)
     CHECK_EQ_INT(usbfs_ops.read(&a, buf, 3), 3);
     CHECK(!memcmp(buf, "abc", 3));
     CHECK_EQ_INT(usbfs_ops.close(&a), 0);
+
+    /* A sector-boundary rename needs a parent check and reopening the exact
+     * source. Remount or refused predecessor must not issue second rename. */
+    need_parent = 1; parent_seen = 0; parent_status = CH376_UNSUPPORTED;
+    unsigned calls = rename_calls;
+    CHECK_EQ_INT(usbfs_ops.rename(&usb, "/NEW.TXT", "/REN.TXT"), SYS_ENOTSUP);
+    CHECK_EQ_INT(rename_calls, calls + 1);
+    CHECK_EQ_INT(parent_seen, 1);
+    CHECK_EQ_INT(find("/NEW.TXT"), id);
+    parent_drop = 1; parent_status = CH376_OK;
+    uint32_t epoch, fresh;
+    CHECK_EQ_INT(usbfs_epoch(&epoch), 0);
+    usbfs_expect(epoch);
+    CHECK_EQ_INT(usbfs_ops.rename(&usb, "/NEW.TXT", "/REN.TXT"), SYS_EIO);
+    CHECK_EQ_INT(rename_calls, calls + 2);
+    CHECK_EQ_INT(usbfs_epoch(&fresh), SYS_EBUSY);    /* cannot reuse a guarded op after disconnect */
+    CHECK_EQ_INT(find("/NEW.TXT"), id);
+    usbfs_expect(0);
+    CHECK_EQ_INT(usbfs_epoch(&fresh), 0);
+    CHECK(fresh != epoch);
+    parent_drop = 0;
+    CHECK_EQ_INT(usbfs_ops.rename(&usb, "/NEW.TXT", "/REN.TXT"), 0);
+    CHECK_EQ_INT(rename_calls, calls + 4);
+    CHECK_EQ_INT(find("/REN.TXT"), id);
+
+    CHECK_EQ_INT(open_file("/REN.TXT", O_RDONLY, &a), 0);
+    CHECK_EQ_INT(usbfs_ops.remove(&usb, "/REN.TXT"), SYS_EBUSY);
+    CHECK_EQ_INT(open_file("/REN.TXT", O_WRONLY | O_TRUNC, &b), SYS_EBUSY);
+    CHECK_EQ_INT(find("/REN.TXT"), id);
+    CHECK_EQ_INT(usbfs_ops.close(&a), 0);
+    CHECK_EQ_INT(usbfs_remove_regular(&usb, "/L"), SYS_EISDIR);
+    CHECK_EQ_INT(usbfs_remove_regular(&usb, "/REN.TXT"), 0);
+    CHECK_EQ_INT(find("/REN.TXT"), -1);
     return check_summary("test_usbfs");
 }

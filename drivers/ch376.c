@@ -33,7 +33,14 @@ static void begin(uint8_t cmd)
     spi_xfer8(cmd);
     delay_us(2);                     /* >= 1.5 us between command and data */
 }
-static int end(void) { int e = spi_end(); delay_us(1); return e; }
+static uint8_t media_event;
+static int end(void)
+{
+    int e = spi_end();
+    if (e) media_event = 1;
+    delay_us(1);
+    return e;
+}
 
 static uint8_t cmd_read(uint8_t cmd)
 {
@@ -50,6 +57,29 @@ static uint8_t cmd_read(uint8_t cmd)
  * case an edge was missed. Before the scheduler runs, it spins. */
 static struct sem done;
 void ch376_isr(void) { sem_give(&done); }
+
+/* Both USB insertion and removal invalidate the observed mount. Transport
+ * failures can leave a multi-packet command active; force RESET_ALL before
+ * reusing the controller instead of trusting stale command completion. */
+static uint8_t status_event(uint8_t s)
+{
+    if (s == 0x15 || s == 0x16 || s == CH376_TIMEOUT || s == CH376_SPI_ERROR)
+        media_event = 1;
+    return s;
+}
+
+int ch376_media_event(void)
+{
+    if (INT_ACTIVE()) {
+        /* At an idle API boundary even unexpected pending status means our
+         * open-file state is uncertain. Never clear it and proceed silently. */
+        cmd_read(0x22);
+        media_event = 1;
+    }
+    int event = media_event;
+    media_event = 0;
+    return event;
+}
 
 static uint8_t wait_status(uint32_t ms)
 {
@@ -70,7 +100,7 @@ static uint8_t op(uint8_t cmd, const uint8_t *data, unsigned n)
 {
     begin(cmd);
     for (unsigned i = 0; i < n; ++i) spi_xfer8(data[i]);
-    return end() ? CH376_SPI_ERROR : wait_status(5000);
+    return status_event(end() ? CH376_SPI_ERROR : wait_status(5000));
 }
 
 static int set_mode(uint8_t mode)
@@ -102,6 +132,7 @@ uint8_t ch376_version(void) { return cmd_read(0x01); }
 
 int ch376_mount(void)
 {
+    media_event = 0;
     begin(0x05);                     /* RESET_ALL */
     if (end()) return 1;
     msleep(100);
@@ -112,7 +143,7 @@ int ch376_mount(void)
     for (int i = 0; i < 8 && INT_ACTIVE(); ++i) cmd_read(0x22);
     if (op(0x30, 0, 0) != CH376_OK) return 3;  /* DISK_CONNECT */
     for (int i = 0; i < 5; ++i) {
-        if (op(0x31, 0, 0) == CH376_OK) return 0;  /* DISK_MOUNT */
+        if (op(0x31, 0, 0) == CH376_OK) { media_event = 0; return 0; }  /* DISK_MOUNT */
         msleep(200);
     }
     return 4;
@@ -218,12 +249,11 @@ static uint8_t tail_check(uint32_t lba)
             if (pos == 480) first = v;
             if (pos == 491) attr = v;
         }
-        if (end()) return CH376_SPI_ERROR;
-        if (!n || n > 64 || pos > 512) return CH376_BAD_DATA;
+        if (end()) return status_event(CH376_SPI_ERROR);
+        if (!n || n > 64 || pos > 512) { media_event = 1; return CH376_BAD_DATA; }
         s = op(0x55, 0, 0);
     }
-    if (s != CH376_OK) return s;
-    if (pos != 512) return CH376_BAD_DATA;
+    if (s != CH376_OK || pos != 512) { media_event = 1; return s == CH376_OK ? CH376_BAD_DATA : s; }
     return live_lfn(first, attr) ? CH376_UNSUPPORTED : CH376_OK;
 }
 

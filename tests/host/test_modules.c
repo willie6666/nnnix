@@ -21,6 +21,8 @@ void board_w5500_irq(int on) { w_irq = on; }
 void board_ch376_irq(int on) { ch_irq = on; }
 int ch376_trylock(void) { return !busy; }
 void ch376_unlock(void) { }
+static int media_event;
+int ch376_media_event(void) { int e = media_event; media_event = 0; return e; }
 int ch376_present(void) { return chip; }
 uint8_t ch376_version(void) { return 0x43; }
 int w5500_present(void) { return ethernet; }
@@ -89,5 +91,12 @@ int main(void)
     power_up();
     CHECK(modules.powered && modules.ch376 && ch_irq && spi);
     CHECK_EQ_INT(losses, 127);
+    uint8_t generation = modules.ch376;
+    media_event = 1; /* flash drive swapped without power cycling controller */
+    modules_poll();
+    CHECK_EQ_INT(losses, 128);
+    CHECK_EQ_INT(modules.ch376, generation);
+    modules_poll();
+    CHECK_EQ_INT(losses, 128);
     return check_summary("test_modules");
 }

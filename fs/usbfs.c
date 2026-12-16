@@ -28,6 +28,7 @@ static uint32_t listing_pos, listing_mark;
 /* 0, or modules.ch376 when the drive was mounted (review R61): files opened
  * under another mount fail rather than reach whatever is mounted now. */
 static uint8_t mounted;
+static uint32_t medium_epoch, expected_epoch; /* one serialized fsd request */
 static struct ufile *opened;
 static volatile uint8_t media_lost;  /* sticky until fsd invalidates all handles under the chip lock */
 
@@ -35,9 +36,10 @@ static volatile uint8_t media_lost;  /* sticky until fsd invalidates all handles
  * this set across reconnects also catches a complete 1-63 generation wrap. */
 void usbfs_media_lost(void) { media_lost = 1; }
 
-static void invalidate(void)
+static int invalidate(void)
 {
-    if (!media_lost && !(mounted && mounted != modules.ch376)) return;
+    int event = modules.ch376 && ch376_media_event();
+    if (!media_lost && !event && !(mounted && mounted != modules.ch376)) return 0;
     media_lost = 0;
     for (struct ufile *u = opened; u; u = u->next) {
         u->gen = 0;                  /* never assigned to a new handle: cannot revive */
@@ -46,6 +48,7 @@ static void invalidate(void)
     }
     current = listing = 0;           /* never write stale state back to a different medium */
     mounted = 0;
+    return 1;
 }
 
 static int valid_char(char c)
@@ -137,21 +140,45 @@ int usbfs_release(void)
     struct ufile *u = current;
     invalidate();
     deactivate();
-    mounted = 0;
-    return u ? u->error : 0;
+    int e = u ? u->error : 0;
+    usbfs_media_lost();
+    invalidate();
+    return e;
 }
 
 static int ensure(void)
 {
     invalidate();
     uint8_t gen = modules.ch376;
+    if (expected_epoch && (!mounted || expected_epoch != medium_epoch)) return SYS_EBUSY;
     if (!gen) return SYS_ENODEV;
     if (mounted) return 0;
     current = 0;
     int e = ch376_mount();
     if (e) { kprintf("usbfs: mount failed (stage %d)\n", e); return SYS_ENODEV; }
     mounted = gen;
+    if (!++medium_epoch) ++medium_epoch;
     kprintf("usbfs: drive mounted\n");
+    return 0;
+}
+
+int usbfs_epoch(uint32_t *epoch)
+{
+    ch376_lock();
+    int e = ensure();
+    if (!e) *epoch = medium_epoch;
+    ch376_unlock();
+    return e;
+}
+
+void usbfs_expect(uint32_t epoch) { expected_epoch = epoch; }
+
+/* CH376 handles use a name, not an inode; after remove/recreate they would
+ * point to a different file. Refuse while any live handle owns the path. */
+static int path_open(const char *path)
+{
+    for (struct ufile *u = opened; u; u = u->next)
+        if (u->gen == mounted && !strcmp(u->path, path)) return 1;
     return 0;
 }
 
@@ -161,7 +188,7 @@ static int activate(struct ufile *u)
     if (current == u) return 0;
     deactivate();
     uint8_t s = walk(u->path, 0);
-    if (s != CH376_OK) { mounted = s == CH376_OK; return status_error(s); }
+    if (s != CH376_OK) { invalidate(); return status_error(s); }
     current = u;
     current_pos = UINT32_MAX;
     /* Another handle may have changed the file since; its data was written
@@ -199,6 +226,7 @@ static int u_open(struct mount *m, const char *path, int flags, struct file *f)
             uint8_t got = ch376_file_size(&u->size);
             if (got != CH376_OK) e = SYS_EIO;
             else if ((flags & O_CREAT) && (flags & O_EXCL)) e = SYS_EEXIST;
+            else if (writable && (flags & O_TRUNC) && path_open(u->path)) e = SYS_EBUSY;
             else if (flags & O_DIRECTORY) e = SYS_ENOTDIR;
             if (e) ch376_close(0);
             else if (writable && (flags & O_TRUNC) && u->size) {
@@ -214,8 +242,10 @@ static int u_open(struct mount *m, const char *path, int flags, struct file *f)
             e = SYS_ENOENT;
         }
         if (!e && s == CH376_MISS_FILE) {          /* create */
-            uint8_t p = walk(u->path, 1);
-            if (p != CH376_OPEN_DIR) e = p == CH376_MISS_FILE ? SYS_ENOENT : status_error(p);
+            if (invalidate()) e = SYS_EIO;
+            uint8_t p = e ? CH376_SPI_ERROR : walk(u->path, 1);
+            if (invalidate()) e = SYS_EIO;
+            else if (p != CH376_OPEN_DIR) e = p == CH376_MISS_FILE ? SYS_ENOENT : status_error(p);
             else if (ch376_create(last_name(u->path)) != CH376_OK) e = SYS_EIO;
             else {
                 /* FILE_CREATE defaults to one byte; commit a true empty file. */
@@ -228,6 +258,7 @@ static int u_open(struct mount *m, const char *path, int flags, struct file *f)
             }
         }
     }
+    if (invalidate() && !e) e = SYS_EIO;
     if (!e) {
         u->gen = mounted;
         u->next = opened;
@@ -284,8 +315,10 @@ static int u_write(struct file *f, const void *buf, uint32_t n)
     if (!e) e = activate(u);                        /* refreshes the size */
     if (!e && ((f->flags & O_APPEND) || f->pos > u->size)) f->pos = u->size;
     if (!e) e = locate(f->pos);
+    if (!e && invalidate()) e = SYS_EIO;
     if (!e && ch376_write(buf, n) != CH376_OK) { current_pos = UINT32_MAX; e = SYS_EIO; }
     if (!e) { current_pos = f->pos + n; u->dirty = 1; }
+    if (invalidate()) e = SYS_EIO;
     ch376_unlock();
     if (e) return e;
     f->pos += n;
@@ -403,7 +436,8 @@ static int u_mkdir(struct mount *m, const char *path)
     e = ensure();
     if (!e) {
         uint8_t s = walk(p83, 1);
-        if (s != CH376_OPEN_DIR) e = s == CH376_MISS_FILE ? SYS_ENOENT : status_error(s);
+        if (invalidate()) e = SYS_EIO;
+        else if (s != CH376_OPEN_DIR) e = s == CH376_MISS_FILE ? SYS_ENOENT : status_error(s);
         else if (ch376_dir_create(last_name(p83)) != CH376_OK) e = SYS_EIO;
         else ch376_close(0);
     }
@@ -411,13 +445,14 @@ static int u_mkdir(struct mount *m, const char *path)
     return e;
 }
 
-static int u_remove(struct mount *m, const char *path)
+static int remove_path(struct mount *m, const char *path, int regular)
 {
     struct nn_stat st;
     char p83[NN_PATH_MAX];
     int e = to83(path, p83);
     if (!e) e = u_stat(m, path, &st);
     if (e) return e;
+    if (st.type != NN_TYPE_FILE && regular) return SYS_EISDIR;
     if (st.type == NN_TYPE_DIR) {                    /* only empty directories */
         struct ufile dir = { .dir = 1, .gen = mounted };
         struct file f = { .priv = &dir };
@@ -428,15 +463,24 @@ static int u_remove(struct mount *m, const char *path)
     }
     ch376_lock();
     e = ensure();
+    if (!e && path_open(p83)) e = SYS_EBUSY;
     if (!e) {
         deactivate();
-        uint8_t s = walk(p83, 0);
-        if (s != CH376_OK && s != CH376_OPEN_DIR) e = status_error(s);
-        else if (ch376_erase_open() != CH376_OK) e = SYS_EIO;
+        if (invalidate()) e = SYS_EIO;
+        else {
+            uint8_t s = walk(p83, 0);
+            if (invalidate()) e = SYS_EIO;
+            else if (s == CH376_OPEN_DIR && (regular || st.type != NN_TYPE_DIR)) e = SYS_EISDIR;
+            else if (s != CH376_OK && s != CH376_OPEN_DIR) e = status_error(s);
+            else if (ch376_erase_open() != CH376_OK) { invalidate(); e = SYS_EIO; }
+        }
     }
     ch376_unlock();
     return e;
 }
+
+static int u_remove(struct mount *m, const char *p) { return remove_path(m, p, 0); }
+int usbfs_remove_regular(struct mount *m, const char *p) { return remove_path(m, p, 1); }
 
 /* A single FAT entry changes; don't copy, overwrite, or retarget handles.
  * USB directory moves and moves between parents are intentionally separate. */
@@ -454,14 +498,13 @@ static int u_rename(struct mount *m, const char *from, const char *to)
     ch376_lock();
     e = ensure();
     if (e) goto done;
-    if (!same) {
-        for (struct ufile *u = opened; u; u = u->next)
-            if (u->gen == mounted && !strcmp(u->path, src)) { e = SYS_EBUSY; goto done; }
-    }
+    if (!same && (path_open(src) || path_open(dst))) { e = SYS_EBUSY; goto done; }
     deactivate();
+    if (invalidate()) { e = SYS_EIO; goto done; }
     uint8_t s;
     if (!same) {
         s = walk(dst, 0);
+        if (invalidate()) { e = SYS_EIO; goto done; }
         if (s == CH376_OK) {
             e = ch376_close(0) == CH376_OK ? SYS_EEXIST : SYS_EIO;
             goto done;
@@ -472,22 +515,31 @@ static int u_rename(struct mount *m, const char *from, const char *to)
         }
     }
     s = walk(src, 0);
+    if (invalidate()) { e = SYS_EIO; goto done; }
     if (s == CH376_OPEN_DIR) e = same ? 0 : SYS_EISDIR;
     else if (s != CH376_OK) e = status_error(s);
     else {
         uint32_t sector = 0;
         s = same ? CH376_OK : ch376_rename_open(a, b, &sector);
+        if (invalidate()) { e = SYS_EIO; goto done; }
         uint8_t close = ch376_close(0);
+        if (invalidate()) { e = SYS_EIO; goto done; }
         if (s == CH376_NEED_PARENT && close == CH376_OK) {
             s = walk(src, 1);
+            if (invalidate()) { e = SYS_EIO; goto done; }
             if (s == CH376_OPEN_DIR) s = ch376_check_parent(sector);
             else if (s == CH376_OK) s = CH376_BAD_DATA;
+            if (invalidate()) { e = SYS_EIO; goto done; }
             close = ch376_close(0);
+            if (invalidate()) { e = SYS_EIO; goto done; }
             if (s == CH376_OK && close == CH376_OK) {
                 s = walk(src, 0);
+                if (invalidate()) { e = SYS_EIO; goto done; }
                 if (s == CH376_OK) {
                     s = ch376_rename_open(a, b, &sector);
+                    if (invalidate()) { e = SYS_EIO; goto done; }
                     close = ch376_close(0);
+                    if (invalidate()) { e = SYS_EIO; goto done; }
                 }
             }
         }

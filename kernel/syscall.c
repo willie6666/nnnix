@@ -117,6 +117,8 @@ static int32_t sys_lseek_k(int32_t fd, int32_t off, int32_t whence) { return vfs
 static int32_t sys_stat_k(const char *path, struct nn_stat *st) { return vfs_stat(path, st); }
 static int32_t sys_readdir_k(int32_t fd, struct nn_dirent *d) { return vfs_readdir(fd, d); }
 static int32_t sys_mkdir_k(const char *path) { return vfs_mkdir(path); }
+static int32_t sys_fileguard_k(const char *path, struct nn_fileguard *guard) { return vfs_fileguard(path, guard); }
+static int32_t sys_mutate_k(const char *path, const char *to, const struct nn_mutation *req) { return vfs_mutate(path, to, req); }
 static int32_t sys_unlink_k(const char *path) { return vfs_unlink(path); }
 static int32_t sys_rename_k(const char *from, const char *to) { return vfs_rename(from, to); }
 static int32_t sys_chdir_k(const char *path) { return vfs_chdir(path); }
@@ -291,6 +293,8 @@ static const uintptr_t table[SYS_COUNT] = {
     [SYS_STAT] = (uintptr_t)sys_stat_k,
     [SYS_READDIR] = (uintptr_t)sys_readdir_k,
     [SYS_MKDIR] = (uintptr_t)sys_mkdir_k,
+    [SYS_FILEGUARD] = (uintptr_t)sys_fileguard_k,
+    [SYS_MUTATE] = (uintptr_t)sys_mutate_k,
     [SYS_UNLINK] = (uintptr_t)sys_unlink_k,
     [SYS_RENAME] = (uintptr_t)sys_rename_k,
     [SYS_CHDIR] = (uintptr_t)sys_chdir_k,

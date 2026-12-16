@@ -262,7 +262,7 @@ test: build/nnnix.bin programs sdk
 HOST_TESTS = build/host/test_lib build/host/test_aeabi build/host/test_input build/host/test_kmem build/host/test_task build/host/test_launch build/host/test_tty build/host/test_tty_io build/host/test_console build/host/test_shparse build/host/test_http \
              build/host/test_time build/host/test_ed build/host/test_rootfs build/host/test_usbfs build/host/test_boot build/host/test_nnv build/host/test_xip build/host/test_scrollback \
              build/host/test_url build/host/test_spi build/host/test_ch376 build/host/test_w5500 build/host/test_inputev build/host/test_audio build/host/test_socket build/host/test_dns build/host/test_dhcp build/host/test_wget build/host/test_remote build/host/test_netcmd build/host/test_shprintf build/host/test_modules
-HOST_TESTS += build/host/test_net build/host/test_vfs_path build/host/test_stdio
+HOST_TESTS += build/host/test_net build/host/test_vfs_path build/host/test_vfs_mutation build/host/test_stdio
 HOST_TESTS += build/host/test_nnfont
 HOST_TESTS += build/host/test_usbedit
 HOST_TESTS += build/host/test_audio_driver
@@ -362,6 +362,9 @@ build/host/test_net: tests/host/test_net.c net/net.c
 build/host/test_vfs_path: tests/host/test_vfs_path.c fs/vfs.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
+build/host/test_vfs_mutation: tests/host/test_vfs_mutation.c fs/vfs.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -DNNNIX_VFS_SYNC_TEST -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_lib: tests/host/test_lib.c lib/fmt.c lib/string.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@

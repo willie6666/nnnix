@@ -73,6 +73,7 @@ void modules_poll(void)
     }
 
     if (ch376_trylock()) {               /* defer just this probe while fsd owns it */
+        if (modules.ch376 && ch376_media_event()) usbfs_media_lost();
         int ch = ch376_present();
         uint8_t version = ch && !modules.ch376 ? ch376_version() : 0;
         ch376_unlock();

@@ -20,6 +20,7 @@ int sem_take(struct sem *s, uint32_t ms) { (void)s; jiffies += ms; return 0; }
 
 static struct transaction { uint8_t cmd, reply, error; } steps[8];
 static unsigned count, at, byte, unexpected;
+static const uint8_t entry[32] = { 'B','L','A','N','K',' ',' ',' ','T','X','T', [28] = 1 };
 static void reset(void) { count = at = byte = unexpected = 0; }
 static void expect(unsigned cmd, unsigned reply, int error)
 {
@@ -30,6 +31,9 @@ uint8_t spi_xfer8(uint8_t v)
 {
     if (at >= count) { ++unexpected; return 0; }
     if (!byte++) { CHECK_EQ_INT(v, steps[at].cmd); return 0; }
+    if (steps[at].cmd == 0x2e) CHECK_EQ_INT(v, byte == 2 ? 28 : byte == 3 ? 4 : 0);
+    if (steps[at].cmd == 0x37) CHECK_EQ_INT(v, 0xff);
+    if (steps[at].cmd == 0x27 && steps[at].reply == 32 && byte > 2 && byte <= 34) return entry[byte - 3];
     return byte == 2 ? steps[at].reply : 0;
 }
 int spi_end(void) { return at < count ? steps[at++].error ? -1 : 0 : -1; }
@@ -65,5 +69,16 @@ int main(void)
         CHECK_EQ_INT(free_sectors, n == 9 ? 0 : 456);
         CHECK_EQ_INT(unexpected, 0);
     }
+    reset();
+    expect(0x37, 0, 0); expect(0x22, CH376_OK, 0); expect(0x27, 32, 0);
+    expect(0x37, 0, 0); expect(0x22, CH376_OK, 0); expect(0x2e, 0, 0);
+    expect(0x38, 0, 0); expect(0x22, CH376_OK, 0);
+    CHECK_EQ_INT(ch376_zero_size("BLANK.TXT"), CH376_OK);
+    CHECK_EQ_INT(at, count);
+    CHECK_EQ_INT(unexpected, 0);
+    reset();
+    expect(0x37, 0, 0); expect(0x22, CH376_OK, 0); expect(0x27, 32, 0);
+    CHECK_EQ_INT(ch376_zero_size("WRONG.TXT"), CH376_BAD_DATA);
+    CHECK_EQ_INT(at, count);
     return check_summary("test_ch376");
 }

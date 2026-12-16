@@ -217,7 +217,15 @@ static int u_open(struct mount *m, const char *path, int flags, struct file *f)
             uint8_t p = walk(u->path, 1);
             if (p != CH376_OPEN_DIR) e = p == CH376_MISS_FILE ? SYS_ENOENT : status_error(p);
             else if (ch376_create(last_name(u->path)) != CH376_OK) e = SYS_EIO;
-            else { if (ch376_close(1) != CH376_OK) e = SYS_EIO; u->size = 0; }
+            else {
+                /* FILE_CREATE defaults to one byte; commit a true empty file. */
+                if (ch376_close(0) != CH376_OK || walk(u->path, 0) != CH376_OK) e = SYS_EIO;
+                else {
+                    uint8_t zero = ch376_zero_size(last_name(u->path));
+                    if (ch376_close(0) != CH376_OK || zero != CH376_OK) e = SYS_EIO;
+                }
+                u->size = 0;
+            }
         }
     }
     if (!e) {

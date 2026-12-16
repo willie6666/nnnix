@@ -66,7 +66,8 @@ uint8_t ch376_create(const char *name)
 {
     char p[NN_PATH_MAX * 2];
     full(name, p);
-    cur = add(p, 0); pos = live = 0;
+    cur = add(p, 0); pos = 0; live = 1;
+    if (cur >= 0) { disk[cur].size = 1; disk[cur].data[0] = 0xff; }
     return cur < 0 ? CH376_TIMEOUT : CH376_OK;
 }
 uint8_t ch376_dir_create(const char *name)
@@ -84,6 +85,7 @@ uint8_t ch376_close(int update_size)
     cur = -1;
     return CH376_OK;
 }
+uint8_t ch376_zero_size(const char *name) { (void)name; if (cur < 0) return CH376_TIMEOUT; live = disk[cur].size = 0; return CH376_OK; }
 uint8_t ch376_file_size(uint32_t *size) { *size = live; return CH376_OK; }
 uint8_t ch376_byte_locate(uint32_t offset) { ++locates; pos = offset > live ? live : offset; return CH376_OK; }
 uint8_t ch376_write(const void *buf, uint32_t len)
@@ -162,6 +164,15 @@ int main(void)
     CHECK_EQ_INT(usbfs_ops.stat(&usb, "/A/B/C/D/E/F/G/H/I/J.TXT", &st), SYS_ENAMETOOLONG);
     CHECK_EQ_INT(open_file("/A/B/C/D/E/X.TXT", O_WRONLY | O_CREAT, &a), 0);
     CHECK_EQ_INT(usbfs_ops.close(&a), 0);
+
+    /* FILE_CREATE initially makes a one-byte dir entry; no writes are
+     * needed to create an empty file, and EXCL must not delete that entry. */
+    CHECK_EQ_INT(usbfs_ops.stat(&usb, "/A/B/C/D/E/X.TXT", &st), 0);
+    CHECK_EQ_INT(st.size, 0);
+    CHECK_EQ_INT(open_file("/a/b/c/d/e/x.txt", O_RDONLY, &a), 0);
+    CHECK_EQ_INT(usbfs_ops.read(&a, buf, sizeof buf), 0);
+    CHECK_EQ_INT(usbfs_ops.close(&a), 0);
+    CHECK_EQ_INT(open_file("/a/b/c/d/e/x.txt", O_WRONLY | O_CREAT | O_EXCL, &a), SYS_EEXIST);
 
     /* R11: two appending handles see each other's data. */
     CHECK_EQ_INT(open_file("/LOG.TXT", O_WRONLY | O_CREAT | O_APPEND, &a), 0);

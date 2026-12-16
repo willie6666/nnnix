@@ -128,6 +128,37 @@ uint8_t ch376_close(int update_size)
     return op(0x36, &arg, 1);
 }
 
+/* WCH CH376DS1 5.20 / 8.4.8: change the new entry's DIR_FileSize and
+ * close without automatic size update. Merely changing VAR_FILE_SIZE
+ * and closing does not persist zero on all modules. */
+uint8_t ch376_zero_size(const char *name)
+{
+    static const uint8_t current = 0xff;
+    uint8_t entry[32];
+    uint8_t s = op(0x37, &current, 1);                  /* DIR_INFO_READ */
+    if (s != CH376_OK) return s;
+    if (ch376_read_entry(entry) != sizeof entry) return CH376_BAD_DATA;
+    unsigned j = 0;
+    for (unsigned part = 0; part < 2; ++part) {
+        unsigned end_name = part ? 11 : 8;
+        for (; j < end_name; ++j) {
+            uint8_t byte = *name && *name != '.' ? (uint8_t)*name++ : ' ';
+            if (entry[j] != byte) return CH376_BAD_DATA;
+        }
+        if (*name == '.') ++name;
+    }
+    if (*name || (entry[11] & 0x18) || entry[28] > 1 || entry[29] || entry[30] || entry[31])
+        return CH376_BAD_DATA;
+    if (!entry[28]) return CH376_OK;
+    s = op(0x37, &current, 1);
+    if (s != CH376_OK) return s;
+    begin(0x2e);                                     /* WR_OFS_DATA */
+    spi_xfer8(28); spi_xfer8(4);
+    for (unsigned i = 0; i < 4; ++i) spi_xfer8(0);
+    if (end()) return CH376_SPI_ERROR;
+    return op(0x38, 0, 0);                           /* DIR_INFO_SAVE */
+}
+
 uint8_t ch376_file_size(uint32_t *size)
 {
     *size = 0;

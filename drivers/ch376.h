@@ -26,6 +26,7 @@ uint8_t  ch376_open(const char *path);         /* CH376_OK, CH376_OPEN_DIR, CH37
 uint8_t  ch376_create(const char *path);
 uint8_t  ch376_close(int update_size);
 uint8_t  ch376_erase(const char *path);
+uint8_t  ch376_zero_size(const char *name); /* current, freshly created FAT file */
 uint8_t  ch376_file_size(uint32_t *size);     /* of the file open; CH376_OK */
 uint8_t  ch376_write(const void *buf, uint32_t len);            /* CH376_OK when all written */
 uint8_t  ch376_read(void *buf, uint32_t len, uint32_t *got);     /* CH376_OK at end of request */

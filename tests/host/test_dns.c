@@ -13,6 +13,8 @@ static uint32_t now, queries;
 static int answer_query = -1, eio_once, nxdomain;   /* which query gets an answer (1 = the first) */
 static uint8_t reply[512], query[512];
 static int reply_len;
+enum { PLAIN, ALIAS, QUESTION_MISMATCH, TRUNCATED, UNRELATED };
+static unsigned response;
 static uint8_t heap[512];
 
 static void make_reply(int qlen)
@@ -24,9 +26,29 @@ static void make_reply(int qlen)
     int n = qlen;
     if (!nxdomain) {
         static const uint8_t a[] = { 0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 93, 184, 216, 34 };
-        memcpy(reply + n, a, sizeof a);
-        n += (int)sizeof a;
+        if (response == ALIAS) {
+            /* Declared alias and an unrelated address preceding the selected
+             * address. Owner and target names use wire compression. */
+            static const uint8_t alias[] = { 0xc0, 12, 0, 5, 0, 1, 0, 0, 0, 60, 0, 7,
+                                              4, 'e', 'd', 'g', 'e', 0xc0, 12 };
+            memcpy(reply + n, alias, sizeof alias);
+            int target = n + 12;
+            n += (int)sizeof alias;
+            memcpy(reply + n, a, sizeof a);
+            reply[n + 12] = 192; n += (int)sizeof a;
+            memcpy(reply + n, a, sizeof a);
+            reply[n + 1] = (uint8_t)target; n += (int)sizeof a;
+            /* Make the unrelated A's owner 'com', not the queried name. */
+            reply[n - 2 * sizeof a + 1] = 20;
+            reply[7] = 3;
+        } else {
+            memcpy(reply + n, a, sizeof a);
+            if (response == UNRELATED) reply[n + 1] = 20;
+            n += (int)sizeof a;
+        }
     }
+    if (response == QUESTION_MISMATCH) reply[13] = 'f';
+    if (response == TRUNCATED) reply[2] |= 2;
     reply_len = n;
 }
 
@@ -91,5 +113,15 @@ int main(void)
     CHECK_EQ_INT(resolve(1, 0, 1, ip), SYS_ENOENT);
     CHECK_EQ_INT(queries, 1);
     CHECK(now < 100);
+    response = ALIAS;
+    CHECK_EQ_INT(resolve(1, 0, 0, ip), 0);
+    CHECK(ip[0] == 93 && ip[1] == 184 && ip[2] == 216 && ip[3] == 34);
+    response = QUESTION_MISMATCH;
+    CHECK_EQ_INT(resolve(1, 0, 0, ip), SYS_ETIMEDOUT);
+    CHECK_EQ_INT(queries, 3);
+    response = TRUNCATED;
+    CHECK_EQ_INT(resolve(1, 0, 0, ip), SYS_EIO);
+    response = UNRELATED;
+    CHECK_EQ_INT(resolve(1, 0, 0, ip), SYS_ENOENT);
     return check_summary("test_dns");
 }

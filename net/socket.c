@@ -32,9 +32,11 @@ __attribute__((noinline)) static int killed(void) { return task_self()->killed; 
 
 static uint16_t ephemeral(void)
 {
+    uint32_t irq = irq_save();
     if (!next_port) next_port = (uint16_t)(49152u + (jiffies & 0x1fffu));
     uint16_t p = next_port++;
     if (next_port < 49152u) next_port = 49152u;
+    irq_restore(irq);
     return p;
 }
 
@@ -61,7 +63,11 @@ static uint8_t datagram_state(struct sock *s) { return s->proto == NN_SOCK_ICMP 
 static int datagram_resync(struct sock *s)
 {
     s->left = 0;
+    /* Reopening resets both hardware rings; serialize with send. The
+     * caller already holds rlock, matching the configuration lock order. */
+    mutex_lock(&s->wlock);
     (void)w5500_open(s->sn, datagram_mode(s), w5500_port(s->sn));
+    mutex_unlock(&s->wlock);
     return SYS_EIO;
 }
 
@@ -83,9 +89,11 @@ static int datagram_read(struct sock *s, void *buf, uint32_t n)
                 continue;
             }
             if (!s->connected) {
+                uint32_t irq = irq_save();
                 memcpy(s->peer, h, 4);
                 s->peer_port = port;
                 s->has_peer = 1;
+                irq_restore(irq);
             }
             s->left = len;
             if (!s->left) return 0;
@@ -128,11 +136,17 @@ static int s_write(struct file *f, const void *buf, uint32_t n)
 
 static int datagram_write(struct sock *s, const void *buf, uint32_t n)
 {
-    if (!s->has_peer) return SYS_EINVAL;
+    uint8_t peer[4];
+    uint32_t irq = irq_save();
+    int has_peer = s->has_peer;
+    memcpy(peer, s->peer, 4);
+    uint16_t port = s->peer_port;
+    irq_restore(irq);
+    if (!has_peer) return SYS_EINVAL;
     if (w5500_status(s->sn) != datagram_state(s)) return SYS_EBADF;
     if (n > net_buffers_kib[s->sn] * 1024u) return SYS_EINVAL;
     if (w5500_flush(s->sn, 3000)) return SYS_EIO;     /* the previous datagram has left */
-    w5500_set_peer(s->sn, s->peer, s->peer_port);
+    w5500_set_peer(s->sn, peer, port);
     if (w5500_write(s->sn, buf, (uint16_t)n) || w5500_push(s->sn)) return SYS_EIO;
     /* Wait for SEND_OK so an unreachable address (no ARP answer) is reported. */
     return w5500_flush(s->sn, 3000) ? SYS_EIO : (int)n;
@@ -191,18 +205,40 @@ static struct sock *sock_of(int fd)
     return f && f->mnt == &sock_mount ? f->priv : 0;
 }
 
+/* A shared fd may have a blocking reader. Reconfiguration must not wait
+ * behind an indefinite read, or interrupt a send/receive mid-command. */
+static int config_begin(struct sock *s)
+{
+    if (!mutex_trylock(&s->rlock)) return SYS_EBUSY;
+    if (!mutex_trylock(&s->wlock)) { mutex_unlock(&s->rlock); return SYS_EBUSY; }
+    return 0;
+}
+
+static void config_end(struct sock *s)
+{
+    mutex_unlock(&s->wlock);
+    mutex_unlock(&s->rlock);
+}
+
 int sock_connect(int fd, const struct nn_sockaddr *a)
 {
     struct sock *s = sock_of(fd);
     if (!s) return SYS_EBADF;
     if (s->proto == NN_SOCK_ICMP ? a->port != 0 : a->port == 0) return SYS_EINVAL;
-    memcpy(s->peer, a->ip, 4);
-    s->peer_port = a->port;
-    s->has_peer = s->connected = 1;
+    int e = config_begin(s);
+    if (e) return e;
     if (s->proto == NN_SOCK_TCP)
-        return w5500_tcp_connect(s->sn, a->ip, a->port, ephemeral()) ? SYS_EIO : 0;
-    if (w5500_status(s->sn) != datagram_state(s) && w5500_open(s->sn, datagram_mode(s), s->proto == NN_SOCK_ICMP ? 0 : ephemeral())) return SYS_EIO;
-    return 0;
+        e = w5500_tcp_connect(s->sn, a->ip, a->port, ephemeral());
+    else if (w5500_status(s->sn) != datagram_state(s))
+        e = w5500_open(s->sn, datagram_mode(s), s->proto == NN_SOCK_ICMP ? 0 : ephemeral());
+    s->left = 0;
+    if (!e) {
+        memcpy(s->peer, a->ip, 4);
+        s->peer_port = a->port;
+        s->has_peer = s->connected = 1;
+    }
+    config_end(s);
+    return e ? SYS_EIO : 0;
 }
 
 int sock_listen(int fd, uint16_t port)
@@ -210,9 +246,14 @@ int sock_listen(int fd, uint16_t port)
     struct sock *s = sock_of(fd);
     if (!s) return SYS_EBADF;
     if (!port || s->proto == NN_SOCK_ICMP) return SYS_EINVAL;
-    if (s->proto == NN_SOCK_TCP) return w5500_tcp_listen(s->sn, port) ? SYS_EIO : 0;
-    s->has_peer = s->connected = 0;
-    return w5500_open(s->sn, W5500_MODE_UDP, port) ? SYS_EIO : 0;
+    int e = config_begin(s);
+    if (e) return e;
+    e = s->proto == NN_SOCK_TCP ? w5500_tcp_listen(s->sn, port) :
+        w5500_open(s->sn, W5500_MODE_UDP, port);
+    s->left = 0;
+    if (!e) s->has_peer = s->connected = 0;
+    config_end(s);
+    return e ? SYS_EIO : 0;
 }
 
 int sock_info(int fd, struct nn_sockinfo *out)

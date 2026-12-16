@@ -228,7 +228,10 @@ static int32_t sys_isatty_k(int32_t fd)
 }
 static int32_t sys_socket_k(int32_t proto) { return sock_create(proto); }
 static int32_t sys_connect_k(int32_t fd, const struct nn_sockaddr *a) { return sock_connect(fd, a); }
-static int32_t sys_listen_k(int32_t fd, uint32_t port) { return sock_listen(fd, (uint16_t)port); }
+static int32_t sys_listen_k(int32_t fd, uint32_t port)
+{
+    return port > UINT16_MAX ? SYS_EINVAL : sock_listen(fd, (uint16_t)port);
+}
 static int32_t sys_sockinfo_k(int32_t fd, struct nn_sockinfo *i) { return sock_info(fd, i); }
 static int32_t sys_netcfg_k(struct nn_netcfg *c, int32_t op) { return net_config(c, op); }
 

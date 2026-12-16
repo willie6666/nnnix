@@ -18,6 +18,9 @@ static uint8_t rx[512];
 static uint32_t rd, wr, reopens;
 static int fail_recv = -1, fail_skip;   /* fail_recv: which recv call fails (0: the next), -1 none */
 static int skips, kill_after_skip;
+static int fd_during_io, reconfigure_during_rx, reconfigure_during_tx, config_result, fail_open;
+static uint8_t last_peer[4];
+static uint16_t last_port;
 static struct task me;
 static uint16_t port = 5353;
 static uint8_t active_mode = W5500_MODE_UDP;
@@ -35,6 +38,10 @@ uint16_t w5500_rx_available(int sn) { (void)sn; return (uint16_t)(wr - rd); }
 int w5500_recv(int sn, void *buf, uint16_t n)
 {
     (void)sn;
+    if (reconfigure_during_rx) {
+        reconfigure_during_rx = 0;
+        config_result = sock_listen(fd_during_io, 5151);
+    }
     if (n > wr - rd) n = (uint16_t)(wr - rd);
     if (!n) return 0;
     memcpy(buf, rx + rd, n);                  /* read, but the pointer write may fail */
@@ -52,7 +59,7 @@ int w5500_skip(int sn, uint16_t n)
     if (++skips == kill_after_skip) me.killed = 1;
     return 0;
 }
-int w5500_open(int sn, uint8_t mode, uint16_t p) { (void)sn; active_mode = mode; port = p; rd = wr = 0; reopens++; return 0; }
+int w5500_open(int sn, uint8_t mode, uint16_t p) { (void)sn; if (fail_open) return -1; active_mode = mode; port = p; rd = wr = 0; reopens++; return 0; }
 uint8_t w5500_status(int sn) { (void)sn; return active_mode == W5500_MODE_ICMP ? W5500_SOCK_IPRAW : W5500_SOCK_UDP; }
 uint16_t w5500_port(int sn) { (void)sn; return port; }
 uint8_t w5500_mode(int sn) { (void)sn; return active_mode; }
@@ -62,9 +69,18 @@ int w5500_wait(int sn, uint32_t ms) { (void)sn; (void)ms; return 0; }
 int w5500_can_send(int sn) { (void)sn; return 0; }
 void w5500_close(int sn) { (void)sn; }
 int w5500_flush(int sn, uint32_t ms) { (void)sn; (void)ms; return 0; }
-void w5500_set_peer(int sn, const uint8_t ip[4], uint16_t p) { (void)sn; (void)ip; (void)p; }
+void w5500_set_peer(int sn, const uint8_t ip[4], uint16_t p) { (void)sn; memcpy(last_peer, ip, 4); last_port = p; }
 int w5500_push(int sn) { (void)sn; return 0; }
-int w5500_write(int sn, const void *b, uint16_t n) { (void)sn; (void)b; (void)n; return 0; }
+int w5500_write(int sn, const void *b, uint16_t n)
+{
+    (void)sn; (void)b; (void)n;
+    if (reconfigure_during_tx) {
+        reconfigure_during_tx = 0;
+        struct nn_sockaddr changed = { { 198, 18, 0, 99 }, 99 };
+        config_result = sock_connect(fd_during_io, &changed);
+    }
+    return 0;
+}
 int w5500_tcp_connect(int sn, const uint8_t ip[4], uint16_t p, uint16_t local) { (void)sn; (void)ip; (void)p; (void)local; return 0; }
 int w5500_tcp_listen(int sn, uint16_t p) { (void)sn; (void)p; return 0; }
 
@@ -74,9 +90,10 @@ const uint8_t net_buffers_kib[8] = { 4, 2, 2, 2, 2, 2, 1, 1 };
 struct task *task_self(void) { return &me; }
 void *kmalloc(size_t n) { return malloc(n); }
 void kfree(void *p) { free(p); }
-void mutex_lock(struct mutex *m) { (void)m; }
-int mutex_lock_killable(struct mutex *m) { (void)m; return me.killed ? -EINTR_TASK : 0; }
-void mutex_unlock(struct mutex *m) { (void)m; }
+int mutex_trylock(struct mutex *m) { if (m->owner) return 0; m->owner = &me; return 1; }
+void mutex_lock(struct mutex *m) { CHECK(mutex_trylock(m)); }
+int mutex_lock_killable(struct mutex *m) { if (me.killed) return -EINTR_TASK; mutex_lock(m); return 0; }
+void mutex_unlock(struct mutex *m) { CHECK(m->owner == &me); m->owner = 0; }
 int net_send(int sn, const void *b, uint32_t n) { (void)sn; (void)b; return (int)n; }
 void net_close(int sn) { (void)sn; }
 static struct file *files[8];
@@ -102,6 +119,23 @@ int main(void)
     datagram(peer, 53, "ABC");
     CHECK_EQ_INT(rd_sock(buf, sizeof buf), 3);
     CHECK(!strcmp(buf, "ABC"));
+    fd_during_io = fd;
+    reconfigure_during_rx = 1;
+    datagram(peer, 53, "read");
+    CHECK_EQ_INT(rd_sock(buf, sizeof buf), 4);
+    CHECK_EQ_INT(config_result, SYS_EBUSY);
+    CHECK_EQ_INT(port, 5353);
+    reconfigure_during_tx = 1;
+    CHECK_EQ_INT(files[fd]->mnt->ops->write(files[fd], "x", 1), 1);
+    CHECK_EQ_INT(config_result, SYS_EBUSY);
+    CHECK(!memcmp(last_peer, peer, 4));
+    CHECK_EQ_INT(last_port, 53);
+    fail_open = 1;
+    CHECK_EQ_INT(sock_listen(fd, 5151), SYS_EIO);
+    fail_open = 0;
+    CHECK_EQ_INT(files[fd]->mnt->ops->write(files[fd], "x", 1), 1);
+    CHECK(!memcmp(last_peer, peer, 4));
+    CHECK_EQ_INT(last_port, 53);
 
     /* The header's transfer fails: no "data" made of the header. */
     uint32_t before = reopens;

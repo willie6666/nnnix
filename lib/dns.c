@@ -33,7 +33,7 @@ static int question(uint8_t *m, uint16_t id, const char *name)
     for (const char *p = name; *p;) {
         const char *dot = strchr(p, '.');
         int len = dot ? (int)(dot - p) : (int)strlen(p);
-        if (len < 1 || len > 63 || n + len + 6 > MSG) return -1;
+        if (len < 1 || len > 63 || n + len + 2 > 12 + 255) return -1;
         m[n++] = (uint8_t)len;
         memcpy(m + n, p, (size_t)len);
         n += len;
@@ -46,37 +46,117 @@ static int question(uint8_t *m, uint16_t id, const char *name)
     return n;
 }
 
-/* Past a name at m[at] (labels or a compression pointer): the next offset, or -1. */
-static int skip_name(const uint8_t *m, int len, int at)
+/* Cursor over a compressed name. end is the first byte after the
+ * encoded name, not after its expanded labels. DNS names fit in 255 bytes. */
+struct name_at { int at, end, budget; };
+
+static struct name_at name_at(int at) { return (struct name_at){ at, 0, 255 }; }
+
+static int label(const uint8_t *m, int len, struct name_at *s, const uint8_t **out)
 {
-    while (at < len) {
-        if (m[at] == 0) return at + 1;
-        if ((m[at] & 0xc0u) == 0xc0u) return at + 2 <= len ? at + 2 : -1;
-        at += m[at] + 1;
+    for (unsigned hops = 0; hops <= 16; ++hops) {
+        if (s->at < 12 || s->at >= len) return -1;
+        int n = m[s->at++];
+        if ((n & 0xc0) == 0xc0) {
+            if (s->at >= len) return -1;
+            int p = (n & 0x3f) * 256 + m[s->at];
+            if (p >= s->at - 1) return -1;   /* a pointer refers to a prior occurrence */
+            if (!s->end) s->end = s->at + 1;
+            s->at = p;
+            continue;
+        }
+        if (n > 63 || n > len - s->at || (s->budget -= n + 1) < 0) return -1;
+        *out = m + s->at;
+        s->at += n;
+        if (!n && !s->end) s->end = s->at;
+        return n;
     }
     return -1;
 }
 
-static int answer(const uint8_t *m, int len, uint16_t id, uint8_t ip[4])
+static int lower(int c) { return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c; }
+
+static int skip_name(const uint8_t *m, int len, int at)
 {
-    if (len < 12 || m[0] != (uint8_t)(id >> 8) || m[1] != (uint8_t)id || !(m[2] & 0x80u)) return 1;   /* not ours */
-    int rcode = m[3] & 0x0f;
-    if (rcode == 3) return SYS_ENOENT;                 /* NXDOMAIN */
-    if (rcode) return SYS_EIO;
-    int qd = m[4] << 8 | m[5], an = m[6] << 8 | m[7], at = 12;
-    for (int i = 0; i < qd && at >= 0; ++i)
-        if ((at = skip_name(m, len, at)) >= 0) at += 4;          /* type, class */
-    for (int i = 0; i < an && at >= 0 && at <= len; ++i) {
-        at = skip_name(m, len, at);
-        if (at < 0 || at + 10 > len) break;
-        int type = m[at] << 8 | m[at + 1], rdlen = m[at + 8] << 8 | m[at + 9];
-        at += 10;
-        if (at + rdlen > len) break;
-        /* CNAMEs come first in a recursive answer, then the target's A records. */
-        if (type == TYPE_A && rdlen == 4 && m[at - 8] == 0 && m[at - 7] == 1) { memcpy(ip, m + at, 4); return 0; }
-        at += rdlen;
+    struct name_at s = name_at(at);
+    const uint8_t *p;
+    int n;
+    do { n = label(m, len, &s, &p); } while (n > 0);
+    return n < 0 ? -1 : s.end;
+}
+
+/* The echoed question must match the originally requested ASCII name,
+ * allowing the wire's case insensitivity and an optional trailing dot. */
+static int check_question(const uint8_t *m, int len, const char *q)
+{
+    struct name_at s = name_at(12);
+    const uint8_t *p;
+    int n;
+    while ((n = label(m, len, &s, &p)) > 0) {
+        for (int i = 0; i < n; ++i, ++q)
+            if (!*q || *q == '.' || lower((uint8_t)*q) != lower(p[i])) return 0;
+        if (*q == '.') ++q;
+        else if (*q) return 0;
     }
-    return SYS_ENOENT;
+    if (n < 0 || s.end > len - 4) return -1;
+    if (*q || m[s.end] || m[s.end + 1] != TYPE_A || m[s.end + 2] || m[s.end + 3] != 1) return 0;
+    return s.end + 4;
+}
+
+static int same_name(const uint8_t *m, int len, int a, int b)
+{
+    struct name_at x = name_at(a), y = name_at(b);
+    for (;;) {
+        const uint8_t *p, *q;
+        int n = label(m, len, &x, &p), k = label(m, len, &y, &q);
+        if (n < 0 || k < 0 || n != k) return 0;
+        if (!n) return 1;
+        for (int i = 0; i < n; ++i) if (lower(p[i]) != lower(q[i])) return 0;
+    }
+}
+
+static int answer(const uint8_t *m, int len, uint16_t id, const char *q, uint8_t ip[4])
+{
+    if (len < 12 || m[0] != (uint8_t)(id >> 8) || m[1] != (uint8_t)id ||
+        !(m[2] & 0x80u)) return 1;                       /* not ours */
+    if ((m[2] & 0x7au) || m[4] || m[5] != 1) return SYS_EIO; /* opcode/TC or question count */
+    int first = check_question(m, len, q);
+    if (first <= 0) return first ? SYS_EIO : 1;
+    int rcode = m[3] & 0x0f;
+    if (rcode == 3) return SYS_ENOENT;
+    if (rcode) return SYS_EIO;
+    int count = m[6] * 256 + m[7], owner = 12;
+    /* Scan afresh for each alias to accept records in any order, without a
+     * table on the embedded stack. Bound both alias length and loops. */
+    for (unsigned depth = 0; depth <= 6; ++depth) {
+        int at = first, next = 0, address = 0;
+        for (int i = 0; i < count; ++i) {
+            int name = at;
+            at = skip_name(m, len, at);
+            if (at < 0 || at > len - 10) return SYS_EIO;
+            int type = m[at] * 256 + m[at + 1], cls = m[at + 2] * 256 + m[at + 3];
+            int bytes = m[at + 8] * 256 + m[at + 9];
+            at += 10;
+            if (bytes > len - at) return SYS_EIO;
+            if (cls == 1 && type == TYPE_CNAME &&
+                (!bytes || skip_name(m, len, at) != at + bytes)) return SYS_EIO;
+            if (cls == 1 && same_name(m, len, name, owner)) {
+                if (type == TYPE_A) {
+                    if (bytes != 4) return SYS_EIO;
+                    if (!address) address = at;
+                } else if (type == TYPE_CNAME) {
+                    if (next && !same_name(m, len, next, at)) return SYS_EIO;
+                    next = at;
+                }
+            }
+            at += bytes;
+        }
+        if (address && next) return SYS_EIO;
+        if (address) { memcpy(ip, m + address, 4); return 0; }
+        if (!next) return SYS_ENOENT;
+        owner = next;
+    }
+    return SYS_EIO;
 }
 
 int dns_resolve(const char *name, uint8_t ip[4])
@@ -110,7 +190,7 @@ int dns_resolve(const char *name, uint8_t ip[4])
             int n = sys_read(fd, m, MSG);
             if (n == SYS_EAGAIN || n == SYS_EIO) continue;   /* not from the server, or lost: dropped */
             if (n < 0) { e = n; goto out; }
-            if ((e = answer(m, n, id, ip)) <= 0) goto out;
+            if ((e = answer(m, n, id, name, ip)) <= 0) goto out;
             e = SYS_ETIMEDOUT;                     /* someone else's: keep waiting */
         }
     }

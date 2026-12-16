@@ -163,17 +163,20 @@ static inline int nngray4__write(struct nngray4 *g, unsigned page)
 /* Wait for the next phase and show it: page 0 just before (the scan has
  * passed it), pages 1-7 at the start, ahead of the scan. Returns the phase
  * shown (0..2) or a negative error. */
-static inline int nngray4_show(struct nngray4 *g, const uint8_t *planes)
+/* A client can compose a single page instead of keeping a second plane. */
+static inline int nngray4_show_pages(struct nngray4 *g,
+                                    void (*compose)(uint8_t *, const uint8_t *, unsigned, unsigned),
+                                    const uint8_t *frame)
 {
     unsigned phase = g->phase;
-    nngray4_page(g->page, planes, 0, phase);
+    compose(g->page, frame, 0, phase);
     nngray4_until(g->next - NNGRAY4_LEAD_US);
     int e = nngray4__write(g, 0);
     if (e < 0) return e;
     uint32_t at = nngray4_until(g->next);
     if ((int32_t)(at - g->next) > (int32_t)NNGRAY4_LATE_US) { g->next = at; ++g->restarts; }
     for (unsigned page = 1; page < 8; ++page) {
-        nngray4_page(g->page, planes, page, phase);
+        compose(g->page, frame, page, phase);
         e = nngray4__write(g, page);
         if (e < 0) return e;
     }
@@ -181,5 +184,10 @@ static inline int nngray4_show(struct nngray4 *g, const uint8_t *planes)
     g->phase = phase + 1 == NNGRAY4_PHASES ? 0 : phase + 1;
     ++g->phases;
     return (int)phase;
+}
+
+static inline int nngray4_show(struct nngray4 *g, const uint8_t *planes)
+{
+    return nngray4_show_pages(g, nngray4_page, planes);
 }
 #endif

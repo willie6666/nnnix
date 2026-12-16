@@ -3,6 +3,7 @@
 #include "textedit.h"
 #include "../lib/sys.h"
 #include "nnnix.h"
+#include "nngray4.h"
 #include "../lib/string.h"
 static char buf[128];
 static struct textedit edit;
@@ -17,24 +18,41 @@ static void event(const struct nn_input_event *ev, unsigned action, uint32_t now
     invalid = confirm && result == TE_EDIT;
     dirty = 1;
 }
-/* The panel is 1-bit. A fixed 2x2 pattern gives a pale (25%) or dark
- * (75%) surface in the same frame, without another buffer or timed PWM. */
-static void shade(int x, int y, int w, int h, int dark)
+/* Only the mode badge and focused key are gray. Composite those rectangles
+ * into the scan page, using the launcher's three-phase masks. No extra
+ * 1 KiB plane is needed. The draft and legends stay solid. */
+static unsigned drawn_key;
+#ifdef NNNIX_HOST
+void textinput_phase_page(uint8_t *out, const uint8_t *base, unsigned page, unsigned phase)
+#else
+static void textinput_phase_page(uint8_t *out, const uint8_t *base, unsigned page, unsigned phase)
+#endif
 {
-    for (int j = y; j < y + h; ++j)
-        for (int i = x; i < x + w; ++i)
-            if (((i | j) & 1) == 0 ? !dark : dark) game_pixel(i, j, 1);
+    const uint8_t (*m)[8] = nngray4_phase_masks[phase];
+    memcpy(out, base + 128u * page, 128);
+    if (page == 0)
+        for (unsigned x = 104; x < 127; ++x)
+            out[x] |= m[0][x & 7u] & 0x3eu;
+    if (!drawn_key) return;
+    unsigned k = drawn_key - 1u, left = k % 3u * 43u + 2u;
+    unsigned top = k / 3u * 10u + 25u;
+    unsigned rows = 0;
+    for (unsigned bit = 0; bit < 8; ++bit)
+        if (8u * page + bit - top < 7u) rows |= 1u << bit;
+    if (rows)
+        for (unsigned x = left; x < left + 37u; ++x)
+            out[x] &= (uint8_t)(~rows | m[1][x & 7u]);
 }
 
 static void draw(const char *title)
 {
     static const char upper[8][5] = {"ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ"};
-    static const char *const action[9] = {"BACK", "DEL", "MODE", "SYM", "OK", "", "", "", "EXIT"};
+    static const char *const action[9] = {"BACK", "DEL", "MODE", "SYM", "OK", "123", "", "", "EXIT"};
     unsigned digits = edit.mode != TE_TEXT || (edit.layer == 2 && !edit.symbols);
+    drawn_key = edit.down;
     game_clear();
     game_text(1, 1, title);
-    shade(101, 0, 27, 7, 0);
-    game_fill(105, 1, 13, 5, 0);
+    game_box(102, 0, 26, 7);
     game_text(106, 1, edit.mode == TE_IPV4 ? "IP" : digits ? "123" : edit.symbols ? "SYM" : edit.layer ? "ABC" : "abc");
     game_box(0, 7, 128, 15);
     game_big(2, 10, buf + (edit.len > 20 ? edit.len - 20 : 0));
@@ -44,7 +62,8 @@ static void draw(const char *title)
         int x = (int)(k % 3) * 43, y = 24 + (int)(k / 3) * 10;
         char group[5] = {0};
         const char *caption = group;
-        if (edit.actions) caption = (k == 2 || k == 3) && edit.mode != TE_TEXT ? "" : action[k];
+        if (edit.actions) caption = (k == 2 || k == 3 || k == 5) && edit.mode != TE_TEXT ? "" :
+                                  k == 5 && digits ? (edit.number_from ? "ABC" : "abc") : action[k];
         else if (digits) caption = k == 0 ? "MENU" : k == 1 ? ">0" : k == 2 && edit.mode == TE_IPV4 ? ">." : "";
         else if (k == 0) caption = "SPACE";
         else if (edit.symbols) caption = textedit_symbols[k - 1];
@@ -53,25 +72,17 @@ static void draw(const char *title)
         char key[2] = {(char)('1' + k), 0};
         int down = edit.down == k + 1;
         game_box(x, y, 41, 9);
-        shade(x + 1, y + 1, 39, 7, down);
-        /* Solid backing at the 3x5 legends preserves contrast. */
-        game_fill(x + 2, y + 1, 5, 7, 0);
-        int width = (int)strlen(caption) * 4;
-        if (width) game_fill(x + 11, y + 1, width + 1, 7, 0);
         game_text(x + 3, y + 2, key);
         game_text(x + 12, y + 2, caption);
         if (down) {
-            for (int row = y + 1; row < y + 8; ++row) {
-                for (int col = x + 2; col < x + 7; ++col)
+            for (int row = y + 1; row < y + 8; ++row)
+                for (int col = x + 2; col < x + 39; ++col)
                     game_pixel(col, row, !game_get(col, row));
-                if (width) for (int col = x + 11; col < x + 12 + width; ++col)
-                    game_pixel(col, row, !game_get(col, row));
-            }
         }
     }
     game_text(1, 56, invalid ? (edit.mode == TE_IPV4 ? "NEED A VALID IPV4 ADDRESS" : "ENTER AT LEAST ONE DIGIT") :
-              edit.actions ? (edit.mode == TE_TEXT ? "4 SYM / 5 OK / 9 CANCEL" : "5 OK / 9 CANCEL") :
-              digits ? "HOLD 1 MENU  > = HOLD" : "HOLD 1 MENU  USB ENTER / ESC");
+              edit.actions ? (edit.mode == TE_TEXT ? "5 OK / 6 123 / 9 CANCEL" : "5 OK / 9 CANCEL") :
+              digits ? "HOLD 1 MENU  > = HOLD" : "HOLD 1 MENU / 6 FOR 123");
 }
 int cmd_textinput(int argc, char **argv)
 {
@@ -104,16 +115,27 @@ int cmd_textinput(int argc, char **argv)
     dirty = 1;
     result = invalid = 0;
     if (game_open(0)) return 2;
+    struct nngray4 *gray = sys_alloc(sizeof *gray);
+    if (gray && nngray4_start(gray, game_lcd_fd()) < 0) { sys_free(gray); gray = 0; }
     game_watch(event);
     while (!result) {
         game_poll();
         if (nn_interrupted()) result = TE_CANCEL;
-        if (dirty && !result) {
+        if (result) break;
+        if (dirty && (!gray || gray->phase == 0)) {
             dirty = 0;
             draw(title);
-            game_show_until(sys_uptime() + 20);
-        } else if (!result) game_wait_until(sys_uptime() + 20);
+            if (!gray) game_show_until(sys_uptime() + 20);
+        } else if (!gray) game_wait_until(sys_uptime() + 20);
+        if (gray && nngray4_show_pages(gray, textinput_phase_page, game_fb()) < 0) {
+            nngray4_stop(gray);
+            sys_lseek(game_lcd_fd(), 0, SEEK_SET);
+            sys_free(gray);
+            gray = 0;
+            dirty = 1;
+        }
     }
+    if (gray) { nngray4_stop(gray); sys_free(gray); }
     game_watch(0);
     game_close();
     if (result != TE_CONFIRM) return 1;

@@ -7,6 +7,7 @@
 #include "../../drivers/font3x5.c"
 #include "../../drivers/font5x7.c"
 int cmd_textinput(int argc, char **argv);
+void textinput_phase_page(uint8_t *, const uint8_t *, unsigned, unsigned);
 static struct nn_input_event events[96];
 static unsigned n, pos, written;
 static uint32_t now, event_clock;
@@ -29,6 +30,10 @@ void game_poll(void)
 }
 static uint8_t frame[64][16];
 static unsigned screens, pale, dark;
+static uint8_t pages[1024];
+uint8_t *game_fb(void) { return pages; }
+int game_lcd_fd(void) { return 4; }
+volatile uint32_t *host_reg(uint32_t addr) { (void)addr; abort(); }
 static int action_frame, invalid_seen;
 void game_clear(void) { memset(frame, 0, sizeof frame); }
 void game_pixel(int x, int y, int on)
@@ -73,11 +78,26 @@ void game_show_until(uint32_t at)
     for (int k = 0; k < 9; ++k) CHECK(game_get(k % 3 * 43, 24 + k / 3 * 10));
     int shade = 0;
     for (int y = 26; y < 30; ++y)
-        for (int x = 36; x < 40; ++x) shade += game_get(x, y);
-    CHECK(shade == 4 || shade == 12);
-    if (shade == 4) ++pale;
-    if (shade == 12) ++dark;
-    const char *file = getenv(action_frame ? "TEXTINPUT_ACTION_PBM" : shade == 12 ? "TEXTINPUT_PRESSED_PBM" : "TEXTINPUT_PBM");
+        for (int x = 35; x < 39; ++x) shade += game_get(x, y);
+    CHECK(shade == 0 || shade == 16); /* unselected tiles are clean white */
+    if (shade == 0) ++pale;
+    if (shade == 16) ++dark;
+    memset(pages, 0, sizeof pages);
+    for (unsigned y = 0; y < 64; ++y)
+        for (unsigned x = 0; x < 128; ++x)
+            if (game_get(x,y)) pages[(y / 8) * 128 + x] |= (uint8_t)(1u << (y % 8));
+    uint8_t page[128];
+    unsigned badge = 0, focus = 0;
+    for (unsigned p = 0; p < 3; ++p) {
+        textinput_phase_page(page, pages, 0, p);
+        badge += !!(page[124] & 2);
+        textinput_phase_page(page, pages, 3, p);
+        focus += !!(page[37] & 4);
+        CHECK_EQ_INT(page[42], pages[3 * 128 + 42]); /* gutter never shaded */
+    }
+    CHECK_EQ_INT(badge, 1);
+    CHECK_EQ_INT(focus, shade == 16 ? 2 : 0);
+    const char *file = getenv(action_frame ? "TEXTINPUT_ACTION_PBM" : shade == 16 ? "TEXTINPUT_PRESSED_PBM" : "TEXTINPUT_PBM");
     if (file) {
         FILE *f = fopen(file, "wb");
         CHECK(f);
@@ -145,6 +165,12 @@ int main(void)
     pad(1, 10, 600); pad(3, 650, 10); pad(2, 700, 10);
     pad(1, 800, 600); pad(3, 1450, 10); pad(2, 1500, 10); key(NN_KEY_ENTER, 0);
     run(1, text, 0, "A2");
+    pad(1, 10, 600); pad(3, 650, 10); pad(2, 700, 10);   /* A */
+    pad(1, 800, 600); pad(6, 1450, 10);                  /* direct 123 */
+    pad(1, 1500, 20); pad(2, 1600, 600);                 /* 10 */
+    pad(1, 2250, 600); pad(6, 2900, 10); pad(2, 3000, 20); /* back to ABC */
+    key(NN_KEY_ENTER, 0);
+    run(1, text, 0, "A10A");
     char *bad[] = {"textinput", "-n", "123a"};
     run(3, bad, 2, 0);
     key(NN_KEY_ESC, 0); run(1, text, 1, 0);

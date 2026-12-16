@@ -82,6 +82,8 @@ int game_open(const char *name)
 
 #undef GAME_OPEN_REPORT
 
+int game_lcd_fd(void) { return lcd; }
+
 void game_close(void)
 {
 #ifdef SLIDE_FRAME_HEAP

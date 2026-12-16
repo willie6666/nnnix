@@ -1008,14 +1008,14 @@ textinput -n 25565          # decimal digits
 textinput -i -l "Server IPv4" 172.31.252.1   # IPv4 address with a custom title
 ```
 
-The LCD shows a 3×3 guide with pale key tiles and a dark, high-contrast highlight on the key held.
+The LCD shows a 3×3 guide with white keys, a pale mode badge and a dark-gray highlight on the held key. The highlights switch to plain black and white if grayscale is unavailable.
 In letter mode, tap the same key repeatedly to cycle through its letters.
 For example, tap 2 twice to get B; wait briefly or tap 1 to commit it
 before pressing 2 again. When no letter is pending, tapping 1 inserts a
 space. In digit mode, tap 1–9 for digits and hold 2 for zero. In IPv4 mode,
 hold 3 for a dot. Hold 1 and release to open the action menu; 2 deletes,
 5 confirms and 9 cancels. In text mode, menu key 3 switches between lowercase,
-uppercase and digits. Menu key 4 toggles **SYM** for punctuation such as `/`,
+uppercase and digits. **Menu key 6 goes directly to 123** and returns to the previous alphabet case when pressed again. Menu key 4 toggles **SYM** for punctuation such as `/`,
 `-`, quotes, pipes and redirection. A USB keyboard works too: Enter confirms, Escape
 cancels and Backspace deletes.
 

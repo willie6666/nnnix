@@ -63,7 +63,16 @@ int textedit_event(struct textedit *e, const struct nn_input_event *ev, uint32_t
         e->actions = 0;
         if (k == 2) erase(e);
         if (e->mode == TE_TEXT) {
-            if (k == 3) { e->symbols = 0; e->layer = e->layer == 2 ? 0 : e->layer + 1; }
+            if (k == 3) {
+                e->symbols = 0;
+                if (e->layer == 1) e->number_from = 1;
+                e->layer = e->layer == 2 ? 0 : e->layer + 1;
+            }
+            if (k == 6) {
+                e->symbols = 0;
+                if (e->layer == 2) e->layer = e->number_from;
+                else { e->number_from = e->layer; e->layer = 2; }
+            }
             if (k == 4) e->symbols ^= 1;
         }
         if (k == 5 && valid(e)) return TE_CONFIRM;
@@ -93,7 +102,7 @@ int textedit_event(struct textedit *e, const struct nn_input_event *ev, uint32_t
 }
 const char *textedit_reference(const struct textedit *e)
 {
-    if (e->actions) return e->mode == TE_TEXT ? "2 DEL 3 MODE 4 SYM 5 OK 9 BACK" : "2 DEL 5 OK 9 BACK";
+    if (e->actions) return e->mode == TE_TEXT ? "2 DEL 3 MODE 4 SYM 5 OK 6 NUM 9 BACK" : "2 DEL 5 OK 9 BACK";
     if (e->mode == TE_IPV4) return "HOLD 1 MENU 2=0 3=.";
     if (e->symbols) return "SYM 1 SPACE  HOLD 1 MENU";
     if (e->mode == TE_NUMBER || e->layer == 2) return "1-9   HOLD 1 MENU 2=0";

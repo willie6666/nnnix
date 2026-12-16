@@ -9,7 +9,7 @@ struct textedit {
     char *buf;
     unsigned cap, len;
     uint32_t down_ms, pending_ms;
-    uint8_t mode, layer, down, pending, index, actions, symbols;
+    uint8_t mode, layer, down, pending, index, actions, symbols, number_from;
 };
 static inline int textedit_accept(unsigned mode, int c)
 {

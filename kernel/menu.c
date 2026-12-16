@@ -70,18 +70,6 @@ __attribute__((noinline)) static unsigned wrap(unsigned i, int dir, unsigned n)
     return dir < 0 ? (i ? i-1 : n-1) : (i+1 == n ? 0 : i+1);
 }
 
-static int valid_ip(const struct nn_netcfg *c)
-{
-    unsigned prefix = net_prefix(c->mask);
-    if (!prefix || prefix > 32 || !c->ip[0] || c->ip[0] >= 224 || c->ip[0] == 127) return 0;
-    unsigned host = 0, inv = 0;
-    for (int i = 0; i < 4; ++i) {
-        host |= c->ip[i] & ~c->mask[i];
-        inv |= (uint8_t)~(c->ip[i] | c->mask[i]);
-    }
-    return prefix >= 31 || (host && inv);
-}
-
 static unsigned entries(unsigned page)
 {
     return page == GAMES ? 5 : 4;
@@ -125,7 +113,7 @@ int menu_key(struct menu *m, int k)
         if (k == 2 || k == 8 || k == 3 || k == 9)
             *octet(m) += k == 2 ? 1 : k == 8 ? -1 : k == 3 ? 10 : -10;
         if (k == 5) {
-            if (valid_ip(&m->edit)) m->page = CONFIRM;
+            if (m->edit.mask[0] && net_valid_host(m->edit.ip, m->edit.mask)) m->page = CONFIRM;
             else m->error = SYS_EINVAL;
         }
         break;

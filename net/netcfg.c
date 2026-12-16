@@ -23,8 +23,26 @@ unsigned net_prefix(const uint8_t mask[4])
 {
     uint32_t m = (uint32_t)mask[0] << 24 | (uint32_t)mask[1] << 16 | (uint32_t)mask[2] << 8 | mask[3];
     unsigned n = 0;
-    while (n < 32 && (m & (0x80000000u >> n))) ++n;
-    return n < 32 && (m << n) ? 33u : n;
+    while (m & 0x80000000u) { ++n; m <<= 1; }
+    return m ? 33u : n;
+}
+
+int net_unicast(const uint8_t ip[4])
+{
+    return ip[0] && ip[0] != 127 && ip[0] < 224;
+}
+
+int net_valid_host(const uint8_t ip[4], const uint8_t mask[4])
+{
+    unsigned prefix = net_prefix(mask);
+    if (prefix > 32 || !net_unicast(ip)) return 0;
+    if (prefix >= 31) return 1;
+    unsigned host = 0, inv = 0;
+    for (int i = 0; i < 4; ++i) {
+        host |= ip[i] & ~mask[i];
+        inv |= (uint8_t)~(ip[i] | mask[i]);
+    }
+    return host && inv;
 }
 
 /* Successful configuration is published as a unit. If SPI failed part
@@ -77,13 +95,6 @@ static int set_addr(const uint8_t ip[4], const uint8_t mask[4], const uint8_t gw
     return 0;
 }
 
-static void log_addr(const char *who)
-{
-    const uint8_t *ip = net_cfg.ip, *gw = net_cfg.gateway;
-    kprintf("%s: %u.%u.%u.%u/%u gw %u.%u.%u.%u\n", who, ip[0], ip[1], ip[2], ip[3], net_prefix(net_cfg.mask),
-            gw[0], gw[1], gw[2], gw[3]);
-}
-
 int net_config(struct nn_netcfg *c, int op)
 {
     switch (op) {
@@ -110,7 +121,7 @@ int net_config(struct nn_netcfg *c, int op)
             e = net_prefix(c->mask) > 32 ? SYS_EINVAL : set_addr(c->ip, c->mask, c->gw, c->dns);
             if (!e) {
                 dhcp_stop();
-                log_addr("net");
+                kprintf("net: static address set\n");
             }
         } else if (!modules.w5500) e = SYS_ENODEV;
         else dhcp_start();

@@ -27,6 +27,9 @@ void net_poll(void);                     /* restore dirty addresses, then run DH
 int  net_config(struct nn_netcfg *c, int op);
 unsigned net_prefix(const uint8_t mask[4]);   /* 0-32, or 33 for a non-contiguous mask */
 
+int net_unicast(const uint8_t ip[4]);
+int net_valid_host(const uint8_t ip[4], const uint8_t mask[4]);
+
 /* DHCP client (dhcp.c): any task starts it, the kernel daemon runs it. */
 int net_set_lease(const uint8_t ip[4], const uint8_t mask[4], const uint8_t gw[4], const uint8_t dns[4]);
 void dhcp_start(void);

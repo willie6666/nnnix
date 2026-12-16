@@ -110,11 +110,6 @@ static int skip(uint16_t n)
     return 0;
 }
 
-static int unicast(const uint8_t ip[4])
-{
-    return ip[0] && ip[0] != 127 && ip[0] < 224;
-}
-
 __attribute__((noinline)) static int parse(struct reply *r)
 {
     uint8_t b[8];
@@ -126,7 +121,7 @@ __attribute__((noinline)) static int parse(struct reply *r)
     if (skip(10 + 192)) return -1;                       /* chaddr padding, sname, file */
     if (get(b, 4) || be32(b) != 0x63825363u) return -1;
     for (;;) {
-        uint8_t code, len, v[4] = { 0 };
+        uint8_t code, len, v[4];
         if (get(&code, 1)) return -1;
         if (code == 255) return r->type && (r->seen & HAS_SERVER) ? 0 : -1;
         if (!code) continue;
@@ -141,17 +136,16 @@ __attribute__((noinline)) static int parse(struct reply *r)
         switch (code) {
         case 53: r->type = v[0]; break;
         case 54:
-            if (!unicast(v)) return -1;
+            if (!net_unicast(v)) return -1;
             memcpy(r->server, v, 4); flag = HAS_SERVER; break;
         case 1:
             if (net_prefix(v) > 32) return -1;
             memcpy(r->mask, v, 4); flag = HAS_MASK; break;
-        case 3:
-            if (!unicast(v)) return -1;
-            memcpy(r->router, v, 4); flag = HAS_ROUTER; break;
-        case 6:
-            if (!unicast(v)) return -1;
-            memcpy(r->dns, v, 4); flag = HAS_DNS; break;
+        case 3: case 6:
+            if (!net_unicast(v)) return -1;
+            memcpy(code == 3 ? r->router : r->dns, v, 4);
+            flag = code == 3 ? HAS_ROUTER : HAS_DNS;
+            break;
         case 51:
             r->lease = be32(v);
             if (!r->lease) return -1;
@@ -173,8 +167,7 @@ static void bind_lease(const struct reply *r)
     static const uint8_t class_c[4] = { 255, 255, 255, 0 };
     int renewing = d.state == NN_DHCP_RENEWING;
     const uint8_t *mask = r->seen & HAS_MASK ? r->mask : renewing ? net_cfg.mask : class_c;
-    uint32_t host = be32(r->yiaddr) & ~be32(mask), hostmask = ~be32(mask);
-    if (!unicast(r->yiaddr) || (hostmask > 1 && (!host || host == hostmask))) return;
+    if (!net_valid_host(r->yiaddr, mask)) return;
     const uint8_t *gw = renewing && !(r->seen & HAS_ROUTER) ? net_cfg.gateway : r->router;
     const uint8_t *dns = renewing && !(r->seen & HAS_DNS) ? net_dns : r->dns;
     if (net_set_lease(r->yiaddr, mask, gw, dns)) return;    /* retry without declaring the lease bound */
@@ -187,12 +180,12 @@ static void bind_lease(const struct reply *r)
     close_socket();
     memcpy(d.server, r->server, 4);
     d.state = NN_DHCP_BOUND;
-    kprintf("dhcp: lease %u s from %u.%u.%u.%u\n", d.lease, d.server[0], d.server[1], d.server[2], d.server[3]);
+    kprintf("dhcp: lease %u s\n", d.lease);
 }
 
-static void handle(const struct reply *r)
+__attribute__((noinline)) static void handle(const struct reply *r)
 {
-    if (d.state == NN_DHCP_SELECTING && r->type == OFFER && unicast(r->yiaddr)) {
+    if (d.state == NN_DHCP_SELECTING && r->type == OFFER && net_unicast(r->yiaddr)) {
         memcpy(d.offered, r->yiaddr, 4);
         memcpy(d.server, r->server, 4);
         d.state = NN_DHCP_REQUESTING;
@@ -269,7 +262,7 @@ void dhcp_status(struct nn_netcfg *c)
 
 static int lease_over(void) { return due(d.bound_at + d.lease * 1000u); }
 
-void dhcp_poll(void)
+__attribute__((noinline)) void dhcp_poll(void)
 {
     uint32_t generation = w5500_generation();
     if (d.generation != generation) {       /* rings from before a power loss are gone */

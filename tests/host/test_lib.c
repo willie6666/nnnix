@@ -40,6 +40,9 @@ int main(void)
     CHECK(fmt_is("   ab|", "%5s|", "ab"));
     CHECK(fmt_is("  -5", "%4d", -5));
     CHECK(fmt_is("-005", "%04d", -5));
+    CHECK(fmt_is("-5  ", "%-04d", -5));
+    CHECK(fmt_is("00FF", "%04X", 255u));
+    CHECK(fmt_is("FF  ", "%0*X", -4, 255u));
     CHECK(fmt_is("x|", "%c|", 'x'));
     CHECK(fmt_is("100%", "%d%%", 100));
     CHECK(fmt_is("(null)", "%s", (char *)0));

@@ -13,19 +13,20 @@ static void put(struct out *o, char c)
 
 static void pad(struct out *o, char c, int n) { while (n-- > 0) put(o, c); }
 
-static void number(struct out *o, uint32_t v, unsigned base, int upper, int negative,
-                   int width, int zero, int left)
+enum { F_LEFT = 1, F_ZERO = 2, F_UPPER = 4, F_NEG = 8 };
+
+static void number(struct out *o, uint32_t v, unsigned base, unsigned flags, int width)
 {
-    const char *digits = upper ? "0123456789ABCDEF" : "0123456789abcdef";
+    const char *digits = flags & F_UPPER ? "0123456789ABCDEF" : "0123456789abcdef";
     char tmp[11];
     int n = 0;
     do { tmp[n++] = digits[v % base]; v /= base; } while (v);
-    int len = n + negative;
-    if (!left && !zero) pad(o, ' ', width - len);
-    if (negative) put(o, '-');
-    if (!left && zero) pad(o, '0', width - len);
+    int space = width - n - !!(flags & F_NEG);
+    if (!(flags & (F_LEFT | F_ZERO))) pad(o, ' ', space);
+    if (flags & F_NEG) put(o, '-');
+    if ((flags & (F_LEFT | F_ZERO)) == F_ZERO) pad(o, '0', space);
     while (n) put(o, tmp[--n]);
-    if (left) pad(o, ' ', width - len);
+    if (flags & F_LEFT) pad(o, ' ', space);
 }
 
 int nn_vformat(void (*sink)(void *ctx, char c), void *ctx, const char *fmt, va_list ap)
@@ -33,10 +34,11 @@ int nn_vformat(void (*sink)(void *ctx, char c), void *ctx, const char *fmt, va_l
     struct out o = { sink, ctx, 0 };
     for (; *fmt; ++fmt) {
         if (*fmt != '%') { put(&o, *fmt); continue; }
-        int left = 0, zero = 0, width = 0;
+        unsigned flags = 0;
+        int width = 0;
         for (;; ++fmt) {
-            if (fmt[1] == '-') left = 1;
-            else if (fmt[1] == '0') zero = 1;
+            if (fmt[1] == '-') flags |= F_LEFT;
+            else if (fmt[1] == '0') flags |= F_ZERO;
             else break;
         }
         ++fmt;
@@ -44,7 +46,7 @@ int nn_vformat(void (*sink)(void *ctx, char c), void *ctx, const char *fmt, va_l
             width = va_arg(ap, int); ++fmt;
             if (width < 0) {
                 if (width == INT_MIN) return -1;
-                left = 1; width = -width;
+                flags |= F_LEFT; width = -width;
             }
         } else while (*fmt >= '0' && *fmt <= '9') {
             int digit = *fmt++ - '0';
@@ -55,20 +57,20 @@ int nn_vformat(void (*sink)(void *ctx, char c), void *ctx, const char *fmt, va_l
         switch (*fmt) {
         case 'd': case 'i': {
             int32_t v = va_arg(ap, int32_t);
-            number(&o, v < 0 ? -(uint32_t)v : (uint32_t)v, 10, 0, v < 0, width, zero, left);
+            number(&o, v < 0 ? -(uint32_t)v : (uint32_t)v, 10, flags | (v < 0 ? F_NEG : 0), width);
             break;
         }
-        case 'u': number(&o, va_arg(ap, uint32_t), 10, 0, 0, width, zero, left); break;
-        case 'x': number(&o, va_arg(ap, uint32_t), 16, 0, 0, width, zero, left); break;
-        case 'X': number(&o, va_arg(ap, uint32_t), 16, 1, 0, width, zero, left); break;
+        case 'u': number(&o, va_arg(ap, uint32_t), 10, flags, width); break;
+        case 'x': number(&o, va_arg(ap, uint32_t), 16, flags, width); break;
+        case 'X': number(&o, va_arg(ap, uint32_t), 16, flags | F_UPPER, width); break;
         case 'p':
             put(&o, '0'); put(&o, 'x');
-            number(&o, (uint32_t)(uintptr_t)va_arg(ap, void *), 16, 0, 0, 8, 1, 0);
+            number(&o, (uint32_t)(uintptr_t)va_arg(ap, void *), 16, F_ZERO, 8);
             break;
         case 'c': {
-            if (!left) pad(&o, ' ', width - 1);
+            if (!(flags & F_LEFT)) pad(&o, ' ', width - 1);
             put(&o, (char)va_arg(ap, int));
-            if (left) pad(&o, ' ', width - 1);
+            if (flags & F_LEFT) pad(&o, ' ', width - 1);
             break;
         }
         case 's': {
@@ -76,9 +78,9 @@ int nn_vformat(void (*sink)(void *ctx, char c), void *ctx, const char *fmt, va_l
             if (!s) s = "(null)";
             int n = 0;
             while (s[n]) ++n;
-            if (!left) pad(&o, ' ', width - n);
+            if (!(flags & F_LEFT)) pad(&o, ' ', width - n);
             while (*s) put(&o, *s++);
-            if (left) pad(&o, ' ', width - n);
+            if (flags & F_LEFT) pad(&o, ' ', width - n);
             break;
         }
         case '%': put(&o, '%'); break;

@@ -740,13 +740,23 @@ static int execute_line(struct shell *s, const char *line, int condition)
     unsigned redirected = 0;
     for (int i = 0; i < cmd->nredir; ++i) {
         struct sh_redir *r = &cmd->redir[i];
+        unsigned bit = 1u << r->target;
+        /* dup2 deliberately does not report the final close of the old file. */
+        if (redirected & bit) {
+            redirected &= ~bit;             /* close consumes the descriptor even on failure */
+            if (sys_close(r->target) < 0) {
+                fputs_fd("nsh: redirection close failed\n", 2);
+                s->status = 1;
+                break;
+            }
+        }
         int flags = r->target ? O_WRONLY | O_CREAT | (r->append ? O_APPEND : O_TRUNC) : O_RDONLY;
         int fd = sys_open(r->path, flags);
         if (fd < 0) { printf("nsh: %s: %s\n", r->path, errstr(fd)); s->status = 1; break; }
         int e = sys_dup2(fd, r->target);
         sys_close(fd);
         if (e < 0) { s->status = 1; break; }
-        redirected |= 1u << r->target;
+        redirected |= bit;
     }
     if (!s->status) {
         if (c->run) s->status = c->run(argc, argv);

@@ -13,9 +13,14 @@ int net_recv(int sn, void *buf, uint16_t n, uint32_t timeout_ms)
         if (got < 0) return -EIO;
         if (got) return got;
         if (w5500_status(sn) != W5500_SOCK_ESTABLISHED) return 0;   /* peer closed, or reset */
-        if (timeout_ms && jiffies - start >= timeout_ms) return -ETIMEDOUT;
+        uint32_t wait = 100;
+        if (timeout_ms) {
+            uint32_t elapsed = jiffies - start;
+            if (elapsed >= timeout_ms) return -ETIMEDOUT;
+            if (timeout_ms - elapsed < wait) wait = timeout_ms - elapsed;
+        }
         if (task_self()->killed) return -EINTR_TASK;   /* a killed program leaves at once */
-        w5500_wait(sn, 100);
+        w5500_wait(sn, wait);
     }
 }
 

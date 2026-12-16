@@ -411,6 +411,25 @@ class ShellTests(unittest.TestCase):
         self.assertIn('redirection close failed', out)
         self.assertEqual(status, 0)  # following echo ran on the restored terminal
 
+    def test_repeated_redirection_reports_superseded_close_failure(self):
+        first = self.root / 'first'
+        last = self.root / 'last'
+        out = self.run_shell(f'echo payload > {first} > {last}\necho status=$?\necho restored',
+                             '--fail-close', allow_stderr=True)
+        self.assertIn('redirection close failed', out)
+        self.assertIn('status=1', out)
+        self.assertIn('restored', out)
+        self.assertEqual(first.read_bytes(), b'')
+        self.assertFalse(last.exists())
+
+    def test_repeated_redirection_uses_last_file(self):
+        first = self.root / 'first'
+        last = self.root / 'last'
+        out = self.run_shell(f'echo payload > {first} > {last}\necho status=$?')
+        self.assertIn('status=0', out)
+        self.assertEqual(first.read_bytes(), b'')
+        self.assertEqual(last.read_text(), 'payload\n')
+
     def test_redirection_close_failure_preserves_command_error(self):
         target = self.root / 'output'
         out, status = self.script(f"printf '%B' 256 > {target}\n", '--fail-close', allow_stderr=True)

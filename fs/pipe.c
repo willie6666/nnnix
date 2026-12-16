@@ -7,6 +7,7 @@
 #include "../arch/nuc140/arch.h"
 #include "../kernel/kmem.h"
 #include "../kernel/task.h"
+#include "../lib/string.h"
 
 #define PIPE_SIZE 128u
 #define EPIPE 32
@@ -38,11 +39,13 @@ static int p_read(struct file *f, void *buf, uint32_t n)
         if (r) return r;
         s = irq_save();
     }
-    uint32_t k = 0;
-    for (; k < n && p->len; ++k, --p->len) {
-        out[k] = p->buf[p->head];
-        p->head = (uint16_t)((p->head + 1u) % PIPE_SIZE);
-    }
+    uint32_t k = n < p->len ? n : p->len;
+    uint32_t first = PIPE_SIZE - p->head;
+    if (first > k) first = k;
+    memcpy(out, p->buf + p->head, first);
+    if (k > first) memcpy(out + first, p->buf, k - first);
+    p->head = (uint16_t)((p->head + k) % PIPE_SIZE);
+    p->len = (uint16_t)(p->len - k);
     wake_all(&p->writable);
     irq_restore(s);
     return (int)k;
@@ -68,8 +71,15 @@ static int p_write(struct file *f, const void *buf, uint32_t n)
             s = irq_save();
             continue;
         }
-        for (; done < n && p->len < PIPE_SIZE; ++done, ++p->len)
-            p->buf[(p->head + p->len) % PIPE_SIZE] = in[done];
+        uint32_t at = (p->head + p->len) % PIPE_SIZE;
+        uint32_t k = PIPE_SIZE - p->len;
+        if (k > n - done) k = n - done;
+        uint32_t first = PIPE_SIZE - at;
+        if (first > k) first = k;
+        memcpy(p->buf + at, in + done, first);
+        if (k > first) memcpy(p->buf, in + done + first, k - first);
+        p->len = (uint16_t)(p->len + k);
+        done += k;
         wake_all(&p->readable);
     }
     irq_restore(s);

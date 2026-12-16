@@ -9,6 +9,7 @@
 #include "../kernel/task.h"
 #include "../kernel/launch.h"
 #include "../kernel/tty.h"
+#include "../arch/nuc140/arch.h"
 #include "../drivers/w5500.h"
 #include "../lib/string.h"
 #include "../user/rescue.h"
@@ -29,46 +30,52 @@ static struct session *sessions[NET_TELNET_SOCKS];
 static volatile uint8_t max_sessions = NET_TELNET_SOCKS;   /* sysctl telnet_max */
 static struct listener listeners[NET_TELNET_SOCKS];
 
-static int session_getc(void *ctx, uint32_t timeout_ms)
+static int session_read(struct session *s, uint32_t timeout_ms, int poll)
 {
-    struct session *s = ctx;
+    uint32_t start = jiffies;
+    unsigned budget = sizeof s->rx;
     for (;;) {
         if (s->closing) return TTY_HANGUP;
-        if (s->tty.interrupt_pending) return TTY_TIMEOUT;
-        while (s->rpos < s->rlen) {
+        if (!poll && s->tty.interrupt_pending) return TTY_TIMEOUT;
+        while (s->rpos < s->rlen && (!poll || budget)) {
+            if (poll) --budget;
             int c = telnet_rx(&s->tn, s->rx[s->rpos++]);
             if (c >= 0) return c;
         }
-        int n = net_recv(s->sn, s->rx, sizeof s->rx, timeout_ms);
-        if (n == -ETIMEDOUT) return TTY_TIMEOUT;
-        if (n <= 0) return -1;
-        s->rlen = (uint8_t)n;
-        s->rpos = 0;
-    }
-}
-
-static int session_poll(void *ctx)
-{
-    struct session *s = ctx;
-    for (;;) {
-        if (s->closing) return TTY_HANGUP;
-        while (s->rpos < s->rlen) {
-            int c = telnet_rx(&s->tn, s->rx[s->rpos++]);
-            if (c >= 0) return c;
+        uint32_t wait = 0;
+        if (poll) {
+            if (!budget) return -1;        /* leave pending bytes for the next poll */
+            if (!w5500_rx_available(s->sn)) return s->hangup ? TTY_HANGUP : -1;
+            wait = 1;
+        } else if (timeout_ms) {
+            uint32_t elapsed = jiffies - start;
+            if (elapsed >= timeout_ms) return TTY_TIMEOUT;
+            wait = timeout_ms - elapsed;
         }
-        if (!w5500_rx_available(s->sn))
-            return s->hangup ? TTY_HANGUP : -1;
-        int n = net_recv(s->sn, s->rx, sizeof s->rx, 1);
+        int n = net_recv(s->sn, s->rx, sizeof s->rx, wait);
+        if (n == -ETIMEDOUT) return poll ? -1 : TTY_TIMEOUT;
         if (n <= 0) return TTY_HANGUP;
         s->rlen = (uint8_t)n;
         s->rpos = 0;
     }
 }
 
+static int session_getc(void *ctx, uint32_t timeout_ms) { return session_read(ctx, timeout_ms, 0); }
+static int session_poll(void *ctx) { return session_read(ctx, 0, 1); }
+
 static void session_write(void *ctx, const char *p, size_t n)
 {
     struct session *s = ctx;
-    if (!s->closing) net_send(s->sn, p, (uint32_t)n);  /* text only: 0xff would need IAC doubling */
+    static const uint8_t escaped[] = { TELNET_IAC, TELNET_IAC };
+    while (n && !s->closing) {
+        size_t k = 0;
+        while (k < n && (uint8_t)p[k] != TELNET_IAC) ++k;
+        if (k && net_send(s->sn, p, (uint32_t)k) < 0) return;
+        if (k == n) return;
+        if (net_send(s->sn, escaped, sizeof escaped) < 0) return;
+        n -= k + 1;
+        p += k + 1;
+    }
 }
 
 static const struct tty_ops session_ops = { session_getc, session_write, session_poll };

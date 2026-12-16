@@ -51,8 +51,10 @@ uint32_t ram_static(void)
          + (uint32_t)((uintptr_t)&__noinit_end - (uintptr_t)&__noinit_base);
 }
 
+#if !defined(NNNIX_COMPACT) || defined(NNNIX_COMPACT_DIAG)
 static const char *const reset_names[8] = { "power-on", "reset-pin", "watchdog", "low-voltage",
                                             "brown-out", "system", 0, "cpu" };
+#endif
 
 void kmain(void)
 {
@@ -63,9 +65,13 @@ void kmain(void)
 
     kprintf("\nnnnix %s NUC140VE3CN pdid 0x%08x hclk %u Hz\n", nnnix_version, SYS_PDID, HCLK_HZ);
     uint32_t cause = board_reset_cause();
+#if !defined(NNNIX_COMPACT) || defined(NNNIX_COMPACT_DIAG)
     kprintf("reset cause 0x%02x:", cause);
     for (int i = 0; i < 8; ++i) if ((cause >> i) & 1u && reset_names[i]) kprintf(" %s", reset_names[i]);
     kprintf("\n");
+#else
+    kprintf("reset cause 0x%02x\n", cause);
+#endif
     fault_report_last();
 
     kmem_init(&__heap_start, &__heap_end);
@@ -81,9 +87,11 @@ void kmain(void)
     xip_init();
     kd_init();
     if (!task_spawn("init", shell_boot, 0, shell_stack_size(), 5, 1)) panic("cannot start init");
+#if !defined(NNNIX_COMPACT) || defined(NNNIX_COMPACT_DIAG)
     struct kmem_stats m;
     kmem_stats(&m);
     kprintf("ram: static %u B, msp %u B, heap %u B (%u B free after tasks)\n",
             ram_static(), stack_size(), m.total, m.free);
+#endif
     sched_start();
 }

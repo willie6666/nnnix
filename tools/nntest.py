@@ -184,6 +184,7 @@ def request(cmd, div=4, length=0, payload=b'', expect=None, timeout=60):
 class Telnet:
     """Minimal telnet client: drops option negotiation, reads up to the shell prompt."""
     PROMPT = 'nnnix$ '
+    RESCUE = 'rescue$ '
 
     def __init__(self, ns, timeout=5, connect_within=20, host=TARGET[0]):
         def connect():
@@ -215,18 +216,26 @@ class Telnet:
         self.text += out.decode(errors='replace')
 
     def read_until(self, token, timeout=5):
+        _, text = self.read_until_any((token,), timeout)
+        return text
+
+    def read_until_any(self, tokens, timeout=5):
+        """Return the first matching delimiter and preceding text."""
         deadline = time.monotonic() + timeout
-        while token not in self.text:
+        while True:
+            found = min(((self.text.find(tok), tok) for tok in tokens if tok in self.text), default=None)
+            if found:
+                at, token = found
+                before, self.text = self.text[:at], self.text[at + len(token):]
+                return token, before
             left = deadline - time.monotonic()
             if left <= 0:
-                raise TimeoutError(f'waiting for {token!r}, got {self.text[-80:]!r}')
+                raise TimeoutError(f'waiting for {tokens!r}, got {self.text[-80:]!r}')
             self.sock.settimeout(left)
             data = self.sock.recv(4096)
             if not data:
-                raise ConnectionError(f'closed while waiting for {token!r}')
+                raise ConnectionError(f'closed while waiting for {tokens!r}')
             self._feed(data)
-        head, _, self.text = self.text.partition(token)
-        return head
 
     def send(self, raw):
         self.sock.sendall(raw.encode() if isinstance(raw, str) else raw)

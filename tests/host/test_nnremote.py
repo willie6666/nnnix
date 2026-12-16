@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Real TCP sessions with stand-in capture/input children; no desktop needed."""
 import os
+import importlib.util
 from pathlib import Path
 import selectors
 import shutil
@@ -11,8 +12,24 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch, MagicMock
 
 SCRIPT = Path(__file__).resolve().parents[2] / 'tools' / 'nnremote.py'
+
+
+class BindDefaults(unittest.TestCase):
+    def test_scope_defaults_to_direct_link_and_all_interfaces_is_explicit(self):
+        spec = importlib.util.spec_from_file_location('nnremote_test', SCRIPT)
+        remote = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(remote)
+        for args, host in [([], '198.18.0.1'), (['--bind', '0.0.0.0'], '0.0.0.0')]:
+            with self.subTest(args=args), patch.object(sys, 'argv', [str(SCRIPT), '1234', '--once', *args]), \
+                    patch.object(remote.signal, 'signal'), patch.object(remote.socket, 'socket') as socket_fn, \
+                    patch.object(remote, 'serve_connection', return_value=0):
+                sock = socket_fn.return_value.__enter__.return_value
+                sock.accept.return_value = (MagicMock(), ('198.18.0.2', 54321))
+                self.assertEqual(remote.main(), 0)
+                sock.bind.assert_called_once_with((host, 1234))
 
 
 class RemoteTests(unittest.TestCase):

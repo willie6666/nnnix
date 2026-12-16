@@ -48,6 +48,9 @@ class Board:
     def read_until(self, _prompt):
         return ''
 
+    def read_until_any(self, prompts):
+        return prompts[0], ''
+
     def send(self, line):
         self.commands.append(line)
 
@@ -205,6 +208,21 @@ class Update(unittest.TestCase):
             telnet.assert_not_called()
             put.assert_not_called()
 
+    def test_rescue_prompt_stops_all_writes_and_explains_recovery(self):
+        (self.help_dir / 'test.txt').write_text('test')
+        (self.bins / 'nsh.nxe').write_bytes(nxe())
+        for args in ((self.image,), ('--bin', self.bins), ('--help-dir', self.help_dir)):
+            with self.subTest(args=args):
+                shell = Mock()
+                shell.read_until_any.return_value = ('rescue$ ', 'Recovery commands:')
+                with patch.object(nnupdate, 'Telnet', return_value=shell), patch.object(nnupdate, 'put') as put:
+                    self.assertEqual(self.run_cli(*args), 1)
+                    put.assert_not_called()
+                shell.close.assert_called_once()
+                shell.cmd.assert_not_called()
+                shell.send.assert_not_called()
+        self.assertIn('restore /bin/nsh via nncp.py or USB', self.log.getvalue())
+
     def test_reports_upload_failure(self):
         (self.help_dir / 'test.txt').write_text('test')
         self.board.put_error = 500
@@ -245,18 +263,23 @@ class Update(unittest.TestCase):
         remote = '/home/.fw-123456789abc.bin'
         for correct in (True, False):
             with self.subTest(correct=correct):
+                probe = Mock()
+                probe.read_until_any.return_value = ('nnnix$ ', '')
                 stage = Mock()
+                stage.read_until_any.return_value = ('nnnix$ ', '')
                 stage.cmd.return_value = 'nnnix old'
                 retry = Mock()
-                retry.read_until.side_effect = TimeoutError
+                retry.read_until_any.side_effect = TimeoutError
                 after = Mock()
+                after.read_until_any.return_value = ('nnnix$ ', '')
                 after.cmd.side_effect = ['nnnix new',
                                          f'update area: installed, {size} bytes, crc {crc ^ (not correct):08x}\r\n',
                                          '', '0']
-                with self.target(), patch.object(nnupdate, 'Telnet', side_effect=[stage, retry, after]), \
+                with self.target(), patch.object(nnupdate, 'Telnet', side_effect=[probe, stage, retry, after]), \
                         patch.object(nnupdate.time, 'sleep'), patch.object(nnupdate.secrets, 'token_hex',
                                                                          return_value='123456789abc'):
                     self.assertEqual(self.run_cli(self.image), int(not correct), self.log.getvalue())
+                probe.close.assert_called_once()
                 stage.send.assert_called_once_with(f'fwupdate {remote}\r\n')
                 stage.close.assert_called_once()
                 retry.close.assert_called_once()

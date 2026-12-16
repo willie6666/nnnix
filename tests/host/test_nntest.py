@@ -14,6 +14,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
 import nntest  # noqa: E402
 
 
+class TelnetPrompt(unittest.TestCase):
+    def test_reads_first_prompt_across_recv_boundaries(self):
+        t = object.__new__(nntest.Telnet)
+        t.state, t.text = 0, ''
+        t.sock = Mock()
+        t.sock.recv.side_effect = [b'Recovery commands\r\nres', b'cue$ nnnix$ ']
+        self.assertEqual(t.read_until_any((t.PROMPT, t.RESCUE)), (t.RESCUE, 'Recovery commands\r\n'))
+        self.assertEqual(t.read_until(t.PROMPT), '')
+        self.assertEqual(t.sock.recv.call_count, 2)
+
+
 class SuiteSetup(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

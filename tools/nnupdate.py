@@ -30,13 +30,18 @@ from flash import check_image  # noqa: E402
 from mknxe import validate_nxe  # noqa: E402
 from nntest import Namespace, Telnet  # noqa: E402
 
+SHELL_PROMPTS = (Telnet.PROMPT, Telnet.RESCUE)
+
 TRANSFER_ERRORS = (OSError, RuntimeError, http.client.HTTPException)
 
 
 def open_shell(ns, host, **options):
     t = Telnet(ns, host=host, **options)
     try:
-        t.read_until(Telnet.PROMPT)
+        prompt, _ = t.read_until_any(SHELL_PROMPTS)
+        if prompt == SHELL_PROMPTS[1]:
+            raise RuntimeError('board is at rescue$: restore /bin/nsh via nncp.py or USB, '
+                               'then reconnect and rerun nnupdate')
         return t
     except TRANSFER_ERRORS:
         t.close()
@@ -183,9 +188,8 @@ def install_topic(ns, host, t, path, data):
 
 
 def install_help(ns, host, files):
-    t = Telnet(ns, host=host)
+    t = open_shell(ns, host)
     try:
-        t.read_until(Telnet.PROMPT)
         for path in ('/usr', '/usr/share', HELP_DIR):
             if shell_status(t, f'test -d {path}')[0]:
                 checked(t, f'mkdir {path}')
@@ -208,6 +212,14 @@ def firmware_identity(data):
 
 def update(ns, host, data):
     size, crc = firmware_identity(data)
+    # Diagnose rescue before uploading anything. Release the probe shell
+    # before HTTP has to allocate its own file and socket buffers.
+    probe = open_shell(ns, host)
+    try:
+        probe.send('exit\r\n')
+        probe.wait_closed()
+    finally:
+        probe.close()
     remote = '/home/.fw-' + secrets.token_hex(6) + '.bin'
     print(f'uploading {len(data)} bytes to {remote}')
     deadline = time.monotonic() + 20

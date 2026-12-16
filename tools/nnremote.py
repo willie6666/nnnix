@@ -9,8 +9,9 @@ Run in the desktop session, without sudo. One board at a time; after it
 disconnects the server waits for another connection (Ctrl-C stops it).
 The board's keypad 1 toggles absolute/relative mouse motion (R on the LCD).
 Use --relative to start with relative motion for games that lock the pointer.
-Use --bind IP to listen on a particular local IPv4 address, or --once to
-exit after one session. Screen options follow --, for example:
+By default listen on the direct-link address 198.18.0.1. Use --bind IP
+for another local IPv4 address, or --once to exit after one session.
+Screen options follow --, for example:
 
   python3 tools/nnremote.py 1234 -- --fps 15 --invert
 
@@ -19,6 +20,7 @@ screen and control the keyboard and mouse. The protocol has no authentication
 or encryption.
 """
 import argparse
+import ipaddress
 import os
 from pathlib import Path
 import signal
@@ -77,7 +79,8 @@ def port_number(text):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('port', type=port_number)
-    ap.add_argument('--bind', default='0.0.0.0', metavar='IP')
+    ap.add_argument('--bind', default='198.18.0.1', metavar='IP', type=ipaddress.IPv4Address,
+                    help='local IPv4 address (default: direct-link 198.18.0.1); explicitly use 0.0.0.0 for all interfaces')
     ap.add_argument('--once', action='store_true')
     ap.add_argument('--monitor', default='')
     ap.add_argument('--speed', type=float, default=2.0)
@@ -101,7 +104,7 @@ def main():
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            listener.bind((args.bind, args.port))
+            listener.bind((str(args.bind), args.port))
             listener.listen(1)
             while True:
                 print(f'nnremote: waiting on {args.bind}:{args.port}', file=sys.stderr, flush=True)
@@ -115,7 +118,7 @@ def main():
     except KeyboardInterrupt:
         return 0
     except OSError as e:
-        print(f'nnremote: {e}', file=sys.stderr)
+        print(f'nnremote: {e} (check that {args.bind} is the local board-facing IPv4 address)', file=sys.stderr)
         return 1
 
 

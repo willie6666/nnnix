@@ -75,8 +75,11 @@ remote 198.18.0.1 1234
 ```
 
 The computer listens on TCP port 1234 (replace it in both commands to choose
-another port). `--bind 198.18.0.1` limits listening to that local address;
-the default is all local IPv4 addresses. It serves one board at a time and
+another port). The default bind address is the direct-link `198.18.0.1`.
+If the board uses a different network, pass `--bind HOST_IP` with the local
+board-facing IPv4 address. To listen on all interfaces you must explicitly
+pass `--bind 0.0.0.0`; only do so if access is restricted to trusted peers.
+It serves one board at a time and
 waits for another connection when the board disconnects. Ctrl-C stops the
 server; `--once` exits after one session. `--monitor NAME`, `--speed X` and
 `-v` select the monitor, pointer speed and input logging. Pass screen options

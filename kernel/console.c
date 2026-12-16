@@ -614,6 +614,11 @@ void console_button(int key)
     } else if (menu && !menu->busy && !launch_active()) button = key;
 }
 
+void console_mouse_reset(void)
+{
+    if (menu) menu->buttons = 0;       /* pointer position and hover stay as they were */
+}
+
 /* kd only: a mouse report while the launcher is up moves its pointer. */
 void console_mouse(int buttons, int dx, int dy, int wheel)
 {

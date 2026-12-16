@@ -58,5 +58,16 @@ int main(void)
     stuck = 0;
     CHECK_EQ_INT(lcd_bytes(0, pixels, sizeof pixels), 0);
     CHECK_EQ_INT(GPIO_BIT(PORTD, 8), 1);
+    count = 0;
+    stuck = 1;
+    lcd_init();
+    CHECK_EQ_INT(lcd_timeouts(), 4);
+    CHECK(GPIO_BIT(PORTD, 8));
+    stuck = 0;
+    CHECK_EQ_INT(lcd_bytes(0, pixels, 1), 0);
+    /* A retry sends display-on before the first graphics byte. */
+    CHECK(count >= 9);
+    CHECK_EQ_INT(words[count - 5], 0xaf);
+    CHECK_EQ_INT(words[count - 1], 0x100);
     return check_summary("test_lcd");
 }

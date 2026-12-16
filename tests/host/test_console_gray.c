@@ -293,5 +293,10 @@ int main(void)
     CHECK_EQ_INT(launcher.first, 1);
     CHECK_EQ_INT(tap, 0);
     test_console_keypad();
+    launcher.buttons = 1;
+    unsigned px = launcher.px;
+    console_mouse_reset();
+    CHECK_EQ_INT(launcher.buttons, 0);
+    CHECK_EQ_INT(launcher.px, px);
     return check_summary("test_console_gray");
 }

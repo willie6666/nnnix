@@ -7,6 +7,9 @@
 volatile uint32_t *host_reg(uint32_t addr);
 #undef REG
 #define REG(a) (*host_reg(a))
+#define regs_unlock() ((void)0)
+#define regs_lock() ((void)0)
+#define gpio_mode(p, n, mode) ((void)0)
 #endif
 
 #define SPI3_BASE 0x40134000u
@@ -20,6 +23,7 @@ static void cs(int active)
 /* A timed-out transfer aborts the selected run. Do not issue more commands
  * with CS asserted, and force the next mode change to re-send all fields. */
 static uint32_t timeouts;
+static uint8_t setup_pending;
 static uint8_t mode_cache;           /* last successful NN_LCD_*; 0xff after an error */
 uint32_t lcd_timeouts(void) { return timeouts; }
 
@@ -38,6 +42,19 @@ static int address(uint8_t page, uint8_t column)
     return send9(0xb0u | page) || send9(0x10u | (column >> 4)) || send9(column & 0x0fu) ? -1 : 0;
 }
 
+/* A failed boot command (notably display-on) must be retried before
+ * rendering. Calls after boot already hold the console LCD lock. */
+static int ensure_panel(void)
+{
+    if (!setup_pending) return 0;
+    cs(1);
+    if (send9(0xeb) || send9(0x81) || send9(0xa0) || send9(0xc0) || send9(0xaf)) return -1;
+    cs(0);
+    mode_cache = 0xff;
+    setup_pending = 0;
+    return 0;
+}
+
 void lcd_init(void)
 {
     regs_unlock();
@@ -50,9 +67,7 @@ void lcd_init(void)
     SPI_CNTRL(SPI3_BASE) = BIT(2) | (9u << 3);      /* master, mode 0, 9-bit frames */
     SPI_DIVIDER(SPI3_BASE) = DIVIDER;
     SPI_SSR(SPI3_BASE) = 0;
-    cs(1);
-    if (send9(0xeb) || send9(0x81) || send9(0xa0) || send9(0xc0) || send9(0xaf)) return;
-    cs(0);
+    setup_pending = 1;
     lcd_clear();
 }
 
@@ -61,6 +76,7 @@ void lcd_fast_spi(void) { SPI_DIVIDER(SPI3_BASE) = 1u; }
 void lcd_clear(void)
 {
     SPI_DIVIDER(SPI3_BASE) = DIVIDER;               /* a gray program may have left it faster (nngray4.h) */
+    if (ensure_panel()) return;
     cs(1);
     if (send9(0xa4) || send9(0xa6) || send9(0xa0)) return;
     mode_cache = 0;
@@ -73,7 +89,7 @@ void lcd_clear(void)
 
 int lcd_set_mode(unsigned mode)
 {
-    if (mode > 7) return -1;
+    if (mode > 7 || ensure_panel()) return -1;
     if (mode == mode_cache) return 0;
     cs(1);
     /* Do not resend the scan-rate command on every PWM edge. */
@@ -90,6 +106,7 @@ int lcd_set_mode(unsigned mode)
  * in the controller's (rising) order. */
 int lcd_run_begin(int page, int x_hi)
 {
+    if (ensure_panel()) return -1;
     cs(1);
     return address((uint8_t)page, (uint8_t)(129 - x_hi));
 }
@@ -99,6 +116,7 @@ void lcd_run_end(void) { cs(0); }
 
 int lcd_bytes(uint32_t off, const uint8_t *p, uint32_t n)
 {
+    if (ensure_panel()) return -1;
     cs(1);
     while (n && off < LCD_FRAME) {
         uint32_t x = off % 128u, run = 128u - x;

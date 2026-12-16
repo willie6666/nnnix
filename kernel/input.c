@@ -111,6 +111,7 @@ static void event(const struct ch9350_event *ev)
         int n = input_key_events(kbd.prev, none, 0, now_ms(), e, INPUT_KEY_EVENTS);
         if (claim && claim->buttons) e[n++] = (struct nn_input_event){ NN_INPUT_MOUSE, 0, 0, 0, 0, 0, now_ms() };
         if (claim) { deliver(e, n); claim->buttons = 0; }
+        console_mouse_reset();
         kbd = (struct kbd){ 0 };
         break;
     }

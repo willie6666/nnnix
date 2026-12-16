@@ -17,6 +17,7 @@ struct tty;
 struct tty *console_tty(void);
 int  console_menu_active(void);
 void console_button(int key);      /* kd only: 1-9 or SW_INT (10) */
+void console_mouse_reset(void);       /* kd: forget buttons after unplug */
 void console_mouse(int buttons, int dx, int dy, int wheel);   /* kd only: a report while no program reads input */
 void console_input(const uint8_t *bytes, int n);    /* keyboard bytes (any task) */
 size_t console_snapshot(char *buf, size_t size);    /* screen text as shown, for tests */

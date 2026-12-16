@@ -5,26 +5,25 @@
 #include "../../lib/sys.h"
 
 #define DIR "/home/.vox-v2/"
-static struct file { uint8_t bytes[1026]; unsigned size, at; int present; } files[18];
-#define IN 16
-#define OUT 17
+static struct file { uint8_t bytes[1026]; unsigned size, at; int present; } files[66];
+#define IN 64
+#define OUT 65
 static int fail_read, fail_rename, low_space;
 static unsigned rename_calls;
 
 static int path_id(const char *path)
 {
-    static const char hex[] = "0123456789abcdef";
     if (strncmp(path, DIR, sizeof DIR - 1)) return -1;
     path += sizeof DIR - 1;
     if (!strcmp(path, "rx")) return IN;
     if (!strcmp(path, "new")) return OUT;
-    const char *slot = *path && !path[1] ? strchr(hex, *path) : 0;
-    return slot ? (int)(slot - hex) : -1;
+    if (path[0] < '0' || path[0] >= '0' + IN || path[1]) return -1;   /* '0' to 'o' */
+    return path[0] - '0';
 }
 
 intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
 {
-    struct file *f = a >= 3 && a < 21 ? &files[a - 3] : 0;
+    struct file *f = a >= 3 && a < 3 + (intptr_t)(sizeof files / sizeof *files) ? &files[a - 3] : 0;
     switch (n) {
     case SYS_MKDIR: return 0;
     case SYS_STATFS:
@@ -129,27 +128,49 @@ int main(void)
     receive(&w, buf, 0, 0, 4096);
     CHECK(vs_load(&w, VW_ALL, buf, 0, 0));
     receive(&w, buf, 0, 0, 64);
-    CHECK(old->present && files[IN].present);
+    CHECK(!old->present && files[IN].present);      /* the superseded file goes */
     CHECK(!vs_load(&w, VW_ALL, buf, 0, 0));           /* refreshing a known column */
     vs_reset();                                     /* change dimension mid-flight */
     vs_flush(&w, buf);
     CHECK(!vs_load(&w, VW_ALL, buf, 0, 0));
     receive(&w, buf, 0, 0, 4096);
     CHECK(vs_load(&w, VW_ALL, buf, 0, 0));
-    vs_unload(4, 0);                                 /* aliases slot 0, but not its identity */
+    vs_unload(8, 0);                                 /* aliases slot 0, but not its identity */
     CHECK(vs_load(&w, VW_ALL, buf, 0, 0));
-    receive(&w, buf, 4, 0, 4096);
+    receive(&w, buf, 4, 0, 4096);                    /* 4 apart: no longer the same slot */
+    CHECK(vs_load(&w, VW_ALL, buf, 0, 0));
+    receive(&w, buf, 8, 0, 4096);
     CHECK(!vs_load(&w, VW_ALL, buf, 0, 0));
-    vw_reset(&w, 72, 6, 8);
-    CHECK(vs_load(&w, VW_ALL, buf, 4, 0));
-    vs_unload(4, 0);
-    CHECK(!vs_load(&w, VW_ALL, buf, 4, 0));
+    vw_reset(&w, 136, 6, 8);
+    CHECK(vs_load(&w, VW_ALL, buf, 8, 0));
+    vs_unload(8, 0);
+    CHECK(!vs_load(&w, VW_ALL, buf, 8, 0));
 
-    for (int i = 0; i < 20; ++i) receive(&w, buf, i, i >> 2, 4096);
+    /* The server's 7 by 7 view, nearest first or not: every column stays. */
+    vs_reset();
+    vs_flush(&w, buf);
+    for (int z = 3; z >= -3; --z)
+        for (int x = -3; x <= 3; ++x) receive(&w, buf, x, z, 4096);
     unsigned stored = 0;
     for (unsigned i = 0; i < IN; ++i) stored += files[i].present;
-    CHECK_EQ_INT(stored, IN);
+    CHECK_EQ_INT(stored, 49);
     CHECK(!files[IN].present && !files[OUT].present);
+    for (int z = -1; z <= 1; ++z)
+        for (int x = -1; x <= 1; ++x) {
+            vw_reset(&w, x * 16 + 8, 6, z * 16 + 8);
+            CHECK(vs_load(&w, VW_ALL, buf, x, z));
+        }
+    vw_reset(&w, 3 * 16 + 8, 6, -3 * 16 + 8);
+    CHECK(vs_load(&w, VW_ALL, buf, 3, -3));
+    vs_unload(3, -3);                                /* out of view: its file goes */
+    vs_flush(&w, buf);
+    CHECK(!files[3 * 8 + 5].present);
+    CHECK(!vs_load(&w, VW_ALL, buf, 3, -3));
+    vs_reset();                                     /* a new dimension removes the rest */
+    vs_flush(&w, buf);
+    stored = 0;
+    for (unsigned i = 0; i < IN; ++i) stored += files[i].present;
+    CHECK_EQ_INT(stored, 0);
     low_space = 1;
     vs_init();
     unsigned before = rename_calls;

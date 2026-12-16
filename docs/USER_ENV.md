@@ -1006,10 +1006,10 @@ recorded join benchmark.
 
 It draws only the blocks around the player: a 32 by 32 window, 12 blocks
 high. Beyond the window the picture ends at the horizon.
-Vox keeps a bounded terrain cache in `/home/.vox-v2`: sixteen columns
-(up to 256 KiB of column data) plus staging files. Slots are reused as the
-player explores, and unloaded columns are no longer read. A new connection
-or dimension starts with an empty cache. When there is too little free flash
+Vox keeps a bounded terrain cache in `/home/.vox-v2`: the 7 by 7 columns
+the server has in view (1 KiB per section, so about 49 KiB on a superflat
+world and at most 784 KiB) plus staging files. Columns the server unloads
+are removed. A new connection or dimension starts with an empty cache. When there is too little free flash
 at launch, it plays without keeping columns. Moving the window can pause
 briefly while it loads the next columns. A failed save invalidates that
 column rather than loading its older blocks later. Old versions used

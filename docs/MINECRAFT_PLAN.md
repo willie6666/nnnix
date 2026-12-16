@@ -324,14 +324,17 @@ Open:
 
 ## Phase 7: what was built
 
-Each full column the server sends can use one of 16 fixed files in
+Each full column the server sends can use one of 64 fixed files in
 `/home/.vox-v2`: a two-byte section mask followed by 1,024 bytes per section.
 The window and the file both use two bits per block, so a layer copies
 in bytes (`bin/vox_store.c`, `vw_layer`). Slots match coordinates modulo
-four per axis, so the current three-by-three window has no collisions.
-The exact coordinates are recorded in RAM; validity is cleared on unload,
-connection, or dimension change. Reopening the game removes only its fixed
-slot and staging files, and skips cache writes if free space is below
+eight per axis, so the server's whole 7 by 7 view (view distance 3, the
+least it allows) has no collisions. With four per axis, columns 4 apart
+replaced each other: a column still needed after a step could be lost for
+good, because the server sends each column only once while it is in view.
+The coordinates are recorded in RAM; unload, connection or dimension change
+clears them, and the next flush removes those files. Reopening the game
+removes only its fixed slot and staging files, and skips cache writes if free space is below
 384 KiB after cleanup. This is an admission check, not a reservation.
 The obsolete `/home/.vox` directory is untouched.
 

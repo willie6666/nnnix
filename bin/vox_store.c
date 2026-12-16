@@ -5,7 +5,12 @@
 #include "../lib/sys.h"
 
 #define DIR "/home/.vox-v2"
-#define SLOTS 16u                        /* 4 by 4: no collisions within one 3 by 3 window */
+/* 8 by 8: the server keeps 7 by 7 columns in view (view distance 3, the
+ * least it allows) and sends each once, so any 7 by 7 must fit without
+ * collisions, or a column still needed later would be lost for good. */
+#define SLOTS 64u
+#define KEPT 0x8000u                     /* key[]: the slot's file is this column */
+#define GONE 1u                          /* key[]: its file, if any, is to be removed */
 #define LAYER 64
 #define SECTION 1024
 static const char incoming[] = DIR "/rx";
@@ -17,45 +22,49 @@ static struct {
     uint32_t left;                       /* its blocks still to come */
     uint8_t active, pending, lost, moved, off, n, acc, nacc;
     uint16_t dirty;                      /* the window's columns changed since loaded (its column mask) */
-    uint16_t valid;                      /* only this connection and dimension */
-    uint32_t key[SLOTS];
+    uint16_t key[SLOTS];                 /* KEPT | coordinates, GONE set, or 0; this connection and dimension */
     uint8_t out[LAYER + 16];             /* batch a layer, plus at most 16 bytes per feed */
 } st;
 
-static unsigned slot(int32_t cx, int32_t cz) { return ((unsigned)cx & 3u) * 4u + ((unsigned)cz & 3u); }
-static uint32_t key(int32_t cx, int32_t cz) { return (uint32_t)cx << 16 | (uint16_t)cz; }
+static unsigned slot(int32_t cx, int32_t cz) { return ((unsigned)cx & 7u) * 8u + ((unsigned)cz & 7u); }
+/* Columns sharing a slot are a multiple of 8 apart: tell 128 of them apart per axis. */
+static unsigned key(int32_t cx, int32_t cz) { return KEPT | ((unsigned)cx >> 3 & 127u) << 8 | ((unsigned)cz >> 3 & 127u) << 1; }
 
-__attribute__((noinline)) static void name(char *path, unsigned i)
+/* Slot i's file: one character, '0' to 'o', so the older 16 slots ('0' to
+ * 'f') are among them. One buffer, good until the next call. */
+static char path[] = DIR "/0";
+__attribute__((noinline)) static const char *name(unsigned i)
 {
-    memcpy(path, DIR "/0", sizeof DIR + 2);
-    path[sizeof DIR] = "0123456789abcdef"[i];
+    path[sizeof DIR] = (char)('0' + i);
+    return path;
 }
 
 static int cached_slot(int32_t cx, int32_t cz)
 {
     unsigned i = slot(cx, cz);
-    return (st.valid >> i & 1u) && st.key[i] == key(cx, cz) ? (int)i : -1;
+    return st.key[i] == key(cx, cz) ? (int)i : -1;
 }
 
 void vs_reset(void)
 {
     /* Called from a parser callback: do not use file syscalls on its stack. */
     st.active = st.pending = 0;
-    st.valid = st.dirty = 0;
+    st.dirty = 0;
+    for (uint16_t *k = st.key; k < st.key + SLOTS; ++k) *k |= GONE;
 }
 
 void vs_init(void)
 {
-    char path[sizeof DIR + 2];
     struct nn_statfs fs;
-    vs_reset();
+    memset(&st, 0, sizeof st);
     st.fd = -1;
     sys_mkdir(DIR);
-    for (unsigned i = 0; i < SLOTS; ++i) { name(path, i); sys_unlink(path); }
+    vs_reset();                          /* marks every slot GONE, stored or not */
+    vs_flush(0, 0);                      /* nothing active: it only removes them */
     sys_unlink(incoming);
     sys_unlink(rewrite);
-    /* Budget the 16 full columns, two staging files and littlefs overhead
-     * at startup. This is a cache admission check, not a space reservation. */
+    /* Columns the server unloads are removed, so at most 7 by 7 are kept.
+     * This is a cache admission check, not a space reservation. */
     st.off = sys_statfs(DIR, &fs) || fs.free_blocks * fs.block_size < 384u * 1024u;
 }
 
@@ -98,7 +107,7 @@ void vs_blocks(int32_t cx, int32_t cz, const uint8_t *le, unsigned count)
 void vs_unload(int32_t cx, int32_t cz)
 {
     int i = cached_slot(cx, cz);
-    if (i >= 0) st.valid &= (uint16_t)~(1u << i);
+    if (i >= 0) st.key[i] = GONE;     /* vs_flush removes the file */
     if (st.active && cx == st.cx && cz == st.cz) st.active = st.pending = 0;
 }
 
@@ -107,9 +116,7 @@ __attribute__((noinline)) static int load(struct vw *w, int32_t cx, int32_t cz, 
 {
     int i = cached_slot(cx, cz);
     if (i < 0) return 0;
-    char path[sizeof DIR + 2];
-    name(path, (unsigned)i);
-    int fd = sys_open(path, O_RDONLY);
+    int fd = sys_open(name((unsigned)i), O_RDONLY);
     if (fd < 0) return 0;
     unsigned mask = 0, ok = sys_read(fd, buf, 2) == 2;
     if (ok) {
@@ -141,17 +148,19 @@ __attribute__((noinline)) static int load(struct vw *w, int32_t cx, int32_t cz, 
 
 static int publish(void)
 {
-    char path[sizeof DIR + 2];
     unsigned i = slot(st.cx, st.cz);
-    name(path, i);
-    if (sys_rename(incoming, path)) return -1;
-    st.key[i] = key(st.cx, st.cz);
-    st.valid |= (uint16_t)(1u << i);
+    if (sys_rename(incoming, name(i))) return -1;
+    st.key[i] = (uint16_t)key(st.cx, st.cz);
     return 0;
 }
 
 void vs_flush(struct vw *w, uint8_t *buf)
 {
+    for (unsigned i = 0; i < SLOTS; ++i) {
+        if (!(st.key[i] & GONE)) continue;
+        sys_unlink(name(i));
+        st.key[i] = 0;
+    }
     if (!st.active || st.pending) {
         if (st.fd >= 0 && sys_close(st.fd)) st.lost = 1;
         st.fd = -1;
@@ -193,8 +202,7 @@ void vs_dirty(const struct vw *w, int32_t x, int32_t z)
  * anyway). Sections the window overlaps are added if the file lacks them. */
 __attribute__((noinline)) static int save(struct vw *w, int32_t cx, int32_t cz, uint8_t *buf, unsigned i)
 {
-    char from[sizeof DIR + 2];
-    name(from, i);
+    const char *from = name(i);
     int in = sys_open(from, O_RDONLY);
     if (in < 0) return 0;
     int out = -1, ok = sys_read(in, buf, 2) == 2;
@@ -229,7 +237,7 @@ void vs_save(struct vw *w, uint8_t *buf)
         /* The window is about to move: refuse to reload known-stale data if
          * the latest blocks cannot be saved. Do not cancel a replacement in flight. */
         int i = cached_slot(cx, cz);
-        if (i >= 0 && !save(w, cx, cz, buf, (unsigned)i)) st.valid &= (uint16_t)~(1u << i);
+        if (i >= 0 && !save(w, cx, cz, buf, (unsigned)i)) st.key[i] = GONE;
     }
     st.dirty = 0;
 }

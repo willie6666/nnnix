@@ -90,6 +90,7 @@ void rtc_poll(void)
         }
         if (!(RTC_AER & BIT(16))) return;
         RTC_TSSR = 1u;                            /* 24-hour mode */
+        if (!(RTC_TSSR & 1u)) return;              /* do not report a clock that rejected setup */
     }
     state = RUNNING;
     soft_set(rtc_read());

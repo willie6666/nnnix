@@ -126,7 +126,8 @@ void vfs_init(void)
 /* ---- operations, executed by run() ---- */
 #define OPS(r) ((r)->m->ops)
 /* fsd owns this clock, including potential partial mutations on failure. */
-static int is_usb(const struct vreq *r) { return r->m == &mounts[0]; }
+static int usb(const struct mount *m) { return m == &mounts[0]; }
+static int is_usb(const struct vreq *r) { return usb(r->m); }
 static uint32_t revisions[2];
 static uint32_t revision(const struct vreq *r) { return revisions[is_usb(r)]; }
 static void mutated(struct vreq *r) { if (r->m->serialized) ++revisions[is_usb(r)]; }
@@ -323,10 +324,14 @@ int vfs_rename(const char *from, const char *to)
     return run(&r);
 }
 
-static uint32_t path_tag(const char *path)
+static uint32_t path_tag(const char *path, int fold)
 {
     uint32_t hash = 2166136261u;
-    for (; *path; ++path) hash = (hash ^ (uint8_t)*path) * 16777619u;
+    for (; *path; ++path) {
+        uint8_t c = (uint8_t)*path;
+        if (fold && c >= 'a' && c <= 'z') c -= 'a' - 'A';
+        hash = (hash ^ c) * 16777619u;
+    }
     return hash;
 }
 
@@ -338,7 +343,7 @@ static int snapshot(struct vreq *r, const char *path, struct nn_fileguard *guard
     if (!e && is_usb(r)) e = usbfs_epoch(&after);
     if (!e && before != after) e = SYS_EBUSY;
     if (!e && st->type != NN_TYPE_FILE && st->type != NN_TYPE_DIR) e = SYS_EINVAL;
-    if (!e) *guard = (struct nn_fileguard){ st->size, revision(r), before, path_tag(path) };
+    if (!e) *guard = (struct nn_fileguard){ st->size, revision(r), before, path_tag(path, is_usb(r)) };
     return e;
 }
 
@@ -358,6 +363,33 @@ int vfs_fileguard(const char *path, struct nn_fileguard *g)
     return e ? e : run(&r);
 }
 
+/* Callers pin the requested USB epoch before attempting a mutation.
+ * stat checks the pin during its USB commands; the final poll catches an
+ * observed event between stat and use. */
+static int match_guard(struct mount *m, const char *path, const struct nn_fileguard *want, unsigned type)
+{
+    int on_usb = usb(m);
+    if (want->revision != revisions[on_usb] || want->path_tag != path_tag(path, on_usb) ||
+        (!!want->media != on_usb)) return SYS_EBUSY;
+    struct nn_stat st;
+    int e = m->ops->stat(m, path, &st);
+    if (!e && (want->size != st.size || st.type != type)) e = SYS_EBUSY;
+    if (!e && on_usb) {
+        uint32_t epoch;
+        e = usbfs_epoch(&epoch);
+        if (!e && epoch != want->media) e = SYS_EBUSY;
+    }
+    return e;
+}
+
+static int no_usb_journal(void)
+{
+    struct mount *root = &mounts[MOUNTS - 1];
+    struct nn_stat st;
+    int e = root->ops->stat(root, "/home/.usbedit", &st);
+    return e == SYS_ENOENT ? 0 : e < 0 ? e : SYS_EBUSY;
+}
+
 static int do_mutate(struct vreq *r)
 {
     const struct nn_fileguard *want = r->buf;
@@ -372,20 +404,10 @@ static int do_mutate(struct vreq *r)
         parent[n] = 0;
         path = parent;
     }
-    if (want->revision != revision(r) || want->path_tag != path_tag(path) ||
-        (!!want->media != is_usb(r))) return SYS_EBUSY;
     struct nn_stat st;
-    struct nn_fileguard got;
-    /* Any remount from here on fails closed, even between checks and ops. */
     if (is_usb(r)) usbfs_expect(want->media);
-    int e = snapshot(r, path, &got, &st);
-    if (!e && (want->media != got.media || want->size != got.size ||
-               (st.type != (create ? NN_TYPE_DIR : NN_TYPE_FILE)))) e = SYS_EBUSY;
-    if (!e && is_usb(r) && (r->n & NN_MUTATE_NO_JOURNAL)) {
-        struct mount *root = &mounts[MOUNTS - 1];
-        e = root->ops->stat(root, "/home/.usbedit", &st);
-        e = e == SYS_ENOENT ? 0 : e < 0 ? e : SYS_EBUSY;
-    }
+    int e = match_guard(r->m, path, want, create ? NN_TYPE_DIR : NN_TYPE_FILE);
+    if (!e && is_usb(r) && (r->n & NN_MUTATE_NO_JOURNAL)) e = no_usb_journal();
     if (!e && r->path2) {
         e = OPS(r)->stat(r->m, r->path2, &st);
         e = e == SYS_ENOENT ? 0 : e < 0 ? e : SYS_EEXIST;
@@ -425,36 +447,20 @@ int vfs_mutate(const char *path, const char *to, const struct nn_mutation *req)
 
 struct finish_move { struct nn_moveguards g; struct mount *target; };
 
-static int match_file(struct vreq *r, const struct nn_fileguard *want)
-{
-    struct nn_fileguard got;
-    struct nn_stat st;
-    if (want->revision != revision(r) || want->path_tag != path_tag(r->path) ||
-        (!!want->media != is_usb(r))) return SYS_EBUSY;
-    int e = snapshot(r, r->path, &got, &st);
-    if (!e && (want->media != got.media || want->size != got.size ||
-               st.type != NN_TYPE_FILE)) e = SYS_EBUSY;
-    return e;
-}
-
 /* A single fsd job covers verification of both paths and the final remove. */
 static int do_finish_move(struct vreq *r)
 {
     const struct finish_move *x = r->buf;
-    struct vreq target = { .m = x->target, .path = r->path2 };
     uint32_t media = x->g.from.media ? x->g.from.media : x->g.to.media;
     if (x->g.from.media && x->g.to.media && x->g.from.media != x->g.to.media)
         return SYS_EBUSY;
     if (x->g.from.size != x->g.to.size ||
-        (target.m == r->m && x->g.from.path_tag == x->g.to.path_tag)) return SYS_EINVAL;
+        (x->target == r->m && x->g.from.path_tag == x->g.to.path_tag)) return SYS_EINVAL;
     if (media) usbfs_expect(media);
-    int e = match_file(r, &x->g.from);
-    if (!e) e = match_file(&target, &x->g.to);
+    int e = match_guard(r->m, r->path, &x->g.from, NN_TYPE_FILE);
+    if (!e) e = match_guard(x->target, r->path2, &x->g.to, NN_TYPE_FILE);
     if (!e && media) {
-        struct nn_stat st;
-        struct mount *root = &mounts[MOUNTS - 1];
-        e = root->ops->stat(root, "/home/.usbedit", &st);
-        e = e == SYS_ENOENT ? 0 : e < 0 ? e : SYS_EBUSY;
+        e = no_usb_journal();
         if (!e) {
             uint32_t observed;
             e = usbfs_epoch(&observed);
@@ -482,17 +488,6 @@ int vfs_finish_move(const char *from, const char *to, const struct nn_moveguards
     x.target = lookup(abs2, &r.path2);
     if (!r.m->serialized || !x.target->serialized) return SYS_EROFS;
     if (!strcmp(r.path, "/") || !strcmp(r.path2, "/")) return SYS_EINVAL;
-    if (r.m == x.target && is_usb(&r)) {
-        const char *a = r.path, *b = r.path2;
-        while (*a && *b) {
-            unsigned ca = (uint8_t)*a, cb = (uint8_t)*b;
-            if (ca >= 'a' && ca <= 'z') ca -= 'a' - 'A';
-            if (cb >= 'a' && cb <= 'z') cb -= 'a' - 'A';
-            if (ca != cb) break;
-            ++a; ++b;
-        }
-        if (!*a && !*b) return SYS_EINVAL;
-    }
     return run(&r);
 }
 
@@ -507,13 +502,8 @@ struct replace {
 static int do_replace(struct vreq *r)
 {
     struct replace *x = r->buf;
-    struct nn_fileguard old;
-    struct nn_stat st;
-    if (x->want.media || x->want.revision != revision(r) ||
-        x->want.path_tag != path_tag(r->path)) return SYS_EBUSY;
-    int e = snapshot(r, r->path, &old, &st);
+    int e = match_guard(r->m, r->path, &x->want, NN_TYPE_FILE);
     if (e) return e;
-    if (st.type != NN_TYPE_FILE || old.size != x->want.size) return SYS_EBUSY;
 
     const int flags = O_WRONLY | O_CREAT | O_EXCL;
     struct file f = { .mnt = r->m, .flags = (uint16_t)flags, .refs = 1 };
@@ -538,7 +528,7 @@ static int do_replace(struct vreq *r)
     if (!e) e = closed;
     if (!e) e = OPS(r)->rename(r->m, stage, r->path);
     if (e) OPS(r)->remove(r->m, stage);
-    else *x->out = (struct nn_fileguard){ x->payload.size, revision(r), 0, old.path_tag };
+    else *x->out = (struct nn_fileguard){ x->payload.size, revision(r), 0, x->want.path_tag };
     return e;
 }
 

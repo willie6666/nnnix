@@ -31,9 +31,9 @@ static int stat(struct mount *m, const char *p, struct nn_stat *st)
     if (!strcmp(p, "/replace")) { *st = (struct nn_stat){ .type = NN_TYPE_FILE, .size = replacement_size }; return 0; }
     if (!strcmp(p, "/home/.usbedit")) return journal ? 0 : SYS_ENOENT;
     if (!strcmp(m->path, "/usb")) {
-        ++usb_stat_count;
-        if (swap_during_stat) { ++epoch; swap_during_stat = 0; }
         if (expected && expected != epoch) return SYS_EBUSY;
+        ++usb_stat_count; /* after USBFS's epoch check; chip would be used now */
+        if (swap_during_stat) { ++epoch; swap_during_stat = 0; }
     }
     if (!strcmp(p, "/exists")) { *st = (struct nn_stat){ .type = NN_TYPE_FILE, .size = 1 }; return 0; }
     if (!strcmp(p, "/new")) return SYS_ENOENT;
@@ -180,6 +180,9 @@ int main(void)
     CHECK_EQ_INT(mounts, 2);
     struct nn_moveguards mv;
     CHECK_EQ_INT(vfs_fileguard("/usb/a", &mv.from), 0);
+    CHECK_EQ_INT(vfs_fileguard("/usb/A", &mv.to), 0);
+    CHECK_EQ_INT(mv.from.path_tag, mv.to.path_tag);
+    CHECK_EQ_INT(vfs_finish_move("/usb/a", "/usb/A", &mv), SYS_EINVAL);
     CHECK_EQ_INT(vfs_fileguard("/b", &mv.to), 0);
     CHECK_EQ_INT(vfs_mkdir("/other"), 0);
     CHECK_EQ_INT(vfs_finish_move("/usb/a", "/b", &mv), SYS_EBUSY);

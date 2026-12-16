@@ -37,12 +37,44 @@ static int32_t sys_write_k(int32_t fd, const char *buf, uint32_t len)
     return (int32_t)len;
 }
 
+/* Run while the local tty editor is suspended. The child bounds its output
+ * to one kernel pipe; reap it first, then accept only a whole printable line. */
+__attribute__((noinline)) static void tty_keypad(struct tty *t, char *buf)
+{
+    int ends[2], status;
+    if (vfs_pipe(ends)) return;
+    unsigned n = t->ed.done ? 0 : t->ed.len;
+    if (n) memcpy(buf, t->line, n);
+    buf[n] = 0;
+    char *args[] = { "textinput", "--", buf, 0 };
+    struct nn_exec req = { "/bin/textinput", args, 3, -1, ends[1] };
+    int pid = exec_program(&req);
+    vfs_close(ends[1]);
+    if (pid > 0 && task_wait_pid((uint16_t)pid, &status, NN_FOREVER) > 0 && !status) {
+        /* Child is reaped and the pipe drains all queued bytes in one read.
+         * Read one byte beyond a maximum-size valid record to detect excess. */
+        int got = vfs_read(ends[0], buf, TTY_LINE);
+        if (got > 0) tty_edit_replace(t, buf, (unsigned)got);
+    }
+    vfs_close(ends[0]);
+}
+
 static int32_t sys_read_k(int32_t fd, char *buf, uint32_t len)
 {
+    int prompt = (len & NN_READ_PROMPT) != 0;
+    len &= ~NN_READ_PROMPT;
     if (vfs_fd_is_open(fd)) return vfs_read(fd, buf, len);
     struct tty *t = task_self()->tty;
     if (fd != 0 || !t) return SYS_EBADF;
-    return len ? tty_read(t, buf, len) : 0;
+    if (!len) return 0;
+    int n;
+    do {
+        t->prompt = prompt && len >= TTY_LINE && t == console_tty();
+        n = tty_read(t, buf, len);
+        t->prompt = 0;
+        if (n == TTY_EDIT) tty_keypad(t, buf);
+    } while (n == TTY_EDIT);
+    return n;
 }
 
 static int32_t sys_ps_k(struct task_info *out, int32_t max, int32_t skip)

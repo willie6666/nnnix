@@ -597,16 +597,20 @@ static void start_shell(void)
     notice_shown = 0;
 }
 
+struct tty *console_tty(void) { return &tty0; }
+
 int console_menu_active(void) { return menu != 0; }
 
 /* Only kd sends button edges. A held key cannot repeat across a handoff. */
 void console_button(int key)
 {
     if (shell_task) {
-        if (key == 10 && tty0.reading && mode == CONSOLE_ASK) {
-            const uint8_t eof = 4;
-            console_input(&eof, 1);
-        }
+        uint8_t c;
+        if (tty0.prompt && !view && (key == 5 || key == 9))
+            c = key == 5 ? 0x14 : '\n';     /* edit or submit, at command prompt only */
+        else if (key == 10 && tty0.reading && mode == CONSOLE_ASK) c = 4;
+        else return;
+        console_input(&c, 1);
     } else if (menu && !menu->busy && !launch_active()) button = key;
 }
 

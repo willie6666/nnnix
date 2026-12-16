@@ -12,6 +12,7 @@
 /* A terminal: canonical line editing on top of a byte backend (telnet socket,
  * later the LCD + keyboard and the serial port). Used by one session task. */
 #define TTY_TIMEOUT (-2)
+#define TTY_EDIT    (-5)             /* local prompt asks for the keypad editor */
 #define TTY_HANGUP  (-3)             /* polling backend: terminal input has ended */
 struct tty_ops {
     /* Next input byte; -1 when hung up, TTY_TIMEOUT after timeout_ms (0: wait forever). */
@@ -27,6 +28,7 @@ struct tty {
     char line[TTY_LINE];
     uint16_t rpos, rlen;             /* finished line not yet read */
     uint8_t ahead[16], ahead_len;    /* typed while a command ran; read before new input */
+    volatile uint8_t prompt;         /* local shell is reading a command prompt */
     volatile uint8_t reading;        /* a task is inside tty_read */
     volatile uint8_t interrupt_pending; /* out-of-band cancel, e.g. SW_INT */
     uint8_t ahead_drop;             /* discard an overflowing type-ahead line through its end */
@@ -41,6 +43,7 @@ struct tty {
 extern volatile uint32_t tty_idle_logout_s;
 
 void tty_init(struct tty *t, const struct tty_ops *ops, void *ctx);
+void tty_edit_replace(struct tty *t, const char *s, unsigned n); /* one printable NUL record, no Enter */
 int  tty_read(struct tty *t, char *buf, size_t n);    /* bytes; 0 at end of file; -EINTR on Ctrl-C */
 void tty_write(struct tty *t, const char *s, size_t n);   /* "\n" becomes "\r\n" */
 /* Non-blocking check for Ctrl-C while nobody reads the terminal: pending input

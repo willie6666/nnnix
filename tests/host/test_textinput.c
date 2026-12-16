@@ -7,7 +7,7 @@
 #include "../../drivers/font3x5.c"
 #include "../../drivers/font5x7.c"
 int cmd_textinput(int argc, char **argv);
-static struct nn_input_event events[48];
+static struct nn_input_event events[96];
 static unsigned n, pos, written;
 static uint32_t now, event_clock;
 static char out[128];
@@ -28,7 +28,7 @@ void game_poll(void)
     else watch(&(struct nn_input_event){ .type = NN_INPUT_KEY, .code = NN_KEY_ESC, .value = 1 }, 0, now);
 }
 static uint8_t frame[64][16];
-static unsigned screens;
+static unsigned screens, pale, dark;
 static int action_frame, invalid_seen;
 void game_clear(void) { memset(frame, 0, sizeof frame); }
 void game_pixel(int x, int y, int on)
@@ -71,7 +71,13 @@ void game_show_until(uint32_t at)
     ++screens;
     CHECK(game_get(0, 7) && game_get(127, 21));  /* field corners */
     for (int k = 0; k < 9; ++k) CHECK(game_get(k % 3 * 43, 24 + k / 3 * 10));
-    const char *file = getenv(action_frame ? "TEXTINPUT_ACTION_PBM" : "TEXTINPUT_PBM");
+    int shade = 0;
+    for (int y = 26; y < 30; ++y)
+        for (int x = 36; x < 40; ++x) shade += game_get(x, y);
+    CHECK(shade == 4 || shade == 12);
+    if (shade == 4) ++pale;
+    if (shade == 12) ++dark;
+    const char *file = getenv(action_frame ? "TEXTINPUT_ACTION_PBM" : shade == 12 ? "TEXTINPUT_PRESSED_PBM" : "TEXTINPUT_PBM");
     if (file) {
         FILE *f = fopen(file, "wb");
         CHECK(f);
@@ -109,6 +115,20 @@ static void run(int argc, char **argv, int status, const char *want)
     CHECK(!watch);
     n = pos = written = event_clock = 0;
 }
+static void keypad_command(void)
+{
+    unsigned t = 0;
+    /* 'l', 's', commit then space, symbols on, '/', symbols off,
+     * 'h', 'o', commit before same-key 'm', then 'e'. */
+    const char taps[] = "555" "7777" "11" "14" "22" "14" "44" "666" "1" "6" "33" "15";
+    for (const char *p = taps; *p; ++p) {
+        unsigned dt = (*p == '1' && (p[1] == '4' || p[1] == '5')) ? 600 : 20;
+        pad((unsigned)(*p - '0'), t, dt);
+        t += dt + 25;
+    }
+    char *argv[] = {"textinput"};
+    run(1, argv, 0, "ls /home");
+}
 int main(void)
 {
     char *text[] = {"textinput"};
@@ -136,7 +156,9 @@ int main(void)
     char *incomplete[] = {"textinput", "-i", "192.168"};
     key(NN_KEY_ENTER, 0); key(NN_KEY_ESC, 0); run(3, incomplete, 1, 0);
     CHECK(invalid_seen);
-    CHECK(screens > 8);
+    CHECK(screens > 8 && pale && dark);
     write_error = 1; key(NN_KEY_ENTER, 0); run(1, text, 2, 0);
+    write_error = 0;
+    keypad_command();
     return check_summary("test_textinput");
 }

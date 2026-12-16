@@ -801,7 +801,7 @@ static void run_shell(int interactive)
         } else {
             reap_jobs(s, 1);
             printf("nnnix$ ");
-            int n = sys_read(0, s->line, sizeof s->line - 1);
+            int n = sys_read(0, s->line, NN_READ_PROMPT | (sizeof s->line - 1));
             if (!n) break;
             if (n == SYS_EINTR) { cancel(s); continue; }
             if (n < 0) continue;

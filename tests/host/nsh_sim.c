@@ -173,6 +173,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         fds[b] = a < 0 ? (b == 0 ? stdin : b == 1 ? stdout : stderr) : fds[a];
         return (int)b;
     case SYS_READ:
+        c &= ~NN_READ_PROMPT;
         if (a < 0 || a >= 8 || !fds[a]) return SYS_EBADF;
         if (fds[a] == stdin) {
             if (!fgets((char *)b, (int)c + 1, stdin)) return 0;

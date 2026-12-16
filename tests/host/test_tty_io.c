@@ -137,6 +137,29 @@ int main(void)
     CHECK_EQ_INT(tty_read(&tty, buf, sizeof buf), 3);
     CHECK(!memcmp(buf, "ok\n", 3));
 
+    setup("prefix\024!\n");         /* trusted console prompt signal */
+    tty.prompt = 1;
+    CHECK_EQ_INT(tty_read(&tty, buf, sizeof buf), TTY_EDIT);
+    CHECK_EQ_INT(tty.ed.len, 6);
+    CHECK(!memcmp(tty.line, "prefix", 6));
+    tty_edit_replace(&tty, "bad\ncommand", sizeof "bad\ncommand");
+    tty_edit_replace(&tty, "bad\0extra", sizeof "bad\0extra");
+    tty_edit_replace(&tty, "bad", 3);
+    char long_line[TTY_LINE];
+    memset(long_line, 'x', sizeof long_line - 1);
+    long_line[sizeof long_line - 1] = 0;
+    tty_edit_replace(&tty, long_line, sizeof long_line);
+    CHECK_EQ_INT(tty.ed.len, 6);
+    CHECK(!memcmp(tty.line, "prefix", 6));
+    tty_edit_replace(&tty, "echo manual", sizeof "echo manual");
+    CHECK_EQ_INT(tty.ed.done, 0);      /* confirmation did not execute the line */
+    CHECK_EQ_INT(tty_read(&tty, buf, sizeof buf), 13);
+    CHECK(!memcmp(buf, "echo manual!\n", 13));
+
+    setup("ab\024" "c\n");         /* normal program and remote tty reads */
+    CHECK_EQ_INT(tty_read(&tty, buf, sizeof buf), 4);
+    CHECK(!memcmp(buf, "abc\n", 4));
+
     /* A pending hardware cancel works even without a polling backend. */
     const struct tty_ops no_poll = { get, write_bytes, 0 };
     tty_init(&tty, &no_poll, 0);

@@ -18,7 +18,7 @@ void tty_init(struct tty *t, const struct tty_ops *ops, void *ctx)
     t->ops = ops;
     t->ctx = ctx;
     t->rpos = t->rlen = 0;
-    t->ahead_len = t->reading = t->interrupt_pending = t->ahead_drop = 0;
+    t->ahead_len = t->prompt = t->reading = t->interrupt_pending = t->ahead_drop = 0;
     /* One byte is kept back so the line can be handed out with its '\n'. */
     ledit_init(&t->ed, t->line, TTY_LINE - 1, echo, t);
 }
@@ -109,6 +109,7 @@ static int read_line(struct tty *t, char *buf, size_t n)
             if (c == '\r' || c == '\n' || c == 0x04) t->ahead_drop = 0;
             continue;
         }
+        if (c == 0x14 && t->prompt) return TTY_EDIT;
         switch (ledit_feed(&t->ed, (uint8_t)c)) {
         case LEDIT_LINE:
             t->line[t->ed.len] = '\n';
@@ -129,6 +130,17 @@ interrupted:
     ledit_init(&t->ed, t->line, TTY_LINE - 1, echo, t);
     ledit_feed(&t->ed, 0x03);       /* reset partial lines/escape sequences and echo ^C */
     return -EINTR;
+}
+
+void tty_edit_replace(struct tty *t, const char *s, unsigned n)
+{
+    if (!n || n > t->ed.cap || s[n - 1]) return;
+    unsigned i = 0;
+    while (i + 1 < n && s[i] >= ' ' && s[i] <= '~') ++i;
+    if (i + 1 != n) return;
+    t->ed.esc = t->ed.after_cr = 0;
+    ledit_feed(&t->ed, 0x15);          /* clear the old command, without Enter */
+    for (i = 0; i + 1 < n; ++i) ledit_feed(&t->ed, (uint8_t)s[i]);
 }
 
 void tty_write(struct tty *t, const char *s, size_t n)

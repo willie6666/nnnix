@@ -14,13 +14,16 @@ RAM = 0x20000000
 
 
 def symbols(console):
-    # Several drivers have their own static "ring". Qualify by input object
-    # in the LLD map and follow the actual layout for this build.
-    wanted = {('klog', 'ring'), ('klog', 'ring_head'), ('clock', 'jiffies'),
-              ('modules', 'modules'), ('netcfg', 'net_cfg')}
+    # Qualify native symbols by object. Standard may combine files with LTO,
+    # in which case only use unique candidates of the expected symbol size.
+    wanted = {'ring': ('klog', 512), 'ring_head': ('klog', 4),
+              'jiffies': ('clock', 4), 'modules': ('modules', 3),
+              'net_cfg': ('netcfg', 18)}
     if console:
-        wanted.update(('console', name) for name in ('head', 'tail', 'queue', 'shell_task', 'vt'))
-    found = {}
+        wanted.update((name, ('console', size)) for name, size in
+                      (('head', 4), ('tail', 4), ('queue', 64),
+                       ('shell_task', 4), ('vt', None)))
+    found, lto = {}, {name: [] for name in wanted}
     obj = None
     for line in (BUILD / 'nnnix.map').read_text().splitlines():
         fields = line.split()
@@ -29,12 +32,21 @@ def symbols(console):
         addr, _, size, _, name = fields
         if '.o:(' in name:
             obj = Path(name.split(':')[0]).stem
-        elif (obj, name) in wanted:
+        elif name in wanted:
+            native, expected = wanted[name]
             start, n = int(addr, 16) - RAM, int(size, 16)
-            if 0 <= start < start + n <= 16384:
-                found[name] = slice(start, start + n)
+            if not (0 <= start < start + n <= 16384) or (expected is not None and n != expected):
+                continue
+            region = slice(start, start + n)
+            if obj == native:
+                found[name] = region
+            elif obj and obj.endswith('.lto'):
+                lto[name].append(region)
+    for name, candidates in lto.items():
+        if name not in found and len(candidates) == 1:
+            found[name] = candidates[0]
     if len(found) != len(wanted):
-        raise SystemExit('cannot locate board state in build/nnnix.map')
+        raise SystemExit('cannot locate unambiguous board state in build/nnnix.map')
     return found
 
 

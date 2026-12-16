@@ -187,6 +187,44 @@ static void run_worker(void)
     if (!setjmp(exited)) gray_main(gray);
     CHECK(!gray);
 }
+static unsigned input_wakes;
+void sem_give(struct sem *s) { CHECK(s == &input_ready); ++input_wakes; }
+int launch_active(void) { return 0; }
+uint32_t scrollback_lines(const struct scrollback *s) { (void)s; abort(); }
+void scrollback_iter(const struct scrollback *s, struct scrollback_iter *i) { (void)s; (void)i; abort(); }
+int scrollback_prev(const struct scrollback *s, struct scrollback_iter *i, char *r, int n)
+{ (void)s; (void)i; (void)r; (void)n; abort(); }
+void vt_resize(struct vt *v, int c, int r) { (void)v; (void)c; (void)r; abort(); }
+
+static void test_console_keypad(void)
+{
+    launcher.busy = 0;
+    console_button(5);
+    CHECK_EQ_INT(button, 5);          /* menu retains select */
+    CHECK_EQ_INT(head, tail);
+    shell_task = &worker;
+    tty0.reading = 1;
+    console_button(5);                /* command-owned reads are not a prompt */
+    CHECK_EQ_INT(head, tail);
+    tty0.prompt = 1;
+    view = 2;
+    console_button(5);
+    CHECK_EQ_INT(view, 2);
+    CHECK_EQ_INT(head, tail);         /* scrollback stays open */
+    view = 0;
+    console_button(5);
+    CHECK_EQ_INT(head - tail, 1);
+    CHECK_EQ_INT(queue[tail++ % INPUT_QUEUE], 0x14);
+    console_button(9);
+    CHECK_EQ_INT(head - tail, 1);
+    CHECK_EQ_INT(queue[tail++ % INPUT_QUEUE], '\n');
+    mode = CONSOLE_ASK;
+    console_button(10);
+    CHECK_EQ_INT(head - tail, 1);
+    CHECK_EQ_INT(queue[tail++ % INPUT_QUEUE], 4);
+    CHECK_EQ_INT(input_wakes, 3);
+}
+
 int main(void)
 {
     booting = 0;
@@ -252,5 +290,6 @@ int main(void)
     CHECK(gray_dirty && menu_redraw_due());
     CHECK_EQ_INT(launcher.first, 1);
     CHECK_EQ_INT(tap, 0);
+    test_console_keypad();
     return check_summary("test_console_gray");
 }

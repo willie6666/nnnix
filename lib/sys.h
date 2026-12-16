@@ -97,6 +97,7 @@ enum {
  * FAST selects the controller's documented faster scan, not a measured Hz. */
 enum { NN_LCD_NORMAL = 0, NN_LCD_ALL_ON = 1, NN_LCD_INVERT = 2, NN_LCD_FAST = 4 };
 
+#define NN_READ_PROMPT 0x80000000u    /* local nsh command prompt, not ordinary input */
 #define NN_PATH_MAX 64
 #define NN_NAME_MAX 32
 enum { NN_TYPE_FILE = 1, NN_TYPE_DIR = 2, NN_TYPE_DEV = 3 };

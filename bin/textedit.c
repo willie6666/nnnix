@@ -2,6 +2,10 @@
 #include "textedit.h"
 #include "../lib/sys.h"
 static const char keys[8][5] = {"abc","def","ghi","jkl","mno","pqrs","tuv","wxyz"};
+/* Phone keys 2-9: distinct groups of four, matching the screen labels. */
+const char textedit_symbols[8][5] = {
+    "./-_", "\\:@+", "'\"=`", "|&;#", "<>!%", "$*?^", "()[]", "{}~,"
+};
 void textedit_init(struct textedit *e, char *buf, unsigned cap, unsigned mode)
 {
     *e = (struct textedit){ .buf = buf, .cap = cap, .mode = (uint8_t)mode };
@@ -58,24 +62,28 @@ int textedit_event(struct textedit *e, const struct nn_input_event *ev, uint32_t
     if (e->actions) {
         e->actions = 0;
         if (k == 2) erase(e);
-        if (k == 3 && e->mode == TE_TEXT) e->layer = e->layer == 2 ? 0 : e->layer + 1;
+        if (e->mode == TE_TEXT) {
+            if (k == 3) { e->symbols = 0; e->layer = e->layer == 2 ? 0 : e->layer + 1; }
+            if (k == 4) e->symbols ^= 1;
+        }
         if (k == 5 && valid(e)) return TE_CONFIRM;
         if (k == 9) return TE_CANCEL;
         return TE_EDIT;
     }
-    if (e->mode != TE_TEXT || e->layer == 2) {
+    if (e->mode != TE_TEXT || (e->layer == 2 && !e->symbols)) {
         append(e, (char)textedit_pad_digit(k, hold, e->mode));
     } else if (k == 1) {
         if (!e->pending) append(e, ' ');
         e->pending = 0;
     } else {
-        const char *group = keys[k - 2];
+        const char *group = e->symbols ? textedit_symbols[k - 2] : keys[k - 2];
+        int upper = !e->symbols && e->layer;
         if (e->pending == k) {
             if (!group[++e->index]) e->index = 0;
-            e->buf[e->len - 1] = (char)(group[e->index] - (e->layer ? 32 : 0));
+            e->buf[e->len - 1] = (char)(group[e->index] - (upper ? 32 : 0));
         } else {
             unsigned old = e->len;
-            append(e, (char)(group[0] - (e->layer ? 32 : 0)));
+            append(e, (char)(group[0] - (upper ? 32 : 0)));
             e->pending = old != e->len ? (uint8_t)k : 0;
             e->index = 0;
         }
@@ -85,8 +93,9 @@ int textedit_event(struct textedit *e, const struct nn_input_event *ev, uint32_t
 }
 const char *textedit_reference(const struct textedit *e)
 {
-    if (e->actions) return e->mode == TE_TEXT ? "2 DEL 3 MODE 5 OK 9 BACK" : "2 DEL 5 OK 9 BACK";
+    if (e->actions) return e->mode == TE_TEXT ? "2 DEL 3 MODE 4 SYM 5 OK 9 BACK" : "2 DEL 5 OK 9 BACK";
     if (e->mode == TE_IPV4) return "HOLD 1 MENU 2=0 3=.";
+    if (e->symbols) return "SYM 1 SPACE  HOLD 1 MENU";
     if (e->mode == TE_NUMBER || e->layer == 2) return "1-9   HOLD 1 MENU 2=0";
     return e->layer ? "ABC 1 SPACE  HOLD 1 MENU" : "abc 1 SPACE  HOLD 1 MENU";
 }

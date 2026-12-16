@@ -9,7 +9,7 @@ struct textedit {
     char *buf;
     unsigned cap, len;
     uint32_t down_ms, pending_ms;
-    uint8_t mode, layer, down, pending, index, actions;
+    uint8_t mode, layer, down, pending, index, actions, symbols;
 };
 static inline int textedit_accept(unsigned mode, int c)
 {
@@ -23,6 +23,7 @@ static inline int textedit_pad_digit(unsigned key, int hold, unsigned mode)
     if (hold && key == 3 && mode == TE_IPV4) return '.';
     return '0' + (int)key;
 }
+extern const char textedit_symbols[8][5];
 void textedit_init(struct textedit *, char *, unsigned, unsigned);
 int textedit_event(struct textedit *, const struct nn_input_event *, uint32_t);
 const char *textedit_reference(const struct textedit *);

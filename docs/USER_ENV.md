@@ -647,7 +647,7 @@ change a setting. The pointer hides when a key is pressed.
 | --- | --- |
 | Games | Launch Slide (its own menu of folders and songs), Snake, Tetris, Flappy or Vox (the list scrolls to its fifth row; Vox opens a server connection screen). Slide starts at volume 7 (keypad 3/9 change it) with VR1 setting the pitch (keypad 6 toggles it). Use 1 to leave a game or go back through Slide's screens. SW_INT stops the running game. |
 | Apps | USB video lists the first four `.nnv` files at the root of `/usb`. Press 5 to play, SW_INT to stop. Stopwatch uses 5 to start/pause and 9 to reset. Key tester highlights the last key pressed, including 1, so use SW_INT to go back. |
-| Console | Open `nsh`. Enter on a keyboard is a shortcut to Console. Type `exit` or press SW_INT at an empty prompt to return. |
+| Console | Open `nsh`. At the local prompt, 5 opens text entry and 9 submits the line. Enter on a USB keyboard opens Console. Type `exit` or press SW_INT at an empty prompt to return. |
 | Network | Select IP and use 4/6 for addresses, MAC and lease details. DHCP requests a lease. Set static IP edits the IP, mask, gateway and DNS. Services toggles Telnet and HTTP. Only enable them on a trusted LAN. |
 | Devices | View module responses. Press 5 for the expected pins and 4/6 to change devices. |
 | System | Check uptime, clock, free heap and SPI flash. Change console font or scrollback (0/512/1024 bytes), or toggle VR1 pitch control (on by default) for the next Slide launch. |
@@ -1008,19 +1008,27 @@ textinput -n 25565          # decimal digits
 textinput -i -l "Server IPv4" 172.31.252.1   # IPv4 address with a custom title
 ```
 
-The LCD shows a 3×3 key guide and highlights the held key.
+The LCD shows a 3×3 guide with pale key tiles and a dark, high-contrast highlight on the key held.
 In letter mode, tap the same key repeatedly to cycle through its letters.
 For example, tap 2 twice to get B; wait briefly or tap 1 to commit it
 before pressing 2 again. When no letter is pending, tapping 1 inserts a
 space. In digit mode, tap 1–9 for digits and hold 2 for zero. In IPv4 mode,
 hold 3 for a dot. Hold 1 and release to open the action menu; 2 deletes,
 5 confirms and 9 cancels. In text mode, menu key 3 switches between lowercase,
-uppercase and digits. A USB keyboard works too: Enter confirms, Escape
+uppercase and digits. Menu key 4 toggles **SYM** for punctuation such as `/`,
+`-`, quotes, pipes and redirection. A USB keyboard works too: Enter confirms, Escape
 cancels and Backspace deletes.
 
 On confirmation the editor writes the text plus a NUL byte to stdout.
 See [the SDK example](../sdk/README.md#entering-text-with-the-board-keypad)
 if calling it from another program.
+
+**Console without a USB keyboard:** open Console from the launcher and press
+5 at the local command prompt. The editor starts with the line already typed.
+Confirming puts the edited text back on the command line without running it;
+press board key 9 separately to submit it. Cancel preserves the original line.
+For example, enter `ls /home` with SYM for the slash. The shortcut does not
+apply to Telnet or to programs reading terminal input.
 
 ### slide: a melody game for a slide instrument
 

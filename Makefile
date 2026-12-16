@@ -44,11 +44,11 @@ build/third_party/littlefs/lfs.o: third_party/littlefs/lfs.c
 	@mkdir -p $(dir $@)
 	$(CLANG) $(CFLAGS) -Wno-error -w -MMD -MP -c $< -o $@
 
-# Keep the regular image unchanged. For compact, optimize across translation
-# units. Leave assembly/runtime helpers, board_status.py's map inputs and
-# the daemon's stack-sensitive dispatch loop in standalone objects.
-COMPACT_NATIVE = $(filter build/arch/%,$(OBJS)) build/lib/aeabi.o build/lib/string.o \
-                 build/kernel/kd.o build/kernel/klog.o build/kernel/modules.o build/kernel/console.o build/net/netcfg.o
+# Keep Diagnostic unchanged. Standard uses LTO where possible, retaining
+# entry/flash/runtime objects and the daemon and console as native objects.
+COMPACT_ARCH_LTO = $(addprefix build/arch/nuc140/,board.o wdt.o)
+COMPACT_NATIVE = $(filter-out $(COMPACT_ARCH_LTO),$(filter build/arch/%,$(OBJS))) \
+                 build/lib/aeabi.o build/lib/string.o build/kernel/kd.o build/kernel/console.o
 COMPACT_LTO = $(patsubst build/%,build/compact/%,$(filter-out $(COMPACT_NATIVE),$(OBJS)))
 COMPACT_OBJS = $(COMPACT_NATIVE) $(COMPACT_LTO)
 COMPACT_DIAG ?= 0
@@ -71,6 +71,7 @@ $(COMPACT_LTO): build/compact/%.o: %.c build/.kernel-opt build/compact/.diag Mak
 	@mkdir -p $(@D)
 	$(CLANG) $(CFLAGS) $(COMPACT_DEFS) -flto -MMD -MP -c $< -o $@
 
+build/compact/nnnix.elf: LDFLAGS += -Wl,--icf=safe
 build/compact/nnnix.elf: $(COMPACT_OBJS)
 build/nnnix.elf: $(OBJS)
 build/nnnix.elf build/compact/nnnix.elf: arch/nuc140/link.ld

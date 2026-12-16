@@ -17,14 +17,25 @@ static void event(const struct nn_input_event *ev, unsigned action, uint32_t now
     invalid = confirm && result == TE_EDIT;
     dirty = 1;
 }
+/* The panel is 1-bit. A fixed 2x2 pattern gives a pale (25%) or dark
+ * (75%) surface in the same frame, without another buffer or timed PWM. */
+static void shade(int x, int y, int w, int h, int dark)
+{
+    for (int j = y; j < y + h; ++j)
+        for (int i = x; i < x + w; ++i)
+            if (((i | j) & 1) == 0 ? !dark : dark) game_pixel(i, j, 1);
+}
+
 static void draw(const char *title)
 {
     static const char upper[8][5] = {"ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ"};
-    static const char *const action[9] = {"BACK", "DEL", "MODE", "", "OK", "", "", "", "EXIT"};
-    unsigned digits = edit.mode != TE_TEXT || edit.layer == 2;
+    static const char *const action[9] = {"BACK", "DEL", "MODE", "SYM", "OK", "", "", "", "EXIT"};
+    unsigned digits = edit.mode != TE_TEXT || (edit.layer == 2 && !edit.symbols);
     game_clear();
     game_text(1, 1, title);
-    game_text(106, 1, edit.mode == TE_IPV4 ? "IP" : digits ? "123" : edit.layer ? "ABC" : "abc");
+    shade(101, 0, 27, 7, 0);
+    game_fill(105, 1, 13, 5, 0);
+    game_text(106, 1, edit.mode == TE_IPV4 ? "IP" : digits ? "123" : edit.symbols ? "SYM" : edit.layer ? "ABC" : "abc");
     game_box(0, 7, 128, 15);
     game_big(2, 10, buf + (edit.len > 20 ? edit.len - 20 : 0));
     int caret = 2 + 6 * (edit.len > 20 ? 20 : (int)edit.len);
@@ -33,22 +44,33 @@ static void draw(const char *title)
         int x = (int)(k % 3) * 43, y = 24 + (int)(k / 3) * 10;
         char group[5] = {0};
         const char *caption = group;
-        if (edit.actions) caption = k == 2 && edit.mode != TE_TEXT ? "" : action[k];
+        if (edit.actions) caption = (k == 2 || k == 3) && edit.mode != TE_TEXT ? "" : action[k];
         else if (digits) caption = k == 0 ? "MENU" : k == 1 ? ">0" : k == 2 && edit.mode == TE_IPV4 ? ">." : "";
         else if (k == 0) caption = "SPACE";
+        else if (edit.symbols) caption = textedit_symbols[k - 1];
         else for (unsigned j = 0; upper[k - 1][j]; ++j)
             group[j] = (char)(upper[k - 1][j] + (edit.layer ? 0 : 32));
         char key[2] = {(char)('1' + k), 0};
+        int down = edit.down == k + 1;
         game_box(x, y, 41, 9);
+        shade(x + 1, y + 1, 39, 7, down);
+        /* Solid backing at the 3x5 legends preserves contrast. */
+        game_fill(x + 2, y + 1, 5, 7, 0);
+        int width = (int)strlen(caption) * 4;
+        if (width) game_fill(x + 11, y + 1, width + 1, 7, 0);
         game_text(x + 3, y + 2, key);
         game_text(x + 12, y + 2, caption);
-        if (edit.down == k + 1)
-            for (int col = x + 1; col < x + 40; ++col)
-                for (int row = y + 1; row < y + 8; ++row)
+        if (down) {
+            for (int row = y + 1; row < y + 8; ++row) {
+                for (int col = x + 2; col < x + 7; ++col)
                     game_pixel(col, row, !game_get(col, row));
+                if (width) for (int col = x + 11; col < x + 12 + width; ++col)
+                    game_pixel(col, row, !game_get(col, row));
+            }
+        }
     }
     game_text(1, 56, invalid ? (edit.mode == TE_IPV4 ? "NEED A VALID IPV4 ADDRESS" : "ENTER AT LEAST ONE DIGIT") :
-              edit.actions ? "5 OK / 9 CANCEL" :
+              edit.actions ? (edit.mode == TE_TEXT ? "4 SYM / 5 OK / 9 CANCEL" : "5 OK / 9 CANCEL") :
               digits ? "HOLD 1 MENU  > = HOLD" : "HOLD 1 MENU  USB ENTER / ESC");
 }
 int cmd_textinput(int argc, char **argv)

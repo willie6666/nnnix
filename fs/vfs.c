@@ -250,66 +250,45 @@ int vfs_dup2(int fd, int target)
     return target;
 }
 
-int vfs_read(int fd, void *buf, uint32_t n)
+/* Keep the request setup and descriptor lookup in one shared routine.
+ * Only read/write have access-mode rules, and an empty read is special
+ * (it must not block or consume a queued datagram). */
+__attribute__((noinline)) static int fd_request(int (*fn)(struct vreq *), int fd, void *buf, uint32_t n, int arg)
 {
     struct file *f = fd_file(fd);
     if (!f) return SYS_EBADF;
-    if ((f->flags & O_ACCMODE) == O_WRONLY) return SYS_EBADF;
-    if (!n) return 0;                /* nothing to wait for, nothing consumed (a UDP datagram) */
-    struct vreq r = { .fn = do_read, .m = f->mnt, .f = f, .buf = buf, .n = n };
+    unsigned mode = f->flags & O_ACCMODE;
+    if (fn == do_read) {
+        if (mode == O_WRONLY) return SYS_EBADF;
+        if (!n) return 0;
+    } else if (fn == do_write && mode == O_RDONLY) return SYS_EBADF;
+    struct vreq r = { .fn = fn, .m = f->mnt, .f = f, .buf = buf, .n = n, .off = (int32_t)n, .arg = arg };
     return run(&r);
 }
 
-int vfs_write(int fd, const void *buf, uint32_t n)
-{
-    struct file *f = fd_file(fd);
-    if (!f) return SYS_EBADF;
-    if ((f->flags & O_ACCMODE) == O_RDONLY) return SYS_EBADF;
-    struct vreq r = { .fn = do_write, .m = f->mnt, .f = f, .buf = (void *)buf, .n = n };
-    return run(&r);
-}
+int vfs_read(int fd, void *buf, uint32_t n) { return fd_request(do_read, fd, buf, n, 0); }
 
-int vfs_lseek(int fd, int32_t off, int whence)
-{
-    struct file *f = fd_file(fd);
-    if (!f) return SYS_EBADF;
-    struct vreq r = { .fn = do_lseek, .m = f->mnt, .f = f, .off = off, .arg = whence };
-    return run(&r);
-}
+int vfs_write(int fd, const void *buf, uint32_t n) { return fd_request(do_write, fd, (void *)buf, n, 0); }
 
-int vfs_readdir(int fd, struct nn_dirent *d)
-{
-    struct file *f = fd_file(fd);
-    if (!f) return SYS_EBADF;
-    struct vreq r = { .fn = do_readdir, .m = f->mnt, .f = f, .buf = d };
-    return run(&r);
-}
+int vfs_lseek(int fd, int32_t off, int whence) { return fd_request(do_lseek, fd, 0, (uint32_t)off, whence); }
 
-int vfs_stat(const char *path, struct nn_stat *st)
+int vfs_readdir(int fd, struct nn_dirent *d) { return fd_request(do_readdir, fd, d, 0, 0); }
+
+__attribute__((noinline)) static int path_request(int (*fn)(struct vreq *), const char *path, void *buf)
 {
     char abs[NN_PATH_MAX];
-    struct vreq r = { .fn = do_stat, .buf = st };
-    int e = resolve(path, abs, &r);
-    return e ? e : run(&r);
-}
-
-int vfs_mkdir(const char *path)
-{
-    char abs[NN_PATH_MAX];
-    struct vreq r = { .fn = do_mkdir };
-    int e = resolve(path, abs, &r);
-    return e ? e : run(&r);
-}
-
-int vfs_unlink(const char *path)
-{
-    char abs[NN_PATH_MAX];
-    struct vreq r = { .fn = do_remove };
+    struct vreq r = { .fn = fn, .buf = buf };
     int e = resolve(path, abs, &r);
     if (e) return e;
-    if (!strcmp(r.path, "/")) return SYS_EINVAL;    /* a mount point */
+    if (fn == do_remove && !strcmp(r.path, "/")) return SYS_EINVAL;
     return run(&r);
 }
+
+int vfs_stat(const char *path, struct nn_stat *st) { return path_request(do_stat, path, st); }
+
+int vfs_mkdir(const char *path) { return path_request(do_mkdir, path, 0); }
+
+int vfs_unlink(const char *path) { return path_request(do_remove, path, 0); }
 
 int vfs_rename(const char *from, const char *to)
 {
@@ -562,13 +541,7 @@ int vfs_mkfs(const char *path)
     return run(&r);
 }
 
-int vfs_statfs(const char *path, struct nn_statfs *s)
-{
-    char abs[NN_PATH_MAX];
-    struct vreq r = { .fn = do_statfs, .buf = s };
-    int e = resolve(path, abs, &r);
-    return e ? e : run(&r);
-}
+int vfs_statfs(const char *path, struct nn_statfs *s) { return path_request(do_statfs, path, s); }
 
 int vfs_chdir(const char *path)
 {

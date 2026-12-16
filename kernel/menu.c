@@ -384,6 +384,17 @@ static void row(struct canvas *c, int i, int selected, const char *name, const c
     if (value) label(c, 124-6*(int)strlen(value), y+2, 0, value);
 }
 
+/* Read-only pages store four successive name/value pairs, without a
+ * pointer table. Empty values omit the value label. */
+static void fixed_rows(struct canvas *c, const char *p, unsigned count)
+{
+    for (unsigned i = 0; i < count; ++i) {
+        const char *v = p + strlen(p) + 1;
+        row(c, i, 0, p, *v ? v : 0);
+        p = v + strlen(v) + 1;
+    }
+}
+
 /* Black hints on a light gray band. */
 static void footer(struct canvas *c, const char *s)
 {
@@ -428,23 +439,16 @@ __attribute__((noinline)) static void pinout(struct canvas *c, unsigned r)
         nn_snprintf(status, sizeof status, "%s  INT %c", device(r), board_module_int(r) ? 'H' : 'L');
         header(c, devices[r], status);
     } else header(c, devices[r], device(r));
-    static const char *const pins[3][4][2] = {
-        { { "SCK", "PC9" }, { "MISO / MOSI", "PC10/11" },
-          { "CS / INT", "PB10/PB2" }, { "RESET", "PB8" } },
-        { { "SCK / D5", "PC9" }, { "MISO / MOSI", "PC10/11" },
-          { "D3 / INT", "PC8/PB14" }, { "D7 / D6", "MISO/MOSI" } },
-        { { "Keypad", "PA0-5" }, { "SW / VR1", "PB15/PA7" },
-          { "LCD", "PD8/9/11" }, { "Flash", "PD0-3" } },
-    };
     if (r != 2) {
-        const char *const (*page)[2] = pins[r > 2 ? 2 : r];
-        for (unsigned i = 0; i < 4; ++i) row(c, i, 0, page[i][0], page[i][1]);
+        const char *p = r == 0 ? "SCK\0PC9\0MISO / MOSI\0PC10/11\0CS / INT\0PB10/PB2\0RESET\0PB8" :
+                        r == 1 ? "SCK / D5\0PC9\0MISO / MOSI\0PC10/11\0D3 / INT\0PC8/PB14\0D7 / D6\0MISO/MOSI" :
+                                 "Keypad\0PA0-5\0SW / VR1\0PB15/PA7\0LCD\0PD8/9/11\0Flash\0PD0-3";
+        fixed_rows(c, p, 4);
     } else {
         struct uart1_stats u;
         uart1_stats(&u);
         char s[16];
-        row(c, 0, 0, "TX to RX", "PB4");
-        row(c, 1, 0, "UART1", "115200");
+        fixed_rows(c, "TX to RX\0PB4\0UART1\0" "115200", 2);
         nn_snprintf(s, sizeof s, "%u", (unsigned)u.bytes);
         row(c, 2, 0, "RX bytes", s);
         nn_snprintf(s, sizeof s, "%u", (unsigned)(u.errors + u.drops + input_bad_bytes()));
@@ -470,8 +474,9 @@ __attribute__((noinline)) static void network(struct canvas *c, const struct men
         header(c, "Services", "UNTIL REBOOT");
         row(c, 0, !m->field, "Telnet 23", n->services & NN_SVC_TELNETD ? "On" : "Off");
         row(c, 1, m->field, "HTTP 8080", n->services & NN_SVC_HTTPD ? "On" : "Off");
-        row(c, 2, 0, "No passwords", 0);
-        row(c, 3, 0, "Trusted LAN only", 0);
+        c->ink = BLACK;
+        label(c, 9, 36, 0, "No passwords");
+        label(c, 9, 47, 0, "Trusted LAN only");
         footer(c, "2/8 MOVE   5 TOGGLE   1 BACK");
     } else if (m->page == NETWORK) {
         header(c, "Network", n->link & 1 ? (n->link & 2 ? "100M LINK" : "10M LINK") : "LINK DOWN");

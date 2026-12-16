@@ -10,7 +10,7 @@ static union {
     struct loaded_image align;
     uint8_t buf[128];
 } heap;
-static unsigned offset, allocated, locked, closed, probes, fail_alloc, spawns, fail_spawn, fail_fallback, blocked;
+static unsigned offset, allocated, locked, closed, probes, fail_alloc, spawns, fail_spawn, fail_fallback, blocked, begins, text_reads, cold_aprom;
 
 uint32_t lfs_crc(uint32_t crc, const void *buf, size_t n)
 {
@@ -35,6 +35,7 @@ int vfs_read(int fd, void *buf, uint32_t n)
 {
     (void)fd;
     if (n > sizeof fixture - offset) n = sizeof fixture - offset;
+    if (offset == sizeof fixture.h && n == sizeof fixture.text) ++text_reads;
     memcpy(buf, (uint8_t *)&fixture + offset, n);
     offset += n;
     return (int)n;
@@ -72,14 +73,15 @@ const uint8_t *xip_find(uint32_t crc, uint32_t size)
     (void)crc; (void)size;
     CHECK(locked && allocated);
     ++probes;
-    return 0;
+    return cold_aprom == 2 ? (const uint8_t *)(uintptr_t)0x1c020 : 0;
 }
-uint32_t xip_begin(uint32_t size) { (void)size; CHECK(locked && allocated); return 0; }
+uint32_t xip_begin(uint32_t size)
+{ (void)size; CHECK(locked && allocated); ++begins; return cold_aprom == 1 ? 0x1c020 : 0; }
 int xip_write(uint32_t addr, const uint32_t *p, uint32_t n)
-{ (void)addr; (void)p; (void)n; CHECK(0); return -1; }
+{ CHECK(cold_aprom == 1 && addr == 0x1c020 && n == 1 && *p == fixture.text); return 0; }
 int xip_commit(uint32_t addr, uint32_t size, uint32_t crc)
-{ (void)addr; (void)size; (void)crc; CHECK(0); return -1; }
-void xip_register(struct loaded_image *p) { CHECK(locked && allocated && !p->slot); }
+{ CHECK(cold_aprom == 1 && addr == 0x1c020 && size == 4 && crc == fixture.h.text_crc); return 0; }
+void xip_register(struct loaded_image *p) { CHECK(locked && allocated && (p->slot == (cold_aprom ? 0x1c000u : 0u))); }
 void xip_release(struct loaded_image *p) { kfree(p); }
 int spawn_child(const struct nn_spawn *r, struct loaded_image *p, struct task **paused)
 {
@@ -154,5 +156,26 @@ int main(void)
     CHECK(shell.image && allocated && shell.image->refs == 1);
     CHECK_EQ_INT(exec_shell(0, 0), SYS_EINVAL);
     xip_release(shell.image);
+    /* Simulated storage corruption has the original file length. It must
+     * fail before even requesting space, not just avoid committing it. */
+    unsigned before = begins;
+    fixture.h.data_crc ^= 1;
+    CHECK_EQ_INT(exec_load(req.path, &image), SYS_ENOEXEC);
+    CHECK_EQ_INT(begins, before);
+    fixture.h.data_crc ^= 1;
+    fixture.text ^= 1;
+    CHECK_EQ_INT(exec_load(req.path, &image), SYS_ENOEXEC);
+    CHECK_EQ_INT(begins, before);
+    fixture.text ^= 1;
+    cold_aprom = 1; text_reads = 0;
+    CHECK_EQ_INT(exec_load(req.path, &image), 0);
+    CHECK_EQ_INT(begins, before + 1);
+    CHECK_EQ_INT(text_reads, 2);
+    xip_release(image.block);
+    cold_aprom = 2; text_reads = 0;
+    CHECK_EQ_INT(exec_load(req.path, &image), 0);
+    CHECK_EQ_INT(text_reads, 0);     /* true cache hit never reads the NXE text */
+    CHECK_EQ_INT(begins, before + 1);
+    xip_release(image.block);
     return check_summary("test_exec");
 }

@@ -190,7 +190,7 @@ int main(void)
     CHECK(!xip_find(0x5554, 100));
 
     /* A changed bit in the text: found by its name, but its CRC fails. It is
-     * dropped (and stays dropped), unless it is in use. */
+     * ignored without writing flash. A validated replacement can retire it. */
     uint32_t m = install(1000, 0x6666, 50);
     CHECK(m && xip_find(0x6666, 1000));
     struct loaded_image im = { .slot = m - XIP_HEADER };
@@ -204,14 +204,19 @@ int main(void)
     for (int i = 0; xip_slot(i, &addr, &size, &crc, &users); ++i) found += crc == 0x6666;
     CHECK_EQ_INT(found, 1);                      /* still there for the program running from it */
     xip_release(&im);
+    before_writes = writes;
     CHECK(!xip_find(0x6666, 1000));
+    CHECK_EQ_INT(writes, before_writes);
     found = 0;
     for (int i = 0; xip_slot(i, &addr, &size, &crc, &users); ++i) found += crc == 0x6666;
-    CHECK_EQ_INT(found, 0);
+    CHECK_EQ_INT(found, 1);
     xip_init();
     CHECK(!xip_find(0x6666, 1000));
     CHECK_EQ_INT(install(1000, 0x6666, 50) != 0, 1);   /* written again */
     CHECK(xip_find(0x6666, 1000));
+    found = 0;
+    for (int i = 0; xip_slot(i, &addr, &size, &crc, &users); ++i) found += crc == 0x6666;
+    CHECK_EQ_INT(found, 1);  /* old corrupt metadata retired once new input passed */
     before_writes = writes;
     CHECK_EQ_INT(xip_write(0x1c020, &w, 1), -1);  /* no active reservation after commit */
     CHECK_EQ_INT(writes, before_writes);

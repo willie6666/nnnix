@@ -29,7 +29,7 @@ void xip_lock(void);
 void xip_unlock(void);
 
 /* The text of a slot holding this program, or 0. The text is checked against
- * the CRC taken when it was written; a slot that fails is dropped. */
+ * the CRC taken when it was written; a slot that fails is ignored. */
 const uint8_t *xip_find(uint32_t crc, uint32_t size);
 /* Room for size bytes of text: erases the pages and returns where the text
  * goes, or 0 when no room can be made (every slot in the way is in use, or the

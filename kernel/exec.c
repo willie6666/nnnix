@@ -77,8 +77,9 @@ static uint32_t next_reloc(struct file_at *f, struct relocs *r, int *e)
 }
 
 /* The text, relocated for `at`, into APROM (ram == 0, at: the slot's text) or
- * into RAM at ram. Checks it and its relocations against text_crc. */
-static int load_text(struct file_at *f, const struct nxe_header *h, uint32_t at, uint8_t *ram)
+ * into RAM at ram. With both destinations zero, only preflight.
+ * Checks it and its relocations against text_crc. */
+__attribute__((noinline)) static int load_text(struct file_at *f, const struct nxe_header *h, uint32_t at, uint8_t *ram)
 {
     const uint32_t text_pos = sizeof *h, rel_pos = text_pos + h->text;
     struct relocs r = { .pos = rel_pos, .left = h->text_relocs, .next = ~0u };
@@ -96,7 +97,7 @@ static int load_text(struct file_at *f, const struct nxe_header *h, uint32_t at,
         }
         if (e) return e;
         if (ram) memcpy(ram + done, words, n);
-        else if (xip_write(at + done, words, n / 4u)) return APROM_FAILED;
+        else if (at && xip_write(at + done, words, n / 4u)) return APROM_FAILED;
         done += n;
     }
     if (r.left || r.next != ~0u) return SYS_ENOEXEC;       /* a relocation past the end */
@@ -126,7 +127,7 @@ __attribute__((noinline)) static int load_data(struct file_at *f, const struct n
         for (uint32_t i = 0; i < k; ++i) {
             uint32_t off = rel[i] & ~3u;
             if (rel[i] & 2u || off > h->data - 4u) return SYS_ENOEXEC;
-            *(uint32_t *)(void *)(sb + off) += (uint32_t)(uintptr_t)((rel[i] & NXE_RELOC_DATA) ? sb : text);
+            if (text) *(uint32_t *)(void *)(sb + off) += (uint32_t)(uintptr_t)((rel[i] & NXE_RELOC_DATA) ? sb : text);
         }
         done += k;
     }
@@ -135,10 +136,16 @@ __attribute__((noinline)) static int load_data(struct file_at *f, const struct n
 
 /* The text in APROM: a slot that has it, or one written now; 0 when there is
  * no room (or writing failed). Under the xip lock. */
-static const uint8_t *text_in_aprom(struct file_at *f, const struct nxe_header *h, int *e)
+static const uint8_t *text_in_aprom(struct file_at *f, const struct nxe_header *h, uint8_t *sb, int *e)
 {
     const uint8_t *text = xip_find(h->text_crc, h->text);
     if (text) return text;
+    /* Validate the complete cold image before xip_begin evicts anything.
+     * Recheck the actual bytes streamed into flash afterward; never trust
+     * the preflight alone if the backing file changes between passes. */
+    *e = load_data(f, h, 0, sb);
+    if (!*e) *e = load_text(f, h, 0, 0);
+    if (*e) return 0;
     uint32_t at = xip_begin(h->text);
     if (!at) return 0;
     *e = load_text(f, h, at, 0);
@@ -175,7 +182,7 @@ int exec_load(const char *path, struct exec_image *out)
         vfs_close(f.fd);
         return SYS_ENOMEM;
     }
-    const uint8_t *text = text_in_aprom(&f, &h, &e);
+    const uint8_t *text = text_in_aprom(&f, &h, (uint8_t *)(block + 1), &e);
     if (!e && !text && kmem_grow(block, bytes + h.text)) {
         /* Preserve the RAM fallback even if the first allocation sat before
          * an occupied block. Free it before requesting a larger one. */

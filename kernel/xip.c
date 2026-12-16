@@ -58,6 +58,7 @@ static uint32_t base;                        /* the area's first page */
 static uint32_t next_seq, next_at;           /* the next slot's number, and where it goes first */
 static uint32_t room_at, room_end;           /* pages erased for the slot being written */
 static uint32_t slots_written, damaged;
+static uint32_t bad_slot;  /* most recent corrupt cache match, retired after preflight */
 static uint8_t blocked;                      /* last begin: live XIP prevented a fit */
 static struct loaded_image *images;          /* every image a task uses or is about to */
 
@@ -98,7 +99,7 @@ static int users(uint32_t slot)
 void xip_init(void)
 {
     base = (FLASH_END + FMC_PAGE - 1u) / FMC_PAGE * FMC_PAGE;
-    next_seq = slots_written = damaged = 0;
+    next_seq = slots_written = damaged = bad_slot = 0;
     next_at = base;
     uint32_t count = 0, newest = 0;
     for (uint32_t a = base, s; (s = next_slot(&a));) {
@@ -112,10 +113,13 @@ uint32_t xip_base(void) { return base; }
 
 const uint8_t *xip_find(uint32_t crc, uint32_t size)
 {
+    bad_slot = 0;
     for (uint32_t a = base, s; (s = next_slot(&a));) {
         if (header(s)->crc != crc || header(s)->size != size) continue;
-        if (sum_of(s + HEADER, size) == header(s)->sum) return AP(s + HEADER);
-        if (!users(s)) fmc_write(s + offsetof(struct slot_header, live), 0);   /* damaged: drop it */
+        if (sum_of(s + HEADER, size) == header(s)->sum) { bad_slot = 0; return AP(s + HEADER); }
+        /* Treat damaged contents as a miss, but leave flash unchanged
+         * until a validated replacement can be written. */
+        if (!users(s)) bad_slot = s;
         ++damaged;
     }
     return 0;
@@ -145,8 +149,10 @@ uint32_t xip_begin(uint32_t size)
         if (!busy) break;
         at = busy;
     }
-    for (uint32_t a = base, s; (s = next_slot(&a));)       /* drop the slots in the way */
-        if (s < at + need && a > at && fmc_write(s + offsetof(struct slot_header, live), 0)) return 0;
+    uint32_t bad = bad_slot;
+    bad_slot = 0;
+    for (uint32_t a = base, s; (s = next_slot(&a));)       /* drop overlaps and retire a corrupt match */
+        if ((s == bad || (s < at + need && a > at)) && fmc_write(s + offsetof(struct slot_header, live), 0)) return 0;
     for (uint32_t p = at; p < at + need; p += FMC_PAGE) {
         if (fmc_erase(p)) return 0;
         task_yield();                                      /* interrupts were off for 20 ms */

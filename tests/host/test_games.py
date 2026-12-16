@@ -456,6 +456,11 @@ check((r.returncode, r.stdout, r.stderr) == (0, b'/files/a.log\n', b''),
 r = pick_cmd('100:down', '200:down', '350:enter', args=['-0', '-f', '-e', '.nNs', './sub/../'])
 check((r.returncode, r.stdout, r.stderr) == (0, b'/files/b.NNS\0', b''),
       f'picker files-only case-insensitive suffix and normalized starting dir: {r}')
+r = pick_cmd('130:enter', args=['-0', '--flat', '-e', '.nns', '/files'])
+check((r.returncode, r.stdout) == (0, b'/files/b.NNS\0'),
+      f'picker flat mode has only matching direct files: {r}')
+r = pick_cmd('130:mouse2', args=['-0', '--flat', '/files'])
+check((r.returncode, r.stdout) == (1, b''), f'picker flat Back cannot navigate above start: {r}')
 r = pick_cmd(*go_down_3, '560:enter', args=['-d', '/files'])
 check((r.returncode, r.stdout, r.stderr) == (0, b'/files/sub\n', b''),
       f'picker directory-only hides files but navigates folders: {r}')

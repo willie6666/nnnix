@@ -24,7 +24,7 @@ static int picks_error, page_more;
 #define PAGE_MAX 64u
 #define PICK_BYTES (NN_NAME_MAX + 2u)
 enum { ALL, FILES, DIRS };
-static unsigned mode, binary;
+static unsigned mode, binary, flat;
 static const char *suffix;
 static size_t suffix_len;
 
@@ -32,7 +32,7 @@ static int wanted(const struct nn_dirent *d)
 {
     if (!strcmp(d->name, ".") || !strcmp(d->name, "..") ||
         (!binary && (strchr(d->name, '\r') || strchr(d->name, '\n')))) return 0;
-    if (d->type == NN_TYPE_DIR) return 1;
+    if (d->type == NN_TYPE_DIR) return !flat;
     if (d->type != NN_TYPE_FILE || mode == DIRS) return 0;
     if (!suffix_len) return 1;
     size_t n = strlen(d->name);
@@ -63,7 +63,7 @@ static void picks_free(void)
  * shown by littlefs. The index counts only entries accepted by the filter. */
 static int next_entry(int fd, struct nn_dirent *d, unsigned *at)
 {
-    if (!*at && !dir[1]) {
+    if (!flat && !*at && !dir[1]) {
         d->type = NN_TYPE_DIR;
         strcpy(d->name, "usb");
         ++*at;
@@ -148,7 +148,7 @@ __attribute__((noinline)) static int browse(void)
     unsigned here = mode != FILES;
     menu_mouse_start();
     while (result == -2) {
-        unsigned fixed = here + !!dir[1], prev = !!page_first && !picks_error;
+        unsigned fixed = here + (!flat && !!dir[1]), prev = !!page_first && !picks_error;
         unsigned extra = fixed + prev + page_more, n = extra + picks_n;
         unsigned pressed = game_pressed(), go = 0;
         int step = pressed & GAME_UP ? -1 : pressed & GAME_DOWN ? 1 : 0;
@@ -165,8 +165,9 @@ __attribute__((noinline)) static int browse(void)
             sel = (unsigned)hit;
             if (mouse & NN_MOUSE_LEFT) pressed |= GAME_A;
         }
-        if (pressed & GAME_QUIT || (mouse & NN_MOUSE_RIGHT && !dir[1])) break;
-        if ((pressed & GAME_LEFT || mouse & NN_MOUSE_RIGHT) && dir[1]) go = 1;
+        int back = (pressed & GAME_LEFT) || (mouse & NN_MOUSE_RIGHT);
+        if (pressed & GAME_QUIT || (back && flat) || (mouse & NN_MOUSE_RIGHT && !dir[1])) break;
+        if (back && dir[1]) go = 1;
         else if ((pressed & GAME_A) && n) {
             if (here && sel == 0) {                                     /* this folder */
                 if (!picks_error) result = 1;
@@ -210,7 +211,7 @@ __attribute__((noinline)) static int browse(void)
         if (result == 1) break;
         menu_clear();
         if (page_first || page_more) nn_snprintf(cut, sizeof cut, "PAGE %u   %u ITEMS", page_first / page_cap + 1, picks_n);
-        menu_bar("Pick", (int32_t)(note_until - sys_uptime()) > 0 ? note :
+        menu_bar(flat ? "Files" : "Pick", (int32_t)(note_until - sys_uptime()) > 0 ? note :
                  page_first || page_more ? cut : fit(cut, dir, 19, 1));
         for (unsigned r = 0; r < 4 && top + r < n; ++r) {
             unsigned i = top + r;
@@ -229,7 +230,8 @@ __attribute__((noinline)) static int browse(void)
             game_text(13, 12 + 11 * (int)(extra - top) + 3, cut2);
         } else if (!picks_n) game_text(13, 12 + 11 * (int)(extra - top) + 3, "NO MATCHING ENTRIES");
         menu_scroll(top, n, 4, 12, 44);
-        menu_footer(!n ? "1 CANCEL" : sel < extra ?
+        menu_footer(flat && sel >= extra ? (n ? "5 OPEN   1 BACK" : "1 BACK") :
+                    !n ? "1 CANCEL" : sel < extra ?
                     (here && !sel ? "5 PICK THIS   1 CANCEL" :
                      sel < fixed ? "5 GO UP   1 CANCEL" : "5 PAGE   1 CANCEL") :
                     picks[pick_at[sel - extra]] == NN_TYPE_DIR ? "5 OPEN   4 UP   1 CANCEL" : "5 PICK   4 UP   1 CANCEL");
@@ -253,13 +255,14 @@ int cmd_picker(int argc, char **argv)
     const char *start = 0;
     int options = 1;
     mode = ALL;
-    binary = 0;
+    binary = flat = 0;
     suffix_len = 0;
     for (int i = 1; i < argc; ++i) {
         const char *opt = argv[i];
         if (options && !strcmp(opt, "--")) options = 0;
         else if (options && !strcmp(opt, "-0")) binary = 1;
         else if (options && !strcmp(opt, "-f") && mode != DIRS) mode = FILES;
+        else if (options && !strcmp(opt, "--flat") && mode != DIRS) { mode = FILES; flat = 1; }
         else if (options && !strcmp(opt, "-d") && mode != FILES) mode = DIRS;
         else if (options && !strcmp(opt, "-e") && i + 1 < argc) {
             suffix = argv[++i];
@@ -281,5 +284,5 @@ int cmd_picker(int argc, char **argv)
     if (!binary) dir[len] = '\n';
     return nn_write_all(1, dir, len + 1) < 0 ? 2 : 0;
 usage:
-    return error("usage: picker [-0] [-f|-d] [-e SUFFIX] [DIR]");
+    return error("usage: picker [-0] [-f|-d|--flat] [-e SUFFIX] [DIR]");
 }

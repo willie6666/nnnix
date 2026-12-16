@@ -20,7 +20,12 @@ struct library {
 static void load(struct library *lib)
 {
     int fd = sys_open(CONF, O_RDONLY);
-    if (fd == SYS_ENOENT) { strcpy(lib->sources[lib->n++], "/usb"); return; }
+    if (fd == SYS_ENOENT) {
+        struct nn_stat s;
+        strcpy(lib->sources[lib->n++],
+               !sys_stat("/usb/video", &s) && s.type == NN_TYPE_DIR ? "/usb/video" : "/usb");
+        return;
+    }
     if (fd < 0) { error_note(lib->note, fd); return; }
     char io[32];
     unsigned len = 0;
@@ -100,7 +105,7 @@ __attribute__((noinline)) static int pick(char *out, char *start, int files)
     int fds[2], e = sys_pipe(fds), status = 0;
     if (e < 0) return e;
     char *argv[] = { "picker", "-0", "-e", ".nnv", start, 0, 0 };
-    if (files) { argv[4] = "-f"; argv[5] = start; }
+    if (files) { argv[4] = "--flat"; argv[5] = start; }
     struct nn_exec req = { "/bin/picker", argv, 5 + files, -1, fds[1] };
     int pid = sys_exec(&req);
     sys_close(fds[1]);
@@ -210,10 +215,15 @@ int video_browser(void)
             int e = sys_stat(p, &s);
             if (e < 0) { error_note(lib->note, e); continue; }
             if (s.type == NN_TYPE_DIR) {
-                e = pick(lib->path, p, 1);
+                /* Browsing a saved folder is a media list, not a file manager.
+                 * Closing a film returns here; Back leaves this folder. */
+                while ((e = pick(lib->path, p, 1)) > 0)
+                    if (video_play_file(lib->path)) {
+                        strcpy(lib->note, "COULD NOT PLAY");
+                        break;
+                    }
                 if (e < 0) { if (e == SYS_ENOENT) strcpy(lib->note, "INSTALL PICKER"); else error_note(lib->note, e); }
-                if (e <= 0) continue;
-                p = lib->path;
+                continue;
             } else if (s.type != NN_TYPE_FILE) { strcpy(lib->note, "NOT A VIDEO"); continue; }
             if (video_play_file(p)) strcpy(lib->note, "COULD NOT PLAY");
         }

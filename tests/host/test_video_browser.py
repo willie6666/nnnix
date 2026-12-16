@@ -39,11 +39,15 @@ def main():
         def img(at):
             return (folder / f'{at:06d}.pbm').read_text().splitlines()[2:]
 
-        # Click /usb, then its file, then right-click before the second frame.
-        # The screenshot returns to the source menu; a second right-click exits.
-        run('180:dy=-56 280:mouse 420:dy=-16 520:mouse 680:shot 800:mouse2 980:shot 1150:mouse2')
-        assert set(img(680)) == {'1' * 128}, 'USB NNV was not decoded after mouse open'
-        assert set(img(980)) != {'1' * 128}, 'mouse Back did not return to the library'
+        # Click the legacy /usb source and its direct file (the first row,
+        # with no parent or subfolder rows). Back from playback returns to
+        # the folder; the next two Back actions leave folder and library.
+        (folder / 'usb/nested').mkdir()
+        (folder / 'usb/nested/unlisted.nnv').write_bytes(nnv([0], 0))
+        run('180:dy=-56 280:mouse 420:dy=-56 520:mouse 680:shot '
+            '800:mouse2 1000:enter 1180:shot 1250:mouse2 1450:mouse2 1650:mouse2')
+        assert set(img(680)) == {'1' * 128}, 'the first row is not the direct USB video'
+        assert set(img(1180)) == {'1' * 128}, 'Back from playback did not keep the folder open'
         assert not cfg.exists(), 'browsing alone changed defaults'
 
         # Add /home and its individual photo as separate sources.
@@ -65,6 +69,24 @@ def main():
         run('150:down 260:left 400:enter 560:esc', NNNIX_SIM_NO_VIDEO_RENAME='1')
         assert cfg.read_text() == '/usb\n/home\n'
         assert list(cfg.parent.iterdir()) == [cfg]
+
+        # A fresh library prefers /usb/video, even when the USB root also has
+        # playable files. Other extensions and nested video files stay out.
+        cfg.unlink()
+        (folder / 'usb/video').mkdir()
+        (folder / 'usb/video/a-other.txt').touch()
+        (folder / 'usb/video/a-dir').mkdir()
+        (folder / 'usb/video/a-dir/a-movie.nnv').write_bytes(nnv([255], 0))
+        (folder / 'usb/video/movie.NNV').write_bytes(nnv([0], 0))
+        run('150:enter 300:enter 450:shot 600:mouse2 750:mouse2 900:mouse2')
+        assert set(img(450)) == {'0' * 128}, 'fresh library did not select the direct /usb/video movie'
+        assert not cfg.exists()
+
+        # The chosen folder is a default only: existing links still win.
+        cfg.write_text('/usb\n')
+        run('150:enter 300:enter 430:shot 500:mouse2 680:mouse2 850:mouse2')
+        assert set(img(430)) == {'1' * 128}, 'saved USB root link was overridden by default'
+
     print('test_video_browser: mouse playback/back, folder and file links, unlink without deletion passed')
 
 

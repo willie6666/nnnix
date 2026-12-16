@@ -41,14 +41,15 @@ and returns to the menu.
 
 Open **Apps > Video Player** or run `launch play --library`. Click a file
 or folder (or use 2/8 and 5). Opening a folder uses the paged picker to show
-its `.nnv` files; move into subfolders with 5. **Add source** can save a
+only its directly contained `.nnv` files. To use a subfolder, first add it as a source. **Add source** can save a
 file or the current folder. **DEL** on a row (or keypad 4) asks before
 removing its link; the original file or folder stays untouched. Right-click
 or press 1 to go back. Wheel scrolls the visible list. Playback returns to
-the sources at the end or when you right-click, press Esc, or press keypad 1.
+the same folder (or the source list for a saved file) at the end or when you right-click, press Esc, or press keypad 1.
 SW_INT stops the entire app.
 
-The library starts with `/usb` and can store up to eight links in
+The library starts with `/usb/video` when that folder exists, otherwise
+`/usb`. It can store up to eight links in
 `/etc/video`. Install the updated `/bin/play` and `/bin/picker` with the
 firmware (the old player cannot open the new launcher screen).
 

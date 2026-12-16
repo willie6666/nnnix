@@ -3,3 +3,5 @@ play [-l] [-w] [-s] [-v] [FILE]
 Play NNV media from a file or standard input. -l loops a file; it cannot loop a stream.
 
 Video Player: use Apps > Video Player or launch play --library. Add or remove file/folder links without changing the media.
+
+The default source is /usb/video when present, otherwise /usb. Saved folders show only their own videos.

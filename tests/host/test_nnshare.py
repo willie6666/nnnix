@@ -4,11 +4,13 @@
 (run by `make host-test`; nothing on this computer is changed): --dry-run
 changes nothing for `on` or `run`, and an undo that fails keeps the state file
 so that `off` can try again and `on` does not start over it."""
+import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
@@ -41,7 +43,8 @@ PLAN = {'iface': 'eth9', 'uplinks': ['eth0'], 'add_address': True, 'was_up': Tru
 nnshare.sh = sh
 nnshare.plan = lambda iface: dict(PLAN)
 nnshare.resolver = lambda: '127.0.0.53'
-nnshare.serve = lambda p, ready=None: calls.append(('serve',))
+real_serve = nnshare.serve
+nnshare.serve = lambda p, ready, stop: calls.append(('serve',))
 nnshare.print = lambda *a, **k: None                          # quiet
 nnshare.log = lambda msg: None
 
@@ -121,6 +124,83 @@ with patch.object(nnshare, 'load_state', side_effect=[state, dict(state, token='
      patch.object(nnshare.os, 'close'), patch.object(nnshare, 'tidy') as tidy:
     check(nnshare.stop_sharing() == 1, 'off does not act on a replacement server')
     check(lock.call_args.args == () and not tidy.called, 'lock is nonblocking and replacement is not cleaned')
+
+# Deadline expiry requests cancellation; it never force-kills the child,
+# even if its cleanup outlasts the bounded wait.
+for slow in (False, True):
+    child = Mock(pid=123, **{'poll.return_value': None})
+    if slow:
+        child.wait.side_effect = subprocess.TimeoutExpired('nnshare', nnshare.STOP_TIMEOUT)
+    with patch.object(nnshare.subprocess, 'Popen', return_value=child), \
+         patch.object(nnshare.time, 'monotonic', side_effect=[0, nnshare.START_TIMEOUT]):
+        check(nnshare.start(args(False), False) == 1, 'on reports timed-out startup')
+    check(child.terminate.call_count == 1 and not child.kill.called, 'startup timeout requests cooperative stop')
+    check(child.wait.call_args.kwargs == {'timeout': nnshare.STOP_TIMEOUT}, 'startup timeout bounds the cleanup wait')
+
+
+# The SIGTERM handler is in place before the first network mutation, and
+# stopping during apply runs rollback instead of starting the sockets.
+handlers = {}
+def signals(which, handle):
+    old = handlers.get(which)
+    handlers[which] = handle
+    return old
+
+
+def interrupted(*cmd, input=None, check=True):
+    if cmd[:3] == ('ip', 'addr', 'add'):
+        handlers[nnshare.signal.SIGTERM]()
+    return real_sh(*cmd, input=input, check=check)
+
+
+calls.clear()
+with patch.object(nnshare.signal, 'signal', side_effect=signals), patch.object(nnshare, 'sh', new=interrupted):
+    check(nnshare.run_server(args(False)) == 1, 'cancelled apply reports startup failure')
+check(any(c[:3] == ('ip', 'addr', 'del') for c in calls), 'cancelled apply rolls back the address')
+check(('serve',) not in calls and not any(c[:3] == ('ip', 'link', 'set') for c in calls)
+      and not nnshare.STATE.exists(), 'cancelled apply stops before later mutations and readiness')
+
+
+# A service must explicitly report binding. Merely starting the worker or
+# having one of the two sockets ready is not enough.
+markers = []
+stop = threading.Event()
+def fake_dhcp(_iface, stop, ready):
+    markers.append('dhcp bound')
+    ready.set()
+    stop.wait(1)
+
+
+def fake_dns(stop, _counts, ready):
+    markers.append('dns bound')
+    ready.set()
+    stop.wait(1)
+
+
+def announce():
+    markers.append('ready')
+    stop.set()
+
+
+with patch.object(nnshare, 'dhcp_server', new=fake_dhcp), patch.object(nnshare, 'dns_relay', new=fake_dns):
+    real_serve(PLAN, announce, stop)
+check(set(markers[:2]) == {'dhcp bound', 'dns bound'} and markers[2:] == ['ready'],
+      'sharing is announced only after both sockets bind')
+
+
+def failed_dns(*_args):
+    raise RuntimeError('mock bind failed')
+
+
+markers.clear()
+stop.clear()
+with patch.object(nnshare, 'dhcp_server', new=fake_dhcp), patch.object(nnshare, 'dns_relay', new=failed_dns):
+    try:
+        real_serve(PLAN, announce, stop)
+        check(False, 'bind failure is reported')
+    except RuntimeError as err:
+        check('mock bind failed' in str(err) and 'ready' not in markers and stop.is_set(),
+              'bind failure stops sibling and never announces readiness')
 
 print(f'test_nnshare: {checks} checks, {failures} failed')
 sys.exit(1 if failures else 0)

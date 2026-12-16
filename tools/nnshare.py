@@ -30,6 +30,8 @@ limited (DNS_IN_FLIGHT); malformed DHCP requests are ignored.
 Then on the board:  dhcp      (or: ifconfig eth0 198.18.0.2/30 gw 198.18.0.1 dns 198.18.0.1)
 and for example:    host example.org;  wget http://example.org/
 `make test` refuses to run while sharing is on (they would both serve DHCP and DNS).
+`on` waits for both socket binds, then exits. On a startup timeout it asks
+the server to roll back; if cleanup is still pending, use `off` to check it.
 """
 import argparse
 import fcntl
@@ -53,6 +55,24 @@ LOCK = Path('/run/nnshare.lock')     # held by the running server, from its firs
 LOG = Path('/run/nnshare.log')
 LEASE = 3600
 DNS_IN_FLIGHT = 16                   # queries relayed at once; more are dropped
+START_TIMEOUT = 10
+STOP_TIMEOUT = 10
+
+
+class Stop:
+    """A signal handler only sets a flag; it must not re-enter an event lock."""
+    def __init__(self):
+        self.requested = False
+        self.event = threading.Event()
+
+    def is_set(self):
+        return self.requested or self.event.is_set()
+
+    def set(self):
+        self.event.set()
+
+    def wait(self, timeout):
+        return self.requested or self.event.wait(timeout)
 
 
 def log(msg):
@@ -183,8 +203,10 @@ def plan(iface):
     }
 
 
-def apply(p, dry):
+def apply(p, dry, stop=None):
     def do(*cmd, input=None):
+        if stop is not None and stop.is_set():
+            raise RuntimeError('startup cancelled')
         if dry:
             print('  ' + ' '.join(cmd) + (' <<EOF\n' + input + 'EOF' if input else ''))
         else:
@@ -262,7 +284,7 @@ def dhcp_reply(d):
     return bytes(r), reply
 
 
-def dhcp_server(iface, stop):
+def dhcp_server(iface, stop, ready):
     """Offers BOARD/PREFIX with HOST as router and DNS to whoever asks on iface."""
     u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     u.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -270,6 +292,7 @@ def dhcp_server(iface, stop):
     u.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, iface.encode())
     u.bind(('0.0.0.0', 67))
     u.settimeout(0.5)
+    ready.set()
     with u:
         while not stop.is_set():
             try:
@@ -299,7 +322,7 @@ def resolver():
     return '127.0.0.53'
 
 
-def dns_relay(stop, counts):
+def dns_relay(stop, counts, ready):
     """UDP DNS from the board, passed to this computer's resolver and back;
     at most DNS_IN_FLIGHT at once, the rest dropped (the board asks again)."""
     upstream = (resolver(), 53)
@@ -322,6 +345,7 @@ def dns_relay(stop, counts):
             slots.release()
 
     log(f'dns: relaying {HOST}:53 to {upstream[0]}')
+    ready.set()
     with u:
         while not stop.is_set():
             try:
@@ -334,31 +358,37 @@ def dns_relay(stop, counts):
             threading.Thread(target=relay, args=(query, client), daemon=True).start()
 
 
-def guarded(name, server, stop, failure, *args):
+def guarded(name, server, stop, failure, ready):
     """Runs a server; if it ends with an error, the whole sharing stops."""
     try:
-        server(*args, stop)
+        server(stop, ready)
     except Exception as exc:                             # noqa: BLE001 - reported, then everything is undone
         failure.append(f'{name}: {exc!r}')
         stop.set()
 
 
-def serve(p, ready=None):
-    stop, counts, failure = threading.Event(), {'answered': 0, 'failed': 0, 'dropped': 0}, []
-    signal.signal(signal.SIGTERM, lambda *_: stop.set())
-    servers = [threading.Thread(target=guarded, args=('dhcp', dhcp_server, stop, failure, p['iface']), daemon=True),
-               threading.Thread(target=guarded, args=('dns', lambda s: dns_relay(s, counts), stop, failure),
-                                daemon=True)]
-    for t in servers:
-        t.start()
-    time.sleep(0.3)
-    if not all(t.is_alive() for t in servers):
-        raise RuntimeError('a server did not start (port 53 or 67 in use on the adapter?) ' + '; '.join(failure))
-    log(f'sharing {", ".join(p["uplinks"])} with the board on {p["iface"]}: dhcp gives {BOARD}/{PREFIX}, '
-        f'gateway and dns {HOST}')
-    if ready:
-        ready()
+def serve(p, ready, stop):
+    counts, failure = {'answered': 0, 'failed': 0, 'dropped': 0}, []
+    services = [('dhcp', lambda s, r: dhcp_server(p['iface'], s, r)),
+                ('dns', lambda s, r: dns_relay(s, counts, r))]
+    bound = [threading.Event() for _ in services]
+    servers = []
     try:
+        if stop.is_set():
+            return
+        for (name, fn), event in zip(services, bound):
+            t = threading.Thread(target=guarded, args=(name, fn, stop, failure, event), daemon=True)
+            t.start()
+            servers.append(t)
+        deadline = time.monotonic() + START_TIMEOUT
+        while not stop.is_set() and not all(event.is_set() for event in bound):
+            if not all(t.is_alive() for t in servers) or time.monotonic() >= deadline:
+                raise RuntimeError('DHCP or DNS did not bind in time')
+            stop.wait(0.05)
+        if not stop.is_set():
+            log(f'sharing {", ".join(p["uplinks"])} with the board on {p["iface"]}: '
+                f'dhcp gives {BOARD}/{PREFIX}, gateway and dns {HOST}')
+            ready()
         last, logged = dict(counts), time.monotonic()
         while not stop.is_set():
             stop.wait(1)
@@ -369,9 +399,11 @@ def serve(p, ready=None):
                 log(f'dns: {counts["answered"]} answered, {counts["failed"]} failed, {counts["dropped"]} dropped')
                 last, logged = dict(counts), time.monotonic()
     except KeyboardInterrupt:
+        pass
+    finally:
         stop.set()
-    for t in servers:
-        t.join(2)
+        for t in servers:
+            t.join(2)
     if failure:
         raise RuntimeError('; '.join(failure))
 
@@ -419,6 +451,10 @@ def start(args, foreground):
         print('nnshare: another nnshare is starting or stopping; try again')
         return 1
     try:
+        state = load_state()
+        if state and is_server(state):                  # old servers did not hold the lock
+            print(f'nnshare: already on (pid {state["pid"]}); "off" first')
+            return 1
         if state:                                       # a server that died: tidy up after it
             failed = tidy(state)
             if failed:
@@ -428,20 +464,38 @@ def start(args, foreground):
     finally:
         os.close(lock)                                  # the server takes it for itself
     print(f'uplink: {", ".join(p["uplinks"])}; board cable: {p["iface"]}')
+    token = secrets.token_hex(8)
     with open(LOG, 'w') as out:
         child = subprocess.Popen([sys.executable, os.path.abspath(__file__), 'run', '--iface', args.iface,
-                                  '--token', secrets.token_hex(8)],
+                                  '--token', token],
                                  stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                  start_new_session=True)
-    for _ in range(100):                                # until it is serving, or has failed
-        state = load_state()
-        if state and state.get('pid') == child.pid and state.get('serving'):
-            print(LOG.read_text().strip().splitlines()[-1])
-            print('on the board: dhcp   (or ifconfig eth0 198.18.0.2/30 gw 198.18.0.1 dns 198.18.0.1)')
-            return 0
-        if child.poll() is not None:
-            break
-        time.sleep(0.1)
+    deadline = time.monotonic() + START_TIMEOUT
+    try:
+        while time.monotonic() < deadline:
+            state = load_state()
+            if state and state.get('pid') == child.pid and state.get('token') == token and state.get('serving'):
+                if child.poll() is None:
+                    loglines = LOG.read_text().strip().splitlines()
+                    if loglines:
+                        print(loglines[-1])
+                    print('on the board: dhcp   (or ifconfig eth0 198.18.0.2/30 gw 198.18.0.1 dns 198.18.0.1)')
+                    return 0
+            if child.poll() is not None:
+                break
+            time.sleep(0.1)
+    except KeyboardInterrupt:
+        pass
+    if child.poll() is None:
+        # Request cooperative cancellation. The child owns network state and
+        # the lock, and must finish its own rollback; never SIGKILL it.
+        print(f'nnshare: startup did not finish; asking server {child.pid} to undo its changes')
+        child.terminate()
+        try:
+            child.wait(timeout=STOP_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            print('nnshare: server is still stopping; retry "off" to check or finish cleanup')
+            return 1
     print('nnshare: did not start:\n' + LOG.read_text().strip())
     return 1
 
@@ -451,6 +505,19 @@ def run_server(args):
     last undo, so no other nnshare changes anything meanwhile."""
     if args.dry_run:                                    # start() previews instead; never apply for it
         raise RuntimeError('run_server with --dry-run')
+    stop = Stop()
+    # Install the handler BEFORE applying (or recording) any system change.
+    def request_stop(*_):
+        stop.requested = True
+
+    previous = signal.signal(signal.SIGTERM, request_stop)
+    try:
+        return run_locked(args, stop)
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
+def run_locked(args, stop):
     lock = take_lock()
     if lock is None:
         log('nnshare: another nnshare is running, starting or stopping')
@@ -466,22 +533,25 @@ def run_server(args):
                 log('nnshare: could not undo what an earlier server left: ' + '; '.join(failed))
                 return 1
         p = plan(args.iface)
+        if stop.is_set():
+            return 1
         # How off and status know this process (is_server): its start time,
         # and the token `on` put on its command line ('' when run by hand).
         p.update(pid=os.getpid(), start=start_time(os.getpid()), token=args.token)
         save_state(p)                                   # before the first change: off can undo a partial one
         try:
-            apply(p, False)
+            apply(p, False, stop)
 
             def ready():
-                p['serving'] = True
-                save_state(p)
-            serve(p, ready)
+                if not stop.is_set():
+                    p['serving'] = True
+                    save_state(p)
+            serve(p, ready, stop)
         except Exception as exc:                         # noqa: BLE001 - logged, then everything is undone
             log(f'nnshare: {exc}')
             return_code = 1
         else:
-            return_code = 0
+            return_code = 0 if p.get('serving') else 1
         finally:
             failed = tidy(p)
             log('stopped; changes undone' if not failed else
@@ -507,7 +577,7 @@ def stop_sharing():
             try:
                 if is_server(state):                    # checked again: the pidfd now pins the process
                     signal.pidfd_send_signal(pidfd, signal.SIGTERM)
-                    ready, _, _ = select.select([pidfd], [], [], 10)
+                    ready, _, _ = select.select([pidfd], [], [], STOP_TIMEOUT)
                     if not ready:
                         print('nnshare: server is still stopping; retry "off" to check or finish cleanup')
                         return 1
@@ -547,7 +617,8 @@ def status():
         if state and state.get('undo_failed'):
             print('nnshare: could not undo: ' + '; '.join(state['undo_failed']))
     else:
-        print(f'nnshare: on (pid {state["pid"]}), {state["iface"]} shares {", ".join(state["uplinks"])}')
+        status = 'on' if state.get('serving') else 'starting'
+        print(f'nnshare: {status} (pid {state["pid"]}), {state["iface"]} shares {", ".join(state["uplinks"])}')
     if LOG.exists():
         print('\n'.join(LOG.read_text().strip().splitlines()[-8:]))
     return 0

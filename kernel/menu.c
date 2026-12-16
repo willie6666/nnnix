@@ -464,9 +464,8 @@ __attribute__((noinline)) static void network(struct canvas *c, const struct men
             addr(s, m->edit.ip, 0);
             row(c, 1, 0, s, 0);
         }
-        row(c, 2, 0, "Connections may", 0);
-        row(c, 3, 0, "drop on change.", 0);
-        footer(c, "1 CANCEL        5 APPLY");
+        row(c, 2, 0, "May disconnect", 0);
+        footer(c, "1 CANCEL    5 APPLY");
     } else if (m->page == SERVICES) {
         header(c, "Services", "UNTIL REBOOT");
         row(c, 0, !m->field, "Telnet 23", n->services & NN_SVC_TELNETD ? "On" : "Off");
@@ -481,7 +480,7 @@ __attribute__((noinline)) static void network(struct canvas *c, const struct men
         row(c, 1, r == 1, "DHCP", dhcp[n->dhcp]);
         row(c, 2, r == 2, "Set static IP", ">");
         row(c, 3, r == 3, "Services", ">");
-        footer(c, "2/8 MOVE    5 OPEN    1 BACK");
+        footer(c, "2/8 MOVE   5 OPEN   1 BACK");
     } else if (m->page == DETAILS && m->field) {
         header(c, "Ethernet", "2/2");
         const uint8_t *a = n->mac;
@@ -494,7 +493,7 @@ __attribute__((noinline)) static void network(struct canvas *c, const struct men
             nn_snprintf(s, sizeof s, "%u s", (unsigned)n->lease);
             row(c, 3, 0, "Lease", s);
         }
-        footer(c, "4/6 PAGE     1 BACK");
+        footer(c, "4/6 PAGE  1 BACK");
     } else {
         int edit = m->page == STATIC_IP;
         if (edit) n = &m->edit;
@@ -507,7 +506,7 @@ __attribute__((noinline)) static void network(struct canvas *c, const struct men
         }
         c->ink = INVERT;
         if (edit) box(c, 33+(m->field%4)*24, 12+(m->field/4)*11, 19, 11, 1);
-        footer(c, edit ? "4/6 MOVE 2/8 +/- 5 OK 1 CANCEL" : "4/6 PAGE     1 BACK");
+        footer(c, edit ? "4/6 MOVE 2/8 +/- 5 OK 1 CANCEL" : "4/6 PAGE  1 BACK");
     }
 }
 
@@ -519,7 +518,7 @@ size_t menu_render(const struct menu *m, uint8_t *pixels, uint8_t *hi, char *tex
     net_config(&n, NN_NET_GET);
     char s[24];
     int r = m->row;
-    const char *hint = "2/8 MOVE    5 OPEN    1 BACK";
+    const char *hint = "2/8 MOVE   5 OPEN   1 BACK";
     if (m->busy || m->error) {
         header(c, "nnnix", m->busy ? "PLEASE WAIT" : "NOTICE");
         const char *msg = m->busy ? "Opening..." :
@@ -544,7 +543,7 @@ size_t menu_render(const struct menu *m, uint8_t *pixels, uint8_t *hi, char *tex
             for (int i = 0; i < 3; ++i) box(c, 114-4*(int)strlen(s)+3*i, 7-2*i, 2, 2+2*i, 0);
         }
         home(c, m);
-        hint = "2/8/4/6 MOVE     5 OPEN";
+        hint = "2/8/4/6 MOVE  5 OPEN";
         break;
     case GAMES: case APPS: {
         static const char *const list[][5] = {

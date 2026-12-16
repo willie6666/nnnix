@@ -45,10 +45,10 @@ build/third_party/littlefs/lfs.o: third_party/littlefs/lfs.c $(BUILD_RULES) buil
 	$(CLANG) $(CFLAGS) -Wno-error -w -MMD -MP -c $< -o $@
 
 # Keep Diagnostic unchanged. Standard uses LTO where possible, retaining
-# entry/flash/runtime objects and the daemon and console as native objects.
+# entry/flash/runtime objects as native objects.
 COMPACT_ARCH_LTO = $(addprefix build/arch/nuc140/,board.o wdt.o)
 COMPACT_NATIVE = $(filter-out $(COMPACT_ARCH_LTO),$(filter build/arch/%,$(OBJS))) \
-                 build/lib/aeabi.o build/lib/string.o build/kernel/kd.o build/kernel/console.o
+                 build/lib/aeabi.o build/lib/string.o
 COMPACT_LTO = $(patsubst build/%,build/compact/%,$(filter-out $(COMPACT_NATIVE),$(OBJS)))
 COMPACT_OBJS = $(COMPACT_NATIVE) $(COMPACT_LTO)
 COMPACT_DIAG ?= 0

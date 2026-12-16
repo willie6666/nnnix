@@ -6,3 +6,5 @@ Move the mouse vertically or use Up/Down for pitch. Turn the enabled knob to tak
 -k starts with the knob on; -r reverses it. -q mutes sound, -v sets volume (0-10), and -x sets scroll speed (1-10).
 Song browser: keypad 6 opens Find (15 characters max); USB typing still
 searches directly. F2 toggles the knob; keypad 6 still toggles it in play.
+
+On Standard use launch slide [OPTIONS] [FILE.nns | DIR] to release the shell before loading.

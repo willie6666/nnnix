@@ -1082,7 +1082,7 @@ python3 tools/nncp.py put charts/ode.nns /home/ode.nns
 ```
 
 
-or copy them to the USB drive and play `slide /usb/ode.nns`. A chart is
+or copy them to the USB drive and play `launch slide /usb/ode.nns`. A chart is
 80 bytes plus 12 a note (2-9 KiB); its header carries title, artist,
 difficulty and year (format version 2; version 1 files, without the last
 three, still play). Charts and recordings belong to their authors: keep

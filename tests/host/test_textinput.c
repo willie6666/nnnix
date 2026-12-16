@@ -198,6 +198,13 @@ int main(void)
     pad(1, 10, 600); key(NN_KEY_ENTER, 0); run(5, label, 0, "192.168.1.2");
     char *long_label[] = {"textinput", "-l", "1234567890123456789012345"};
     run(3, long_label, 2, 0);
+    char *limited[] = {"textinput", "-m", "15", "12345678901234"};
+    key(NN_KEY_A, 'a'); key(NN_KEY_A, 'b'); key(NN_KEY_ENTER, 0);
+    run(4, limited, 0, "12345678901234a");
+    char *overlong[] = {"textinput", "-m", "15", "1234567890123456"};
+    run(4, overlong, 2, 0);
+    char *bad_limit[] = {"textinput", "-m", "128"};
+    run(3, bad_limit, 2, 0);
     char *incomplete[] = {"textinput", "-i", "192.168"};
     key(NN_KEY_ENTER, 0); key(NN_KEY_ESC, 0); run(3, incomplete, 1, 0);
     CHECK(invalid_seen);

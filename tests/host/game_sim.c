@@ -378,9 +378,10 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         if (search_child) {
             const char *result = getenv("NNNIX_SIM_FIND_RESULT");
             const char *initial = getenv("NNNIX_SIM_FIND_INITIAL");
-            if (picker_argc != 6 || strcmp(picker_argv[0], "textinput") || strcmp(picker_argv[1], "-t") ||
+            if (picker_argc != 8 || strcmp(picker_argv[0], "textinput") || strcmp(picker_argv[1], "-t") ||
                 strcmp(picker_argv[2], "-l") || strcmp(picker_argv[3], "FIND SONG") ||
-                strcmp(picker_argv[4], "--") || !initial || strcmp(picker_argv[5], initial)) abort();
+                strcmp(picker_argv[4], "-m") || strcmp(picker_argv[5], "15") ||
+                strcmp(picker_argv[6], "--") || !initial || strcmp(picker_argv[7], initial)) abort();
             *(int *)b = result ? 0 : 1;
             if (result) {
                 pipe_used = (unsigned)strlen(result) + 1;

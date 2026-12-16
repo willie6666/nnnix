@@ -17,7 +17,7 @@ static struct {
     uint32_t left;                       /* its blocks still to come */
     uint8_t active, pending, lost, moved, off, n, acc, nacc, ngone;
     uint16_t dirty;                      /* the window's columns changed since loaded (its column mask) */
-    int16_t gone[GONE][2];
+    int32_t gone[GONE][2];
     uint8_t out[LAYER + 16];             /* batch a layer, plus at most 16 bytes per feed */
 } st;
 
@@ -85,8 +85,8 @@ void vs_blocks(int32_t cx, int32_t cz, const uint8_t *le, unsigned count)
 void vs_unload(int32_t cx, int32_t cz)
 {
     if (st.ngone < GONE) {
-        st.gone[st.ngone][0] = (int16_t)cx;
-        st.gone[st.ngone++][1] = (int16_t)cz;
+        st.gone[st.ngone][0] = cx;
+        st.gone[st.ngone++][1] = cz;
     }
 }
 

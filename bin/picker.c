@@ -21,7 +21,7 @@ static int lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
 static char *picks;
 static uint16_t *pick_at;
 static unsigned picks_n;
-static int picks_error;
+static int picks_error, picks_truncated;
 enum { ALL, FILES, DIRS };
 static unsigned mode, binary;
 static const char *suffix;
@@ -63,7 +63,7 @@ __attribute__((noinline)) static void picks_load(void)
 {
     struct nn_dirent d;
     picks_free();
-    picks_error = 0;
+    picks_error = picks_truncated = 0;
     int usb = !dir[1], fd = sys_open(dir, O_RDONLY | O_DIRECTORY);
     if (fd < 0) { picks_error = fd; return; }
     unsigned n = usb, bytes = usb ? 5 : 0;
@@ -71,7 +71,7 @@ __attribute__((noinline)) static void picks_load(void)
     while ((r = sys_readdir(fd, &d)) == 1) {
         if (!wanted(&d)) continue;
         if (usb && !strcmp(d.name, "usb")) usb = 0, --n, bytes -= 5;
-        if (n == 200) break;
+        if (n == 200) { picks_truncated = 1; break; }
         ++n;
         bytes += (unsigned)strlen(d.name) + 2;
     }
@@ -173,7 +173,7 @@ __attribute__((noinline)) static int browse(void)
         }
         if (result == 1) break;
         menu_clear();
-        menu_bar("Pick", (int32_t)(note_until - sys_uptime()) > 0 ? note : fit(cut, dir, 19, 1));
+        menu_bar("Pick", (int32_t)(note_until - sys_uptime()) > 0 ? note : picks_truncated ? "FIRST 200 ENTRIES" : fit(cut, dir, 19, 1));
         for (unsigned r = 0; r < 4 && top + r < n; ++r) {
             unsigned i = top + r;
             if (here && i == 0) menu_row(0, sel == 0, ICON_HERE, "This folder", "Pick");

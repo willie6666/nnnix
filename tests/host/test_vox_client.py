@@ -181,6 +181,10 @@ def server_form(folder):
     mouse = (folder / '000410.pbm').read_text().splitlines()[2:]
     assert mouse[8:22] == rows[2][8:22], 'opening with a number inserted it into the draft'
 
+    no_connect('200:dy=-24 260:+mouse 261:-mouse 410:shot 460:esc 600:esc', [])
+    tap = (folder / '000410.pbm').read_text().splitlines()[2:]
+    assert tap[:22] == mouse[:22], 'batched mouse press/release lost the click'
+
     conf.unlink()
     no_connect('', ['-a', '1'], 2)
     for port in ('0', '65536', '12xyz'):

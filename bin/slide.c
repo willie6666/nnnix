@@ -672,7 +672,10 @@ static unsigned list_n, shown_n, skipped, left_out;
 static int list_error;                /* why the last folder could not be listed */
 static int sort_mode, sorted_mode = -1;
 static const char *const sort_names[4] = { "TITLE", "LEVEL", "LENGTH", "NOTES" };
-static char query[16];
+#define QUERY_MAX 15
+#define STR_(n) #n
+#define STR(n) STR_(n)
+static char query[QUERY_MAX + 1];
 static struct { int16_t entry; char title[21]; } titles[ROWS + 1];   /* the cache */
 static unsigned titles_next;
 
@@ -924,9 +927,9 @@ SCREEN static int menu_child(const char *app, char **argv, int argc, unsigned ca
 SCREEN static int find_song(void)
 {
     /* Keep the query data pointer out of the NXE read-only segment. */
-    char *argv[] = { "textinput", "-t", "-l", "FIND SONG", "--", 0, 0 };
-    *(char *volatile *)&argv[5] = query;
-    int e = menu_child("/bin/textinput", argv, 6, sizeof query);
+    char *argv[] = { "textinput", "-t", "-l", "FIND SONG", "-m", STR(QUERY_MAX), "--", 0, 0 };
+    *(char *volatile *)&argv[7] = query;
+    int e = menu_child("/bin/textinput", argv, 8, sizeof query);
     if (e > 0) {
         for (const unsigned char *p = (const unsigned char *)path; *p; ++p)
             if (*p < ' ' || *p > '~') return SYS_EIO;

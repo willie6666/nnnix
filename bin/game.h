@@ -47,6 +47,8 @@ int game_menu_click(void);         /* NN_MOUSE_LEFT / NN_MOUSE_RIGHT edges */
  * held now (NN_MOUSE_*). */
 int game_mouse_dx(void);
 unsigned game_mouse_buttons(void);
+/* Vox server form: consume a left-button down edge, even if already released. */
+int game_server_click(void);
 /* The board's knob (VR1): its last position 0-4095, or -1 before any. */
 int game_knob(void);
 /* Keypad key 1-9 as `action` instead of its usual one, for this game. */

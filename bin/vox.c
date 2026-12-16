@@ -1254,8 +1254,8 @@ static int server_edit(const char ip[17], const char port[7], struct nn_sockaddr
     server_form(ip, port, field, error);
     for (;;) {
         sys_sleep(20);
-        unsigned pressed = game_pressed();
-        int dy = game_mouse_dy(), click = (pressed & GAME_A) && (game_mouse_buttons() & NN_MOUSE_LEFT);
+        game_pressed();
+        int dy = game_mouse_dy(), click = game_server_click();
         if (dy) {
             y += dy;
             if (y < 0) y = 0;

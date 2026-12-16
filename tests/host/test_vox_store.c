@@ -6,6 +6,7 @@
 
 static struct file { uint8_t bytes[1026]; unsigned size, at; int present; } old, temp;
 static int fail_read, fail_rename;
+static unsigned far_removed;
 
 intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
 {
@@ -49,6 +50,8 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         temp.present = 0;
         return 0;
     case SYS_UNLINK:
+        if (!strcmp((const char *)a, "/home/.vox/40000,-40000")) { far_removed |= 1; return 0; }
+        if (!strcmp((const char *)a, "/home/.vox/-40000,40000")) { far_removed |= 2; return 0; }
         CHECK(!strcmp((const char *)a, "/home/.vox/rx.tmp"));
         temp.present = 0;
         return 0;
@@ -91,5 +94,9 @@ int main(void)
     fail_rename = 1;
     receive(&w, buf, 4096);
     CHECK(old.present && !temp.present && old.bytes[2] == 0x55);
+    vs_unload(40000, -40000);
+    vs_unload(-40000, 40000);
+    vs_flush(&w, buf);
+    CHECK_EQ_INT(far_removed, 3);
     return check_summary("test_vox_store");
 }

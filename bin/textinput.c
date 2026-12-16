@@ -145,7 +145,7 @@ static int textinput_edit(char *value, unsigned cap, unsigned mode, const char *
 int cmd_textinput(int argc, char **argv)
 {
     static char buf[128];
-    unsigned mode = TE_TEXT;
+    unsigned mode = TE_TEXT, max = sizeof buf - 1;
     int i = 1;
     const char *title = "Text input";
     while (i < argc) {
@@ -153,7 +153,14 @@ int cmd_textinput(int argc, char **argv)
         else if (!strcmp(argv[i], "-p")) mode = TE_PORT;
         else if (!strcmp(argv[i], "-i")) mode = TE_IPV4;
         else if (!strcmp(argv[i], "-t")) mode = TE_TEXT;
-        else if (!strcmp(argv[i], "-l")) {
+        else if (!strcmp(argv[i], "-m")) {
+            if (++i == argc) return 2;
+            const char *p = argv[i];
+            max = 0;
+            while ((unsigned)(*p - '0') <= 9 && max < sizeof buf)
+                max = max * 10 + (unsigned)(*p++ - '0');
+            if (*p || !max || max >= sizeof buf) return 2;
+        } else if (!strcmp(argv[i], "-l")) {
             if (++i == argc || strlen(argv[i]) > 24) return 2;
             title = argv[i];
             for (const char *p = title; *p; ++p)
@@ -164,7 +171,7 @@ int cmd_textinput(int argc, char **argv)
         }
         ++i;
     }
-    if (argc > i + 1 || (i < argc && strlen(argv[i]) >= sizeof buf)) return 2;
+    if (argc > i + 1 || (i < argc && strlen(argv[i]) > max)) return 2;
     buf[0] = 0;
     if (i < argc) {
         for (const char *p = argv[i]; *p; ++p)
@@ -172,7 +179,7 @@ int cmd_textinput(int argc, char **argv)
         strcpy(buf, argv[i]);
     }
     if (game_open(0)) return 2;
-    int status = textinput_edit(buf, sizeof buf, mode, title);
+    int status = textinput_edit(buf, max + 1, mode, title);
     game_close();
     if (status != TE_CONFIRM) return status < 0 ? 2 : 1;
     unsigned total = edit.len + 1;

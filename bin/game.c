@@ -32,7 +32,7 @@ static int any;                       /* some key or keypad key was pressed (gam
 static int typing;
 static int knob = -1;
 #ifdef VOX_INPUT
-static uint8_t edit_pad;
+static uint8_t edit_pad, server_click;
 static char typed[32];
 #else
 static char typed[8];
@@ -214,6 +214,7 @@ void game_poll(void)
                 mouse_dy += e->dy;
                 mouse_buttons = e->code;
 #ifdef VOX_INPUT
+                server_click |= down & NN_MOUSE_LEFT;
                 if ((int8_t)e->value) pressed |= (int8_t)e->value > 0 ? GAME_PREV : GAME_NEXT;
 #else
                 if (menu_mouse) {
@@ -244,11 +245,20 @@ unsigned game_pressed(void)
 
 unsigned game_held(void) { return held_actions(); }
 
+#ifdef VOX_INPUT
+int game_server_click(void)
+{
+    int click = server_click;
+    server_click = 0;
+    return click;
+}
+#endif
+
 void game_typing(int on)
 {
     typing = on;
 #ifdef VOX_INPUT
-    edit_pad = 0;
+    edit_pad = server_click = 0;
 #endif
     typed_n = 0;
 }

@@ -28,22 +28,21 @@ void game_poll(void)
     }
     else watch(&(struct nn_input_event){ .type = NN_INPUT_KEY, .code = NN_KEY_ESC, .value = 1 }, 0, now);
 }
-static uint8_t frame[64][16];
 static unsigned screens, pale, dark;
 static uint8_t pages[1024];
 uint8_t *game_fb(void) { return pages; }
 int game_lcd_fd(void) { return 4; }
 volatile uint32_t *host_reg(uint32_t addr) { (void)addr; abort(); }
 static int action_frame, invalid_seen;
-void game_clear(void) { memset(frame, 0, sizeof frame); }
+void game_clear(void) { memset(pages, 0, sizeof pages); }
 void game_pixel(int x, int y, int on)
 {
     if (x < 0 || x >= 128 || y < 0 || y >= 64) return;
-    unsigned bit = 128u >> (x % 8);
-    if (on) frame[y][x / 8] |= bit;
-    else frame[y][x / 8] &= ~bit;
+    unsigned bit = 1u << (y % 8);
+    if (on) pages[(y / 8) * 128 + x] |= bit;
+    else pages[(y / 8) * 128 + x] &= ~bit;
 }
-int game_get(int x, int y) { return !!(frame[y][x / 8] & (128u >> (x % 8))); }
+int game_get(int x, int y) { return (pages[(y / 8) * 128 + x] >> (y % 8)) & 1; }
 void game_fill(int x, int y, int w, int h, int on)
 {
     for (int j = 0; j < h; ++j)
@@ -82,10 +81,6 @@ void game_show_until(uint32_t at)
     CHECK(shade == 0 || shade == 16); /* unselected tiles are clean white */
     if (shade == 0) ++pale;
     if (shade == 16) ++dark;
-    memset(pages, 0, sizeof pages);
-    for (unsigned y = 0; y < 64; ++y)
-        for (unsigned x = 0; x < 128; ++x)
-            if (game_get(x,y)) pages[(y / 8) * 128 + x] |= (uint8_t)(1u << (y % 8));
     uint8_t page[128];
     unsigned badge = 0, focus = 0;
     for (unsigned p = 0; p < 3; ++p) {
@@ -101,7 +96,17 @@ void game_show_until(uint32_t at)
     if (file) {
         FILE *f = fopen(file, "wb");
         CHECK(f);
-        if (f) { fputs("P4\n128 64\n", f); fwrite(frame, 1, sizeof frame, f); fclose(f); }
+        if (f) {
+            fputs("P4\n128 64\n", f);
+            for (unsigned y = 0; y < 64; ++y)
+                for (unsigned x = 0; x < 128; x += 8) {
+                    unsigned bits = 0;
+                    for (unsigned col = 0; col < 8; ++col)
+                        bits = bits * 2 + (unsigned)game_get(x + col, y);
+                    fputc(bits, f);
+                }
+            fclose(f);
+        }
     }
     action_frame = 0;
     game_wait_until(at);

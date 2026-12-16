@@ -9,6 +9,13 @@ static struct textedit edit;
 static int result, dirty, invalid;
 static unsigned first;
 static uint8_t mx, my, mouse, buttons, gray_mouse, phase_x, phase_y;
+/* Shared coordinates and page masks for the nine phone-key interiors. */
+static const uint8_t key_left[] = {0,43,86,0,43,86,0,43,86};
+static const uint8_t key_top[] = {24,24,24,34,34,34,44,44,44};
+static const uint8_t tile_rows[3][4] = {
+    {0xfe,0,0,0}, {0,0xf8,0x03,0}, {0,0,0xe0,0x0f}
+};
+
 static int bound(int n, int max) { return n < 0 ? 0 : n > max ? max : n; }
 static void mouse_event(const struct nn_input_event *ev, uint32_t now);
 
@@ -50,7 +57,9 @@ static void mouse_event(const struct nn_input_event *ev, uint32_t now)
     if (!(click & NN_MOUSE_LEFT)) return;
     if (y < 7 && x >= 102) { mouse_key(1, 1, 1, now); return; }
     if (y >= 55) {
-        switch (x / 21) {
+        unsigned column = 0;
+        for (; x >= 21; x -= 21) ++column;
+        switch (column) {
         case 0: mouse_key(1, 1, 1, now); return;
         case 1: mouse_key(NN_KEY_BACKSPACE, 0, 0, now); return;
         case 2: if (edit.screen == TE_TYPING && (edit.mode != TE_TEXT || edit.layer == TE_DIGITS))
@@ -62,13 +71,26 @@ static void mouse_event(const struct nn_input_event *ev, uint32_t now)
         default: mouse_key(NN_KEY_ESC, 0, 0, now); return;
         }
     }
-    if (y >= 24 && y < 53 && (y - 24) % 10 < 9 && x % 43 < 41) {
-        unsigned key = (unsigned)(1 + (y - 24) / 10 * 3 + x / 43);
+    for (unsigned k = 0; k < 9; ++k) {
+        if ((unsigned)(y - key_top[k]) >= 9 || (unsigned)(x - key_left[k]) >= 41) continue;
+        unsigned key = k + 1;
         if (key == 1 && edit.screen == TE_TYPING && edit.mode == TE_TEXT && edit.layer != TE_DIGITS)
             mouse_key(NN_KEY_SPACE, 0, 0, now);  /* one click even with a pending letter */
         else mouse_key(key, 1, 0, now);
+        return;
     }
 }
+static __attribute__((noinline)) void cursor_page(uint8_t *out, unsigned x, int dy)
+{
+    if (dy < -2 || dy > 9) return;
+    /* Clip the same five-pixel crosshair into this page. */
+    uint8_t mask = dy < 2 ? (uint8_t)(31u >> (2 - dy)) : (uint8_t)(31u << (dy - 2));
+    out[x] ^= mask;
+    if ((unsigned)dy < 8u)
+        for (int i = -2; i <= 2; ++i)
+            if (i && x + (unsigned)i < GAME_W) out[x + (unsigned)i] ^= (uint8_t)(1u << dy);
+}
+
 /* Only the mode badge and focused key are gray. Composite those rectangles
  * into the scan page, using the launcher's three-phase masks. No extra
  * 1 KiB plane is needed. The draft and legends stay solid. */
@@ -85,29 +107,15 @@ static void textinput_phase_page(uint8_t *out, const uint8_t *base, unsigned pag
         for (unsigned x = 104; x < 127; ++x)
             out[x] |= m[0][x & 7u] & 0x3eu;
     if (drawn_key && page - 3u <= 3u) {
-        unsigned k = drawn_key - 1u, left = k % 3u * 43u + 2u;
-        /* The tile interiors occupy y=25..31, 35..41 or 45..51. */
-        static const uint8_t tile_rows[3][4] = {
-            { 0xfe, 0, 0, 0 }, { 0, 0xf8, 0x03, 0 }, { 0, 0, 0xe0, 0x0f }
-        };
-        unsigned rows = tile_rows[k / 3u][page - 3u];
+        unsigned k = drawn_key - 1u, left = key_left[k] + 2u;
+        unsigned rows = tile_rows[k >= 6 ? 2 : k >= 3][page - 3u];
         if (rows)
             for (unsigned x = left; x < left + 37u; ++x)
                 out[x] &= (uint8_t)(~rows | m[1][x & 7u]);
     }
     /* Snapshot movement at phase zero; all three frames use the same
      * crosshair, independent of gray shades and the base menu redraw. */
-    if (gray_mouse && phase_y < 64) {
-        int dy = (int)phase_y - (int)(8u * page);
-        uint8_t vertical = 0;
-        for (int i = -2; i <= 2; ++i)
-            if ((unsigned)(dy + i) < 8u) vertical |= (uint8_t)(1u << (dy + i));
-        out[phase_x] ^= vertical;
-        if ((unsigned)dy < 8u)
-            for (int i = -2; i <= 2; ++i)
-                if (i && (unsigned)(phase_x + i) < 128u)
-                    out[phase_x + i] ^= (uint8_t)(1u << dy);
-    }
+    if (gray_mouse && phase_y < 64) cursor_page(out, phase_x, (int)phase_y - (int)(8u * page));
 }
 
 static void draw(const char *title)
@@ -135,7 +143,7 @@ static void draw(const char *title)
     int caret = 2 + 6 * (int)(edit.cursor - first);
     game_fill(caret, 18, 4, 1, 1);
     for (unsigned k = 0; k < 9; ++k) {
-        int x = (int)(k % 3) * 43, y = 24 + (int)(k / 3) * 10;
+        int x = key_left[k], y = key_top[k];
         char group[5] = {0};
         const char *caption = group;
         if (edit.screen == TE_MENU)
@@ -159,9 +167,11 @@ static void draw(const char *title)
         if (edit.screen == TE_MENU && edit.mode == TE_TEXT && k + 1 == active)
             game_fill(x + 12, y + 7, (int)strlen(caption) * 4 - 1, 1, 1);
         if (down) {
-            for (int row = y + 1; row < y + 8; ++row)
-                for (int col = x + 2; col < x + 39; ++col)
-                    game_pixel(col, row, !game_get(col, row));
+            uint8_t *frame = game_fb() + 3 * GAME_W + x + 2;
+            const uint8_t *mask = tile_rows[k >= 6 ? 2 : k >= 3];
+            for (unsigned page = 0; page < 4; ++page, frame += GAME_W)
+                if (mask[page])
+                    for (unsigned col = 0; col < 37; ++col) frame[col] ^= mask[page];
         }
     }
     if (mouse) {
@@ -172,12 +182,9 @@ static void draw(const char *title)
             game_text(x + 2, 57, i == 2 && digits && edit.screen == TE_TYPING ? "0" :
                       i == 3 && edit.mode == TE_IPV4 && edit.screen == TE_TYPING ? "." : tools[i]);
         }
-        if (!gray_mouse) for (int d = -2; d <= 2; ++d) {
-            if (d && (int)mx + d >= 0 && (int)mx + d < 128)
-                game_pixel(mx + d, my, !game_get(mx + d, my));
-            if ((int)my + d >= 0 && (int)my + d < 64)
-                game_pixel(mx, my + d, !game_get(mx, my + d));
-        }
+        if (!gray_mouse)
+            for (unsigned p = 0; p < 8; ++p)
+                cursor_page(game_fb() + p * GAME_W, mx, (int)my - (int)(8u * p));
     } else game_text(1, 56, invalid ? (edit.mode == TE_IPV4 ? "NEED A VALID IPV4 ADDRESS" : edit.mode == TE_PORT ? "PORT: 1-65535" : "ENTER AT LEAST ONE DIGIT") :
               edit.screen == TE_CURSOR ? "5 DEL / 7 FORWARD DEL" :
               edit.screen == TE_MENU ? "5 OK / 8 EDIT / 9 CANCEL" :
@@ -233,29 +240,32 @@ int cmd_textinput(int argc, char **argv)
     unsigned mode = TE_TEXT, max = sizeof buf - 1;
     int i = 1;
     const char *title = "Text input";
-    while (i < argc) {
-        if (!strcmp(argv[i], "-n")) mode = TE_NUMBER;
-        else if (!strcmp(argv[i], "-p")) mode = TE_PORT;
-        else if (!strcmp(argv[i], "-i")) mode = TE_IPV4;
-        else if (!strcmp(argv[i], "-t")) mode = TE_TEXT;
-        else if (!strcmp(argv[i], "-m")) {
+    for (; i < argc && argv[i][0] == '-' && argv[i][1] && !argv[i][2]; ++i) {
+        switch (argv[i][1]) {
+        case 'n': mode = TE_NUMBER; break;
+        case 'p': mode = TE_PORT; break;
+        case 'i': mode = TE_IPV4; break;
+        case 't': mode = TE_TEXT; break;
+        case 'm': {
             if (++i == argc) return 2;
             const char *p = argv[i];
             max = 0;
             while ((unsigned)(*p - '0') <= 9 && max < sizeof buf)
                 max = max * 10 + (unsigned)(*p++ - '0');
             if (*p || !max || max >= sizeof buf) return 2;
-        } else if (!strcmp(argv[i], "-l")) {
+            break;
+        }
+        case 'l':
             if (++i == argc || strlen(argv[i]) > 24) return 2;
             title = argv[i];
             for (const char *p = title; *p; ++p)
                 if (!textedit_accept(TE_TEXT, *p)) return 2;
-        } else {
-            if (!strcmp(argv[i], "--")) ++i;
             break;
+        case '-': ++i; goto initial;
+        default: goto initial;
         }
-        ++i;
     }
+initial:
     if (argc > i + 1 || (i < argc && strlen(argv[i]) > max)) return 2;
     buf[0] = 0;
     if (i < argc) {

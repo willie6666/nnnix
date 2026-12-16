@@ -25,7 +25,7 @@ static uint8_t keys_down[32];
 static uint16_t pad_down;
 static uint8_t mouse_buttons;
 static int mouse_dx, mouse_dy;        /* motion since game_mouse_dx()/dy() were last called */
-#ifndef VOX_INPUT
+#if !defined(VOX_INPUT) && !defined(TEXTINPUT_EVENTS_ONLY)
 static int menu_mouse, menu_wheel, menu_click;
 #endif
 static int any;                       /* some key or keypad key was pressed (game_over) */
@@ -69,6 +69,7 @@ int game_open(const char *name)
         return 1;
     }
 #endif
+#ifndef TEXTINPUT_EVENTS_ONLY
     seed = sys_uptime() * 2654435761u + 1u;
     pressed = 0;
     memset(keys_down, 0, sizeof keys_down);
@@ -76,6 +77,7 @@ int game_open(const char *name)
     mouse_buttons = 0;
     mouse_dx = mouse_dy = 0;
     knob = -1;
+#endif
     return 0;
 }
 
@@ -164,6 +166,11 @@ void game_poll(void)
 {
     struct nn_input_event ev[4];
     int n;
+#ifdef TEXTINPUT_EVENTS_ONLY
+    /* The editor owns all event interpretation in its raw watcher. */
+    while ((n = sys_read(in, ev, sizeof ev)) > 0)
+        for (int i = 0; i < n / (int)sizeof ev[0]; ++i) WATCH(&ev[i], 0);
+#else
     while ((n = sys_read(in, ev, sizeof ev)) > 0)
         for (int i = 0; i < n / (int)sizeof ev[0]; ++i) {
             const struct nn_input_event *e = &ev[i];
@@ -233,6 +240,7 @@ void game_poll(void)
             if (e->value) { any = 1; pressed |= a; }
             WATCH(e, a);
         }
+#endif
 }
 
 unsigned game_pressed(void)
@@ -289,7 +297,7 @@ int game_mouse_dy(void)
     return dy;
 }
 
-#ifndef VOX_INPUT
+#if !defined(VOX_INPUT) && !defined(TEXTINPUT_EVENTS_ONLY)
 void game_menu_mouse(int on)
 {
     menu_mouse = on;

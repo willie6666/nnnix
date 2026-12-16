@@ -22,7 +22,7 @@ clear which profile you are using.
 
 Both builds produce the same NXEs in `build/bin/` and load `mkfile`,
 `sum`, `sysctl`, `netstat`, `nc`, `ntpdate` and `date` from `/bin`.
-The SDK ABI is the same. Standard uses link-time optimization and omits
+The SDK ABI is the same. Both profiles use link-time optimization; Standard omits
 diagnostic transfer benchmarks, the raw SPI flash dump, scheduler demos
 and fault-injection commands. Its larger XIP region fits Vox. It also fits
 Slide and its separate picker while both programs are loaded.

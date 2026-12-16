@@ -44,13 +44,14 @@ build/third_party/littlefs/lfs.o: third_party/littlefs/lfs.c $(BUILD_RULES) buil
 	@mkdir -p $(dir $@)
 	$(CLANG) $(CFLAGS) -Wno-error -w -MMD -MP -c $< -o $@
 
-# Keep Diagnostic unchanged. Standard uses LTO where possible, retaining
-# entry/flash/runtime objects as native objects.
+# Both profiles use LTO where possible, while entry/flash/runtime
+# objects remain native. Diagnostics are still enabled only in Diagnostic.
 COMPACT_ARCH_LTO = $(addprefix build/arch/nuc140/,board.o wdt.o)
 COMPACT_NATIVE = $(filter-out $(COMPACT_ARCH_LTO),$(filter build/arch/%,$(OBJS))) \
                  build/lib/aeabi.o build/lib/string.o
 COMPACT_LTO = $(patsubst build/%,build/compact/%,$(filter-out $(COMPACT_NATIVE),$(OBJS)))
 COMPACT_OBJS = $(COMPACT_NATIVE) $(COMPACT_LTO)
+$(filter-out $(COMPACT_NATIVE),$(OBJS)): CFLAGS += -flto
 COMPACT_DIAG ?= 0
 ifneq ($(COMPACT_DIAG),0)
 ifneq ($(COMPACT_DIAG),1)
@@ -71,7 +72,7 @@ $(COMPACT_LTO): build/compact/%.o: %.c build/.arm-config build/compact/.diag $(B
 	@mkdir -p $(@D)
 	$(CLANG) $(CFLAGS) $(COMPACT_DEFS) -flto -MMD -MP -c $< -o $@
 
-build/compact/nnnix.elf: LDFLAGS += -Wl,--icf=safe
+build/compact/nnnix.elf build/nnnix.elf: LDFLAGS += -Wl,--icf=safe
 build/compact/nnnix.elf: $(COMPACT_OBJS)
 build/nnnix.elf: $(OBJS)
 build/nnnix.elf build/compact/nnnix.elf: arch/nuc140/link.ld $(BUILD_RULES)
@@ -85,6 +86,7 @@ build/nnnix.bin build/compact/nnnix.bin: %.bin: %.elf
 .PHONY: standard diagnostic flash-standard flash-diagnostic status-standard status-diagnostic size-standard size-diagnostic
 standard: compact
 diagnostic: all
+	$(PYTHON) tools/nnsize.py --require picker --require edit --require play build/nnnix.bin
 flash-standard: flash-compact
 flash-diagnostic: flash
 status-standard: status-compact

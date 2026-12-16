@@ -863,6 +863,39 @@ with tempfile.TemporaryDirectory() as d:
     track('folder picker listing', 'browse', 'picks_load', entry='cmd_picker')
     track('folder picker drawing', 'browse', 'menu_row', 'game_big', 'draw', entry='cmd_picker')
 
+    # The picker holds its confirmation UI on-stack; the editor can stage
+    # an exclusive USB temporary file while holding its save state.
+    picker_delete = ('browse', 'delete_selected')
+    if 'delete_menu' in frames:     # often inlined into delete_selected
+        picker_delete += ('delete_menu',)
+    track('file manager delete dialog', *picker_delete, 'gray_show', 'compose', entry='cmd_picker')
+
+    # Build edit and usbedit with their production -Os flags and retain
+    # separate frame maps so identically named helpers cannot replace ones
+    # measured from a different translation unit.
+    editor = {}
+    for stem in ('edit', 'usbedit'):
+        r = subprocess.run([os.environ.get('CLANG') or 'clang', '--target=arm-none-eabi', '-mcpu=cortex-m0',
+                            '-mthumb', '-Os', '-ffreestanding', '-fno-builtin', '-ffunction-sections',
+                            '-fdata-sections', '-fropi', '-frwpi', '-std=c11', '-Isdk/include', '-Ilib',
+                            '-fstack-usage', '-c', f'bin/{stem}.c', '-o', f'{d}/{stem}.o'],
+                           cwd=ROOT, capture_output=True, text=True)
+        check(r.returncode == 0, f'{stem} builds with -fstack-usage: {r.stderr[-300:]}')
+        su = Path(d) / f'{stem}.su'
+        editor[stem] = {}
+        for line in su.read_text().splitlines() if su.exists() else []:
+            where, size, kind = line.split('\t')
+            editor[stem][where.rsplit(':', 1)[-1]] = int(size) if kind == 'static' else 999
+
+    # Include startup frames, conservatively count tail calls and leave
+    # 320 B for the red zone plus firmware ABI/syscall and interrupt use.
+    for name, chain in (('stage temporary', ('usbedit_save', 'prepare', 'exclusive')),
+                        ('resume transaction', ('usbedit_save', 'resume', 'move_checked', 'marker'))):
+        total = sum(frames.get(f, 999) for f in ('_start', 'main'))
+        total += editor['edit'].get('cmd_edit', 999) + editor['edit'].get('save_doc', 0)
+        total += sum(editor['usbedit'].get(f, 999 if f in ('usbedit_save', 'exclusive') else 0) for f in chain)
+        check(total <= 704, f'editor: {name} app stack frames total {total} bytes (limit 704)')
+
 # Scroll speed: -x 8 (100%) puts the same note at x 52-112; keypad 7 goes
 # one faster and past 10 round to 1; [ slower; the end reports it.
 rc, out, shots = run('slide', '1000:space', '3000:shot', '9500:esc', args=['-q', '-x', '8', str(chart)])

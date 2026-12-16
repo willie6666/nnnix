@@ -104,6 +104,12 @@ itself unless its matching shell and tools are already installed. If the
 upload fails before reboot, no new firmware has booted; rerun the package
 installation after resolving the failure.
 
+The guarded file operations used by File Manager and the graphical editor
+require current firmware and matching `/bin/picker` and `/bin/edit`. Install
+them together when upgrading. Do not use older copies of these programs to
+work around a rejected disk change, and do not use the updated apps for USB
+writes until the matching firmware has booted.
+
 ### Recovering the shell
 
 If Standard cannot start `/bin/nsh`, the basic `rescue$` prompt is not

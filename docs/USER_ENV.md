@@ -587,7 +587,7 @@ printf '%s\n' "$@"
 | `%u`, `%x`, `%X` | Unsigned 32-bit decimal/lowercase hex/uppercase hex output |
 | `%%` | A literal percent sign; consumes no argument |
 
-Escapes in the format and `%b` arguments: `\`, `\a`, `\b`, `\f`, `\n`,
+Escapes in the format and `%b` arguments: ``, `\a`, `\b`, `\f`, `\n`,
 `\r`, `\t`, `\v`, `\xHH` (one or two hex digits), `\0OOO` (up to three
 following octal digits), and `\OOO` (up to three octal digits). `\0` emits NUL.
 Octal values above 255, malformed escapes, unknown conversions, widths,
@@ -646,7 +646,7 @@ change a setting. The pointer hides when a key is pressed.
 | Tile | Actions |
 | --- | --- |
 | Games | Launch Slide (its own menu of folders and songs), Snake, Tetris, Flappy or Vox (the list scrolls to its fifth row; Vox opens a server connection screen). Slide starts at volume 7 (keypad 3/9 change it) with VR1 setting the pitch (keypad 6 toggles it). Use 1 to leave a game or go back through Slide's screens. SW_INT stops the running game. |
-| Apps | Video Player opens a mouse- and keypad-friendly library of `.nnv` files and folders (each lists only its own videos). The default source is `/usb/video` if present, otherwise `/usb`; add sources or remove links without deleting the media. **File Manager** starts at `/`; open `usb`, then `video` or `slide`. It opens `.nnv` in Video Player and `.nns` in Slide, returning to the same folder afterward, and cannot delete files. It also opens `.txt` in the graphical text editor. Press 7 or click **NEW** to create a file or folder in the current directory; existing names are not overwritten. On USB, use FAT 8.3 names. Stopwatch uses 5 to start/pause and 9 to reset. Key tester highlights the last key pressed, including 1, so use SW_INT to go back. |
+| Apps | Video Player opens a mouse- and keypad-friendly library of `.nnv` files and folders (each lists only its own videos). The default source is `/usb/video` if present, otherwise `/usb`; add sources or remove links without deleting the media. **File Manager** starts at `/`; open `usb`, then `video` or `slide`. It opens `.nnv` in Video Player and `.nns` in Slide, returning to the same folder afterward. It also opens `.txt` in the graphical text editor. Press 7 or click **NEW** to create a file or folder in the current directory; existing names are not overwritten. Highlight a file and press 6 or click **DEL**, then confirm permanent deletion. Folders cannot be deleted here. On USB, use FAT 8.3 names. Stopwatch uses 5 to start/pause and 9 to reset. Key tester highlights the last key pressed, including 1, so use SW_INT to go back. |
 | Console | Open `nsh`. At the local prompt, 5 opens text entry and 9 submits the line. Enter on a USB keyboard opens Console. Type `exit` or press SW_INT at an empty prompt to return. |
 | Network | Select IP and use 4/6 for addresses, MAC and lease details. DHCP requests a lease. Set static IP edits the IP, mask, gateway and DNS. Services toggles Telnet and HTTP. Only enable them on a trusted LAN. |
 | Devices | View module responses. Press 5 for the expected pins and 4/6 to change devices. |
@@ -760,6 +760,12 @@ use per stack size, also of tasks that have ended.
   repeated reconnects reuse the module's generation number; reopen the file
   to use the current drive. A diagnostic remount without a disconnect keeps
   existing handles valid.
+- If the file or USB connection changes while File Manager or the editor is
+  open, reopen the folder or document before making changes. File Manager
+  disables USB deletion while an editor save needs recovery; reconnect the
+  original drive and reopen File Manager (or run `edit --recover`). Do not
+  unplug the drive while a write is in progress. Host simulation does not
+  validate which physical disconnect events the controller reports.
 - At boot a blank flash is formatted. If the flash holds something that does
   not mount (damage, another format), it is left alone and `/` is unavailable;
   `mkfs /` then formats it. `mkfs` refuses while `/` is mounted.

@@ -173,6 +173,7 @@ int cmd_edit(int argc, char **argv)
         if (lcd < 0) return 1;
         int e = usbedit_recover();
         sys_close(lcd);
+        if (e == SYS_ENOSYS) { puts("edit: update firmware for USB recovery"); return 4; }
         if (e < 0) printf("edit: USB recovery pending: %s\n", errstr(e));
         return e == SYS_EBUSY || e == SYS_ENODEV ? 3 : e < 0 ? 1 : 0;
     }
@@ -187,6 +188,7 @@ int cmd_edit(int argc, char **argv)
     int recovery = usb ? usbedit_recover() : 0;
     if (recovery < 0 && recovery != SYS_EAGAIN) {
         game_close();
+        if (recovery == SYS_ENOSYS) { puts("edit: update firmware for USB recovery"); return 4; }
         printf("edit: USB recovery pending: %s\n", errstr(recovery));
         return recovery == SYS_EBUSY || recovery == SYS_ENODEV ? 3 : 2;
     }
@@ -194,6 +196,7 @@ int cmd_edit(int argc, char **argv)
     int e = open_doc(path);
     if (e < 0) {
         game_close();
+        if (usb && e == SYS_ENOSYS) { puts("edit: update firmware for USB editing"); return 4; }
         printf("edit: expected a readable ASCII/LF file (1 KiB, 95 columns): %s\n", errstr(e));
         return 2;
     }
@@ -267,7 +270,8 @@ save:
             e = dirty ? save_doc(usb) : 0;
             if (exit_save && (!e || (usb && e == SYS_EAGAIN))) break;
             if (!e) { dirty = 0; note = "SAVED"; }
-            else if (usb && e == SYS_EAGAIN) { dirty = 0; note = "SAVED; BAK PENDING"; }
+            else if (usb && e == SYS_EAGAIN) { dirty = 0; note = "SAVED; CLEANUP PENDING"; }
+            else if (usb && e == SYS_ENOSYS) note = "UPDATE FIRMWARE";
             else if (usb && e == SYS_ENOTSUP) note = "USB RENAME REFUSED";
             else if (usb && (e == SYS_EBUSY || e == SYS_ENODEV)) note = "USB CHECK FILE/DRIVE";
             else note = "SAVE FAILED";

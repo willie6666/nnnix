@@ -6,7 +6,7 @@
 /* Serialize with the editor's existing display ownership, including recovery.
  * Return 0 on success/no pending transaction, or a negative SYS_* error.
  * EBUSY can mean a pending journal, changed original or wrong USB marker.
- * EAGAIN means the new file is verified, but backup cleanup must be retried.
+ * EAGAIN means the new file is verified, but cleanup must be retried.
  * EIO may mean an
  * ambiguous transaction; don't delete or rewrite its files automatically. */
 int usbedit_recover(void);

@@ -12,5 +12,7 @@ unsaved edits asks before discarding. USB saves verify a new copy first, then jo
 deleted only after the replacement is read back. After an interrupted
 save, reconnect the same USB and reopen File Manager (or run edit --recover).
 If backup cleanup is pending, Save retries it without discarding your draft.
-A USB removed while editing must be reopened before it can be saved. Supports
+A USB removed while editing must be reopened before it can be saved.
+If asked to update firmware, reboot into the installed update before
+editing USB files. Supports
 printable ASCII and LF, up to 1024 bytes and 95 characters per line.

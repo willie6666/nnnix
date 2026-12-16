@@ -160,7 +160,12 @@ void game_poll(void)
             if (e->type == NN_INPUT_KEY) {
                 a = key_action(e->code);
 #ifdef VOX_INPUT
-                if (e->value && e->ch && typed_n < sizeof typed) typed[typed_n++] = e->ch;
+                if (e->value && typed_n < sizeof typed) {
+                    char c = e->ch;
+                    if (typing == GAME_TYPE_SERVER && e->code == NN_KEY_UP) c = '\v';
+                    if (typing == GAME_TYPE_SERVER && e->code == NN_KEY_DOWN) c = '\t';
+                    if (c) typed[typed_n++] = c;
+                }
 #else
                 if (typing && e->value && typed_n < sizeof typed) {
                     char c = e->code == NN_KEY_BACKSPACE ? '\b' : e->code == NN_KEY_TAB ? '\t'
@@ -174,6 +179,16 @@ void game_poll(void)
 #ifdef VOX_INPUT
                 if (typing && e->code) {
                     unsigned k = e->code;
+                    if (typing == GAME_TYPE_SERVER) {
+                        /* On the server form, a pad release navigates or opens the
+                         * editor. It never enters a character into the draft. */
+                        if (!e->value && edit_pad == k && typed_n < sizeof typed) {
+                            typed[typed_n++] = k == 1 || k == 9 ? 27 : k == 2 ? '\v' :
+                                               k == 8 ? '\t' : k == 5 ? '\r' : '0';
+                            edit_pad = 0;
+                        } else if (e->value) edit_pad = (uint8_t)k;
+                        continue;
+                    }
                     if (e->value) {
                         if (edit_pad != k) { edit_pad = (uint8_t)k; pad_ms = e->ms; }
                     } else if (edit_pad == k) {

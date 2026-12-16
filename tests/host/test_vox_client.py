@@ -103,8 +103,8 @@ def server_form(folder):
     def keyboard(port):
         # No config. Attempt an invalid IPv4, then fix the last octet.
         # Tab to the port, replace its default, and confirm.
-        steps = keys(100, ['1', 'a', '2', '7', 'dot', '0', 'dot', '0', 'dot', '9', '9', '9', 'enter',
-                           'bs', 'bs', 'bs', '1', 'tab', *(['bs'] * 5), 'dot', 'q', *str(port), 'enter'])
+        steps = keys(100, ['enter', '1', 'a', '2', '7', 'dot', '0', 'dot', '0', 'dot', '9', '9', '9', 'enter',
+                           'bs', 'bs', 'bs', '1', 'enter', 'tab', 'enter', *(['bs'] * 5), 'dot', 'q', *str(port), 'enter', 'tab', 'enter'])
         return steps + ' 4000:esc', [], 'nnnix'
 
     assert run(folder, join(), '', setup=keyboard)
@@ -127,8 +127,8 @@ def server_form(folder):
         # select the port, deliberately correct its last digit and connect.
         p = str(port)
         conf.write_text(f'bad {p[:-1]}{(int(p[-1]) + 1) % 10} willow\n')
-        commands = ['1', '2', '7', 'hold3', 'hold2', 'hold3', 'hold2', 'hold3', '1',
-                    'hold1', '5', 'hold1', '2', p[-1] if p[-1] != '0' else 'hold2', 'hold1', '5']
+        commands = ['3', '1', '2', '7', 'hold3', 'hold2', 'hold3', 'hold2', 'hold3', '1',
+                    'hold1', '5', '8', '5', 'hold1', '2', p[-1] if p[-1] != '0' else 'hold2', 'hold1', '5', '8', '5']
         steps, end = keypad(100, commands)
         return steps + f' {end + 1000}:esc', [], 'willow'
 
@@ -157,7 +157,7 @@ def server_form(folder):
         no_connect('100:shot ' + cancel, [])
         rest = keys(160, [*(['bs'] * len(str(p))), '0', 'enter', 'bs',
                           '6', '5', '5', '3', '6', 'enter', *(['bs'] * 5), '1', '2', '3', '4', '5', '6', 'enter'])
-        no_connect('100:tab ' + rest + ' 2600:shot 2700:esc', [])
+        no_connect('60:up 100:enter ' + rest + ' 2600:shot 2700:esc 2800:esc', [])
         try:
             server.accept()[0].close()
         except BlockingIOError:
@@ -167,18 +167,20 @@ def server_form(folder):
         assert conf.read_text() == before
         assert (folder / '000100.pbm').read_bytes() != (folder / '002600.pbm').read_bytes()
 
-    # Check the actual LCD rather than inferring mode from submitted text:
-    # holding 1 highlights the action row, and a one-shot action clears it.
-    no_connect('100:shot 200:+pad1 800:-pad1 850:shot 950:pad7 1100:shot 1200:esc', [])
+    # A digit opens the field editor without modifying it. Cancelling a
+    # typed change restores exactly the original displayed IP and port.
+    no_connect('100:shot 200:dy=-24 230:shot 280:pad7 360:shot 450:pad4 580:shot '
+               '650:esc 740:shot 840:esc', [])
     rows = [(folder / f'{ms:06}.pbm').read_text().splitlines()[2:]
-            for ms in (100, 850, 1100)]
+            for ms in (100, 230, 360, 580, 740)]
     assert rows[0][7].count('1') > 100, 'missing inverse title strip'
-    for y in (48, 56):
-        assert rows[0][y].count('0') > 100
-        assert rows[1][y].count('1') > 100, 'action row did not light up'
-        assert rows[2][y].count('0') > 100, 'action row did not reset'
-    assert rows[0][8:24] == rows[1][8:24]
-    assert rows[0][8:24] != rows[2][8:24], 'switch field did not move the field arrow'
+    assert rows[1][:8] != rows[2][:8], 'digit did not open another screen'
+    assert [r[36:127] for r in rows[1][9:14]] == [r[36:127] for r in rows[2][17:22]], \
+        'the number used to open the editor entered the draft'
+    assert rows[2][16:24] != rows[3][16:24], 'the draft did not change'
+    assert rows[1][8:24] == rows[4][8:24], 'cancellation changed a field'
+    no_connect('100:shot 200:dy=-16 260:mouse 330:shot 460:esc 600:esc', [])
+    assert (folder / '000100.pbm').read_bytes() != (folder / '000330.pbm').read_bytes()
 
     conf.unlink()
     no_connect('', ['-a', '1'], 2)
@@ -210,7 +212,7 @@ def remembered_endpoint(folder):
         assert result.returncode == rc, (result.stdout, result.stderr)
 
     def enter_port(port, existing='25565'):
-        keys = ['tab', *(['bs'] * len(existing)), *str(port), 'enter']
+        keys = ['up', 'enter', *(['bs'] * len(existing)), *str(port), 'enter', 'down', 'enter']
         return ' '.join(f'{200 + i*80}:{key}' for i, key in enumerate(keys))
 
     def page(when):
@@ -235,8 +237,8 @@ def remembered_endpoint(folder):
         assert saved.stat().st_ino == old.st_ino and saved.stat().st_mtime_ns == old.st_mtime_ns
         assert page(100) == page(1700), 'next form did not prefill the last submitted endpoint'
 
-        run_form('100:tab 200:bs 300:esc')
-        run_form('100:tab 200:2 300:enter 500:esc')
+        run_form('100:up 160:enter 200:bs 300:esc 450:esc')
+        run_form('100:up 200:2 260:2 300:enter 500:esc 600:esc')
         run_form('', ['127.0.0.1', str(new)], rc=1)
         assert saved.read_bytes() == value and saved.stat().st_mtime_ns == old.st_mtime_ns
 
@@ -263,7 +265,7 @@ def retry_connection(folder):
         conf.write_text(f'127.0.0.1 {bad_port} willow\n')
 
         def repair(port):
-            edits = ['tab', *(['bs'] * len(bad_port)), *str(port), 'enter']
+            edits = ['up', 'enter', *(['bs'] * len(bad_port)), *str(port), 'enter', 'down', 'enter']
             steps = '100:shot 200:enter 320:shot ' + ' '.join(f'{440 + 80*i}:{k}' for i, k in enumerate(edits))
             return steps + ' 2200:esc', [], 'willow'
 

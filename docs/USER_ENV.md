@@ -882,14 +882,17 @@ fields available to retry or edit.
 
 | Action | Keyboard | Board keypad |
 | --- | --- | --- |
-| Enter a character | Type digits or dots | Tap 1–9; hold 2 for 0, 3 for a dot |
+| Select a row | Tab, Up/Down | 2/8 |
+| Open IPv4 or Port editor | Enter on the field, or click the field | 5 on the field |
+| Enter a character | Type digits or dots in the editor | Tap 1–9; hold 2 for 0, 3 for a dot in IPv4 |
 | Delete the last character | Backspace | Hold 1, then 2 |
-| Switch IP/port field | Tab | Hold 1, then 7 |
-| Connect | Enter | Hold 1, then 5: advances from IP to port, then connects from the port field |
-| Cancel | Esc | Hold 1, then 9 (tap 1 to interrupt a connection in progress) |
+| Keep or discard the draft | Enter or Esc | Hold 1, then 5 or 9 |
+| Connect | Enter on Connect, or click Connect | 5 on Connect |
+| Leave the form | Esc | 9 (tap 1 to interrupt a connection in progress) |
 
-The pad recognizes a hold after 500 ms and applies it on release. Holding 1
-again dismisses the action mode without changing the text.
+A keypad number used to open a field never enters that number. Edits take
+effect only on confirmation. The pad recognizes a hold after 500 ms and
+applies it on release.
 
 From a shell you can also specify the server directly and skip the screen:
 

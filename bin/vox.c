@@ -1184,7 +1184,13 @@ static void server_page(int i, const char *left, const char *right)
 {
     memset(rx, 0, sizeof rx);
     game_page_text(rx, right ? 4 : -1, left, !i);
-    if (right) game_page_text(rx, 36, right, 0);
+    if (right) {
+        game_page_text(rx, 36, right, 0);
+        if (left[0] == '>' && !left[1]) {
+            for (unsigned x = 0; x < GAME_W; ++x) rx[x] |= 0x81;
+            rx[0] = rx[GAME_W - 1] = 0xff;
+        }
+    }
     if (!i || (i >= 6 && game_pad_actions()))
         for (unsigned x = 0; x < GAME_W; ++x) rx[x] ^= 255;
     game_write_page(i, rx);
@@ -1193,52 +1199,121 @@ static void server_page(int i, const char *left, const char *right)
 static void server_form(const char *ip, const char *port, int field, const char *error)
 {
     server_page(0, "VOX SERVER", 0);
-    server_page(1, field ? " IPv4" : ">IPv4", ip);
-    server_page(2, field ? ">PORT" : " PORT", port);
+    server_page(1, field == 0 ? ">IPv4" : " IPv4", ip);
+    server_page(2, field == 1 ? ">PORT" : " PORT", port);
     server_page(3, error ? error : "", 0);
-    const char *hint = "1-9 HOLD 2=0 3=.\0HOLD 1 MENU\0" "2 DEL 5 GO\0" "7 TAB 9 BACK";
-    for (int i = 4; i < 8; ++i) {
-        server_page(i, hint, 0);
-        hint += strlen(hint) + 1;
-    }
+    server_page(4, field == 2 ? "> CONNECT <" : "CONNECT", 0);
+    server_page(5, "", 0);
+    server_page(6, "2/8 SELECT  5 OPEN", 0);
+    server_page(7, "CLICK A FIELD / 9 BACK", 0);
 }
 
-/* Show the address before opening a socket. Keyboard edits text; the
- * board's nine-key pad can also build either field one character at a time. */
+/* Keep the draft separate: a field only changes when its editor confirms.
+ * Reuse Vox's page buffer and keypad handler rather than holding another
+ * framebuffer or task stack just for an address field. */
 __attribute__((noinline))
-static int server_edit(char ip[17], char port[7], struct nn_sockaddr *addr, const char *error)
+static void server_popup(char *value, int port)
 {
-    int field = 0;
+    char draft[17];
+    const char *error = "";
+    unsigned len = (unsigned)strlen(value);
+    memcpy(draft, value, len + 1);
     game_typing(1);
-    server_form(ip, port, field, error);
+    server_page(0, port ? "EDIT PORT" : "EDIT IPv4", 0);
+    server_page(1, "", 0);
+    server_page(4, port ? "1-9 / HOLD 2 = 0" : "1-9 / HOLD 2=0  3=.", 0);
+    server_page(5, "HOLD 1 FOR ACTIONS", 0);
     for (;;) {
-        sys_sleep(20);
-        game_pressed();
         char typed[32];
-        int n = game_typed(typed, sizeof typed);
-        if (!n) continue;
+        server_page(2, ">", draft);
+        server_page(3, error, 0);
+        server_page(6, "2 DEL   5 OK", 0);
+        server_page(7, "9 CANCEL", 0);
+        int n;
+        do {
+            sys_sleep(20);
+            game_pressed();
+            n = game_typed(typed, sizeof typed);
+        } while (!n);
         for (int i = 0; i < n; ++i) {
             int c = typed[i];
             if (!c) continue;
-            error = 0;
-            if (c == 27) return 1;
-            if (c == '\r') c = field ? '\n' : '\t';
-            if (c == '\n') {
-                if (parse_ip(ip, addr->ip)) { field = 0; error = "INVALID IPv4"; }
-                else if (!(addr->port = (uint16_t)parse_port(port))) { field = 1; error = "PORT: 1-65535"; }
-                else { game_typing(0); return 0; }
+            error = "";
+            if (c == 27) return;
+            if (c == '\r' || c == '\n' || c == '\t') {
+                uint8_t addr[4];
+                if (port ? parse_port(draft) != 0 : !parse_ip(draft, addr)) {
+                    memcpy(value, draft, len + 1);
+                    return;
+                }
+                error = port ? "PORT: 1-65535" : "INVALID IPv4";
                 break;
             }
-            if (c == '\t') { field ^= 1; continue; }
-            char *s = field ? port : ip;
-            unsigned len = (unsigned)strlen(s);
-            if (c == '\b' && len) s[len - 1] = 0;
-            else if (textedit_accept(field ? TE_NUMBER : TE_IPV4, c) && len <= (field ? 5u : 15u)) {
-                s[len] = (char)c;
-                s[len + 1] = 0;
+            if (c == '\b' && len) draft[--len] = 0;
+            else if (textedit_accept(port ? TE_NUMBER : TE_IPV4, c) && len < (port ? 6u : 16u)) {
+                draft[len++] = (char)c;
+                draft[len] = 0;
             }
         }
-        server_form(ip, port, field, error);
+    }
+}
+
+static int server_row(int y)
+{
+    return y < 8 || y >= 40 ? -1 : y < 16 ? 0 : y < 24 ? 1 : y >= 32 ? 2 : -1;
+}
+
+__attribute__((noinline))
+static int server_edit(char ip[17], char port[7], struct nn_sockaddr *addr, const char *error)
+{
+    int field = *ip ? 2 : 0, y = field == 2 ? 36 : 12;
+    game_mouse_dy();
+    game_typing(GAME_TYPE_SERVER);
+    server_form(ip, port, field, error);
+    for (;;) {
+        sys_sleep(20);
+        unsigned pressed = game_pressed();
+        int dy = game_mouse_dy(), click = (pressed & GAME_A) && (game_mouse_buttons() & NN_MOUSE_LEFT);
+        if (dy) {
+            y += dy;
+            if (y < 0) y = 0;
+            if (y > 63) y = 63;
+        }
+        int row = server_row(y);
+        if (dy && row >= 0 && row != field) {
+            field = row;
+            server_form(ip, port, field, error);
+        }
+        char typed[32];
+        int n = game_typed(typed, sizeof typed);
+        if (click && row >= 0) {
+            field = row;
+            typed[0] = '\r';
+            n = 1;
+        }
+        for (int i = 0; i < n; ++i) {
+            int c = typed[i];
+            if (c == 27) { game_typing(0); return 1; }
+            error = 0;
+            if (c == '\t' || c == '\v') field = (field + (c == '\t' ? 1 : 2)) % 3;
+            else if (c == '\r' || c == '\n' || (unsigned)(c - '0') <= 9u) {
+                if ((unsigned)(c - '0') <= 9u && field == 2) field = 0;
+                if (field == 2) {
+                    if (parse_ip(ip, addr->ip)) { field = 0; error = "INVALID IPv4"; }
+                    else if (!(addr->port = (uint16_t)parse_port(port))) { field = 1; error = "PORT: 1-65535"; }
+                    else { game_typing(0); return 0; }
+                } else {
+                    server_popup(field ? port : ip, field != 0);
+                    game_mouse_dy();
+                    game_typing(GAME_TYPE_SERVER);
+                    break;                         /* discard the key that opened it */
+                }
+            }
+        }
+        if (n) {
+            y = field == 0 ? 12 : field == 1 ? 20 : 36;
+            server_form(ip, port, field, error);
+        }
     }
 }
 

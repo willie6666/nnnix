@@ -8,6 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
@@ -100,6 +101,26 @@ for added in (True, False):
         nnshare.undo(plan)
         check((('ip', 'link', 'set', 'eth9', 'down') in calls) == (not was_up), 'restore link state')
         check(any(c[:3] == ('ip', 'addr', 'del') for c in calls) == added, 'remove only our address')
+
+# A timed-out stop must not wait forever on the lock or touch live settings.
+with patch.object(nnshare, 'load_state', return_value=state), \
+     patch.object(nnshare, 'is_server', return_value=True), \
+     patch.object(nnshare.os, 'pidfd_open', return_value=99), \
+     patch.object(nnshare.os, 'close') as close, \
+     patch.object(nnshare.signal, 'pidfd_send_signal') as kill, \
+     patch.object(nnshare.select, 'select', return_value=([], [], [])), \
+     patch.object(nnshare, 'take_lock') as lock, patch.object(nnshare, 'tidy') as tidy:
+    check(nnshare.stop_sharing() == 1, 'off reports timeout instead of hanging')
+    check(kill.call_count == 1 and close.call_count == 1, 'off signals and closes PID fd')
+    check(not lock.called and not tidy.called, 'timeout leaves live server cleanup alone')
+
+with patch.object(nnshare, 'load_state', side_effect=[state, dict(state, token='new')]), \
+     patch.object(nnshare, 'is_server', return_value=False), \
+     patch.object(nnshare, 'server_running', return_value=False), \
+     patch.object(nnshare, 'take_lock', return_value=99) as lock, \
+     patch.object(nnshare.os, 'close'), patch.object(nnshare, 'tidy') as tidy:
+    check(nnshare.stop_sharing() == 1, 'off does not act on a replacement server')
+    check(lock.call_args.args == () and not tidy.called, 'lock is nonblocking and replacement is not cleaned')
 
 print(f'test_nnshare: {checks} checks, {failures} failed')
 sys.exit(1 if failures else 0)

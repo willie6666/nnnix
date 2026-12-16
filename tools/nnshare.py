@@ -507,17 +507,27 @@ def stop_sharing():
             try:
                 if is_server(state):                    # checked again: the pidfd now pins the process
                     signal.pidfd_send_signal(pidfd, signal.SIGTERM)
-                    select.select([pidfd], [], [], 10)  # readable once it has ended
+                    ready, _, _ = select.select([pidfd], [], [], 10)
+                    if not ready:
+                        print('nnshare: server is still stopping; retry "off" to check or finish cleanup')
+                        return 1
             finally:
                 os.close(pidfd)
     elif server_running():
         print(f'nnshare: pid {state.get("pid")} holds the lock but is not the server the state names; '
               f'not signalling it (see {LOCK}, {STATE})')
         return 1
-    lock = take_lock(blocking=True)                     # once the server has undone everything
+    lock = take_lock()
+    if lock is None:
+        print('nnshare: another nnshare is starting or stopping; retry "off"')
+        return 1
     try:
-        if load_state():                                # it could not tidy up itself
-            failed = tidy(state)
+        pending = load_state()                          # after taking the lock, never use stale state
+        if pending:
+            if any(pending.get(key) != state.get(key) for key in ('pid', 'start', 'token')):
+                print('nnshare: server changed while stopping; retry "off"')
+                return 1
+            failed = tidy(pending)
             if failed:
                 print('nnshare: could not undo: ' + '; '.join(failed))
                 return 1
@@ -525,7 +535,8 @@ def stop_sharing():
             return 0
     finally:
         os.close(lock)
-    print(LOG.read_text().strip().splitlines()[-1] if LOG.exists() else 'nnshare: off')
+    lines = LOG.read_text().strip().splitlines() if LOG.exists() else []
+    print(lines[-1] if lines else 'nnshare: off')
     return 0
 
 

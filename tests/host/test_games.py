@@ -485,20 +485,35 @@ for i in range(225):
     (huge / f'track-{i:03}.nns').touch()
 order = [entry.name for entry in os.scandir(huge)]
 target = order[220]
-down = sorted(order[192:]).index(target) + 2  # Up, Previous, then the last page
-controls = ['down', 'enter', 'down', 'down', 'enter', 'down', 'down', 'enter']
+down = sorted(order[192:]).index(target) + 1  # Up, then the files on the last page
+controls = ['pad9', 'pad9', 'pad9']
 steps = [f'{100 * (i + 1)}:{key}'
          for i, key in enumerate(controls + ['down'] * down + ['enter'])]
 r = pick_cmd(*steps, args=['-0', '-f', '/huge'])
 check((r.returncode, r.stdout) == (0, f'/huge/{target}\0'.encode()),
       f'picker can select a file beyond the old cap: {r}')
 
-controls = ['down', 'enter', 'down', 'enter', 'down', 'down', 'enter']
+controls = ['pad9', 'pad3', 'down', 'enter']
 steps = [f'{100 * (i + 1)}:{key}' for i, key in enumerate(controls)]
 r = pick_cmd(*steps, args=['-0', '-f', '/huge'])
 first = sorted(order[:64])[0]
 check((r.returncode, r.stdout) == (0, f'/huge/{first}\0'.encode()),
       f'picker Previous page returns to the first page: {r}')
+
+# A mouse click on the bottom-right button advances without selecting a file row.
+mouse_next = ('100:dy=112', '160:dx=127', '220:dx=70', '300:mouse')
+r = pick_cmd(*mouse_next, '480:down', '570:enter', args=['-0', '-f', '/huge'])
+second = sorted(order[64:128])[0]
+check((r.returncode, r.stdout) == (0, f'/huge/{second}\0'.encode()),
+      f'picker footer Next click opens the second page: {r}')
+r = pick_cmd(*mouse_next, '400:dx=-127', '470:dx=-127', '550:dx=-65',
+             '650:mouse', '820:down', '900:enter', args=['-0', '-f', '/huge'])
+check((r.returncode, r.stdout) == (0, f'/huge/{first}\0'.encode()),
+      f'picker footer Previous click returns to first page: {r}')
+
+r = pick_cmd(*mouse_next, '480:enter', args=['-0', '--flat', '/usb/video'])
+check((r.returncode, r.stdout) == (0, b'/usb/video/Clip.NnV\0'),
+      f'picker has no active footer page button for a single page: {r}')
 
 directories = pickerboard / 'directories'
 directories.mkdir()
@@ -506,8 +521,8 @@ for i in range(67):
     (directories / f'dir-{i:03}').mkdir()
 parent_order = [entry.name for entry in os.scandir(directories)]
 later = sorted(parent_order[64:])[0]
-controls = ['down', 'down', 'enter',           # Next page
-            'down', 'down', 'down', 'enter',   # child on page 2
+controls = ['pad9',                           # Next page
+            'down', 'down', 'enter',           # child on page 2
             'left', 'enter', 'enter']          # up, same child, This folder
 steps = [f'{100 * (i + 1)}:{key}' for i, key in enumerate(controls)]
 r = pick_cmd(*steps, args=['-0', '-d', '/directories'])

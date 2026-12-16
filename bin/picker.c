@@ -159,8 +159,8 @@ __attribute__((noinline)) static int browse(void)
     unsigned here = !opener && mode != FILES;
     menu_mouse_start();
     while (result == -2) {
-        unsigned fixed = here + (!flat && !!dir[1]), prev = !!page_first && !picks_error;
-        unsigned extra = fixed + prev + page_more, n = extra + picks_n;
+        unsigned fixed = here + (!flat && !!dir[1]), prev = !!page_first;
+        unsigned n = fixed + picks_n;
         unsigned pressed = game_pressed(), go = 0;
         int step = pressed & GAME_UP ? -1 : pressed & GAME_DOWN ? 1 : 0;
         if (pressed & GAME_PAGE) step += 4;
@@ -178,14 +178,16 @@ __attribute__((noinline)) static int browse(void)
         }
         int back = (pressed & GAME_LEFT) || (mouse & NN_MOUSE_RIGHT);
         if (pressed & GAME_QUIT || (back && flat) || (mouse & NN_MOUSE_RIGHT && !dir[1])) break;
+        int footer = (mouse & NN_MOUSE_LEFT) && my >= 56 * 4;
         if (back && dir[1]) go = 1;
+        else if (prev && ((pressed & GAME_LOUDER) || (footer && mx < 40 * 4))) go = 3;  /* keypad 3 */
+        else if (page_more && ((pressed & GAME_QUIETER) || (footer && mx >= 88 * 4))) go = 4;  /* keypad 9 */
         else if ((pressed & GAME_A) && n) {
             if (here && sel == 0) {                                     /* this folder */
                 if (!picks_error) result = 1;
             } else if (sel < fixed) go = 1;
-            else if (sel < extra) go = prev && sel == fixed ? 3 : 4;
             else {
-                const char *e = picks + pick_at[sel - extra];
+                const char *e = picks + pick_at[sel - fixed];
                 if (opener && *e != NN_TYPE_DIR && !media_app(e + 1)) say("OPEN .NNV .NNS .TXT", 1500u);
                 else if (strlen(dir) + strlen(e + 1) + 1 + !!dir[1] > NN_PATH_MAX) say("THE PATH IS TOO LONG", 1500u);
                 else {
@@ -216,7 +218,7 @@ __attribute__((noinline)) static int browse(void)
             picks_load();
             sel = top = 0;
             for (unsigned i = 0; i < picks_n && *was; ++i)       /* back on the folder left */
-                if (!strcmp(picks + pick_at[i] + 1, was)) sel = here + !!dir[1] + !!page_first + page_more + i;
+                if (!strcmp(picks + pick_at[i] + 1, was)) sel = here + !!dir[1] + i;
             top = follow_row(top, sel, 4);
             continue;
         }
@@ -229,24 +231,26 @@ __attribute__((noinline)) static int browse(void)
             unsigned i = top + r;
             if (here && i == 0) menu_row(0, sel == 0, ICON_HERE, "This folder", "Pick");
             else if (i < fixed) menu_row((int)r, sel == i, ICON_UP, "..", "Up");
-            else if (i < extra) menu_row((int)r, sel == i, ICON_HERE,
-                                          prev && i == fixed ? "Previous page" : "Next page", ">");
             else {
-                const char *e = picks + pick_at[i - extra];
+                const char *e = picks + pick_at[i - fixed];
                 menu_row((int)r, sel == i, *e == NN_TYPE_DIR ? ICON_FOLDER : ICON_FILE, fit(cut2, e + 1, 14, 0),
                          *e == NN_TYPE_DIR ? ">" : opener ? "Open" : "Pick");
             }
         }
         if (picks_error) {
             error_note(cut2, picks_error);
-            game_text(13, 12 + 11 * (int)(extra - top) + 3, cut2);
-        } else if (!picks_n) game_text(13, 12 + 11 * (int)(extra - top) + 3, "NO MATCHING ENTRIES");
+            game_text(13, 12 + 11 * (int)(fixed - top) + 3, cut2);
+        } else if (!picks_n) game_text(13, 12 + 11 * (int)(fixed - top) + 3, "NO MATCHING ENTRIES");
         menu_scroll(top, n, 4, 12, 44);
-        menu_footer(flat && sel >= extra ? (n ? "5 OPEN   1 BACK" : "1 BACK") :
-                    !n ? "1 CANCEL" : sel < extra ?
-                    (here && !sel ? "5 PICK THIS   1 CANCEL" :
-                     sel < fixed ? "5 GO UP   1 CANCEL" : "5 PAGE   1 CANCEL") :
-                    picks[pick_at[sel - extra]] == NN_TYPE_DIR || opener ? "5 OPEN   4 UP   1 CANCEL" : "5 PICK   4 UP   1 CANCEL");
+        if (prev || page_more) {
+            menu_footer("1 BACK");
+            if (prev) { game_text(3, 58, "3 PREV"); game_fill(39, 57, 1, 6, 1); }
+            if (page_more) { game_text(101, 58, "9 NEXT"); game_fill(88, 57, 1, 6, 1); }
+        } else menu_footer(flat ? (n ? "5 OPEN   1 BACK" : "1 BACK") :
+                           !n ? "1 CANCEL" : sel < fixed ?
+                           (here && !sel ? "5 PICK THIS   1 CANCEL" : "5 GO UP   1 CANCEL") :
+                           picks[pick_at[sel - fixed]] == NN_TYPE_DIR || opener ?
+                               "5 OPEN   4 UP   1 CANCEL" : "5 PICK   4 UP   1 CANCEL");
         gray_show();
     }
     picks_free();

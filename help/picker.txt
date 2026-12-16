@@ -6,7 +6,7 @@ Left-click or press 5 to open a folder or select a file. This folder selects the
 
 Prints the absolute path (newline, or NUL with -0). Cancel prints nothing.
 
-For large folders, use Next page and Previous page. The picker adjusts page size to available RAM. Each page is sorted; the pages follow directory order.
+Large folders show 3 PREV and 9 NEXT at the bottom only when another page exists. Use the keypad or click either visible button. The picker adjusts page size to available RAM. Each page is sorted; the pages follow directory order.
 
 --flat lists only files directly inside the given directory, without navigation to other directories.
 

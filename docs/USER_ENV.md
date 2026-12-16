@@ -1004,7 +1004,8 @@ picker -d /usb                 # select a folder
 
 Left-click a row or press 5 to open it. **This folder** selects the current
 folder when the mode allows it. Right-click goes up, or cancels at the root;
-1 or Esc cancels anywhere. The wheel scrolls only if a scrollbar is visible.
+1 or Esc cancels anywhere. The wheel scrolls only if a scrollbar is visible. For large folders,
+use keypad 3/9 or click the PREV/NEXT buttons at the bottom when shown.
 
 A selection prints its absolute path without opening or changing the file.
 Cancelling prints nothing. Programs can use the

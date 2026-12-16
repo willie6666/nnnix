@@ -134,12 +134,13 @@ class ShellTests(unittest.TestCase):
         self.file('usr/share/help/tail.txt', 'Last lines help\n')
         dest = self.root / 'output'
         opts = ('--children', '--trace-exec', '--fs-root', str(self.root))
-        out = self.run_shell(f'help\nhelp tail\nhead | tail -n 1\n/bin/tail -n 2 > {dest}\necho status=$?', *opts)
+        out = self.run_shell(f'help\nhelp tail\nhead | tail -n 1\n/bin/tail -n 2 > {dest}\n/bin/./tail -n 3\necho status=$?', *opts)
         self.assertIn('head tail', out)
         self.assertIn('Last lines help', out)
         self.assertIn('exec: </bin/head> <head>', out)
         self.assertIn('exec: </bin/head> <tail> <-n> <1>', out)
         self.assertIn('exec: </bin/head> </bin/tail> <-n> <2>', out)
+        self.assertIn('exec: </bin/head> </bin/./tail> <-n> <3>', out)
         self.assertIn('status=0', out)
         self.assertEqual(dest.read_text(), 'child')
 

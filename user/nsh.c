@@ -9,6 +9,7 @@
 #include "../lib/fmt.h"
 #include "../lib/string.h"
 #include "../lib/sys.h"
+#include "../lib/savefile.h"
 #include "../kernel/task.h"          /* struct task_info layout */
 #include "../kernel/kmem.h"          /* struct kmem_stats layout */
 
@@ -562,6 +563,16 @@ static int job_command(struct shell *s, int argc, char **argv)
     return rc;
 }
 
+/* Only alias a missing invocation whose basename still selects tail mode. */
+__attribute__((noinline)) static int tail_alias(const char *path)
+{
+    const char *name = path;
+    for (const char *p = path; *p; ++p) if (*p == '/') name = p + 1;
+    if (strcmp(name, "tail")) return 0;
+    char abs[NN_PATH_MAX];
+    return !nn_normalize(path, abs) && !strcmp(abs, "/bin/tail");
+}
+
 /* A loaded program: NAME is /bin/NAME, a name with a '/' is a path. Fills buf
  * (NN_PATH_MAX) and returns it, or 0 if there is no such file. */
 static const char *program_path(const char *name, char *buf)
@@ -578,7 +589,7 @@ static const char *program_path(const char *name, char *buf)
     int e = sys_stat(buf, &st);
     /* Prefer a real /bin/tail. Do not hide a different path, directory or
      * filesystem error, and keep the original argv[0] for the shared NXE. */
-    if (e == SYS_ENOENT && !strcmp(buf, "/bin/tail")) {
+    if (e == SYS_ENOENT && tail_alias(buf)) {
         strcpy(buf, "/bin/head");
         e = sys_stat(buf, &st);
     }

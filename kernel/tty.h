@@ -43,6 +43,8 @@ struct tty {
 extern volatile uint32_t tty_idle_logout_s;
 
 void tty_init(struct tty *t, const struct tty_ops *ops, void *ctx);
+/* Explain a keypad editor startup failure without changing the command. */
+void tty_keypad_unavailable(struct tty *t);
 void tty_edit_replace(struct tty *t, const char *s, unsigned n); /* one printable NUL record, no Enter */
 int  tty_read(struct tty *t, char *buf, size_t n);    /* bytes; 0 at end of file; -EINTR on Ctrl-C */
 void tty_write(struct tty *t, const char *s, size_t n);   /* "\n" becomes "\r\n" */

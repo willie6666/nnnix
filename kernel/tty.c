@@ -132,6 +132,15 @@ interrupted:
     return -EINTR;
 }
 
+void tty_keypad_unavailable(struct tty *t)
+{
+    static const char notice[] = "\r\nKeypad editor unavailable\r\nnnnix$ ";
+    mutex_lock(&t->wlock);
+    t->ops->write(t->ctx, notice, sizeof notice - 1);
+    if (!t->ed.done && t->ed.len) t->ops->write(t->ctx, t->line, t->ed.len);
+    mutex_unlock(&t->wlock);
+}
+
 void tty_edit_replace(struct tty *t, const char *s, unsigned n)
 {
     if (!n || n > t->ed.cap || s[n - 1]) return;

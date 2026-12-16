@@ -49,6 +49,15 @@ int main(void)
     CHECK(!memcmp(buf, "hi\n", 3));
     CHECK_EQ_INT(tty.reading, 0);
 
+    setup("\n");
+    ledit_feed(&tty.ed, 'o');
+    ledit_feed(&tty.ed, 'k');
+    tty_keypad_unavailable(&tty);
+    CHECK(strstr(output, "Keypad editor unavailable\r\nnnnix$ ok"));
+    CHECK_EQ_INT(tty.ed.len, 2);
+    CHECK_EQ_INT(tty_read(&tty, buf, sizeof buf), 3);
+    CHECK(!memcmp(buf, "ok\n", 3));
+
     setup("junk\x03" "ok\n");
     CHECK_EQ_INT(tty_read(&tty, buf, sizeof buf), -EINTR);
     CHECK_EQ_INT(tty.ed.len, 0);

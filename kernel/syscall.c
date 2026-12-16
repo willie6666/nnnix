@@ -42,7 +42,7 @@ static int32_t sys_write_k(int32_t fd, const char *buf, uint32_t len)
 __attribute__((noinline)) static void tty_keypad(struct tty *t, char *buf)
 {
     int ends[2], status;
-    if (vfs_pipe(ends)) return;
+    if (vfs_pipe(ends)) { tty_keypad_unavailable(t); return; }
     unsigned n = t->ed.done ? 0 : t->ed.len;
     if (n) memcpy(buf, t->line, n);
     buf[n] = 0;
@@ -57,6 +57,7 @@ __attribute__((noinline)) static void tty_keypad(struct tty *t, char *buf)
         if (got > 0) tty_edit_replace(t, buf, (unsigned)got);
     }
     vfs_close(ends[0]);
+    if (pid < 0) tty_keypad_unavailable(t);
 }
 
 static int32_t sys_read_k(int32_t fd, char *buf, uint32_t len)

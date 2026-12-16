@@ -754,6 +754,9 @@ use per stack size, also of tasks that have ended.
   damage. Moves of ordinary files between directories can still copy
   and remove the source after a successful copy. This is not atomic
   replacement: the graphical editor uses a recoverable two-rename transaction instead.
+  In the Standard firmware's emergency rescue prompt, native rename still
+  works, but copy-fallback moves require the regular shell. At a rescue
+  prompt use cp, verify the destination, and remove the source separately.
 - `cp` refuses to copy a file onto itself, also under another name (`./x`,
   `../dir/x`, or a different case on `/usb`); `mv` onto itself does nothing.
   It copies plain files only: a directory or a device as the source is

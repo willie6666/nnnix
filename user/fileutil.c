@@ -198,6 +198,7 @@ int cmd_cp(int argc, char **argv)
     return copy_file("cp", argv[1], argv[2]);
 }
 
+#if !defined(NNNIX_COMPACT) || defined(NNNIX_PROGRAM)
 /* Compare the data we can read back, even on devices with short reads. */
 static int read_exact(int fd, char *buf, unsigned n)
 {
@@ -288,6 +289,8 @@ static int copy_move(const char *source, const char *target)
     return e;
 }
 
+#endif
+
 int cmd_mv(int argc, char **argv)
 {
     if (argc != 3) { printf("usage: mv SOURCE DEST\n"); return 1; }
@@ -296,10 +299,12 @@ int cmd_mv(int argc, char **argv)
     if (!to) return fail("mv", argv[2], SYS_ENAMETOOLONG);
     if (same_file(argv[1], to)) return 0;           /* moving a file onto itself: nothing to do */
     int e = sys_rename(argv[1], to);
+#if !defined(NNNIX_COMPACT) || defined(NNNIX_PROGRAM)
     if (e == SYS_EXDEV || e == SYS_ENOSYS) {
         e = copy_move(argv[1], to);
         if (e == SYS_EINTR) return 130;
     }
+#endif
     return e ? fail("mv", argv[1], e) : 0;
 }
 

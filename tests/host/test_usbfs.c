@@ -24,7 +24,7 @@ void kfree(void *p) { free(p); }
 void kprintf(const char *fmt, ...) { (void)fmt; }
 void ch376_lock(void) { }
 void ch376_unlock(void) { }
-static int mock_media_event;
+static int mock_media_event, drop_on_open;
 int ch376_media_event(void) { int e = mock_media_event; mock_media_event = 0; return e; }
 static int mounts, chip_mounted = 1;   /* the chip forgets its mount when its power goes */
 static uint8_t enum_fail;              /* a status the listing gives instead (0: none) */
@@ -52,6 +52,7 @@ uint8_t ch376_open(const char *name)
 {
     ++commands;
     enum_at = -1;
+    if (drop_on_open && --drop_on_open == 0) mock_media_event = 1;
     if (fail_open && --fail_open == 0) return CH376_TIMEOUT;
     if (!chip_mounted) return CH376_TIMEOUT;     /* no disk: nothing opens */
     char p[NN_PATH_MAX * 2];
@@ -235,7 +236,13 @@ int main(void)
     CHECK_EQ_INT(usbfs_ops.close(&b), 0);
     CHECK_EQ_INT(usbfs_ops.lseek(&a, 4, SEEK_SET), 4);
     CHECK_EQ_INT(usbfs_ops.close(&a), 0);
-    CHECK_EQ_INT(open_file("/LOG.TXT", O_WRONLY | O_TRUNC, &a), 0);
+    int old_log = find("/LOG.TXT");
+    CHECK_EQ_INT(disk[old_log].size, 4);
+    CHECK_EQ_INT(open_file("/LOG.TXT", O_WRONLY | O_TRUNC, &a), SYS_ENOTSUP);
+    CHECK_EQ_INT(find("/LOG.TXT"), old_log);
+    CHECK_EQ_INT(disk[old_log].size, 4);
+    CHECK_EQ_INT(usbfs_ops.remove(&usb, "/LOG.TXT"), 0);
+    CHECK_EQ_INT(open_file("/LOG.TXT", O_WRONLY | O_TRUNC | O_CREAT, &a), 0);
     CHECK_EQ_INT(usbfs_ops.write(&a, "ABC", 3), 3);
     CHECK_EQ_INT(usbfs_ops.close(&a), 0);
 
@@ -312,7 +319,7 @@ int main(void)
     CHECK_EQ_INT(open_file("/L", O_RDONLY, &a), 0);
     enum_fail = CH376_TIMEOUT;
     CHECK_EQ_INT(usbfs_ops.readdir(&a, &de), SYS_EIO);
-    CHECK_EQ_INT(usbfs_ops.remove(&usb, "/L"), SYS_EIO);
+    CHECK_EQ_INT(usbfs_ops.remove(&usb, "/L"), SYS_EBUSY);
     enum_fail = 0;
     CHECK_EQ_INT(usbfs_ops.readdir(&a, &de), 1);
     CHECK_EQ_INT(usbfs_ops.close(&a), 0);
@@ -494,5 +501,27 @@ int main(void)
     CHECK_EQ_INT(usbfs_remove_regular(&usb, "/L"), SYS_EISDIR);
     CHECK_EQ_INT(usbfs_remove_regular(&usb, "/REN.TXT"), 0);
     CHECK_EQ_INT(find("/REN.TXT"), -1);
+    CHECK_EQ_INT(usbfs_ops.mkdir(&usb, "/EMPTY"), 0);
+    CHECK_EQ_INT(open_file("/EMPTY.Z", O_WRONLY | O_CREAT, &a), 0);
+    CHECK_EQ_INT(usbfs_ops.close(&a), 0);
+    CHECK_EQ_INT(open_file("/EMPTY.Z", O_WRONLY | O_TRUNC, &a), 0);
+    CHECK_EQ_INT(usbfs_ops.close(&a), 0);
+    drop_on_open = 2; /* reopen after type check */
+    int old_mounts = mounts;
+    CHECK_EQ_INT(usbfs_ops.remove(&usb, "/EMPTY.Z"), SYS_EIO);
+    CHECK(find("/EMPTY.Z") >= 0);
+    CHECK_EQ_INT(mounts, old_mounts);
+    drop_on_open = 3; /* after type and emptiness checks */
+    CHECK_EQ_INT(usbfs_ops.remove(&usb, "/EMPTY"), SYS_EIO);
+    CHECK(find("/EMPTY") >= 0);
+    CHECK_EQ_INT(mounts, old_mounts + 1);
+    drop_on_open = 2; /* parent lookup after existence check */
+    CHECK_EQ_INT(usbfs_ops.mkdir(&usb, "/NOSWAP"), SYS_EIO);
+    CHECK_EQ_INT(find("/NOSWAP"), -1);
+    CHECK_EQ_INT(mounts, old_mounts + 2);
+    drop_on_open = 2;
+    CHECK_EQ_INT(open_file("/NOSWAP.TXT", O_WRONLY | O_CREAT, &a), SYS_EIO);
+    CHECK_EQ_INT(find("/NOSWAP.TXT"), -1);
+    CHECK_EQ_INT(mounts, old_mounts + 3);
     return check_summary("test_usbfs");
 }

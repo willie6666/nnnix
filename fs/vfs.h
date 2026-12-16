@@ -71,6 +71,7 @@ int vfs_readdir(int fd, struct nn_dirent *d);
 int vfs_stat(const char *path, struct nn_stat *st);
 int vfs_mkdir(const char *path);
 int vfs_fileguard(const char *path, struct nn_fileguard *g);
+int vfs_replacefile(const char *path, struct nn_fileguard *g, const struct nn_filedata *req);
 int vfs_mutate(const char *path, const char *to, const struct nn_mutation *req);
 int vfs_unlink(const char *path);
 int vfs_rename(const char *from, const char *to);

@@ -58,6 +58,7 @@ enum {
     SYS_AUDIOGAIN = 46, /* audiogain(fd, 0..256): writable PCM/ADPCM device */
     SYS_FILEGUARD = 47, /* fileguard(path, struct nn_fileguard *): snapshot for guarded mutation */
     SYS_MUTATE = 48, /* mutate(path, to, const struct nn_mutation *) */
+    SYS_REPLACEFILE = 49, /* replacefile(path, guard, const struct nn_filedata *) */
     SYS_COUNT
 };
 #define SYS_REBOOT_MAGIC 0x1d0cu
@@ -108,10 +109,11 @@ enum { NN_LCD_NORMAL = 0, NN_LCD_ALL_ON = 1, NN_LCD_INVERT = 2, NN_LCD_FAST = 4 
 enum { NN_TYPE_FILE = 1, NN_TYPE_DIR = 2, NN_TYPE_DEV = 3 };
 struct nn_stat { uint32_t size; uint8_t type; };
 /* A short-lived snapshot of one path on a serialized file system. The
- * revision invalidates snapshots after any VFS mutation; media identifies a
+ * revision invalidates snapshots after any mutation of that mount; media identifies a
  * USB mount instance within this boot (zero for littlefs), not a hardware ID.
  * A directory guard is accepted only for creating a child. */
 struct nn_fileguard { uint32_t size, revision, media, path_tag; };
+struct nn_filedata { const void *data; uint32_t size; };
 struct nn_mutation { const struct nn_fileguard *guard; unsigned flags; };
 #define NN_MUTATE_NO_JOURNAL 1u  /* refuse USB mutation during editor recovery */
 #define NN_MUTATE_CREATE     2u  /* guard parent; exclusive new file, returns write fd */
@@ -336,6 +338,12 @@ static inline int sys_mutate(const char *path, const char *to, const struct nn_f
 {
     const struct nn_mutation req = { g, flags };
     return NN_SYSCALL3(SYS_MUTATE, (uintptr_t)path, (uintptr_t)to, (uintptr_t)&req);
+}
+/* Guarded atomic littlefs replacement, up to 1024 bytes; refreshes guard on success. */
+static inline int sys_replacefile(const char *path, struct nn_fileguard *g, const void *data, unsigned size)
+{
+    const struct nn_filedata req = { data, size };
+    return NN_SYSCALL3(SYS_REPLACEFILE, (uintptr_t)path, (uintptr_t)g, (uintptr_t)&req);
 }
 static inline int sys_rename(const char *from, const char *to) { return NN_SYSCALL2(SYS_RENAME, (uintptr_t)from, (uintptr_t)to); }
 static inline int sys_chdir(const char *path) { return NN_SYSCALL1(SYS_CHDIR, (uintptr_t)path); }

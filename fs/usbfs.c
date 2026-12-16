@@ -125,8 +125,10 @@ static int status_error(uint8_t s)
  * directory entry, so a failure is kept for that file's close(). */
 static void deactivate(void)
 {
-    if (!current) return;
-    if (ch376_close(current->dirty) != CH376_OK && current->dirty) current->error = SYS_EIO;
+    if (!current || invalidate()) return;
+    uint8_t status = ch376_close(current->dirty);
+    if (invalidate()) return;
+    if (status != CH376_OK && current->dirty) current->error = SYS_EIO;
     current->dirty = 0;
     current = 0;
 }
@@ -187,6 +189,7 @@ static int activate(struct ufile *u)
     if (u->gen != mounted) return SYS_EIO;            /* opened before the chip lost its state */
     if (current == u) return 0;
     deactivate();
+    if (invalidate() || !mounted) return SYS_EIO;
     uint8_t s = walk(u->path, 0);
     if (s != CH376_OK) { invalidate(); return status_error(s); }
     current = u;
@@ -217,21 +220,22 @@ static int u_open(struct mount *m, const char *path, int flags, struct file *f)
     if (!e) e = ensure();
     if (!e) {
         deactivate();
-        uint8_t s = walk(u->path, 0);
+        uint8_t s = invalidate() || !mounted ? CH376_SPI_ERROR : walk(u->path, 0);
         int writable = (flags & O_ACCMODE) != O_RDONLY;
         if (s == CH376_OPEN_DIR) {
             u->dir = 1;
             if (writable) e = SYS_EISDIR;
         } else if (s == CH376_OK) {
             uint8_t got = ch376_file_size(&u->size);
-            if (got != CH376_OK) e = SYS_EIO;
+            if (invalidate() || got != CH376_OK) e = SYS_EIO;
             else if ((flags & O_CREAT) && (flags & O_EXCL)) e = SYS_EEXIST;
-            else if (writable && (flags & O_TRUNC) && path_open(u->path)) e = SYS_EBUSY;
             else if (flags & O_DIRECTORY) e = SYS_ENOTDIR;
-            if (e) ch376_close(0);
-            else if (writable && (flags & O_TRUNC) && u->size) {
-                if (ch376_erase_open() != CH376_OK) e = SYS_EIO;
-                s = CH376_MISS_FILE;
+            else if (writable && (flags & O_TRUNC) && path_open(u->path)) e = SYS_EBUSY;
+            /* The chip does not offer atomic truncate. Do not erase the
+             * existing file and hope subsequent creation succeeds. */
+            else if (writable && (flags & O_TRUNC) && u->size) e = SYS_ENOTSUP;
+            if (e) {
+                if (mounted) ch376_close(0);
             } else {
                 current = u;                        /* keep the first access from reopening it */
                 current_pos = UINT32_MAX;            /* establish BYTE_LOCATE before the first transfer */
@@ -246,13 +250,22 @@ static int u_open(struct mount *m, const char *path, int flags, struct file *f)
             uint8_t p = e ? CH376_SPI_ERROR : walk(u->path, 1);
             if (invalidate()) e = SYS_EIO;
             else if (p != CH376_OPEN_DIR) e = p == CH376_MISS_FILE ? SYS_ENOENT : status_error(p);
-            else if (ch376_create(last_name(u->path)) != CH376_OK) e = SYS_EIO;
             else {
-                /* FILE_CREATE defaults to one byte; commit a true empty file. */
-                if (ch376_close(0) != CH376_OK || walk(u->path, 0) != CH376_OK) e = SYS_EIO;
+                uint8_t s_new = ch376_create(last_name(u->path));
+                if (invalidate() || s_new != CH376_OK) e = SYS_EIO;
                 else {
-                    uint8_t zero = ch376_zero_size(last_name(u->path));
-                    if (ch376_close(0) != CH376_OK || zero != CH376_OK) e = SYS_EIO;
+                    uint8_t closed = ch376_close(0);
+                    if (invalidate() || closed != CH376_OK) e = SYS_EIO;
+                }
+                if (!e) {
+                    /* FILE_CREATE defaults to one byte; commit a true empty file. */
+                    uint8_t reopened = walk(u->path, 0);
+                    if (invalidate() || reopened != CH376_OK) e = SYS_EIO;
+                    else {
+                        uint8_t zero = ch376_zero_size(last_name(u->path));
+                        if (invalidate()) e = SYS_EIO;
+                        else if (ch376_close(0) != CH376_OK || zero != CH376_OK) e = SYS_EIO;
+                    }
                 }
                 u->size = 0;
             }
@@ -350,15 +363,14 @@ static int u_lseek(struct file *f, int32_t off, int whence)
  * else starts it again and skips the entries already returned. A directory of
  * N entries takes N steps instead of N(N+1)/2. */
 
-static int u_readdir(struct file *f, struct nn_dirent *d)
+static int readdir_locked(struct file *f, struct nn_dirent *d)
 {
     struct ufile *u = f->priv;
     uint8_t ent[32];
     if (!u->dir) return SYS_ENOTDIR;
-    ch376_lock();
-    int e = ensure(), found = 0;
-    if (!e && u->gen != mounted) e = SYS_EIO;
-    if (!e) {
+    int e = 0, found = 0;
+    if (!mounted || u->gen != mounted) return SYS_EIO;
+    {
         uint8_t s = CH376_MISS_FILE;
         uint32_t index = 0;
         if (listing == u && listing_pos == f->pos && listing_mark == ch376_commands()) {
@@ -366,7 +378,9 @@ static int u_readdir(struct file *f, struct nn_dirent *d)
             index = f->pos;
         } else {
             deactivate();
+            if (!mounted || invalidate()) return SYS_EIO;
             s = walk(u->path, 0);
+            if (invalidate()) return SYS_EIO;
             if (s != CH376_OPEN_DIR) e = s == CH376_OK ? SYS_ENOTDIR : status_error(s);   /* gone, or not listed */
             else s = ch376_enum_first(strcmp(u->path, "/") ? "*" : "/*");
         }
@@ -397,8 +411,32 @@ static int u_readdir(struct file *f, struct nn_dirent *d)
          * transfer is an error, not an empty directory (review R62). */
         if (!e && !found && s != CH376_MISS_FILE) e = SYS_EIO;
     }
+    return invalidate() ? SYS_EIO : e ? e : found;
+}
+
+static int u_readdir(struct file *f, struct nn_dirent *d)
+{
+    ch376_lock();
+    int e = ensure();
+    if (!e) e = readdir_locked(f, d);
     ch376_unlock();
-    return e ? e : found;
+    return e;
+}
+
+static int stat_locked(const char *p83, struct nn_stat *st)
+{
+    deactivate();
+    if (!mounted || invalidate()) return SYS_EIO;
+    uint8_t s = walk(p83, 0);
+    if (invalidate()) return SYS_EIO;
+    if (s == CH376_OPEN_DIR) { st->type = NN_TYPE_DIR; st->size = 0; return 0; }
+    if (s != CH376_OK) return status_error(s);
+    st->type = NN_TYPE_FILE;
+    uint8_t size = ch376_file_size(&st->size);
+    if (invalidate()) return SYS_EIO;
+    uint8_t closed = ch376_close(0);
+    if (invalidate() || size != CH376_OK || closed != CH376_OK) return SYS_EIO;
+    return 0;
 }
 
 static int u_stat(struct mount *m, const char *path, struct nn_stat *st)
@@ -409,70 +447,74 @@ static int u_stat(struct mount *m, const char *path, struct nn_stat *st)
     if (e) return e;
     ch376_lock();
     e = ensure();
-    if (!e) {
-        deactivate();
-        uint8_t s = walk(p83, 0);
-        if (s == CH376_OPEN_DIR) { st->type = NN_TYPE_DIR; st->size = 0; }
-        else if (s == CH376_OK) {
-            st->type = NN_TYPE_FILE;
-            if (ch376_file_size(&st->size) != CH376_OK) e = SYS_EIO;
-            ch376_close(0);
-        }
-        else e = status_error(s);
-    }
+    if (!e) e = stat_locked(p83, st);
     ch376_unlock();
     return e;
 }
 
 static int u_mkdir(struct mount *m, const char *path)
 {
+    (void)m;
     struct nn_stat st;
     char p83[NN_PATH_MAX];
     int e = to83(path, p83);
     if (e) return e;
-    e = u_stat(m, path, &st);
-    if (e != SYS_ENOENT) return e ? e : SYS_EEXIST;
     ch376_lock();
     e = ensure();
     if (!e) {
-        uint8_t s = walk(p83, 1);
-        if (invalidate()) e = SYS_EIO;
-        else if (s != CH376_OPEN_DIR) e = s == CH376_MISS_FILE ? SYS_ENOENT : status_error(s);
-        else if (ch376_dir_create(last_name(p83)) != CH376_OK) e = SYS_EIO;
-        else ch376_close(0);
+        e = stat_locked(p83, &st);
+        if (!e) e = SYS_EEXIST;
+        else if (e == SYS_ENOENT) {
+            uint8_t s = walk(p83, 1);
+            if (invalidate()) e = SYS_EIO;
+            else if (s != CH376_OPEN_DIR) e = status_error(s);
+            else {
+                s = ch376_dir_create(last_name(p83));
+                if (invalidate() || s != CH376_OK) e = SYS_EIO;
+                else {
+                    s = ch376_close(0);
+                    e = invalidate() || s != CH376_OK ? SYS_EIO : 0;
+                }
+            }
+        }
     }
     ch376_unlock();
     return e;
 }
 
+/* A checks-and-delete sequence never remounts in the middle. */
 static int remove_path(struct mount *m, const char *path, int regular)
 {
+    (void)m;
     struct nn_stat st;
     char p83[NN_PATH_MAX];
     int e = to83(path, p83);
-    if (!e) e = u_stat(m, path, &st);
     if (e) return e;
-    if (st.type != NN_TYPE_FILE && regular) return SYS_EISDIR;
-    if (st.type == NN_TYPE_DIR) {                    /* only empty directories */
-        struct ufile dir = { .dir = 1, .gen = mounted };
-        struct file f = { .priv = &dir };
-        struct nn_dirent d;
-        strcpy(dir.path, p83);
-        int r = u_readdir(&f, &d);
-        if (r) return r > 0 ? SYS_ENOTEMPTY : r;       /* a listing that failed says nothing */
-    }
     ch376_lock();
     e = ensure();
     if (!e && path_open(p83)) e = SYS_EBUSY;
-    if (!e) {
-        deactivate();
-        if (invalidate()) e = SYS_EIO;
+    if (!e) e = stat_locked(p83, &st);
+    if (!e && st.type == NN_TYPE_DIR) {
+        if (regular) e = SYS_EISDIR;
         else {
-            uint8_t s = walk(p83, 0);
-            if (invalidate()) e = SYS_EIO;
-            else if (s == CH376_OPEN_DIR && (regular || st.type != NN_TYPE_DIR)) e = SYS_EISDIR;
-            else if (s != CH376_OK && s != CH376_OPEN_DIR) e = status_error(s);
-            else if (ch376_erase_open() != CH376_OK) { invalidate(); e = SYS_EIO; }
+            struct ufile dir = { .dir = 1, .gen = mounted };
+            struct file f = { .priv = &dir };
+            struct nn_dirent d;
+            strcpy(dir.path, p83);
+            int r = readdir_locked(&f, &d);
+            if (listing == &dir) listing = 0;
+            e = r > 0 ? SYS_ENOTEMPTY : r;
+        }
+    }
+    if (!e) {
+        uint8_t s = walk(p83, 0);
+        if (invalidate()) e = SYS_EIO;
+        else if (s == CH376_OPEN_DIR && st.type != NN_TYPE_DIR) e = SYS_EISDIR;
+        else if (s == CH376_OK && st.type != NN_TYPE_FILE) e = SYS_ENOTDIR;
+        else if (s != CH376_OK && s != CH376_OPEN_DIR) e = status_error(s);
+        else {
+            s = ch376_erase_open();
+            if (invalidate() || s != CH376_OK) e = SYS_EIO;
         }
     }
     ch376_unlock();
@@ -500,7 +542,7 @@ static int u_rename(struct mount *m, const char *from, const char *to)
     if (e) goto done;
     if (!same && (path_open(src) || path_open(dst))) { e = SYS_EBUSY; goto done; }
     deactivate();
-    if (invalidate()) { e = SYS_EIO; goto done; }
+    if (!mounted || invalidate()) { e = SYS_EIO; goto done; }
     uint8_t s;
     if (!same) {
         s = walk(dst, 0);

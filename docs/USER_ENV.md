@@ -739,6 +739,11 @@ use per stack size, also of tasks that have ended.
   one file open at a time; nnnix switches between them). An error while the
   drive writes back a file's size is reported by `close`, so `cp` and `mv`
   report it too, and `mv` then keeps the source.
+  USB truncation of an existing nonempty file is refused: the controller
+  would have to erase and recreate it, which could lose the original.
+  This affects shell `>` and copy-overwrite; new or empty files and append
+  still work. The graphical editor safely replaces supported small text
+  files through its recovery journal.
 - A regular USB file with a short name can be renamed within its own
   directory with `mv` or `rename()`. The new name must not exist; a
   case-only rename does nothing. The controller updates the existing FAT

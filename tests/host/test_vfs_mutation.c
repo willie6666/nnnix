@@ -127,7 +127,8 @@ int main(void)
     CHECK_EQ_INT(mutate("/usb/a", 0, &g, 0), SYS_EBUSY); /* previous mutation advanced rev */
     CHECK_EQ_INT(vfs_fileguard("/usb/a", &g), 0);
     CHECK_EQ_INT(vfs_mkdir("/unrelated"), 0);
-    CHECK_EQ_INT(mutate("/usb/a", 0, &g, 0), SYS_EBUSY); /* global mutation invalidates */
+    CHECK_EQ_INT(vfs_fileguard("/usb/a", &next), 0);
+    CHECK_EQ_INT(g.revision, next.revision); /* other mount unchanged */
     CHECK_EQ_INT(vfs_fileguard("/usb/a", &g), 0);
     swap_during_stat = 1;
     CHECK_EQ_INT(mutate("/usb/a", 0, &g, 0), SYS_EBUSY);

@@ -126,8 +126,10 @@ void vfs_init(void)
 /* ---- operations, executed by run() ---- */
 #define OPS(r) ((r)->m->ops)
 /* fsd owns this clock, including potential partial mutations on failure. */
-static uint32_t fs_revision;
-static void mutated(struct vreq *r) { if (r->m->serialized) ++fs_revision; }
+static int is_usb(const struct vreq *r) { return r->m == &mounts[0]; }
+static uint32_t revisions[2];
+static uint32_t revision(const struct vreq *r) { return revisions[is_usb(r)]; }
+static void mutated(struct vreq *r) { if (r->m->serialized) ++revisions[is_usb(r)]; }
 static int do_open(struct vreq *r) { if (r->arg & (O_CREAT | O_TRUNC)) mutated(r); return OPS(r)->open ? OPS(r)->open(r->m, r->path, r->arg, r->f) : SYS_ENOSYS; }
 /* littlefs can flush buffered writes on a writable fd's read/seek/close. */
 static void maybe_flush(struct vreq *r) { if ((r->f->flags & O_ACCMODE) != O_RDONLY) mutated(r); }
@@ -321,8 +323,6 @@ int vfs_rename(const char *from, const char *to)
     return run(&r);
 }
 
-static int is_usb(const struct vreq *r) { return r->m == &mounts[0]; }
-
 static uint32_t path_tag(const char *path)
 {
     uint32_t hash = 2166136261u;
@@ -338,7 +338,7 @@ static int snapshot(struct vreq *r, const char *path, struct nn_fileguard *guard
     if (!e && is_usb(r)) e = usbfs_epoch(&after);
     if (!e && before != after) e = SYS_EBUSY;
     if (!e && st->type != NN_TYPE_FILE && st->type != NN_TYPE_DIR) e = SYS_EINVAL;
-    if (!e) *guard = (struct nn_fileguard){ st->size, fs_revision, before, path_tag(path) };
+    if (!e) *guard = (struct nn_fileguard){ st->size, revision(r), before, path_tag(path) };
     return e;
 }
 
@@ -372,7 +372,7 @@ static int do_mutate(struct vreq *r)
         parent[n] = 0;
         path = parent;
     }
-    if (want->revision != fs_revision || want->path_tag != path_tag(path) ||
+    if (want->revision != revision(r) || want->path_tag != path_tag(path) ||
         (!!want->media != is_usb(r))) return SYS_EBUSY;
     struct nn_stat st;
     struct nn_fileguard got;
@@ -421,6 +421,63 @@ int vfs_mutate(const char *path, const char *to, const struct nn_mutation *req)
         if (!strcmp(r.path2, "/")) return SYS_EINVAL;
     }
     return create == NN_MUTATE_CREATE ? open_req(&r, r.arg) : run(&r);
+}
+
+struct replace {
+    struct nn_fileguard *out;
+    struct nn_fileguard want;
+    struct nn_filedata payload;
+};
+
+/* No fsd task or USB operation can interleave between proving the original
+ * and publishing the verified littlefs close via atomic rename. */
+static int do_replace(struct vreq *r)
+{
+    struct replace *x = r->buf;
+    struct nn_fileguard old;
+    struct nn_stat st;
+    if (x->want.media || x->want.revision != revision(r) ||
+        x->want.path_tag != path_tag(r->path)) return SYS_EBUSY;
+    int e = snapshot(r, r->path, &old, &st);
+    if (e) return e;
+    if (st.type != NN_TYPE_FILE || old.size != x->want.size) return SYS_EBUSY;
+
+    const int flags = O_WRONLY | O_CREAT | O_EXCL;
+    struct file f = { .mnt = r->m, .flags = (uint16_t)flags, .refs = 1 };
+    char stage[] = "/.ne000000";
+    static const char hex[] = "0123456789abcdef";
+    for (unsigned i = 0; i < 16; ++i) {
+        uint32_t tag = revision(r);
+        for (int j = 9; j >= 4; --j, tag >>= 4) stage[j] = hex[tag & 15u];
+        mutated(r);
+        e = OPS(r)->open(r->m, stage, flags, &f);
+        if (e != SYS_EEXIST) break;
+    }
+    if (e) return e;
+    const uint8_t *data = x->payload.data;
+    for (uint32_t left = x->payload.size; left;) {
+        int n = OPS(r)->write(&f, data, left);
+        if (n <= 0 || (uint32_t)n > left) { e = n < 0 ? n : SYS_EIO; break; }
+        data += n;
+        left -= (uint32_t)n;
+    }
+    int closed = OPS(r)->close(&f);
+    if (!e) e = closed;
+    if (!e) e = OPS(r)->rename(r->m, stage, r->path);
+    if (e) OPS(r)->remove(r->m, stage);
+    else *x->out = (struct nn_fileguard){ x->payload.size, revision(r), 0, old.path_tag };
+    return e;
+}
+
+int vfs_replacefile(const char *path, struct nn_fileguard *g, const struct nn_filedata *req)
+{
+    if (!g || !req || (!req->data && req->size) || req->size > 1024) return SYS_EINVAL;
+    char abs[NN_PATH_MAX];
+    struct replace x = { g, *g, *req };
+    struct vreq r = { .fn = do_replace, .buf = &x };
+    int e = resolve(path, abs, &r);
+    if (!e && r.m != &mounts[MOUNTS - 1]) e = SYS_EROFS;
+    return e ? e : run(&r);
 }
 
 static int do_mkfs(struct vreq *r) { mutated(r); return rootfs_format(r->m); }

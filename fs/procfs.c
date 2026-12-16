@@ -46,6 +46,12 @@ static void gen_meminfo(struct gen *g)
     kmem_stats(&m);
     say(g, "heap_total %u\nheap_free %u\nheap_largest %u\nstatic %u\nmsp_used %u\n",
         m.total, m.free, m.largest, ram_static(), stack_used());
+#ifndef NNNIX_COMPACT
+    struct kmem_profile p;
+    kmem_profile(&p);
+    say(g, "heap_exhausted %u\nheap_fragmented %u\nheap_alloc_scan_max %u\n",
+        p.exhausted, p.fragmented, p.max_scan);
+#endif
 }
 
 static void gen_tasks(struct gen *g)

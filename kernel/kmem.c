@@ -28,6 +28,32 @@ _Static_assert(KMEM_HEADER == HDR, "KMEM_HEADER out of date");
 static struct block *free_list;
 static uint32_t total, free_now, lowest;     /* bytes free now, and the least since a reset */
 
+#ifndef NNNIX_COMPACT
+static struct kmem_profile profile;
+#define SCAN_COUNT unsigned count = 0
+#define SCANNED (++count)
+static void profile_scan(unsigned n, struct block *b, unsigned need)
+{
+    if (n > profile.max_scan) profile.max_scan = n;
+    if (!b) {
+        if (need <= free_now) ++profile.fragmented;
+        else ++profile.exhausted;
+    }
+}
+
+void kmem_profile(struct kmem_profile *out)
+{
+    uint32_t s = LOCK();
+    *out = profile;
+    UNLOCK(s);
+}
+#define PROFILE(b, need) profile_scan(count, b, need)
+#else
+#define SCAN_COUNT ((void)0)
+#define SCANNED ((void)0)
+#define PROFILE(b, need) ((void)0)
+#endif
+
 /* Under the lock. */
 __attribute__((noinline)) static void taken(uint32_t n) { free_now -= n; if (free_now < lowest) lowest = free_now; }
 static char *heap_base, *heap_limit;
@@ -38,6 +64,9 @@ void kmem_init(void *start, void *end)
     uintptr_t b = (uintptr_t)end & ~(uintptr_t)7u;
     free_list = 0;
     total = free_now = lowest = 0;
+#ifndef NNNIX_COMPACT
+    profile = (struct kmem_profile){ 0 };
+#endif
     heap_base = heap_limit = (char *)a;
     if (b <= a + HDR + MIN_SPLIT) return;
     heap_limit = (char *)b;
@@ -54,7 +83,13 @@ void *kmalloc(size_t size)
     uint32_t need = (uint32_t)((size + 7u) & ~(size_t)7u) + HDR;
     uint32_t s = LOCK();
     struct block **link = &free_list, *b;
-    while ((b = *link) && b->size < need) link = &b->next;
+    SCAN_COUNT;
+    while ((b = *link)) {
+        SCANNED;
+        if (b->size >= need) break;
+        link = &b->next;
+    }
+    PROFILE(b, need);
     if (b) {
         if (b->size - need >= MIN_SPLIT + HDR) {
             struct block *rest = (struct block *)((char *)b + need);
@@ -78,9 +113,13 @@ void *kmalloc_high(size_t size)
     uint32_t need = (uint32_t)((size + 7u) & ~(size_t)7u) + HDR;
     uint32_t s = LOCK();
     struct block **link = &free_list, **best = 0, *b;
-    for (; (b = *link); link = &b->next)            /* the list is in address order: keep the last fit */
+    SCAN_COUNT;
+    for (; (b = *link); link = &b->next) {          /* address order: keep the last fit */
+        SCANNED;
         if (b->size >= need) best = link;
+    }
     b = best ? *best : 0;
+    PROFILE(b, need);
     if (b) {
         if (b->size - need >= MIN_SPLIT + HDR) {
             b->size -= need;                            /* the free part stays where it is */

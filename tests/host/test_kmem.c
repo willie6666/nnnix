@@ -181,5 +181,18 @@ int main(void)
     CHECK_EQ_INT(kmem_user_free(0, owned_by7), 0);
     kfree(other); kfree(kernel);
     CHECK_EQ_INT(free_bytes(), sizeof heap);
+    static uint64_t profile_mem[128];
+    kmem_init(profile_mem, profile_mem + 128);
+    struct kmem_profile hp;
+    void *m1 = kmalloc(256), *m2 = kmalloc(256);
+    CHECK(m1 && m2);
+    CHECK(!kmalloc(768));
+    kfree(m1);
+    CHECK(!kmalloc_high(640));
+    kmem_profile(&hp);
+    CHECK_EQ_INT(hp.exhausted, 1);
+    CHECK_EQ_INT(hp.fragmented, 1);
+    CHECK(hp.max_scan >= 2);
+    kfree(m2);
     return check_summary("test_kmem");
 }

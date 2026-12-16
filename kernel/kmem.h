@@ -29,4 +29,9 @@ int   kmem_reown(uint16_t from, uint16_t to);   /* hand blocks to another task; 
 void  kmem_stats(struct kmem_stats *out);
 void  kmem_reset_lowest(void);
 
+#ifndef NNNIX_COMPACT
+struct kmem_profile { uint32_t exhausted, fragmented, max_scan; };
+void kmem_profile(struct kmem_profile *out);
+#endif
+
 #endif

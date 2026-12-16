@@ -277,6 +277,18 @@ static void pictures(void)
 
 int main(int argc, char **argv)
 {
+    int32_t q12 = 0;
+    CHECK(vw_teleport_q12(0, VW_POS_LIMIT / 16, &q12));
+    CHECK_EQ_INT(q12, VW_POS_LIMIT);
+    CHECK(!vw_teleport_q12(q12, 1, &q12));
+    CHECK_EQ_INT(q12, VW_POS_LIMIT);
+    CHECK(vw_teleport_q12(0, -VW_POS_LIMIT / 16, &q12));
+    CHECK_EQ_INT(q12, -VW_POS_LIMIT);
+    CHECK(!vw_teleport_q12(q12, -1, &q12));
+    CHECK_EQ_INT(q12, -VW_POS_LIMIT);
+    CHECK(vw_teleport_q12(q12, 1, &q12));
+    CHECK_EQ_INT(q12, -VW_POS_LIMIT + 16);
+
     int i = 1;
     if (argc > 2 && !strcmp(argv[1], "-o")) { out_dir = argv[2]; i = 3; }
     window();

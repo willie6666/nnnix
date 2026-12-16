@@ -22,6 +22,11 @@ int launch_finish(const struct nn_exec *req)
         CHECK_EQ_INT(strcmp(req->argv[2], "7"), 0);
         if (req->argc == 4) CHECK_EQ_INT(strcmp(req->argv[3], "-k"), 0);
     }
+    if (!strcmp(req->path, "/bin/play")) {
+        CHECK_EQ_INT(req->argc, 2);
+        CHECK(!strcmp(req->argv[0], "play-lcd"));
+        CHECK(!strcmp(req->argv[1], "/usb/pic.nnv"));
+    }
     return 1;
 }
 int board_module_int(int usb) { return !usb; }
@@ -251,6 +256,10 @@ int main(void)
     menu_mouse(&m, 0, 2000, 2000, 0);
     CHECK_EQ_INT(m.px, 511);
     CHECK_EQ_INT(m.py, 255);
+    m = (struct menu){ .page = VIDEO, .count = 1 };
+    strcpy(m.video[0], "pic.nnv");
+    CHECK_EQ_INT(menu_finish_load(&m), 0);
+    CHECK(!strcmp(launch_path, "/bin/play"));
     test_cursor();
     test_wheel();
     return check_summary("test_menu");

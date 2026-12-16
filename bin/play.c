@@ -139,7 +139,21 @@ static void wait_enter(int from_stdin)
     if (from_stdin && fd >= 0) sys_close(fd);
 }
 
-static int run(struct player *p, const char *path, int loop, int wait, int verbose, int sound)
+/* The launcher has no TTY. Keep the LCD claimed while waiting for a
+ * fresh keypad/USB press, after releasing the movie and audio buffers. */
+static void wait_local(void)
+{
+    int fd = sys_open("/dev/input", O_RDONLY);
+    if (fd < 0) { sys_sleep(2500); return; }     /* still readable on low RAM */
+    struct nn_input_event ev;
+    while (sys_read(fd, &ev, sizeof ev) == sizeof ev)
+        if (ev.value && ((ev.type == NN_INPUT_PAD && (ev.code == 5 || ev.code == 1)) ||
+                         (ev.type == NN_INPUT_KEY && (ev.code == NN_KEY_ENTER || ev.code == NN_KEY_ESC ||
+                                                      ev.code == NN_KEY_SPACE)))) break;
+    sys_close(fd);
+}
+
+static int run(struct player *p, const char *path, int loop, int wait, int verbose, int sound, int *still_lcd)
 {
     int from_stdin = !strcmp(path, "-");
     p->fd = from_stdin ? 0 : sys_open(path, O_RDONLY);
@@ -152,7 +166,9 @@ static int run(struct player *p, const char *path, int loop, int wait, int verbo
         return 1;
     }
     if (info.flags & NNV_LOOP && !from_stdin) loop = 1;
-    if (info.frames == 1) wait = 1;
+    int local_still = still_lcd && info.frames == 1 && !from_stdin;
+    if (local_still) loop = 0;
+    if (info.frames == 1) wait = !local_still;
     int lcd = sys_open("/dev/lcd", O_WRONLY);
     if (lcd < 0) { printf("play: /dev/lcd: %s\n", errstr(lcd)); return 1; }
     if (sound && !info.audio_rate) {
@@ -203,7 +219,8 @@ static int run(struct player *p, const char *path, int loop, int wait, int verbo
      * LCD's text redraw could leave the device running dry. */
     if (p->snd >= 0) sys_close(p->snd);
     p->snd = -1;
-    sys_close(lcd);
+    if (r == 0 && local_still) *still_lcd = lcd;
+    else sys_close(lcd);
     if (verbose) printf("play: %d frames in %u.%03u s, %d late\n", shown, took / 1000u, took % 1000u, late);
     if (r == CUT_SHORT) { printf("play: %s: cut short: %d of %u frames\n", path, pass, info.frames); return 1; }
     if (r == DEVICE_IO) { printf("play: %s: display or audio write failed\n", path); return 1; }
@@ -235,9 +252,14 @@ int cmd_play(int argc, char **argv)
     memset(p, 0, sizeof *p);
     p->size = size;
     p->fd = p->snd = -1;
-    int rc = run(p, path, loop, wait, verbose, sound);
+    /* Passing a distinct argv[0] keeps the menu compatible with older
+     * play NXEs: they ignore argv[0] and still play multi-frame video. */
+    int still_lcd = -1;
+    int rc = run(p, path, loop, wait, verbose, sound,
+                 !strcmp(argv[0], "play-lcd") ? &still_lcd : 0);
     if (p->snd >= 0) sys_close(p->snd);
     if (p->fd > 0) sys_close(p->fd);                 /* not standard input */
     sys_free(p);
+    if (still_lcd >= 0) { wait_local(); sys_close(still_lcd); }
     return rc;
 }

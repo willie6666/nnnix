@@ -16,6 +16,18 @@
 #define VW_W 32                          /* x and z */
 #define VW_H 12                          /* y: 4 below the feet, 8 from them up (15 before
                                             the gray view, whose planes took 768 B) */
+/* Leave room for collision, eye offsets and ray traversal in signed Q12. */
+#define VW_POS_LIMIT (524000 * 4096)
+static inline int vw_pos_ok(int64_t q12) { return q12 >= -VW_POS_LIMIT && q12 <= VW_POS_LIMIT; }
+
+static inline int vw_teleport_q12(int32_t base, int32_t fix8, int32_t *out)
+{
+    int64_t q12 = base + (int64_t)fix8 * 16;
+    if (!vw_pos_ok(q12)) return 0;
+    *out = (int32_t)q12;
+    return 1;
+}
+
 enum { VW_AIR, VW_DARK, VW_LIGHT, VW_LIQUID };
 
 struct vw {

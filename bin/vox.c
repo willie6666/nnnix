@@ -301,9 +301,17 @@ __attribute__((noinline)) static void follow(int teleported)
     me.moves++;
 }
 
+static const char outside_range[] = "Position outside Vox range";
+
 __attribute__((noinline)) static void teleport(const struct vp_event *e)
 {
-    for (int a = 0; a < 3; ++a) me.pos[a] = (e->v[5] >> a & 1 ? me.pos[a] : 0) + e->v[a] * 16;
+    int32_t pos[3];
+    for (int a = 0; a < 3; ++a)
+        if (!vw_teleport_q12(e->v[5] >> a & 1 ? me.pos[a] : 0, e->v[a], pos + a)) {
+            me.end = outside_range;
+            return;
+        }
+    memcpy(me.pos, pos, sizeof pos);
     me.yaw = (uint16_t)((e->v[5] & 8 ? me.yaw : 0) + e->v[3]);
     me.vy = 0;
     if (!me.placed) {                                   /* nothing kept yet: the columns follow */
@@ -455,7 +463,7 @@ static void move(int a, int32_t d)
 {
     int32_t p[3] = { me.pos[0], me.pos[1], me.pos[2] };
     p[a] += d;
-    if (!d) return;
+    if (!d || !vw_pos_ok(p[a])) return;
     if (!blocked(p) || blocked(me.pos)) { me.pos[a] = p[a]; return; }   /* free, or stuck inside: let go */
     if (a != 1 && me.on_ground && !ui.dug) {
         /* The block walked into at the feet, with room above it: step onto
@@ -1419,6 +1427,7 @@ static int finish_session(char *host, const char *name, const struct nn_sockaddr
     if (big) sys_free(big);
     nngray4_divider(NNGRAY4_KERNEL_DIV);
     sys_lcdmode(NN_LCD_NORMAL);
+    if (me.end == outside_range) { server_page(3, outside_range, 0); sys_sleep(1500); }
     game_close();
     uint32_t took = sys_uptime() - began;
     char *line = (char *)rx;

@@ -340,7 +340,10 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         return (intptr_t)strlen(cwd);
     }
     case SYS_LCDMODE: return 0;
-    case SYS_ALLOC: return getenv("NNNIX_SIM_NO_ALLOC") ? 0 : (intptr_t)malloc((size_t)a);
+    case SYS_ALLOC: {
+        const char *limit = getenv("NNNIX_SIM_ALLOC_LIMIT");
+        return getenv("NNNIX_SIM_NO_ALLOC") || (limit && a > atol(limit)) ? 0 : (intptr_t)malloc((size_t)a);
+    }
     case SYS_FREE: free((void *)a); return 0;
 #if defined(SIM_SLIDE_PARENT) || defined(SIM_VOX_EXTERNAL)
     case SYS_PIPE: {

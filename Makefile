@@ -258,7 +258,7 @@ HOST_TESTS += build/host/test_audio_driver
 HOST_TESTS += build/host/test_nngray
 HOST_TESTS += build/host/test_lcd build/host/test_lcdmode
 HOST_TESTS += build/host/test_lcdphase build/host/test_graysync build/host/test_grayshow
-HOST_TESTS += build/host/test_grayfreq build/host/test_menu
+HOST_TESTS += build/host/test_grayfreq build/host/test_menu build/host/test_play
 HOST_TESTS += build/host/test_textinput build/host/test_rescue
 HOST_TESTS += build/host/test_vox_proto build/host/test_vox_world build/host/test_vox_store
 HOST_TESTS += build/host/test_sync build/host/test_fwupdate build/host/test_httpd
@@ -294,6 +294,10 @@ build/host/test_vox_store: tests/host/test_vox_store.c bin/vox_store.c bin/vox_w
 build/host/test_vox_proto: tests/host/test_vox_proto.c bin/vox_proto.c bin/vox_proto.h | host-vox-fixtures
 	@mkdir -p build/host
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined,address -fno-sanitize-recover=undefined $< -o $@
+
+build/host/test_play: tests/host/test_play.c bin/play.c lib/nnv.h
+	@mkdir -p $(@D)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 
 build/host/test_menu: tests/host/test_menu.c kernel/menu.c kernel/menu.h net/netcfg.c lib/fmt.c drivers/font5x7.c drivers/font3x5.c
 	@mkdir -p build/host

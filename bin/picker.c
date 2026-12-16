@@ -78,8 +78,15 @@ __attribute__((noinline)) static void picks_load(void)
     sys_close(fd);
     if (r < 0) { picks_error = r; return; }
     if (!n) return;
-    void *block = sys_alloc(n * 2u + bytes);
-    if (!block) { picks_error = SYS_ENOMEM; return; }
+    void *block;
+    while (!(block = sys_alloc(n * 2u + bytes))) {
+        if (n == 1) { picks_error = SYS_ENOMEM; return; }
+        n = (n + 1) / 2;
+        bytes = (bytes + 1) / 2;
+        /* Even the longest name must fit alongside the synthetic USB row. */
+        if (bytes < NN_NAME_MAX + 2u + 5u) bytes = NN_NAME_MAX + 2u + 5u;
+        picks_truncated = 1;
+    }
     pick_at = block;
     picks = (char *)(pick_at + n);
     unsigned used = 0;
@@ -101,6 +108,7 @@ __attribute__((noinline)) static void picks_load(void)
     }
     if (fd >= 0) sys_close(fd);
     if (r < 0) { picks_free(); picks_error = r; }
+    else if (!picks_n) picks_error = SYS_ENOMEM;
 }
 
 /* dir one folder up. */
@@ -173,7 +181,9 @@ __attribute__((noinline)) static int browse(void)
         }
         if (result == 1) break;
         menu_clear();
-        menu_bar("Pick", (int32_t)(note_until - sys_uptime()) > 0 ? note : picks_truncated ? "FIRST 200 ENTRIES" : fit(cut, dir, 19, 1));
+        if (picks_truncated) nn_snprintf(cut, sizeof cut, "SHOWING %u ENTRIES", picks_n);
+        menu_bar("Pick", (int32_t)(note_until - sys_uptime()) > 0 ? note :
+                 picks_truncated ? cut : fit(cut, dir, 19, 1));
         for (unsigned r = 0; r < 4 && top + r < n; ++r) {
             unsigned i = top + r;
             if (here && i == 0) menu_row(0, sel == 0, ICON_HERE, "This folder", "Pick");

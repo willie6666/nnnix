@@ -382,6 +382,19 @@ rc, out, shots = run('picker', '200:wheel=-3', '300:shot', '400:dy=-48', '500:sh
 check(rc == 0 and out.startswith('/C\n'), f'picker: click opens scrolled row, then adds its folder: {out!r}')
 check(dark(shots[500], 64, 20, 65, 23) == 3 and chosen(shots[500], 0),
       'picker: motion draws the cursor and highlights the visible row before the click')
+# Oversized directory index fails its first allocation, then fits a smaller listing.
+dense = pickerboard / 'dense'
+dense.mkdir()
+for i in range(100):
+    (dense / f'{i:03}-long-file-name.dat').touch()
+rc, out, full = run('picker', '150:shot', '250:esc', args=['/dense'])
+os.environ['NNNIX_SIM_ALLOC_LIMIT'] = '1100'
+try:
+    rc, out, fallback = run('picker', '150:shot', '300:down', '450:down', '600:enter', args=['/dense'])
+finally:
+    del os.environ['NNNIX_SIM_ALLOC_LIMIT']
+check(rc == 0 and out.startswith('/dense/') and fallback[150][:10] != full[150][:10],
+      f'picker uses a smaller visible subset after allocation fails: {out!r}')
 rc, out, _ = run('picker', '100:wheel=-3', '200:dx=127', '300:dx=127', '420:mouse',
                  '550:dy=-127', '670:mouse', '800:esc', args=['/'])
 check(rc == 1 and out.startswith('sim: ended'), f'picker: clicks on scrollbar and header do not activate: {out!r}')

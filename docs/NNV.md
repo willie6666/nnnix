@@ -32,7 +32,10 @@ nnnix$ play -s /home/clip.nnv      # with its sound on the buzzer (see below)
 ```
 
 The console text comes back when `play` ends, however it ends. The files can
-also live on the USB drive (`play /usb/clip.nnv`).
+also live on the USB drive (`play /usb/clip.nnv`). The launcher keeps a
+one-frame picture on screen until keypad 5/1 or USB Enter, Space, or Esc.
+If the board cannot claim input, it holds the picture for 2.5 seconds
+and returns to the menu.
 
 Without a file (or with `-`), `play` reads standard input, so a video can be
 streamed over the network without storing it:

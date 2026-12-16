@@ -69,6 +69,7 @@ int menu_finish_load(const struct menu *m)
     int argc = 1;
     if (m->page == VIDEO) {
         nn_snprintf(path, sizeof path, "/usb/%s", m->video[m->field]);
+        argv[0] = "play-lcd";
         argv[1] = path;
         argc = 2;
     } else if (!m->row) argc = 3 + slide_knob;

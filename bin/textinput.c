@@ -8,12 +8,13 @@
 static char buf[128];
 static struct textedit edit;
 static int result, dirty, invalid;
+static unsigned first;
 static void event(const struct nn_input_event *ev, unsigned action, uint32_t now)
 {
     (void)action;
     if (result || (ev->type != NN_INPUT_PAD && (ev->type != NN_INPUT_KEY || !ev->value))) return;
     int confirm = ev->type == NN_INPUT_KEY ? ev->code == NN_KEY_ENTER
-                : !ev->value && edit.actions && ev->code == 5 && edit.down == 5;
+                : !ev->value && edit.screen == TE_MENU && ev->code == 5 && edit.down == 5;
     result = textedit_event(&edit, ev, now);
     invalid = confirm && result == TE_EDIT;
     dirty = 1;
@@ -47,33 +48,47 @@ static void textinput_phase_page(uint8_t *out, const uint8_t *base, unsigned pag
 static void draw(const char *title)
 {
     static const char upper[8][5] = {"ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ"};
-    static const char *const action[9] = {"BACK", "DEL", "MODE", "SYM", "OK", "123", "", "", "EXIT"};
-    unsigned digits = edit.mode != TE_TEXT || (edit.layer == 2 && !edit.symbols);
+    static const char *const action[9] = {"BACK", "DEL", "abc", "SYM", "OK", "123", "ABC", "EDIT", "EXIT"};
+    static const char *const cursors[9] = {"TYPE", "HOME", "", "<", "DEL", ">", "FWD", "END", "MENU"};
+    unsigned digits = edit.mode != TE_TEXT || edit.layer == TE_DIGITS;
+    unsigned active = (const uint8_t[]){3, 7, 6, 4}[edit.layer];
     drawn_key = edit.down;
     game_clear();
     game_text(1, 1, title);
     game_box(102, 0, 26, 7);
-    game_text(106, 1, edit.mode == TE_IPV4 ? "IP" : digits ? "123" : edit.symbols ? "SYM" : edit.layer ? "ABC" : "abc");
+    game_text(106, 1, edit.screen == TE_CURSOR ? "EDIT" :
+                       edit.mode == TE_IPV4 ? "IP" : digits ? "123" : action[active - 1]);
     game_box(0, 7, 128, 15);
-    game_big(2, 10, buf + (edit.len > 20 ? edit.len - 20 : 0));
-    int caret = 2 + 6 * (edit.len > 20 ? 20 : (int)edit.len);
+    if (first + 20 > edit.len) first = edit.len > 20 ? edit.len - 20 : 0;
+    if (edit.cursor < first) first = edit.cursor;
+    if (edit.cursor > first + 20) first = edit.cursor - 20;
+    unsigned shown = edit.len - first;
+    if (shown > 20) shown = 20;
+    char visible[21];
+    memcpy(visible, buf + first, shown);
+    visible[shown] = 0;
+    game_big(2, 10, visible);
+    int caret = 2 + 6 * (int)(edit.cursor - first);
     game_fill(caret, 18, 4, 1, 1);
     for (unsigned k = 0; k < 9; ++k) {
         int x = (int)(k % 3) * 43, y = 24 + (int)(k / 3) * 10;
         char group[5] = {0};
         const char *caption = group;
-        if (edit.actions) caption = (k == 2 || k == 3 || k == 5) && edit.mode != TE_TEXT ? "" :
-                                  k == 5 && digits ? (edit.number_from ? "ABC" : "abc") : action[k];
+        if (edit.screen == TE_MENU)
+            caption = edit.mode != TE_TEXT && (k == 2 || k == 3 || k == 5 || k == 6) ? "" : action[k];
+        else if (edit.screen == TE_CURSOR) caption = cursors[k];
         else if (digits) caption = k == 0 ? "MENU" : k == 1 ? ">0" : k == 2 && edit.mode == TE_IPV4 ? ">." : "";
         else if (k == 0) caption = "SPACE";
-        else if (edit.symbols) caption = textedit_symbols[k - 1];
+        else if (edit.layer == TE_SYMBOLS) caption = textedit_symbols[k - 1];
         else for (unsigned j = 0; upper[k - 1][j]; ++j)
-            group[j] = (char)(upper[k - 1][j] + (edit.layer ? 0 : 32));
+            group[j] = (char)(upper[k - 1][j] + (edit.layer == TE_UPPER ? 0 : 32));
         char key[2] = {(char)('1' + k), 0};
         int down = edit.down == k + 1;
         game_box(x, y, 41, 9);
         game_text(x + 3, y + 2, key);
         game_text(x + 12, y + 2, caption);
+        if (edit.screen == TE_MENU && edit.mode == TE_TEXT && k + 1 == active)
+            game_fill(x + 12, y + 7, (int)strlen(caption) * 4 - 1, 1, 1);
         if (down) {
             for (int row = y + 1; row < y + 8; ++row)
                 for (int col = x + 2; col < x + 39; ++col)
@@ -81,8 +96,9 @@ static void draw(const char *title)
         }
     }
     game_text(1, 56, invalid ? (edit.mode == TE_IPV4 ? "NEED A VALID IPV4 ADDRESS" : "ENTER AT LEAST ONE DIGIT") :
-              edit.actions ? (edit.mode == TE_TEXT ? "5 OK / 6 123 / 9 CANCEL" : "5 OK / 9 CANCEL") :
-              digits ? "HOLD 1 MENU  > = HOLD" : "HOLD 1 MENU / 6 FOR 123");
+              edit.screen == TE_CURSOR ? "5 DEL / 7 FORWARD DEL" :
+              edit.screen == TE_MENU ? "5 OK / 8 EDIT / 9 CANCEL" :
+              digits ? "HOLD 1 MENU  > = HOLD" : "HOLD 1 MENU / 8 FOR EDIT");
 }
 int cmd_textinput(int argc, char **argv)
 {
@@ -112,6 +128,7 @@ int cmd_textinput(int argc, char **argv)
         strcpy(buf, argv[i]);
     }
     textedit_init(&edit, buf, sizeof buf, mode);
+    first = edit.len > 20 ? edit.len - 20 : 0;
     dirty = 1;
     result = invalid = 0;
     if (game_open(0)) return 2;

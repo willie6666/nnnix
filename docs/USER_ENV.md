@@ -1013,11 +1013,16 @@ In letter mode, tap the same key repeatedly to cycle through its letters.
 For example, tap 2 twice to get B; wait briefly or tap 1 to commit it
 before pressing 2 again. When no letter is pending, tapping 1 inserts a
 space. In digit mode, tap 1–9 for digits and hold 2 for zero. In IPv4 mode,
-hold 3 for a dot. Hold 1 and release to open the action menu; 2 deletes,
-5 confirms and 9 cancels. In text mode, menu key 3 switches between lowercase,
-uppercase and digits. **Menu key 6 goes directly to 123** and returns to the previous alphabet case when pressed again. Menu key 4 toggles **SYM** for punctuation such as `/`,
-`-`, quotes, pipes and redirection. A USB keyboard works too: Enter confirms, Escape
-cancels and Backspace deletes.
+hold 3 for a dot. Hold 1 and release to open the menu. In text fields, 3
+selects **abc**, 7 **ABC**, 6 **123**, and 4 **SYM**. All four choices
+stay visible, including the current layer. 2 deletes repeatedly without
+closing this menu; 5 confirms and 9 cancels.
+
+Choose 8 (**EDIT**) to move the cursor or delete repeatedly. 4/6 move one
+character left/right, 2/8 jump to the start/end, 5 deletes to the left
+(**DEL**), and 7 deletes to the right (**FWD**). Press 1 to resume typing
+at the cursor, or 9 to return to the menu. USB arrows, Home/End,
+Backspace and Delete also work; Enter confirms, Escape cancels.
 
 On confirmation the editor writes the text plus a NUL byte to stdout.
 See [the SDK example](../sdk/README.md#entering-text-with-the-board-keypad)

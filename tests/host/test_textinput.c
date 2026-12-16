@@ -140,9 +140,9 @@ static void keypad_command(void)
     unsigned t = 0;
     /* 'l', 's', commit then space, symbols on, '/', symbols off,
      * 'h', 'o', commit before same-key 'm', then 'e'. */
-    const char taps[] = "555" "7777" "11" "14" "22" "14" "44" "666" "1" "6" "33" "15";
+    const char taps[] = "555" "7777" "11" "14" "22" "13" "44" "666" "1" "6" "33" "15";
     for (const char *p = taps; *p; ++p) {
-        unsigned dt = (*p == '1' && (p[1] == '4' || p[1] == '5')) ? 600 : 20;
+        unsigned dt = (*p == '1' && (p[1] == '3' || p[1] == '4' || p[1] == '5')) ? 600 : 20;
         pad((unsigned)(*p - '0'), t, dt);
         t += dt + 25;
     }
@@ -162,15 +162,34 @@ int main(void)
     key(NN_KEY_A, 'a'); key(NN_KEY_BACKSPACE, 0); pad(1, 80, 20);
     pad(2, 180, 600); key(NN_KEY_ENTER, 0);
     run(3, num, 0, "10");
-    pad(1, 10, 600); pad(3, 650, 10); pad(2, 700, 10);
-    pad(1, 800, 600); pad(3, 1450, 10); pad(2, 1500, 10); key(NN_KEY_ENTER, 0);
+    pad(1, 10, 600); pad(7, 650, 10); pad(2, 700, 10);
+    pad(1, 800, 600); pad(6, 1450, 10); pad(2, 1500, 10); key(NN_KEY_ENTER, 0);
     run(1, text, 0, "A2");
-    pad(1, 10, 600); pad(3, 650, 10); pad(2, 700, 10);   /* A */
+    pad(1, 10, 600); pad(7, 650, 10); pad(2, 700, 10);   /* A */
     pad(1, 800, 600); pad(6, 1450, 10);                  /* direct 123 */
     pad(1, 1500, 20); pad(2, 1600, 600);                 /* 10 */
-    pad(1, 2250, 600); pad(6, 2900, 10); pad(2, 3000, 20); /* back to ABC */
+    pad(1, 2250, 600); pad(7, 2900, 10); pad(2, 3000, 20); /* back to ABC */
     key(NN_KEY_ENTER, 0);
     run(1, text, 0, "A10A");
+    pad(1, 10, 600); pad(3, 650, 10); pad(2, 700, 10); /* select abc even when already selected */
+    key(NN_KEY_ENTER, 0);
+    run(1, text, 0, "a");
+    char *editline[] = {"textinput", "abcdxyz"};
+    pad(1, 10, 600); pad(8, 650, 10); /* EDIT */
+    pad(5, 700, 10); pad(5, 750, 10); /* repeated DEL -> abcdx */
+    pad(2, 800, 10); pad(6, 850, 10); /* Home, Right */
+    pad(7, 900, 10);                  /* delete b forward -> acdx at a|cdx */
+    pad(1, 950, 10);                  /* TYPE again without relocating cursor */
+    pad(3, 1000, 10); pad(3, 1050, 10); /* e at a|cdx, multitap edits insertion */
+    pad(1, 1100, 600); pad(5, 1750, 10);
+    run(2, editline, 0, "aecdx");
+    char *kbd[] = {"textinput", "abcd"};
+    key(NN_KEY_HOME, 0); key(NN_KEY_RIGHT, 0); key(NN_KEY_DELETE, 0);
+    key(NN_KEY_END, 0); key(NN_KEY_BACKSPACE, 0); key(NN_KEY_ENTER, 0);
+    run(2, kbd, 0, "ac");
+    char *menudel[] = {"textinput", "abcd"};
+    pad(1, 10, 600); pad(2, 650, 10); pad(2, 700, 10); pad(5, 750, 10);
+    run(2, menudel, 0, "ab");
     char *bad[] = {"textinput", "-n", "123a"};
     run(3, bad, 2, 0);
     key(NN_KEY_ESC, 0); run(1, text, 1, 0);

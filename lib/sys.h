@@ -138,6 +138,9 @@ struct nn_input_event {
 #define NN_KEY_TAB    0x2b
 #define NN_KEY_SPACE  0x2c
 #define NN_KEY_F1     0x3a           /* F1-F12: 0x3a-0x45 */
+#define NN_KEY_HOME   0x4a
+#define NN_KEY_DELETE 0x4c
+#define NN_KEY_END    0x4d
 #define NN_KEY_RIGHT  0x4f
 #define NN_KEY_LEFT   0x50
 #define NN_KEY_DOWN   0x51

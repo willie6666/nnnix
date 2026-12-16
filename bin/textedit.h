@@ -4,12 +4,14 @@
 #include <stdint.h>
 enum { TE_TEXT, TE_NUMBER, TE_IPV4 };
 enum { TE_EDIT, TE_CONFIRM, TE_CANCEL };
+enum { TE_LOWER, TE_UPPER, TE_DIGITS, TE_SYMBOLS };
+enum { TE_TYPING, TE_MENU, TE_CURSOR };
 struct nn_input_event;
 struct textedit {
     char *buf;
-    unsigned cap, len;
+    unsigned cap, len, cursor;
     uint32_t down_ms, pending_ms;
-    uint8_t mode, layer, down, pending, index, actions, symbols, number_from;
+    uint8_t mode, layer, down, pending, index, screen;
 };
 static inline int textedit_accept(unsigned mode, int c)
 {
@@ -26,5 +28,4 @@ static inline int textedit_pad_digit(unsigned key, int hold, unsigned mode)
 extern const char textedit_symbols[8][5];
 void textedit_init(struct textedit *, char *, unsigned, unsigned);
 int textedit_event(struct textedit *, const struct nn_input_event *, uint32_t);
-const char *textedit_reference(const struct textedit *);
 #endif

@@ -350,7 +350,10 @@ __attribute__((noinline)) static int browse(void)
             const char *was = "";
             if (go == 1) {
                 for (const char *c = dir; *c; ++c) if (*c == '/') was = c + 1;
-                strcpy(cut, was);                                  /* the folder left: at most 31 */
+                size_t k = strlen(was);                           /* the folder left: at most 31 */
+                if (k >= sizeof cut) k = 0;                        /* a start path's name can be longer */
+                memcpy(cut, was, k);
+                cut[k] = 0;
                 was = cut;
                 dir_up();
             }

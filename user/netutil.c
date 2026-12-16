@@ -343,7 +343,7 @@ int cmd_nc(int argc, char **argv)
     if (proto == NN_SOCK_TCP) {                        /* wait for the connection */
         for (;;) {
             struct nn_sockinfo info;
-            sys_sockinfo(fd, &info);
+            if (sys_sockinfo(fd, &info)) info.state = NN_SS_CLOSED;   /* the socket is gone */
             if (connected(info.state)) break;
             if (info.state == NN_SS_CLOSED) { nc_error("connection refused or timed out", 0); goto out; }
             if (nn_interrupted()) { rc = 130; goto out; }
@@ -403,7 +403,7 @@ int cmd_ntpdate(int argc, char **argv)
         e = 0;
         for (uint32_t start = sys_uptime(); sys_uptime() - start < 2000u;) {
             struct nn_sockinfo i;
-            sys_sockinfo(fd, &i);
+            if (sys_sockinfo(fd, &i)) { e = SYS_EIO; break; }      /* the socket is gone */
             if (!i.rx) {
                 if (nn_interrupted()) { rc = 130; goto out; }
                 sys_sleep(20);

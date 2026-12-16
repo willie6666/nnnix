@@ -1133,7 +1133,7 @@ SCREEN static void conf_load(void)
     conf[r] = '\n';
     unsigned out = 0, n = 0;
     for (unsigned at = 0, len; at < (unsigned)r; at += len + 1) {
-        len = (unsigned)(strchr(conf + at, '\n') - (conf + at));
+        for (len = 0; conf[at + len] != '\n'; ++len) {}  /* the sentinel ends it, even past a NUL */
         unsigned keep = len;
         while (keep > 1 && (conf[at + keep - 1] == '\r' || conf[at + keep - 1] == ' ' || conf[at + keep - 1] == '/')) --keep;
         if (conf[at] != '/' || keep >= NN_PATH_MAX || n == SOURCES_MAX) continue;

@@ -423,6 +423,79 @@ int vfs_mutate(const char *path, const char *to, const struct nn_mutation *req)
     return create == NN_MUTATE_CREATE ? open_req(&r, r.arg) : run(&r);
 }
 
+struct finish_move { struct nn_moveguards g; struct mount *target; };
+
+static int match_file(struct vreq *r, const struct nn_fileguard *want)
+{
+    struct nn_fileguard got;
+    struct nn_stat st;
+    if (want->revision != revision(r) || want->path_tag != path_tag(r->path) ||
+        (!!want->media != is_usb(r))) return SYS_EBUSY;
+    int e = snapshot(r, r->path, &got, &st);
+    if (!e && (want->media != got.media || want->size != got.size ||
+               st.type != NN_TYPE_FILE)) e = SYS_EBUSY;
+    return e;
+}
+
+/* A single fsd job covers verification of both paths and the final remove. */
+static int do_finish_move(struct vreq *r)
+{
+    const struct finish_move *x = r->buf;
+    struct vreq target = { .m = x->target, .path = r->path2 };
+    uint32_t media = x->g.from.media ? x->g.from.media : x->g.to.media;
+    if (x->g.from.media && x->g.to.media && x->g.from.media != x->g.to.media)
+        return SYS_EBUSY;
+    if (x->g.from.size != x->g.to.size ||
+        (target.m == r->m && x->g.from.path_tag == x->g.to.path_tag)) return SYS_EINVAL;
+    if (media) usbfs_expect(media);
+    int e = match_file(r, &x->g.from);
+    if (!e) e = match_file(&target, &x->g.to);
+    if (!e && media) {
+        struct nn_stat st;
+        struct mount *root = &mounts[MOUNTS - 1];
+        e = root->ops->stat(root, "/home/.usbedit", &st);
+        e = e == SYS_ENOENT ? 0 : e < 0 ? e : SYS_EBUSY;
+        if (!e) {
+            uint32_t observed;
+            e = usbfs_epoch(&observed);
+            if (!e && observed != media) e = SYS_EBUSY;
+        }
+    }
+    if (!e) {
+        if (is_usb(r)) { mutated(r); e = usbfs_remove_regular(r->m, r->path); }
+        else e = do_remove(r);
+    }
+    if (media) usbfs_expect(0);
+    return e;
+}
+
+int vfs_finish_move(const char *from, const char *to, const struct nn_moveguards *g)
+{
+    if (!g) return SYS_EINVAL;
+    char abs[NN_PATH_MAX], abs2[NN_PATH_MAX];
+    struct finish_move x = { .g = *g };
+    struct vreq r = { .fn = do_finish_move, .buf = &x };
+    int e = resolve(from, abs, &r);
+    if (e) return e;
+    e = vfs_abspath(task_self()->cwd, to, abs2, sizeof abs2);
+    if (e < 0) return e;
+    x.target = lookup(abs2, &r.path2);
+    if (!r.m->serialized || !x.target->serialized) return SYS_EROFS;
+    if (!strcmp(r.path, "/") || !strcmp(r.path2, "/")) return SYS_EINVAL;
+    if (r.m == x.target && is_usb(&r)) {
+        const char *a = r.path, *b = r.path2;
+        while (*a && *b) {
+            unsigned ca = (uint8_t)*a, cb = (uint8_t)*b;
+            if (ca >= 'a' && ca <= 'z') ca -= 'a' - 'A';
+            if (cb >= 'a' && cb <= 'z') cb -= 'a' - 'A';
+            if (ca != cb) break;
+            ++a; ++b;
+        }
+        if (!*a && !*b) return SYS_EINVAL;
+    }
+    return run(&r);
+}
+
 struct replace {
     struct nn_fileguard *out;
     struct nn_fileguard want;

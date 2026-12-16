@@ -18,7 +18,7 @@ static FILE *fds[8];
 static DIR *dirs[8];
 static const char *fs_root;
 static uint32_t now, interrupt_at;
-static int fail_seek, fail_rewind, fail_close, no_buffer, interrupt_read;
+static int fail_seek, fail_rewind, fail_close, no_buffer, interrupt_read, fail_finish_move;
 static int read_interrupted;
 static const char *boot_path;
 static const char *lcd_frames;
@@ -125,6 +125,23 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         abort();
     case SYS_GETPID: return getpid();
     case SYS_GETCWD: return getcwd((char *)a, (size_t)b) ? (intptr_t)strlen((const char *)a) : SYS_ENAMETOOLONG;
+    case SYS_FILEGUARD: {
+        struct nn_stat st;
+        int e = (int)host_syscall(SYS_STAT, a, (intptr_t)&st, 0);
+        if (e) return e;
+        *(struct nn_fileguard *)b = (struct nn_fileguard){ .size = st.size };
+        return 0;
+    }
+    case SYS_FINISH_MOVE: {
+        const struct nn_moveguards *g = (const struct nn_moveguards *)c;
+        struct nn_stat from, to;
+        if (fail_finish_move ||
+            host_syscall(SYS_STAT, a, (intptr_t)&from, 0) ||
+            host_syscall(SYS_STAT, b, (intptr_t)&to, 0) ||
+            from.size != g->from.size || to.size != g->to.size)
+            return SYS_EBUSY;
+        return host_syscall(SYS_UNLINK, a, 0, 0);
+    }
     case SYS_UNLINK: return unlink((const char *)a) ? SYS_EIO : 0;
     case SYS_RENAME: {
         const char *src = (const char *)a, *name = strrchr(src, '/');
@@ -261,6 +278,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--fail-seek")) fail_seek = 1;
         else if (!strcmp(argv[i], "--fail-rewind")) fail_rewind = 1;
         else if (!strcmp(argv[i], "--fail-close")) fail_close = 1;
+        else if (!strcmp(argv[i], "--fail-finish-move")) fail_finish_move = 1;
         else if (!strcmp(argv[i], "--no-buffer")) no_buffer = 1;
         else if (!strcmp(argv[i], "--interrupt-read")) interrupt_read = 1;
         else if (!strcmp(argv[i], "--lcd-frames") && i + 1 < argc) lcd_frames = argv[++i];

@@ -198,6 +198,96 @@ int cmd_cp(int argc, char **argv)
     return copy_file("cp", argv[1], argv[2]);
 }
 
+/* Compare the data we can read back, even on devices with short reads. */
+static int read_exact(int fd, char *buf, unsigned n)
+{
+    while (n) {
+        int r = sys_read(fd, buf, n);
+        if (r <= 0 || (unsigned)r > n) return r < 0 ? r : SYS_EIO;
+        n -= (unsigned)r;
+        buf += r;
+    }
+    return 0;
+}
+
+static int verify_copy(int original, const char *target, unsigned size)
+{
+    int out = sys_open(target, O_RDONLY);
+    if (out < 0) return out;
+    int e = sys_lseek(original, 0, SEEK_SET);
+    while (!e && size) {
+        char a[48], b[48];
+        unsigned n = size > sizeof a ? sizeof a : size;
+        e = read_exact(original, a, n);
+        if (!e) e = read_exact(out, b, n);
+        if (!e && memcmp(a, b, n)) e = SYS_EBUSY;
+        if (!e && nn_interrupted()) e = SYS_EINTR;
+        size -= n;
+    }
+    char extra;
+    if (!e && (sys_read(original, &extra, 1) != 0 || sys_read(out, &extra, 1) != 0)) e = SYS_EIO;
+    int c = sys_close(out);
+    return e ? e : c;
+}
+
+static int same_guard(const struct nn_fileguard *a, const struct nn_fileguard *b)
+{
+    return a->size == b->size && a->revision == b->revision && a->media == b->media &&
+           a->path_tag == b->path_tag;
+}
+
+static int copy_move(const char *source, const char *target)
+{
+    struct nn_fileguard before;
+    struct nn_moveguards verify;
+    struct nn_stat st;
+    int e = sys_stat(source, &st);
+    if (e) return e;
+    if (st.type != NN_TYPE_FILE) return SYS_EISDIR;
+    e = sys_fileguard(source, &before);
+    if (e) return e;
+    int in = sys_open(source, O_RDONLY);
+    if (in < 0) return in;
+    e = sys_fileguard(source, &verify.from);
+    if (!e && !same_guard(&before, &verify.from)) e = SYS_EBUSY;
+    uint32_t target_media = 0;
+    if (!e) {
+        char temp[NN_PATH_MAX];
+        int out = SYS_ENAMETOOLONG;
+        if (!nn_normalize(target, temp)) {
+            if (nn_under_usb(temp)) {
+                unsigned n = strlen(temp);
+                while (n && temp[n] != '/') --n;
+                temp[n ? n : 1] = 0;
+                struct nn_fileguard parent;
+                out = sys_fileguard(temp, &parent);
+                if (!out) {
+                    target_media = parent.media;
+                    if (!target_media || (before.media && before.media != target_media))
+                        out = SYS_EBUSY;
+                    else out = sys_mutate(target, 0, &parent, NN_MUTATE_CREATE | NN_MUTATE_NO_JOURNAL);
+                }
+                temp[0] = 0;
+            } else out = nn_save_open(target, temp);
+        }
+        if (out < 0) e = out;
+        else e = nn_save_finish(out, target, temp, nn_copy_fd(in, out));
+    }
+    if (!e) e = sys_fileguard(source, &verify.from);
+    if (!e) e = sys_fileguard(target, &verify.to);
+    if (!e && (before.size != verify.from.size || before.size != verify.to.size ||
+               before.media != verify.from.media || target_media != verify.to.media)) e = SYS_EBUSY;
+    /* Same USB: our copy advances its revision. Keeping the original fd
+     * open prohibits unlink/rename/truncate; also compare the actual bytes. */
+    if (!e && !(before.media && before.media == verify.to.media) &&
+        !same_guard(&before, &verify.from)) e = SYS_EBUSY;
+    if (!e) e = verify_copy(in, target, before.size);
+    int closed = sys_close(in);
+    if (!e) e = closed;
+    if (!e) e = sys_finish_move(source, target, &verify);
+    return e;
+}
+
 int cmd_mv(int argc, char **argv)
 {
     if (argc != 3) { printf("usage: mv SOURCE DEST\n"); return 1; }
@@ -206,10 +296,9 @@ int cmd_mv(int argc, char **argv)
     if (!to) return fail("mv", argv[2], SYS_ENAMETOOLONG);
     if (same_file(argv[1], to)) return 0;           /* moving a file onto itself: nothing to do */
     int e = sys_rename(argv[1], to);
-    if (e == SYS_EXDEV || e == SYS_ENOSYS) {         /* across file systems: copy, then remove */
-        int copied = copy_file("mv", argv[1], argv[2]);
-        if (copied) return copied;   /* the source stays unless the copy closed cleanly */
-        e = sys_unlink(argv[1]);
+    if (e == SYS_EXDEV || e == SYS_ENOSYS) {
+        e = copy_move(argv[1], to);
+        if (e == SYS_EINTR) return 130;
     }
     return e ? fail("mv", argv[1], e) : 0;
 }

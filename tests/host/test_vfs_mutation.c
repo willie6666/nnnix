@@ -15,7 +15,8 @@ void kfree(void *p) { free(p); }
 static uint32_t epoch = 1, expected;
 static unsigned journal, removes, renames, creates, mounts, usb_stat_count;
 static uint8_t type = NN_TYPE_FILE;
-static int failed_write, swap_during_stat;
+static int failed_write, swap_during_stat, replace_close_fail, replace_rename_fail;
+static unsigned staging, stage_closed, stage_removed, replaced, replacement_size = 1;
 
 int usbfs_epoch(uint32_t *out)
 {
@@ -27,6 +28,7 @@ void usbfs_expect(uint32_t v) { expected = v; }
 
 static int stat(struct mount *m, const char *p, struct nn_stat *st)
 {
+    if (!strcmp(p, "/replace")) { *st = (struct nn_stat){ .type = NN_TYPE_FILE, .size = replacement_size }; return 0; }
     if (!strcmp(p, "/home/.usbedit")) return journal ? 0 : SYS_ENOENT;
     if (!strcmp(m->path, "/usb")) {
         ++usb_stat_count;
@@ -40,7 +42,7 @@ static int stat(struct mount *m, const char *p, struct nn_stat *st)
 }
 static int remove_entry(struct mount *m, const char *p)
 {
-    (void)m; (void)p;
+    if (!strcmp(m->path, "/") && !strncmp(p, "/.ne", 4)) { ++stage_removed; return 0; }
     ++removes;
     return 0;
 }
@@ -51,7 +53,15 @@ int usbfs_remove_regular(struct mount *m, const char *p)
 }
 static int rename_entry(struct mount *m, const char *a, const char *b)
 {
-    (void)m; (void)a; (void)b;
+    if (!strcmp(m->path, "/")) {
+        CHECK(!strncmp(a, "/.ne", 4));
+        CHECK(!strcmp(b, "/replace"));
+        CHECK_EQ_INT(stage_closed, staging);
+        if (replace_rename_fail) return SYS_EIO;
+        ++replaced;
+        replacement_size = 3;
+        return 0;
+    }
     CHECK_EQ_INT(expected, epoch);
     ++renames;
     return 0;
@@ -65,7 +75,12 @@ static int mkdir_entry(struct mount *m, const char *p)
 }
 static int open_entry(struct mount *m, const char *p, int flags, struct file *f)
 {
-    (void)m; (void)p; (void)f;
+    if (!strcmp(m->path, "/") && !strncmp(p, "/.ne", 4)) {
+        CHECK_EQ_INT(flags, O_WRONLY | O_CREAT | O_EXCL);
+        ++staging;
+        f->priv = &staging;
+        return 0;
+    }
     if (flags & O_CREAT) {
         CHECK_EQ_INT(flags, O_WRONLY | O_CREAT | O_EXCL);
         CHECK_EQ_INT(expected, epoch);
@@ -73,11 +88,16 @@ static int open_entry(struct mount *m, const char *p, int flags, struct file *f)
     }
     return 0;
 }
-static int close_entry(struct file *f) { (void)f; return 0; }
+static int close_entry(struct file *f)
+{
+    if (f->priv == &staging) { ++stage_closed; if (replace_close_fail) return SYS_EIO; }
+    return 0;
+}
 static int write_entry(struct file *f, const void *p, uint32_t n)
 {
-    (void)f; (void)p;
+    (void)p;
     if (failed_write) return SYS_EIO;
+    if (f->priv == &staging && n > 1) return 1; /* exercise partial writes */
     return (int)n;
 }
 
@@ -86,7 +106,7 @@ const struct fs_ops usbfs_ops = {
     .mkdir = mkdir_entry, .close = close_entry, .write = write_entry
 };
 const struct fs_ops lfs_ops = {
-    .stat = stat, .remove = remove_entry, .mkdir = mkdir_entry,
+    .stat = stat, .remove = remove_entry, .mkdir = mkdir_entry, .rename = rename_entry,
     .open = open_entry, .close = close_entry, .write = write_entry
 };
 const struct fs_ops devfs_ops = { .open = open_entry, .close = close_entry, .write = write_entry };
@@ -158,5 +178,43 @@ int main(void)
     CHECK_EQ_INT(vfs_fileguard("/usb", &next), 0);
     CHECK_EQ_INT(mutate("/usb/new", 0, &next, NN_MUTATE_MKDIR), 0);
     CHECK_EQ_INT(mounts, 2);
+    struct nn_moveguards mv;
+    CHECK_EQ_INT(vfs_fileguard("/usb/a", &mv.from), 0);
+    CHECK_EQ_INT(vfs_fileguard("/b", &mv.to), 0);
+    CHECK_EQ_INT(vfs_mkdir("/other"), 0);
+    CHECK_EQ_INT(vfs_finish_move("/usb/a", "/b", &mv), SYS_EBUSY);
+    CHECK_EQ_INT(removes, 1); /* target volume revision invalidated */
+    CHECK_EQ_INT(vfs_fileguard("/b", &mv.to), 0);
+    journal = 1;
+    CHECK_EQ_INT(vfs_finish_move("/usb/a", "/b", &mv), SYS_EBUSY);
+    journal = 0;
+    CHECK_EQ_INT(vfs_finish_move("/usb/a", "/b", &mv), 0);
+    CHECK_EQ_INT(removes, 2);
+
+    const struct nn_filedata bytes = { "abc", 3 };
+    CHECK_EQ_INT(vfs_fileguard("/replace", &g), 0);
+    uint32_t prior = g.revision;
+    CHECK_EQ_INT(vfs_replacefile("/replace", &g, &bytes), 0);
+    CHECK_EQ_INT(g.size, 3);
+    CHECK(g.revision != prior);
+    CHECK_EQ_INT(replaced, 1);
+    CHECK_EQ_INT(vfs_mkdir("/unrelated"), 0);
+    CHECK_EQ_INT(vfs_replacefile("/replace", &g, &bytes), SYS_EBUSY);
+    CHECK_EQ_INT(staging, 1);
+    CHECK_EQ_INT(vfs_fileguard("/replace", &g), 0);
+    prior = g.revision;
+    replace_close_fail = 1;
+    CHECK_EQ_INT(vfs_replacefile("/replace", &g, &bytes), SYS_EIO);
+    CHECK_EQ_INT(g.revision, prior);
+    CHECK_EQ_INT(replaced, 1);
+    CHECK_EQ_INT(stage_removed, 1);
+    CHECK_EQ_INT(vfs_fileguard("/replace", &g), 0);
+    replace_close_fail = 0;
+    replace_rename_fail = 1;
+    CHECK_EQ_INT(vfs_replacefile("/replace", &g, &bytes), SYS_EIO);
+    CHECK_EQ_INT(replaced, 1);
+    CHECK_EQ_INT(stage_removed, 2);
+    CHECK_EQ_INT(vfs_fileguard("/usb/a", &g), 0);
+    CHECK_EQ_INT(vfs_replacefile("/usb/a", &g, &bytes), SYS_EROFS);
     return check_summary("test_vfs_mutation");
 }

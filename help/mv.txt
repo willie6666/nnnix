@@ -1,7 +1,10 @@
 mv SOURCE DEST
 
 Move or rename a file. If DEST is a directory, use SOURCE's basename inside it.
-For a move between filesystems or between USB directories, the source is removed only after the copy succeeds.
+A move between filesystems or USB directories checks the copied bytes and
+both paths before removing the source. A copy onto USB requires an unused
+destination name. If it fails, the source remains; a partial copy on USB
+may remain and can be removed explicitly.
 
 On USB, renaming a short-name regular file inside one directory changes only
 its FAT entry. The destination must be unused and the source closed. Long-name

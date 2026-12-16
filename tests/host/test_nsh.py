@@ -663,6 +663,19 @@ class ShellTests(unittest.TestCase):
                 self.assertEqual(target.read_bytes(), b'original destination')
                 self.assertFalse(list(self.root.glob('.nn*')))
 
+    def test_move_copy_verifies_and_checks_guards_before_removing_source(self):
+        original = bytes(range(256)) * 3
+        source = self.file('moveme', original)
+        target = self.root / 'moved'
+        out, status = self.script(f'mv {source} {target}\n', '--fail-finish-move')
+        self.assertNotEqual(status, 0, out)
+        self.assertEqual(source.read_bytes(), original)
+        self.assertEqual(target.read_bytes(), original)
+        out, status = self.script(f'mv {source} {target}\n')
+        self.assertEqual(status, 0, out)
+        self.assertFalse(source.exists())
+        self.assertEqual(target.read_bytes(), original)
+
     def test_external_sum_cancellation_stops_script(self):
         (self.root / 'bin').mkdir()
         self.file('bin/sum', '')

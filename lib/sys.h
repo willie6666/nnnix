@@ -59,6 +59,7 @@ enum {
     SYS_FILEGUARD = 47, /* fileguard(path, struct nn_fileguard *): snapshot for guarded mutation */
     SYS_MUTATE = 48, /* mutate(path, to, const struct nn_mutation *) */
     SYS_REPLACEFILE = 49, /* replacefile(path, guard, const struct nn_filedata *) */
+    SYS_FINISH_MOVE = 50, /* finish_move(from, to, const struct nn_moveguards *) */
     SYS_COUNT
 };
 #define SYS_REBOOT_MAGIC 0x1d0cu
@@ -113,6 +114,7 @@ struct nn_stat { uint32_t size; uint8_t type; };
  * USB mount instance within this boot (zero for littlefs), not a hardware ID.
  * A directory guard is accepted only for creating a child. */
 struct nn_fileguard { uint32_t size, revision, media, path_tag; };
+struct nn_moveguards { struct nn_fileguard from, to; };
 struct nn_filedata { const void *data; uint32_t size; };
 struct nn_mutation { const struct nn_fileguard *guard; unsigned flags; };
 #define NN_MUTATE_NO_JOURNAL 1u  /* refuse USB mutation during editor recovery */
@@ -344,6 +346,11 @@ static inline int sys_replacefile(const char *path, struct nn_fileguard *g, cons
 {
     const struct nn_filedata req = { data, size };
     return NN_SYSCALL3(SYS_REPLACEFILE, (uintptr_t)path, (uintptr_t)g, (uintptr_t)&req);
+}
+/* Remove a copy-fallback move's source only if both verified paths are unchanged. */
+static inline int sys_finish_move(const char *from, const char *to, const struct nn_moveguards *g)
+{
+    return NN_SYSCALL3(SYS_FINISH_MOVE, (uintptr_t)from, (uintptr_t)to, (uintptr_t)g);
 }
 static inline int sys_rename(const char *from, const char *to) { return NN_SYSCALL2(SYS_RENAME, (uintptr_t)from, (uintptr_t)to); }
 static inline int sys_chdir(const char *path) { return NN_SYSCALL1(SYS_CHDIR, (uintptr_t)path); }

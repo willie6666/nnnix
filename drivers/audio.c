@@ -209,16 +209,24 @@ int audio_write(const uint8_t *p, uint32_t n)
     return bad ? SYS_EINVAL : (int)done;
 }
 
-void audio_close(void)
+int audio_close(void)
 {
     counting = 0;
-    while (!ar_empty(&ring) && !task_self()->killed) msleep(10);
+    /* Each queued byte accounts for at most two 8 kHz samples, even for
+     * ADPCM; account for the decoder's pending nibble and scheduling delay. */
+    uint32_t start = jiffies, wait = 100u + (ar_used(&ring) + 4u) / 4u;
+    int rc = ring.adpcm && (ring.got || ring.rec_left || ring.blk_left) ? SYS_EINVAL : 0;
+    while (!ar_empty(&ring) && !task_self()->killed) {
+        if (jiffies - start >= wait) { rc = SYS_ETIMEDOUT; break; }
+        msleep(10);
+    }
     hardware(HW_OFF);
     kprintf("audio: %u samples played, %u short, latency up to %u us, interrupt up to %u cycles, %u B ring\n",
             played, underruns, late_max / (HCLK_HZ / 1000000u), took_max, ring.size);
     kfree(ring.buf);
     ring.buf = 0;
     busy = 0;
+    return rc;
 }
 
 /* Tones (/dev/tone). Wave 0 drives the buzzer straight at the note's

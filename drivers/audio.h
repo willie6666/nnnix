@@ -34,7 +34,7 @@ int  audio_write(const uint8_t *p, uint32_t n);
  * samples played, the underruns (samples missing between the first write
  * and the close), the interrupt's latency and its longest run, and the
  * ring's size. */
-void audio_close(void);
+int audio_close(void);
 
 /* Tones (/dev/tone): a frequency in 1/100 Hz, TONE_MIN-TONE_MAX, or 0 for
  * silence; a new one starts with the next period, so glides have no clicks.

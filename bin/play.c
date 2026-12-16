@@ -446,7 +446,8 @@ static int play_path(const char *path, int loop, int wait, int verbose, int soun
     p->size = size;
     p->fd = p->snd = -1;
     int rc = run(p, path, loop, wait, verbose, sound, &lcd, local ? &hold : 0);
-    if (p->snd >= 0) sys_close(p->snd);
+    int e = p->snd >= 0 ? sys_close(p->snd) : 0;
+    if (e < 0 && !rc) { printf("play: audio close: %s\n", errstr(e)); rc = 1; }
     if (p->fd > 0) sys_close(p->fd);                 /* not standard input */
     if (p->hi) sys_free(p->hi);
     if (p->lo) sys_free(p->lo);

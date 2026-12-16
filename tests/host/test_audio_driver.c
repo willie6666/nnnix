@@ -7,6 +7,8 @@
 
 static struct { uint32_t addr; volatile uint32_t v; } registers[32];
 static struct task self;
+volatile uint32_t jiffies;
+static int timer_stalled;
 
 volatile uint32_t *host_reg(uint32_t addr)
 {
@@ -25,7 +27,12 @@ void mutex_unlock(struct mutex *m) { (void)m; }
 int sem_take(struct sem *s, uint32_t ms) { (void)s; (void)ms; return 0; }
 void sem_give(struct sem *s) { (void)s; }
 struct task *task_self(void) { return &self; }
-void msleep(uint32_t ms) { (void)ms; }
+void msleep(uint32_t ms)
+{
+    jiffies += ms;
+    for (uint32_t i = 0; !timer_stalled && i < ms * AUDIO_RATE / 1000u; ++i)
+        if (TMR0_TCSR & TIMER_RUN) TMR0_IRQHandler();
+}
 
 int main(void)
 {
@@ -75,11 +82,42 @@ int main(void)
     for (int i = 0; i < 32; ++i) TMR0_IRQHandler();
     CHECK_EQ_INT(PWM_CMR0, CMR(0));               /* buzzer physically off */
     for (int i = 0; i < 64; ++i) TMR0_IRQHandler();
-    audio_close();
+    CHECK_EQ_INT(audio_close(), 0);
     CHECK_EQ_INT(audio_open(0), 0);
     CHECK_EQ_INT(audio_write(pcm, 1), 1);
     TMR0_IRQHandler();
     CHECK_EQ_INT(PWM_CMR0, CMR(192));             /* independent next stream */
-    audio_close();
+    CHECK_EQ_INT(audio_close(), 0);
+    /* A full PCM buffer must drain across uptime wrap. A stopped Timer0
+     * must not prevent device release; reopening then starts clean. */
+    jiffies = UINT32_MAX - 5u;
+    CHECK_EQ_INT(audio_open(0), 0);
+    CHECK_EQ_INT(audio_write(pcm, sizeof pcm), sizeof pcm);
+    uint32_t start = jiffies;
+    CHECK_EQ_INT(audio_close(), 0);
+    CHECK(played == sizeof pcm && jiffies - start < 100u);
+    CHECK_EQ_INT(audio_open(0), 0);
+    CHECK_EQ_INT(audio_write(pcm, sizeof pcm), sizeof pcm);
+    timer_stalled = 1;
+    start = jiffies;
+    CHECK_EQ_INT(audio_close(), SYS_ETIMEDOUT);
+    CHECK(jiffies - start >= 100u && jiffies - start < 160u);
+    CHECK(!(TMR0_TCSR & TIMER_RUN) && !ring.buf && !busy);
+    timer_stalled = 0;
+
+    /* Simulate a producer closing after a short write, both in a header
+     * and in the codes. Splitting a complete record is still supported. */
+    uint8_t rec[] = { NNV_AUDIO, 5, 0, 0, 0, 0, 0, 0 };
+    CHECK_EQ_INT(audio_open(1), 0);
+    CHECK_EQ_INT(audio_write(rec, 3), 3);
+    CHECK_EQ_INT(audio_close(), SYS_EINVAL);
+    CHECK_EQ_INT(audio_open(1), 0);
+    CHECK_EQ_INT(audio_write(rec, 7), 7);
+    CHECK_EQ_INT(audio_close(), SYS_EINVAL);
+    CHECK_EQ_INT(audio_open(1), 0);
+    CHECK_EQ_INT(audio_write(rec, 7), 7);
+    CHECK_EQ_INT(audio_write(rec + 7, 1), 1);
+    CHECK_EQ_INT(audio_close(), 0);
+    CHECK_EQ_INT(played, 4);
     return check_summary("test_audio_driver");
 }

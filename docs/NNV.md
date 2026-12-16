@@ -356,6 +356,9 @@ silently.
   file (a program and the workers it spawns) take turns, one write at a time. The close plays out what is
   queued, or stops at once when the program was killed, and the pin goes back
   to a plain output, high, so the buzzer is silent.
+- Closing an audio writer drains the samples already queued. If the timer
+  stalls, close returns `ETIMEDOUT` and releases the buzzer. Closing
+  `/dev/adpcm` halfway through a record returns `EINVAL` after draining.
 - Each close logs `audio: N samples played, M short, latency up to L us,
   interrupt up to C cycles, R B ring`: M counts the samples the ring could not supply
   between the first write and the close (it stays 0 when the writer keeps

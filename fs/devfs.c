@@ -138,7 +138,7 @@ static int d_close(struct file *f)
     if ((uintptr_t)f->priv == DEV_SEG) board_seg_close();
     if ((f->flags & O_ACCMODE) == O_RDONLY) return 0;
     if ((uintptr_t)f->priv == DEV_LCD) console_lcd_release();
-    if ((uintptr_t)f->priv == DEV_AUDIO || (uintptr_t)f->priv == DEV_ADPCM) audio_close();
+    if ((uintptr_t)f->priv == DEV_AUDIO || (uintptr_t)f->priv == DEV_ADPCM) return audio_close();
     if ((uintptr_t)f->priv == DEV_TONE) tone_close();
     return 0;
 }

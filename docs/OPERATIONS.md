@@ -23,8 +23,10 @@ clear which profile you are using.
 Both builds produce the same NXEs in `build/bin/` and load `mkfile`,
 `sum`, `sysctl`, `netstat`, `nc`, `ntpdate` and `date` from `/bin`.
 The SDK ABI is the same. Both profiles use link-time optimization; Standard omits
-diagnostic transfer benchmarks, the raw SPI flash dump, scheduler demos
-and fault-injection commands. Its larger XIP region fits Vox. It also fits
+diagnostic transfer benchmarks, the raw SPI flash dump, scheduler demos,
+fault-injection commands, minute-by-minute driver counters and audio ISR
+timing traces. Playback, timeouts, error reporting, and `/proc/meminfo` remain
+available in both profiles. Standard's larger XIP region fits Vox. It also fits
 Slide and its separate picker while both programs are loaded.
 `make standard` checks both cases. Slot sizes include alignment and headers.
 A slot that fits does not guarantee enough run-time RAM: start from the
@@ -62,6 +64,14 @@ entries, then validate the bytes streamed during the installation. If the
 backing file becomes unreadable or changes after preflight, the new program
 is not started, but evicted inactive entries may have to be rebuilt from
 their original files. A failed load does not overwrite active images.
+
+For a single report covering both profiles and all NXEs, run
+`make standard diagnostic boot`, then `python3 tools/nnbudget.py`. Use
+`--write baseline.json` before a change and `--base baseline.json` afterwards.
+The host CI does the same comparison against its base revision when
+available. These are linked sizes, heap capacity and stack reservations,
+not measurements of heap usage, stack watermarks, SPI timing or interrupt
+latency.
 
 ## Installing or inspecting
 

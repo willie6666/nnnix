@@ -61,41 +61,6 @@ static int save_doc(int usb)
     return nn_save_finish(fd, path, temp, e < 0 ? e : 0);
 }
 
-/* No FAT rename is needed for this fallback. O_EXCL makes a new
- * internal file without touching an existing document or USB metadata. */
-__attribute__((noinline)) static int save_copy(char dest[17])
-{
-    strcpy(dest, "/home/edit00.txt");
-    int fd = SYS_EEXIST;
-    for (unsigned i = 0; i < 100 && fd == SYS_EEXIST; ++i) {
-        dest[10] = '0' + i / 10; dest[11] = '0' + i % 10;
-        fd = sys_open(dest, O_WRONLY | O_CREAT | O_EXCL);
-    }
-    if (fd < 0) return fd;
-    if (final_lf) doc[len] = '\n';
-    unsigned n = len + final_lf;
-    int e = nn_write_all(fd, doc, n);
-    int c = sys_close(fd);
-    if (e >= 0) e = c;
-    if (!e) {
-        fd = sys_open(dest, O_RDONLY);
-        e = fd < 0 ? fd : 0;
-        unsigned at = 0;
-        while (!e && at < n) {
-            c = sys_read(fd, line, sizeof line < n - at ? sizeof line : n - at);
-            if (c <= 0 || memcmp(line, doc + at, (unsigned)c)) e = SYS_EIO;
-            else at += (unsigned)c;
-        }
-        if (fd >= 0) {
-            if (!e && sys_read(fd, line, 1) != 0) e = SYS_EIO;
-            c = sys_close(fd);
-            if (!e) e = c;
-        }
-    }
-    if (e < 0) sys_unlink(dest);
-    return e;
-}
-
 static unsigned count_lines(void)
 {
     unsigned n = 1;
@@ -173,7 +138,7 @@ static void edit_key(const struct nn_input_event *ev, unsigned action, uint32_t 
     unsigned code = ev->code;
     unsigned digit = code >= NN_KEY_1 && code < NN_KEY_1 + 9 ? code - NN_KEY_1 + 1 :
                      code >= 0x59 && code <= 0x61 ? code - 0x59 + 1 : 0;
-    static const uint16_t actions[10] = { 0, GAME_QUIT, GAME_UP, GAME_LOUDER, 0, GAME_A, GAME_NEXT,
+    static const uint16_t actions[10] = { 0, GAME_QUIT, GAME_UP, GAME_LOUDER, 0, GAME_A, 0,
                                           GAME_FASTER, GAME_DOWN, GAME_QUIETER };
     usb_shortcuts |= actions[digit];
 }
@@ -217,11 +182,9 @@ int cmd_edit(int argc, char **argv)
         return 2;
     }
     unsigned row = 0, top = 0;
-    int dirty = 0, discard = 0, copy = 0;
-    char copy_path[17];
+    int dirty = 0, discard = 0;
     const char *note = recovery == SYS_EAGAIN ? "BAK CLEANUP PENDING" : "";
     usb_shortcuts = 0;
-    game_pad_map(6, GAME_NEXT);
     game_watch(edit_key);
     menu_mouse_start();
     for (;;) {
@@ -235,28 +198,15 @@ int cmd_edit(int argc, char **argv)
         if (mouse & NN_MOUSE_RIGHT) pressed |= GAME_QUIT;
         if (mouse & NN_MOUSE_LEFT) {
             int hit = click_row(top, rows, 4, 12, 11);
-            if (copy) {
-                if (my / 4 >= 56) pressed |= mx / 4 < 64 ? GAME_QUIT : GAME_NEXT;
-            } else if (discard) {
+            if (discard) {
                 if (my / 4 >= 56) pressed |= mx / 4 < 42 ? GAME_QUIT : mx / 4 < 87 ? GAME_A : GAME_QUIETER;
             }
             else if (my / 4 >= 56) pressed |= footer_action();
             else if (hit >= 0) { row = (unsigned)hit; pressed |= GAME_A; }
         }
         int exit_save = discard && (pressed & GAME_QUIETER);
-        if (copy) {
-            if (pressed & GAME_QUIT) { copy = 0; note = ""; }
-            else if (pressed & GAME_NEXT) {
-                int r = save_copy(copy_path);
-                if (r < 0) note = "COPY FAILED";
-                else {
-                    strcpy(path, copy_path);
-                    copy = dirty = usb = 0;
-                    note = copy_path;
-                }
-            }
-        } else if (exit_save) goto save;
-        else if (discard) {
+        if (exit_save) goto save;
+        if (discard) {
             if (pressed & GAME_A) break;
             if (pressed & GAME_QUIT) { discard = 0; note = ""; }
         } else if (pressed & GAME_QUIT) {
@@ -302,11 +252,7 @@ save:
             if (exit_save && (!e || (usb && e == SYS_EAGAIN))) break;
             if (!e) { dirty = 0; note = "SAVED"; }
             else if (usb && e == SYS_EAGAIN) { dirty = 0; note = "SAVED; BAK PENDING"; }
-            else if (usb && e == SYS_ENOTSUP) {
-                copy = 1;
-                discard = 0;
-                note = "USB RENAME REFUSED";
-            }
+            else if (usb && e == SYS_ENOTSUP) note = "USB RENAME REFUSED";
             else if (usb && (e == SYS_EBUSY || e == SYS_ENODEV)) note = "USB CHECK FILE/DRIVE";
             else note = "SAVE FAILED";
         }
@@ -323,11 +269,7 @@ save:
             at = end + 1;
         }
         menu_scroll(top, rows, 4, 12, 44);
-        if (copy) {
-            menu_footer("");
-            game_text(4, 58, "1 BACK");
-            game_text(65, 58, "6 COPY /HOME");
-        } else if (discard) {
+        if (discard) {
             menu_footer("");
             game_text(4, 58, "1 BACK");
             game_text(45, 58, "5 DISCARD");

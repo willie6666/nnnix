@@ -33,6 +33,15 @@ launcher or use `launch PROGRAM` to free the shell's RAM. The
 installation manually, install `/bin/picker` before replacing `/bin/slide`;
 the old `/bin/slidepick` is no longer used and can be removed.
 
+`head` and `tail` now share `/bin/head`. Run `make programs` first to
+clear an old generated `build/bin/tail.nxe`; installation does not delete
+an existing `/bin/tail`. To reclaim that file's storage, install the new `/bin/head`
+and `/bin/nsh`, start a new Standard shell (or boot the updated Diagnostic
+firmware), and remove only the old stock `/bin/tail`. Keep a custom
+`/bin/tail`, or the stock file if you still use an older Diagnostic
+image. A real `/bin/tail` takes precedence; with no file, the new shell
+runs `/bin/head` in tail mode for both `tail` and `/bin/tail`.
+
 Diagnostic listens on TCP port 5000. Standard does not listen there by
 default; Telnet, HTTP file transfer and network firmware updates don't
 need that listener. Use Diagnostic for the full board suite. To build

@@ -1,3 +1,4 @@
 tail [-n COUNT] [FILE...]
 
 Print the last COUNT lines (10 by default). On a pipe or terminal it uses the last 2 KiB.
+If /bin/tail is absent, nsh runs the same /bin/head program in tail mode.

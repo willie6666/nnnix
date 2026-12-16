@@ -22,7 +22,7 @@ SIM = ROOT / 'build/host/sim_textutil'
 PATHS = {
     'wc': ['cmd_wc', 'get', 'error'],
     'head': ['cmd_head', 'ends', 'count_arg', 'head_fd', 'get', 'error'],
-    'tail': ['cmd_tail', 'ends', 'count_arg', 'tail_fd', 'tail_stream', 'error'],
+    'tail': ['cmd_head', 'ends', 'count_arg', 'tail_fd', 'tail_stream', 'error'],
     'grep': ['cmd_grep', 'grep_fd', 'grep_print', 'contains', 'get', 'error'],
     'hexdump': ['cmd_hexdump', 'get', 'error'],
 }
@@ -101,6 +101,9 @@ class OtherTools(unittest.TestCase):
             self.assertEqual(run('head', '-n', '2', str(path)).stdout.decode(), 'line 1\nline 2\n')
             self.assertEqual(run('tail', '-n', '2', str(path)).stdout.decode(), 'line 29\nline 30\n')
             self.assertEqual(run('tail', '-n', '1', stdin=text).stdout.decode(), 'line 30\n')
+            self.assertEqual(run('/bin/head', '-n', '1', stdin=text).stdout.decode(), 'line 1\n')
+            self.assertEqual(run('/bin/tail', '-n', '1', stdin=text).stdout.decode(), 'line 30\n')
+            self.assertEqual(run('/bin/tail', '-n', '0', str(path)).stdout, b'')
             dump = run('hexdump', str(path)).stdout.decode()
             self.assertTrue(dump.startswith('00000000  6c 69 6e 65 20 31 0a'), dump[:60])
             self.assertEqual(run('wc', str(Path(d) / 'missing')).returncode, 1)
@@ -121,7 +124,7 @@ class Frames(unittest.TestCase):
                 frames[where.rsplit(':', 1)[-1]] = int(size)
         for tool, functions in PATHS.items():
             with self.subTest(tool=tool):
-                self.assertIn('cmd_' + tool, frames)
+                self.assertIn(functions[0], frames)
                 total = sum(frames.get(f, 0) for f in functions)
                 self.assertLessEqual(total, FRAME_LIMIT, f'{tool}: {total} bytes of frames {frames}')
         self.assertFalse(set(frames) - {f for fs in PATHS.values() for f in fs},

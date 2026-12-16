@@ -276,6 +276,10 @@ static int cmd_help(int argc, char **argv)
         if (col && col + n > 30u) { printf("\n "); col = 0; }
         printf(" %s", d.name);
         col += n;
+        if (!strcmp(d.name, "head")) {
+            struct nn_stat st;
+            if (sys_stat("/bin/tail", &st) == SYS_ENOENT) { printf(" tail"); col += 5; }
+        }
     }
     printf("\n");
     sys_close(fd);
@@ -571,7 +575,14 @@ static const char *program_path(const char *name, char *buf)
         strcpy(buf, "/bin/");
         strcpy(buf + 5, name);
     }
-    return !sys_stat(buf, &st) && st.type == NN_TYPE_FILE ? buf : 0;
+    int e = sys_stat(buf, &st);
+    /* Prefer a real /bin/tail. Do not hide a different path, directory or
+     * filesystem error, and keep the original argv[0] for the shared NXE. */
+    if (e == SYS_ENOENT && !strcmp(buf, "/bin/tail")) {
+        strcpy(buf, "/bin/head");
+        e = sys_stat(buf, &st);
+    }
+    return !e && st.type == NN_TYPE_FILE ? buf : 0;
 }
 
 /* Run n parsed commands connected by pipes, each in its own task: a built-in

@@ -127,14 +127,14 @@ status: build/nnnix.bin
 # Both firmware profiles keep these tools out of nsh to free APROM.
 # Install the NXE files into /bin on littlefs before scripts need them.
 MOVED = mkfile sum sysctl netstat nc ntpdate date
-PROGRAMS = nsh play ed wc head tail grep hexdump wget host snake tetris flappy slide picker textinput remote ping vox $(MOVED)
+# /bin/head serves both head and tail; nsh preserves the invocation name.
+PROGRAMS = nsh play ed wc head grep hexdump wget host snake tetris flappy slide picker textinput remote ping vox $(MOVED)
 PROG_SRCS_nsh = user/nsh.c user/shparse.c user/shflow.c user/shtest.c user/shprintf.c
 PROG_SRCS_play = bin/play.c
 PROG_SRCS_remote = bin/remote.c
 PROG_SRCS_ed = bin/ed.c bin/edcore.c
 PROG_SRCS_wc = bin/textutil.c
 PROG_SRCS_head = bin/textutil.c
-PROG_SRCS_tail = bin/textutil.c
 PROG_SRCS_grep = bin/textutil.c
 PROG_SRCS_hexdump = bin/textutil.c
 PROG_SRCS_wget = bin/wget.c lib/dns.c bin/url.c
@@ -159,6 +159,7 @@ PROG_CFLAGS = --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding 
 PROG_LDFLAGS = -nostdlib -fuse-ld=lld -Wl,-T,sdk/nxe.ld,--emit-relocs,--gc-sections
 
 programs: $(PROGRAMS:%=build/bin/%.nxe)
+	@rm -f build/bin/tail.nxe  # retired generated artifact; never touch the board
 # Link the same UI helpers with an on-demand framebuffer. Concurrent
 # caller/child programs only need a framebuffer while they own the LCD.
 build/bin/slide.elf build/bin/picker.elf build/bin/textinput.elf: build/prog/slide_game.o

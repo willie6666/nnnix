@@ -142,6 +142,12 @@ The system's own programs (`play`, `ed`, `wc`, `head`, `tail`, `grep`,
 (`make programs`, into `build/bin/`), and installed in `/bin` by
 `tools/nnupdate.py --bin build/bin`.
 
+The shell's `tail` command normally uses the shared `/bin/head` image
+when there is no separate `/bin/tail`. This is shell lookup, not a
+filesystem alias. When calling it with `sys_exec` directly, set
+`nn_exec.path` to `"/bin/head"` and `argv[0]` to `"tail"` for tail mode,
+or `"head"` for head mode.
+
 ## Limits
 
 - Code (text: code and read-only data): at most 64 KiB, and the APROM above the

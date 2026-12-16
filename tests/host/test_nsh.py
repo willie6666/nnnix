@@ -127,6 +127,45 @@ class ShellTests(unittest.TestCase):
         self.assertNotIn('exec:', out)
         self.assertEqual(dest.read_text(), 'keep this')
 
+    def test_tail_alias_uses_head_with_original_arguments(self):
+        (self.root / 'bin').mkdir()
+        (self.root / 'usr/share/help').mkdir(parents=True)
+        self.file('bin/head', '')
+        self.file('usr/share/help/tail.txt', 'Last lines help\n')
+        dest = self.root / 'output'
+        opts = ('--children', '--trace-exec', '--fs-root', str(self.root))
+        out = self.run_shell(f'help\nhelp tail\nhead | tail -n 1\n/bin/tail -n 2 > {dest}\necho status=$?', *opts)
+        self.assertIn('head tail', out)
+        self.assertIn('Last lines help', out)
+        self.assertIn('exec: </bin/head> <head>', out)
+        self.assertIn('exec: </bin/head> <tail> <-n> <1>', out)
+        self.assertIn('exec: </bin/head> </bin/tail> <-n> <2>', out)
+        self.assertIn('status=0', out)
+        self.assertEqual(dest.read_text(), 'child')
+
+    def test_tail_alias_preserves_real_files_and_explicit_paths(self):
+        (self.root / 'bin').mkdir()
+        head = self.file('bin/head', '')
+        real = self.file('bin/tail', '')
+        opts = ('--children', '--trace-exec', '--fs-root', str(self.root))
+        explicit = self.root / 'tail'
+        out = self.run_shell(f'help\ntail\n/bin/tail\n{explicit}\necho status=$?', *opts)
+        self.assertEqual(out.split("programs in /bin:", 1)[1].split("exec:", 1)[0].split().count("tail"), 1)
+        self.assertIn('exec: </bin/tail> <tail>', out)
+        self.assertIn('exec: </bin/tail> </bin/tail>', out)
+        self.assertIn(f'nsh: {explicit}: command not found', out)
+        self.assertIn('status=127', out)
+        real.unlink()
+        real.mkdir()
+        out = self.run_shell('help\ntail\necho dir=$?', *opts)
+        self.assertNotIn('head tail', out)
+        self.assertIn('dir=127', out)
+        real.rmdir()
+        head.unlink()
+        out = self.run_shell('help\ntail\necho missing=$?', *opts)
+        self.assertNotIn('head tail', out)
+        self.assertIn('missing=127', out)
+
     def test_exit_after_interrupt(self):
         out = self.run_shell('\x03\nexit\necho BAD')
         self.assertNotIn('BAD', out)

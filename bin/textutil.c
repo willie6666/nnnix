@@ -178,8 +178,12 @@ static int ends(int argc, char **argv, int tail)
     return rc;
 }
 
-int cmd_head(int argc, char **argv) { return ends(argc, argv, 0); }
-int cmd_tail(int argc, char **argv) { return ends(argc, argv, 1); }
+int cmd_head(int argc, char **argv)
+{
+    const char *name = argv[0];
+    for (const char *p = name; *p; ++p) if (*p == '/') name = p + 1;
+    return ends(argc, argv, !strcmp(name, "tail"));
+}
 
 static int contains(const char *line, int n, const char *pattern)
 {

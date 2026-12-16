@@ -1054,7 +1054,7 @@ def review_tests(ns, serial, report, iface):
 # Commands invoked by this suite, including the former shell built-ins.
 TEST_PROGRAMS = ('date', 'ed', 'flappy', 'grep', 'head', 'hexdump', 'host',
                  'mkfile', 'nc', 'netstat', 'ntpdate', 'ping', 'play', 'remote',
-                 'snake', 'sum', 'sysctl', 'tail', 'tetris', 'wc', 'wget')
+                 'snake', 'sum', 'sysctl', 'tetris', 'wc', 'wget')
 TEST_SDK_PROGRAMS = ('audioshare', 'hello', 'keys', 'memtest', 'primes',
                      'readzero', 'relocs', 'spawn', 'upper')
 

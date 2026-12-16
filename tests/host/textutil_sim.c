@@ -8,7 +8,6 @@
 
 int cmd_wc(int argc, char **argv);
 int cmd_head(int argc, char **argv);
-int cmd_tail(int argc, char **argv);
 int cmd_grep(int argc, char **argv);
 int cmd_hexdump(int argc, char **argv);
 
@@ -67,12 +66,13 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
 int main(int argc, char **argv)
 {
     static const struct { const char *name; int (*run)(int, char **); } cmds[] = {
-        { "wc", cmd_wc }, { "head", cmd_head }, { "tail", cmd_tail }, { "grep", cmd_grep }, { "hexdump", cmd_hexdump },
+        { "wc", cmd_wc }, { "head", cmd_head }, { "tail", cmd_head }, { "grep", cmd_grep }, { "hexdump", cmd_hexdump },
     };
     fds[0] = stdin; fds[1] = stdout; fds[2] = stderr;
     if (argc < 2) return 125;
     for (unsigned i = 0; i < sizeof cmds / sizeof cmds[0]; ++i) {
-        if (strcmp(argv[1], cmds[i].name)) continue;
+        const char *name = strrchr(argv[1], '/');
+        if (strcmp(name ? name + 1 : argv[1], cmds[i].name)) continue;
         int rc = cmds[i].run(argc - 1, argv + 1);
         fflush(stdout);
         for (int fd = 3; fd < 8; ++fd) if (fds[fd]) { fprintf(stderr, "file descriptor leaked\n"); return 124; }

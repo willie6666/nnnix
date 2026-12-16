@@ -742,8 +742,8 @@ use per stack size, also of tasks that have ended.
 - A regular USB file with a short name can be renamed within its own
   directory with `mv` or `rename()`. The new name must not exist; a
   case-only rename does nothing. The controller updates the existing FAT
-  directory entry rather than copying the file. Close the source file
-  first. USB directory renames and long-name aliases are not supported.
+  directory entry rather than copying the file. Close any handles for the
+  source and destination paths first. USB directory renames and long-name aliases are not supported.
   When the controller cannot inspect the preceding directory entry to
   rule out a long-name alias, it refuses the rename rather than risking
   damage. Moves of ordinary files between directories can still copy
@@ -757,9 +757,9 @@ use per stack size, also of tasks that have ended.
 - When the USB module loses its power or stops answering, files open on
   `/usb` fail from then on (their data since the last close may be lost);
   the next use mounts the drive again. Old handles remain invalid even after
-  repeated reconnects reuse the module's generation number; reopen the file
-  to use the current drive. A diagnostic remount without a disconnect keeps
-  existing handles valid.
+  repeated reconnects reuse the module's generation number. A diagnostic
+  controller remount also invalidates old handles; reopen the file to use
+  the current drive.
 - If the file or USB connection changes while File Manager or the editor is
   open, reopen the folder or document before making changes. File Manager
   disables USB deletion while an editor save needs recovery; reconnect the

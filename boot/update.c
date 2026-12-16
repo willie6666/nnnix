@@ -80,6 +80,10 @@ int boot_decide(const struct boot_hw *hw)
      * now, unless APROM already holds exactly it (only marking it done failed
      * or was cut short); a done one again only if APROM no longer holds a
      * firmware. */
+    /* A valid APROM with a DONE record may have been replaced via Nu-Link.
+     * Report differences without rolling a direct installation back. */
+    if (have && r.state == FW_DONE && valid && aprom_matches(hw, &r, sp) != 1)
+        hw->log("boot: APROM differs from stored image; keeping APROM\n");
     int matches = have && r.state == FW_STAGED && valid ? aprom_matches(hw, &r, sp) : 0;
     if (matches < 0) return BOOT_STAY;
     if (matches) {

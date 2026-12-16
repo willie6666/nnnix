@@ -195,9 +195,11 @@ def validate_nxe(data):
         if off & 3 or not last < off < text:
             raise ValueError('invalid NXE text relocation')
         last = off
+    last = -1
     for (off,) in struct.iter_unpack('<I', data[split + rw:]):
-        if off & 2 or (off & ~3) >= rw:
+        if off & 2 or not last < (off & ~3) < rw:
             raise ValueError('invalid NXE data relocation')
+        last = off & ~3
     return text, rw + bss, stack or 1024
 
 

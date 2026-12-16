@@ -102,9 +102,15 @@ int main(void)
     /* Done: the next boot leaves APROM alone, also after Nu-Link replaced it. */
     CHECK_EQ_INT(boot(), BOOT_RUN_APROM);
     CHECK_EQ_INT(writes + erases, 0);
-    memcpy(aprom, old, sizeof old);
+    CHECK(strstr(log_text, "differs") == NULL);
+    aprom[128] ^= 1;                                 /* changed content, vectors still valid */
     CHECK_EQ_INT(boot(), BOOT_RUN_APROM);
     CHECK_EQ_INT(writes + erases, 0);
+    CHECK(strstr(log_text, "differs") != NULL);
+    memcpy(aprom, old, sizeof old);                  /* legitimate direct image */
+    CHECK_EQ_INT(boot(), BOOT_RUN_APROM);
+    CHECK_EQ_INT(writes + erases, 0);
+    CHECK(strstr(log_text, "keeping APROM") != NULL);
     CHECK(!memcmp(aprom, old, sizeof old));
 
     /* An interrupted installation is repeated at the next boot. */

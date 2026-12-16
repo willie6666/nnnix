@@ -3,9 +3,9 @@
  * APROM slot (kernel/xip.c): one already holding it, or one written now, its
  * relocations applied on the way; only when APROM has no room does it come to
  * RAM. Data and bss always get RAM, the data read straight into the block.
- * The text and its relocations are checked against text_crc when they are
- * written; a slot found again is found by that CRC and checked against the
- * CRC xip took of it. The header and data are checked on every run (data_crc). */
+ * Source text and relocations are checked against text_crc on every load.
+ * A cached slot is also checked against the CRC taken when it was written.
+ * Header and writable data are covered by data_crc. */
 #include <stddef.h>
 #include "exec.h"
 #include "kmem.h"
@@ -128,13 +128,15 @@ __attribute__((noinline)) static int load_data(struct file_at *f, const struct n
     if (e) return e;
     crc = lfs_crc(crc, sb, h->data);
     pos += h->data;
+    uint32_t next = 0;
     for (uint32_t done = 0; done < h->data_relocs;) {
         uint32_t k = h->data_relocs - done < CHUNK ? h->data_relocs - done : CHUNK;
         if ((e = read_at(f, pos + 4u * done, rel, 4u * k))) return e;
         crc = lfs_crc(crc, rel, 4u * k);
         for (uint32_t i = 0; i < k; ++i) {
             uint32_t off = rel[i] & ~3u;
-            if (rel[i] & 2u || off > h->data - 4u) return SYS_ENOEXEC;
+            if (rel[i] & 2u || off < next || off > h->data - 4u) return SYS_ENOEXEC;
+            next = off + 4u;
             if (text) *(uint32_t *)(void *)(sb + off) += (uint32_t)(uintptr_t)((rel[i] & NXE_RELOC_DATA) ? sb : text);
         }
         done += k;
@@ -147,7 +149,11 @@ __attribute__((noinline)) static int load_data(struct file_at *f, const struct n
 static const uint8_t *text_in_aprom(struct file_at *f, const struct nxe_header *h, uint8_t *sb, int *e)
 {
     const uint8_t *text = xip_find(h->text_crc, h->text);
-    if (text) return text;
+    if (text) {
+        /* A verified cached copy does not certify the current source. */
+        *e = load_text(f, h, 0, 0);
+        return *e ? 0 : text;
+    }
     /* Validate the complete cold image before xip_begin evicts anything.
      * Recheck the actual bytes streamed into flash afterward; never trust
      * the preflight alone if the backing file changes between passes. */
@@ -174,8 +180,7 @@ int exec_load(const char *path, struct exec_image *out)
     struct nxe_header h;
     int e = read_at(&f, 0, &h, sizeof h);
     if (!e && !header_ok(&h)) e = SYS_ENOEXEC;
-    /* Exactly the size the header gives: a copy of the text in APROM is found
-     * by its CRC without reading the file's, so a cut file would run too. */
+    /* Require an exact envelope before allocating or opening a cache slot. */
     if (!e && vfs_lseek(f.fd, 0, SEEK_END) != (int)(sizeof h + h.text + 4u * h.text_relocs + h.data + 4u * h.data_relocs))
         e = SYS_ENOEXEC;
     f.pos = ~0u;

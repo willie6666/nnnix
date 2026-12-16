@@ -190,9 +190,16 @@ int main(void)
     xip_release(image.block);
     cold_aprom = 2; text_reads = 0;
     CHECK_EQ_INT(exec_load(req.path, &image), 0);
-    CHECK_EQ_INT(text_reads, 0);     /* true cache hit never reads the NXE text */
+    CHECK_EQ_INT(text_reads, 1);     /* source and APROM are both checked */
     CHECK_EQ_INT(begins, before + 1);
     xip_release(image.block);
+    /* A normal cached image whose backing file suffered storage corruption
+     * must not be reported as a good load or evict another cache slot. */
+    fixture.text ^= 1;
+    CHECK_EQ_INT(exec_load(req.path, &image), SYS_ENOEXEC);
+    CHECK_EQ_INT(begins, before + 1);
+    CHECK(!locked && !allocated);
+    fixture.text ^= 1;
     struct nxe_header rel = { .text = sizeof relocation_text, .text_relocs = 1 };
     uint32_t off = 4, rendered[2];
     rel.text_crc = ~lfs_crc(lfs_crc(~0u, relocation_text, sizeof relocation_text), &off, 4);

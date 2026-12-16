@@ -35,18 +35,18 @@ uint32_t spiflash_probe_size(void) { return capacity; }
 int rootfs_legacy(void) { return 0; }
 int spiflash_erase_sector(uint32_t addr)
 {
-    memset(slot + addr - FW_RECORD_ADDR, 0xff, SPIFLASH_SECTOR);
+    memset(slot + (addr - FW_RECORD_ADDR), 0xff, SPIFLASH_SECTOR);
     ++erases;
     return 0;
 }
 int spiflash_read(uint32_t addr, void *buf, uint32_t n)
 {
-    memcpy(buf, slot + addr - FW_RECORD_ADDR, n);
+    memcpy(buf, slot + (addr - FW_RECORD_ADDR), n);
     return 0;
 }
 int spiflash_program(uint32_t addr, const void *buf, uint32_t n)
 {
-    memcpy(slot + addr - FW_RECORD_ADDR, buf, n);
+    memcpy(slot + (addr - FW_RECORD_ADDR), buf, n);
     return 0;
 }
 void kprintf(const char *fmt, ...) { (void)fmt; }

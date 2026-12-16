@@ -409,7 +409,7 @@ for file in ('a.log', 'b.NNS', 'c.txt'):
 
 def pick_cmd(*steps, args=(), **settings):
     env = dict(os.environ, NNNIX_SIM_CWD='/files', NNNIX_SIM_NO_TRAILER='1', **settings)
-    return subprocess.run([BUILD / 'sim_picker', *steps, '--', *args], env=env, capture_output=True, timeout=5)
+    return subprocess.run([BUILD / 'sim_picker', '-o', pickerboard, *steps, '--', *args], env=env, capture_output=True, timeout=5)
 
 
 # Refuse overlapping ownership and reopen the same folder after each child.
@@ -545,7 +545,7 @@ journal.unlink()
 
 def edit_cmd(*steps, path='/files/test.txt', **settings):
     env = dict(os.environ, NNNIX_SIM_EDIT='1', NNNIX_SIM_NO_TRAILER='1', **settings)
-    return subprocess.run([BUILD / 'sim_edit', *steps, '--', path], env=env, capture_output=True, timeout=5)
+    return subprocess.run([BUILD / 'sim_edit', '-o', pickerboard, *steps, '--', path], env=env, capture_output=True, timeout=5)
 
 edit_doc = pickerboard / 'files' / 'test.txt'
 edit_doc.write_bytes(b'first\nsecond\n')

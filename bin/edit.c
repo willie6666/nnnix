@@ -1,13 +1,15 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* A bounded, transactional editor for small plain-text files. */
 #include "list_ui.h"
+#include "usbedit.h"
 #include "../lib/savefile.h"
 #include "../lib/stdio.h"
 
 #define DOC_MAX 1024u
 #define LINE_MAX 95u
 static char doc[DOC_MAX + 1], line[LINE_MAX + 2], path[NN_PATH_MAX];
-static unsigned len, final_lf;
+static unsigned len, final_lf, saved_len;
+static uint32_t saved_crc;
 
 static int open_doc(const char *p)
 {
@@ -32,13 +34,25 @@ static int open_doc(const char *p)
         if (ch == '\n') col = 0;
         else if (ch < ' ' || ch > '~' || ++col > LINE_MAX) return SYS_EINVAL;
     }
+    saved_len = len;
+    saved_crc = usbedit_crc(0, doc, len);
     final_lf = len && doc[len - 1] == '\n';
     len -= final_lf;
     return 0;
 }
 
-static int save_doc(void)
+static int save_doc(int usb)
 {
+    if (usb) {
+        if (final_lf) doc[len] = '\n';
+        unsigned n = len + final_lf;
+        int e = usbedit_save(path, saved_crc, saved_len, doc, n);
+        if (!e || e == SYS_EAGAIN) {
+            saved_crc = usbedit_crc(0, doc, n);
+            saved_len = n;
+        }
+        return e;
+    }
     char temp[NN_PATH_MAX];
     int fd = nn_save_open(path, temp);
     if (fd < 0) return fd;
@@ -123,23 +137,38 @@ static unsigned footer_action(void)
 
 int cmd_edit(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--recover")) {
+        int lcd = sys_open("/dev/lcd", O_WRONLY);
+        if (lcd < 0) return 1;
+        int e = usbedit_recover();
+        sys_close(lcd);
+        if (e < 0) printf("edit: USB recovery pending: %s\n", errstr(e));
+        return e == SYS_EBUSY || e == SYS_ENODEV ? 3 : e < 0 ? 1 : 0;
+    }
     if (argc != 2 || nn_normalize(argv[1], path)) {
-        printf("usage: edit FILE.txt\n");
+        printf("usage: edit FILE.txt | edit --recover\n");
         return 2;
     }
     (void)error_note;
-    int ro = nn_under_usb(path);
+    int usb = nn_under_usb(path);
     if (nn_under_mount(path, "/dev", 4) || nn_under_mount(path, "/proc", 5)) return 2;
+    if (game_open("edit")) return 2;
+    int recovery = usb ? usbedit_recover() : 0;
+    if (recovery < 0 && recovery != SYS_EAGAIN) {
+        game_close();
+        printf("edit: USB recovery pending: %s\n", errstr(recovery));
+        return recovery == SYS_EBUSY || recovery == SYS_ENODEV ? 3 : 2;
+    }
     len = 0;
     int e = open_doc(path);
     if (e < 0) {
+        game_close();
         printf("edit: expected a readable ASCII/LF file (1 KiB, 95 columns): %s\n", errstr(e));
         return 2;
     }
-    if (game_open("edit")) return 2;
     unsigned row = 0, top = 0;
     int dirty = 0, discard = 0;
-    const char *note = ro ? "USB VIEW ONLY" : "";
+    const char *note = recovery == SYS_EAGAIN ? "BAK CLEANUP PENDING" : "";
     menu_mouse_start();
     for (;;) {
         unsigned rows = count_lines(), pressed = game_pressed();
@@ -161,13 +190,13 @@ int cmd_edit(int argc, char **argv)
             if (!dirty) break;
             discard = 1;
             note = "DISCARD CHANGES?";
-        } else if (!ro && pressed & GAME_A) {
+        } else if (pressed & GAME_A) {
             unsigned pos = line_offset(row);
             e = edit_line(pos, line_end(pos));
             if (e == 2) return 2;
             if (e == 1) dirty = 1;
             note = e < 0 ? "LINE EDIT FAILED" : "";
-        } else if (!ro && pressed & GAME_LOUDER) {
+        } else if (pressed & GAME_LOUDER) {
             if (len + final_lf == DOC_MAX) note = "FILE FULL";
             else {
                 unsigned at = line_offset(row);
@@ -176,7 +205,7 @@ int cmd_edit(int argc, char **argv)
                 doc[at] = '\n';
                 dirty = 1; note = ""; ++rows;
             }
-        } else if (!ro && pressed & GAME_FASTER) {
+        } else if (pressed & GAME_FASTER) {
             unsigned a = line_offset(row), b = line_end(a);
             if (b < len) ++b;
             else if (a) --a;
@@ -189,14 +218,17 @@ int cmd_edit(int argc, char **argv)
                 if (!rows) rows = 1;
                 top = follow_row(top, row, 4);
             }
-        } else if (!ro && pressed & GAME_QUIETER) {
-            e = dirty ? save_doc() : 0;
+        } else if (pressed & GAME_QUIETER) {
+            e = dirty ? save_doc(usb) : 0;
             if (!e) { dirty = 0; note = "SAVED"; }
+            else if (usb && e == SYS_EAGAIN) { dirty = 0; note = "SAVED; BAK PENDING"; }
+            else if (usb && e == SYS_ENOTSUP) note = "USB RENAME REFUSED";
+            else if (usb && (e == SYS_EBUSY || e == SYS_ENODEV)) note = "USB CHECK FILE/DRIVE";
             else note = "SAVE FAILED";
         }
         menu_clear();
         char title[24];
-        menu_bar(dirty ? "EDIT*" : "EDIT", *note ? note : ro ? fit(title, path, 18, 1) : "5 EDIT LINE");
+        menu_bar(dirty ? "EDIT*" : "EDIT", *note ? note : usb ? fit(title, path, 18, 1) : "5 EDIT LINE");
         unsigned at = line_offset(top);
         for (unsigned i = 0; i < 4 && top + i < rows; ++i) {
             unsigned end = line_end(at), n = end - at;
@@ -207,7 +239,7 @@ int cmd_edit(int argc, char **argv)
             at = end + 1;
         }
         menu_scroll(top, rows, 4, 12, 44);
-        menu_footer(discard ? "5 DISCARD         1 KEEP" : ro ? "USB VIEW ONLY      1 BACK" :
+        menu_footer(discard ? "5 DISCARD         1 KEEP" :
                     "3+LINE  7-ROW  9SAVE  1EXIT");
         gray_show();
     }

@@ -748,7 +748,7 @@ use per stack size, also of tasks that have ended.
   rule out a long-name alias, it refuses the rename rather than risking
   damage. Moves of ordinary files between directories can still copy
   and remove the source after a successful copy. This is not atomic
-  replacement: the graphical editor still opens USB text files read-only.
+  replacement: the graphical editor uses a recoverable two-rename transaction instead.
 - `cp` refuses to copy a file onto itself, also under another name (`./x`,
   `../dir/x`, or a different case on `/usb`); `mv` onto itself does nothing.
   It copies plain files only: a directory or a device as the source is

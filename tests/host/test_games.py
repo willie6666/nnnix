@@ -515,9 +515,16 @@ check((r.returncode, edit_doc.read_bytes()) == (2, b'broken\x00tail'),
       f'GUI editor rejects unsupported bytes without rewriting them: {r}')
 usb_doc = media / 'slide' / 'README.txt'
 usb_doc.write_bytes(b'usb sample\n')
-r = edit_cmd('100:pad7', '220:pad9', '350:esc', path='/usb/slide/README.txt')
-check((r.returncode, usb_doc.read_bytes()) == (0, b'usb sample\n'),
-      f'USB text viewer is read-only: {r}')
+(pickerboard / 'home').mkdir(exist_ok=True)
+r = edit_cmd('100:enter', '420:pad9', '650:esc', path='/usb/slide/README.txt',
+             NNNIX_SIM_EDIT_INITIAL='usb sample', NNNIX_SIM_EDIT_RESULT='usb updated')
+check((r.returncode, usb_doc.read_bytes()) == (0, b'usb updated\n') and
+      not list(usb_doc.parent.glob('z*.bak')) and not (pickerboard / 'home' / '.usbedit').exists(),
+      f'USB GUI saves through verified replacement and removes backup: {r}')
+r = edit_cmd('100:pad7', '220:pad9', '350:esc', '500:enter', path='/usb/slide/README.txt',
+             NNNIX_SIM_EDIT_FAIL_SAVE='1')
+check((r.returncode, usb_doc.read_bytes()) == (0, b'usb updated\n'),
+      f'failed USB save retains original: {r}')
 
 # Files past the old 200-entry limit are selectable, even when page ordering
 # follows the host's directory scan rather than filenames.

@@ -407,6 +407,21 @@ int cmd_picker(int argc, char **argv)
         (!binary && (strchr(dir, '\r') || strchr(dir, '\n'))))
         return error("picker: invalid starting directory");
     note_until = sys_uptime();
+    if (opener) {
+        struct nn_stat st;
+        if (!sys_stat("/home/.usbedit", &st)) {
+            char *args[] = { "edit", "--recover", 0 };
+            struct nn_exec req = { "/bin/edit", args, 2, -1, -1 };
+            int pid = sys_exec(&req), status = 0;
+            if (pid > 0) {
+                int result;
+                while ((result = sys_wait(pid, &status, NN_FOREVER)) == SYS_EINTR) sys_kill(pid);
+                if (result < 0) status = 1;
+            } else status = 1;
+            if (status) say(status == 3 ? "RECONNECT ORIGINAL USB" : "USB RECOVERY PENDING", 2500u);
+            else say("USB SAVE RECOVERED", 1800u);
+        }
+    }
     page_first = 0;
     for (;;) {
         if (game_open(0)) return error("picker: cannot open input/display");

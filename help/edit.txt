@@ -6,5 +6,7 @@ Keys 2/8 move, 5 edits, 3 inserts a blank line, 7 deletes a draft line,
 9 saves, and 1 exits. Mouse controls are in the bottom bar.
 
 Internal files save atomically. Nothing is written until Save; exiting with
-unsaved edits asks before discarding. USB files are view-only. Supports
+unsaved edits asks before discarding. USB saves verify a new copy first, then journal the swap. The .BAK is
+deleted only after the replacement is read back. After an interrupted
+save, reconnect the same USB and reopen File Manager (or run edit --recover). Supports
 printable ASCII and LF, up to 1024 bytes and 95 characters per line.

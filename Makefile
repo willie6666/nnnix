@@ -139,7 +139,7 @@ PROG_SRCS_nsh = user/nsh.c user/shparse.c user/shflow.c user/shtest.c user/shpri
 PROG_SRCS_play = bin/play.c bin/video_browser.c
 PROG_SRCS_remote = bin/remote.c
 PROG_SRCS_ed = bin/ed.c bin/edcore.c
-PROG_SRCS_edit = bin/edit.c
+PROG_SRCS_edit = bin/edit.c bin/usbedit.c
 PROG_SRCS_wc = bin/textutil.c
 PROG_SRCS_head = bin/textutil.c
 PROG_SRCS_grep = bin/textutil.c
@@ -418,6 +418,7 @@ build/host/test_url: tests/host/test_url.c bin/url.c lib/string.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 GAMES = snake tetris flappy slide picker play edit
+build/host/sim_edit: bin/usbedit.c
 build/host/sim_slide: bin/picker.c
 build/host/sim_play: bin/picker.c bin/video_browser.c
 build/host/sim_%: tests/host/game_sim.c bin/%.c bin/game.c lib/fmt.c drivers/font3x5.c drivers/font5x7.c sdk/include/nngray4.h

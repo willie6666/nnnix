@@ -177,14 +177,18 @@ programs: $(PROGRAMS:%=build/bin/%.nxe)
 build/bin/play.elf build/bin/slide.elf build/bin/picker.elf build/bin/edit.elf: build/prog/slide_game.o
 build/prog/slide_game.o: bin/game.c Makefile build/.prog-config
 	@mkdir -p $(@D)
-	$(CLANG) $(PROG_CFLAGS) -DSLIDE_FRAME_HEAP -MMD -MP -c $< -o $@
+	$(CLANG) $(PROG_CFLAGS) -Oz -fno-jump-tables -DSLIDE_FRAME_HEAP -MMD -MP -c $< -o $@
 # Textinput consumes raw events; leave gameplay key mapping out of its slot.
 build/bin/textinput.elf: build/prog/textinput_game.o
 build/prog/textinput_game.o: bin/game.c $(BUILD_RULES) build/.prog-config
 	@mkdir -p $(@D)
 	$(CLANG) $(PROG_CFLAGS) -Oz -DSLIDE_FRAME_HEAP -DTEXTINPUT_EVENTS_ONLY -MMD -MP -c $< -o $@
-# Keep Slide within the standard firmware's XIP budget.
-build/prog/slide.o build/prog/picker.o build/prog/textinput.o build/prog/textedit.o: PROG_CFLAGS += -Oz
+# Keep LCD apps within the XIP budgets. In particular, Diagnostic still has
+# to fit each standalone file app after growing the resident firmware.
+LCD_SMALL = build/prog/edit.o build/prog/usbedit.o build/prog/play.o build/prog/video_browser.o build/prog/picker.o
+$(LCD_SMALL): PROG_CFLAGS += -Oz -fno-jump-tables
+build/bin/edit.elf build/bin/play.elf build/bin/picker.elf: PROG_LDFLAGS += -Wl,--icf=safe
+build/prog/slide.o build/prog/textinput.o build/prog/textedit.o: PROG_CFLAGS += -Oz
 # Fit the standalone editor in six KiB including the XIP header.
 build/bin/textinput.elf: PROG_LDFLAGS += -Wl,--icf=safe
 build/prog/textedit.o build/prog/textinput.o: PROG_CFLAGS += -fno-jump-tables

@@ -11,5 +11,9 @@ Large folders show 3 PREV and 9 NEXT at the bottom only when another page exists
 --flat lists only files directly inside the given directory, without navigation to other directories.
 
 Apps > File Manager (picker --open [DIR]) browses files and opens .nnv
-with Video Player or .nns with Slide. It returns to the same folder and
-does not change or delete files.
+with Video Player, .nns with Slide, or .txt with Editor. It returns to
+the same folder. It does not delete files.
+
+File Manager only: press 7 or click NEW to add a file or folder in
+the current directory. Select a type, then enter its name in textinput.
+Existing entries are never replaced. USB names use FAT 8.3 (e.g. NOTES.TXT).

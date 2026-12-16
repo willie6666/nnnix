@@ -445,6 +445,48 @@ r = pick_cmd('100:down', '200:down', '300:enter', '700:esc', args=['--open', '/u
 check((r.returncode, r.stdout, r.stderr) == (1, b'', b'media /bin/edit /usb/slide/README.txt\n'),
       f'file manager dispatches .txt to the editor: {r}')
 
+# Creating entries is specific to --open, opens the shared helper without
+# LCD/input ownership, and never truncates an existing path.
+create_dir = pickerboard / 'create'
+create_dir.mkdir()
+create_args = ['--open', '/create']
+
+def create_entry(name=None, folder=False, args=create_args, **settings):
+    if name is not None:
+        settings['NNNIX_SIM_EDIT_RESULT'] = name
+    steps = ['100:pad7']
+    if folder:
+        steps += ['200:pad8']
+    steps += ['300:pad5', '700:esc']
+    r = pick_cmd(*steps, args=args, NNNIX_SIM_CREATE='1', **settings)
+    check((r.returncode, r.stdout, r.stderr) == (1, b'', b''), f'File Manager create returns to browse: {r}')
+    return r
+
+create_entry('new.txt')
+new_file = create_dir / 'new.txt'
+check(new_file.read_bytes() == b'', 'File Manager creates an empty file')
+create_entry('long folder name', folder=True)
+check((create_dir / 'long folder name').is_dir(), 'File Manager creates a folder')
+new_file.write_bytes(b'keep me')
+create_entry('new.txt')
+create_entry('new.txt', folder=True)
+check(new_file.read_bytes() == b'keep me', 'File Manager never overwrites an existing entry')
+before_entries = set(create_dir.iterdir())
+create_entry(folder=True)
+for invalid in ('', '.', '..', '../escape.txt', 'a/b', 'a\nb', 'x' * 32):
+    create_entry(invalid)
+create_entry('missing.txt', NNNIX_SIM_NO_TEXTINPUT='1')
+create_entry('readonly.txt', NNNIX_SIM_CREATE_RO='1')
+create_entry('pick.txt', args=['-f', '/create'])
+check(set(create_dir.iterdir()) == before_entries and not (create_dir.parent / 'escape.txt').exists(),
+      'Invalid names, cancel, missing helper, read-only and picker mode make no changes')
+
+# Footer click opens New; selecting the second menu row by mouse makes a folder.
+r = pick_cmd('100:dy=112', '160:dx=40', '250:mouse', '400:dy=-122', '510:mouse',
+             '780:esc', args=create_args, NNNIX_SIM_CREATE='1', NNNIX_SIM_EDIT_RESULT='mouse folder')
+check(r.returncode == 1 and (create_dir / 'mouse folder').is_dir(), f'File Manager mouse create: {r}')
+
+
 def edit_cmd(*steps, path='/files/test.txt', **settings):
     env = dict(os.environ, NNNIX_SIM_EDIT='1', NNNIX_SIM_NO_TRAILER='1', **settings)
     return subprocess.run([BUILD / 'sim_edit', *steps, '--', path], env=env, capture_output=True, timeout=5)
@@ -499,6 +541,16 @@ r = pick_cmd(*steps, args=['-0', '-f', '/huge'])
 first = sorted(order[:64])[0]
 check((r.returncode, r.stdout) == (0, f'/huge/{first}\0'.encode()),
       f'picker Previous page returns to the first page: {r}')
+
+# New from page 2 returns to the same directory and page. Select the
+# first result afterward to prove that the reloaded page is not page 1.
+r = pick_cmd('100:pad9', '250:pad7', '380:pad5', '580:down', '700:enter', '950:esc',
+             args=['--open', '/huge'], NNNIX_SIM_CREATE='1', NNNIX_SIM_EDIT_RESULT='zzzz.txt',
+             NNNIX_SIM_MEDIA='1')
+page_two_first = sorted(entry.name for entry in list(os.scandir(huge))[64:128])[0]
+check((huge / 'zzzz.txt').read_bytes() == b'' and
+      (r.returncode, r.stdout, r.stderr) == (1, b'', f'media /bin/slide /huge/{page_two_first}\n'.encode()),
+      f'File Manager reloads the same page after creating: {r}')
 
 # A mouse click on the bottom-right button advances without selecting a file row.
 mouse_next = ('100:dy=112', '160:dx=127', '220:dx=70', '300:mouse')

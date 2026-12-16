@@ -206,7 +206,8 @@ volatile uint32_t *host_reg(uint32_t addr)
 
 intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
 {
-    if (getenv("NNNIX_SIM_EDIT")) {
+    int create = getenv("NNNIX_SIM_CREATE") != 0;
+    if (create || getenv("NNNIX_SIM_EDIT")) {
         if (n == SYS_GETPID) return 18;
         if (n == SYS_PIPE) {
             int *ends = (int *)a;
@@ -215,12 +216,17 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
             edit_pipe_left = 0;
             return 0;
         }
-        if (n == SYS_EXEC) {
+        if (n == SYS_EXEC && (!create || !strcmp(((const struct nn_exec *)a)->path, "/bin/textinput"))) {
             const struct nn_exec *ex = (const struct nn_exec *)a;
             const char *initial = getenv("NNNIX_SIM_EDIT_INITIAL");
             if (lcd_open || input_open || tone) return SYS_EBUSY;
-            if (strcmp(ex->path, "/bin/textinput") || ex->fd_out != 32 || ex->argc != 7 ||
-                strcmp(ex->argv[5], "--") || (initial && strcmp(ex->argv[6], initial))) return SYS_EINVAL;
+            if (strcmp(ex->path, "/bin/textinput") || ex->fd_out != 32 ||
+                (create ? (ex->argc != 5 || strcmp(ex->argv[1], "-m") || strcmp(ex->argv[2], "31") ||
+                           strcmp(ex->argv[3], "-l") || (strcmp(ex->argv[4], "New file name") &&
+                           strcmp(ex->argv[4], "New folder name"))) :
+                          (ex->argc != 7 || strcmp(ex->argv[5], "--") ||
+                           (initial && strcmp(ex->argv[6], initial))))) return SYS_EINVAL;
+            if (create && getenv("NNNIX_SIM_NO_TEXTINPUT")) return SYS_ENOENT;
             edit_pipe_result = getenv("NNNIX_SIM_EDIT_RESULT");
             if (edit_pipe_result) edit_pipe_left = strlen(edit_pipe_result) + 1;
             edit_child = 1;
@@ -232,6 +238,8 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
             if (nread) { memcpy((void *)b, edit_pipe_result, nread); edit_pipe_result += nread; edit_pipe_left -= nread; }
             return (intptr_t)nread;
         }
+        if (create && (n == SYS_MKDIR || (n == SYS_OPEN && (b & O_CREAT))) &&
+            getenv("NNNIX_SIM_CREATE_RO")) return SYS_EROFS;
         if (n == SYS_RENAME && getenv("NNNIX_SIM_EDIT_FAIL_SAVE")) return SYS_EIO;
     }
     if (n == SYS_EXEC) {

@@ -140,22 +140,49 @@ static void dir_up(void)
     slash[slash == dir] = 0;
 }
 
-/* Return 0 with dir set, 1 on cancellation or 2 on a starting-directory error. */
+enum { BROWSE_OK, BROWSE_CANCEL, BROWSE_ERROR, NEW_FILE, NEW_FOLDER };
+
+static int new_menu(void)
+{
+    unsigned choice = 0;
+    for (;;) {
+        unsigned key = game_pressed();
+        int mouse = menu_input();
+        int hit = mouse & (NN_MOUSE_LEFT | MOUSE_MOTION) ? click_row(0, 2, 2, 12, 11) : -1;
+        if (hit >= 0) choice = (unsigned)hit;
+        if (key & GAME_UP) choice = 0;
+        if (key & GAME_DOWN) choice = 1;
+        if ((key & (GAME_QUIT | GAME_LEFT)) || (mouse & NN_MOUSE_RIGHT) ||
+            ((mouse & NN_MOUSE_LEFT) && my >= 56 * 4)) return 0;
+        if ((key & GAME_A) || ((mouse & NN_MOUSE_LEFT) && hit >= 0))
+            return choice ? NEW_FOLDER : NEW_FILE;
+        menu_clear();
+        menu_bar("New", 0);
+        menu_row(0, !choice, ICON_FILE, "File", 0);
+        menu_row(1, choice, ICON_FOLDER, "Folder", 0);
+        menu_footer("5 CREATE       1 BACK");
+        gray_show();
+    }
+}
+
+/* Including New, return only after releasing the listing. */
 __attribute__((noinline)) static int browse(void)
 {
     unsigned sel = 0, top = 0;
     int result = -2;
-    page_first = 0;
+    unsigned saved_first = page_first;
     for (page_cap = PAGE_MAX; page_cap; page_cap /= 2) {
         pick_at = sys_alloc(page_cap * (sizeof *pick_at + PICK_BYTES));
         if (!pick_at) continue;
         picks = (char *)(pick_at + page_cap);
+        page_first = saved_first / page_cap * page_cap;
         picks_load();
         if (!picks_error) break;
         picks_free();
         if (picks_error != SYS_ENOMEM) return 2;
     }
     if (!pick_at) { picks_error = SYS_ENOMEM; return 2; }
+    if (page_first && !picks_n && !picks_error) { page_first = 0; picks_load(); }
     unsigned here = !opener && mode != FILES;
     menu_mouse_start();
     while (result == -2) {
@@ -179,6 +206,14 @@ __attribute__((noinline)) static int browse(void)
         int back = (pressed & GAME_LEFT) || (mouse & NN_MOUSE_RIGHT);
         if (pressed & GAME_QUIT || (back && flat) || (mouse & NN_MOUSE_RIGHT && !dir[1])) break;
         int footer = (mouse & NN_MOUSE_LEFT) && my >= 56 * 4;
+        if (opener && footer && mx >= 40 * 4 && mx < 64 * 4) break;
+        if (opener && ((pressed & GAME_FASTER) || (footer && mx >= 64 * 4 && mx < 88 * 4))) {
+            int action = new_menu();
+            if (!action) continue;
+            picks_free();
+            menu_mouse_stop();
+            return action;
+        }
         if (back && dir[1]) go = 1;
         else if (prev && ((pressed & GAME_LOUDER) || (footer && mx < 40 * 4))) go = 3;  /* keypad 3 */
         else if (page_more && ((pressed & GAME_QUIETER) || (footer && mx >= 88 * 4))) go = 4;  /* keypad 9 */
@@ -242,8 +277,12 @@ __attribute__((noinline)) static int browse(void)
             game_text(13, 12 + 11 * (int)(fixed - top) + 3, cut2);
         } else if (!picks_n) game_text(13, 12 + 11 * (int)(fixed - top) + 3, "NO MATCHING ENTRIES");
         menu_scroll(top, n, 4, 12, 44);
-        if (prev || page_more) {
-            menu_footer("1 BACK");
+        if (prev || page_more || opener) {
+            menu_footer(opener ? "" : "1 BACK");
+            if (opener) {
+                game_text(40, 58, "1 BACK");
+                game_text(65, 58, "7 NEW");
+            }
             if (prev) { game_text(3, 58, "3 PREV"); game_fill(39, 57, 1, 6, 1); }
             if (page_more) { game_text(101, 58, "9 NEXT"); game_fill(88, 57, 1, 6, 1); }
         } else menu_footer(flat ? (n ? "5 OPEN   1 BACK" : "1 BACK") :
@@ -284,6 +323,63 @@ __attribute__((noinline)) static void launch_media(void)
     dir_up();                         /* back in the folder, not at filesystem root */
 }
 
+/* The listing and both devices are released before launch. textinput's
+ * bounded result fits in one pipe; read one extra byte to reject overflow. */
+__attribute__((noinline)) static int create_entry(int folder)
+{
+    int ends[2], status = 0;
+    int e = sys_pipe(ends);
+    if (e < 0) return e;
+    char *args[] = { "textinput", "-m", "31", "-l", folder ? "New folder name" : "New file name", 0 };
+    struct nn_exec ex = { "/bin/textinput", args, 5, -1, ends[1] };
+    int pid = sys_exec(&ex);
+    sys_close(ends[1]);
+    if (pid == SYS_ENOENT) {
+        sys_close(ends[0]);
+        say("NEED /bin/textinput", 1800u);
+        return 0;
+    }
+    e = pid;
+    unsigned n = 0;
+    char name[NN_NAME_MAX + 1];
+    if (pid > 0) {
+        while (n < sizeof name && (e = sys_read(ends[0], name + n, sizeof name - n)) > 0)
+            n += (unsigned)e;
+    }
+    sys_close(ends[0]);
+    if (pid > 0) {
+        int r;
+        if (e == SYS_EINTR) sys_kill(pid);
+        while ((r = sys_wait(pid, &status, NN_FOREVER)) == SYS_EINTR) sys_kill(pid);
+        if (r < 0) e = r;
+    }
+    if (e < 0) return e;
+    if (status == 1 || status == 130) return 0;
+    if (status || !n || n == sizeof name || name[n - 1]) return SYS_EIO;
+    if (n == 1 || !strcmp(name, ".") || !strcmp(name, "..")) return SYS_EINVAL;
+    for (unsigned i = 0; i + 1 < n; ++i)
+        if ((unsigned char)name[i] < ' ' || (unsigned char)name[i] > '~' || name[i] == '/')
+            return SYS_EINVAL;
+    char path[NN_PATH_MAX];
+    unsigned len = (unsigned)strlen(dir), slash = !!dir[1];
+    if (len + slash + n > sizeof path) return SYS_ENAMETOOLONG;
+    memcpy(path, dir, len);
+    if (slash) path[len++] = '/';
+    memcpy(path + len, name, n);
+    /* The USB driver checks FAT 8.3 names and case. */
+    if (folder) e = sys_mkdir(path);
+    else {
+        e = sys_open(path, O_WRONLY | O_CREAT | O_EXCL);
+        if (e >= 0) e = sys_close(e);
+    }
+    if ((e == SYS_ENAMETOOLONG || e == SYS_EINVAL) &&
+        (!strcmp(dir, "/usb") || !strncmp(dir, "/usb/", 5))) {
+        say("USB NEEDS 8.3 NAME", 1800u);
+        return 0;
+    }
+    return e < 0 ? e : 1;
+}
+
 int cmd_picker(int argc, char **argv)
 {
     const char *start = 0;
@@ -311,17 +407,25 @@ int cmd_picker(int argc, char **argv)
         (!binary && (strchr(dir, '\r') || strchr(dir, '\n'))))
         return error("picker: invalid starting directory");
     note_until = sys_uptime();
+    page_first = 0;
     for (;;) {
         if (game_open(0)) return error("picker: cannot open input/display");
         int status = browse();
         gray_off();
         game_close();
-        if (status == 2) return error(errstr(picks_error));
+        if (status == BROWSE_ERROR) return error(errstr(picks_error));
+        if (status == NEW_FILE || status == NEW_FOLDER) {
+            int e = create_entry(status == NEW_FOLDER);
+            if (e < 0) { error_note(cut2, e); say(cut2, 1800u); }
+            else if (e) say(status == NEW_FOLDER ? "FOLDER CREATED" : "FILE CREATED", 1800u);
+            continue;
+        }
         if (status || !opener) {
             if (status) return status;
             break;
         }
         launch_media();
+        page_first = 0;
     }
     size_t len = strlen(dir);
     if (!binary) dir[len] = '\n';

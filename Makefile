@@ -91,12 +91,12 @@ status-standard: status-compact
 status-diagnostic: status
 size-standard: build/compact/nnnix.bin programs
 	$(SIZE) -A build/compact/nnnix.elf
-	$(PYTHON) tools/nnsize.py --group remote,wget --group play,wget --group slide,picker --group play,picker --group picker,edit,textinput --group slide,textinput --group remote,textinput --group nsh,textinput --group vox,textinput $<
+	$(PYTHON) tools/nnsize.py --group remote,wget --group play,wget --group slide,picker --group play,picker --group picker,textinput --group picker,edit,textinput --group slide,textinput --group remote,textinput --group nsh,textinput --group vox,textinput $<
 size-diagnostic: size
 
 .PHONY: compact flash-compact status-compact
 compact: build/compact/nnnix.bin programs
-	$(PYTHON) tools/nnsize.py --require vox --require textinput --require-group slide,picker --require-group play,picker --require-group picker,edit,textinput --require-group slide,textinput --require-group remote,textinput --require-group nsh,textinput --require-group vox,textinput $<
+	$(PYTHON) tools/nnsize.py --require vox --require textinput --require-group slide,picker --require-group play,picker --require-group picker,textinput --require-group picker,edit,textinput --require-group slide,textinput --require-group remote,textinput --require-group nsh,textinput --require-group vox,textinput $<
 flash-compact: build/compact/nnnix.bin compact
 	$(PYTHON) tools/flash.py $<
 status-compact: build/compact/nnnix.bin

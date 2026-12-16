@@ -14,6 +14,8 @@ static uint32_t free_bytes(void)
     return s.free;
 }
 
+static int owned_by7(uint16_t pid) { return pid == 7; }
+
 int main(void)
 {
     kmem_init(heap, heap + sizeof heap);
@@ -162,5 +164,22 @@ int main(void)
     kmem_reset_lowest();
     kmem_stats(&s);
     CHECK_EQ_INT(s.lowest, sizeof heap);
+    kmem_init(heap, heap + sizeof heap);
+    char *own = kmalloc(32), *other = kmalloc(32), *kernel = kmalloc(32);
+    CHECK(own && other && kernel);
+    kmem_set_owner(own, 7);
+    kmem_set_owner(other, 8);
+    uint32_t available = free_bytes();
+    CHECK_EQ_INT(kmem_user_free(other, owned_by7), -1);
+    CHECK_EQ_INT(kmem_user_free(kernel, owned_by7), -1);
+    CHECK_EQ_INT(kmem_user_free(own + 8, owned_by7), -1);
+    CHECK_EQ_INT(kmem_user_grow(other, 48, owned_by7), -1);
+    CHECK_EQ_INT(kmem_user_grow(own, 16, owned_by7), 0);
+    CHECK_EQ_INT(free_bytes(), available);
+    CHECK_EQ_INT(kmem_user_free(own, owned_by7), 0);
+    CHECK_EQ_INT(kmem_user_free(own, owned_by7), -1);
+    CHECK_EQ_INT(kmem_user_free(0, owned_by7), 0);
+    kfree(other); kfree(kernel);
+    CHECK_EQ_INT(free_bytes(), sizeof heap);
     return check_summary("test_kmem");
 }

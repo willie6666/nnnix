@@ -8,12 +8,12 @@
 volatile uint32_t jiffies;
 static int pended;
 static unsigned frees, owners, releases;
-static uint16_t reaped;
+static uint16_t reaped, reassigned_from, reassigned_to;
 static jmp_buf exited;
 static int exit_test;
 void kfree(void *p) { if (p) ++frees; }
 int kmem_free_owned(uint16_t pid) { owners += pid; return 0; }
-int kmem_reown(uint16_t from, uint16_t to) { (void)from; (void)to; return 0; }
+int kmem_reown(uint16_t from, uint16_t to) { reassigned_from = from; reassigned_to = to; return 0; }
 void xip_release(struct loaded_image *p) { if (p) ++releases; }
 void launch_task_reaped(uint16_t pid) { reaped = pid; }
 void arch_pend_switch(void) { ++pended; if (exit_test) longjmp(exited, 1); }
@@ -131,6 +131,21 @@ int main(void)
     task_reap_detached(); CHECK_EQ_INT(frees, 1);
     c.state = TASK_READY; c.detached = 1;
     task_reap_detached(); CHECK(tasks[2] == &c);
+    /* A reaping entry may still have a PID but cannot receive image heap. */
+    setup();
+    struct loaded_image shared = { .refs = 2 };
+    b.image = c.image = &shared;
+    sched_current = &c;
+    CHECK(task_heap_owner(b.pid));
+    CHECK(task_heap_owner(c.pid));
+    CHECK(!task_heap_owner(a.pid) && !task_heap_owner(0));
+    task_free(&b, 0);
+    CHECK(!b.image && !task_heap_owner(b.pid));
+    CHECK_EQ_INT(shared.refs, 1);
+    CHECK_EQ_INT(reassigned_from, b.pid);
+    CHECK_EQ_INT(reassigned_to, c.pid);
+    task_free(&c, 0);
+    CHECK_EQ_INT(shared.refs, 0);
     /* A failed final write-back defeats success but retains an earlier error. */
     close_error = SYS_EIO;
     setup(); a.user = 1; exit_test = 1;

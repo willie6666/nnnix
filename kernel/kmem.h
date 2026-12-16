@@ -22,6 +22,9 @@ void  kmem_set_owner(void *p, uint16_t owner);
 int   kmem_free_owned(uint16_t owner);          /* returns the number of blocks freed */
 int   kmem_grow(void *p, size_t size);              /* in place: 0, or -1 (allocate, copy) */
 int   kmem_neighbours(const void *p, uint32_t out[5]);   /* crash reports: p's block and the one before */
+/* Exact live block and ownership checks; allowed is called with IRQ masked. */
+int kmem_user_free(void *p, int (*allowed)(uint16_t));
+int kmem_user_grow(void *p, size_t size, int (*allowed)(uint16_t));
 int   kmem_reown(uint16_t from, uint16_t to);   /* hand blocks to another task; returns how many */
 void  kmem_stats(struct kmem_stats *out);
 void  kmem_reset_lowest(void);

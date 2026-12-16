@@ -362,6 +362,7 @@ static void task_free(struct task *t, uint32_t peak)
     uint32_t s = irq_save();
     note_peak(t->stack_size, peak);
     struct loaded_image *image = t->image;
+    t->image = 0;  /* do not choose this reaping task for a later ownership transfer */
     uint16_t t_pid = t->pid;
     int mine = 1;
     if (image && --image->refs) {
@@ -432,6 +433,18 @@ static struct task *find(uint16_t pid)
     for (int i = 0; i < TASK_MAX; ++i)
         if (tasks[i] && tasks[i]->pid == pid) return tasks[i];
     return 0;
+}
+
+/* Called with interrupts masked; image endpoints and heap ownership are
+ * transferred together during reap. This permits legitimate shared heap
+ * use inside an image; it is not isolation between programs. */
+int task_heap_owner(uint16_t pid)
+{
+    struct task *self = cur();
+    if (!pid) return 0;
+    if (pid == self->pid) return 1;
+    struct task *other = self->image ? find(pid) : 0;
+    return other && other->image == self->image;
 }
 
 int task_kill(uint16_t pid)

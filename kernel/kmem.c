@@ -100,15 +100,14 @@ void *kmalloc_high(size_t size)
  * block right after it, when there is one large enough. 0 on success, -1 if
  * the caller must allocate anew and copy (an editor's buffer growing by a
  * little would otherwise need both copies at once). */
-int kmem_grow(void *p, size_t size)
+/* Caller holds LOCK and supplies a live block. */
+static int grow_block(struct block *b, size_t size)
 {
-    if (!p || size > total) return -1;
-    struct block *b = (struct block *)((char *)p - HDR);
+    if (size > total - HDR) return -1;
     uint32_t need = (uint32_t)((size + 7u) & ~(size_t)7u) + HDR;
-    uint32_t s = LOCK();
-    int ok = IS_USED(b) && need <= b->size;
+    int ok = need <= b->size;
     uint32_t was = b->size;
-    if (IS_USED(b) && !ok) {
+    if (!ok) {
         struct block **link = &free_list, *next;
         while ((next = *link) && (char *)next < (char *)b + b->size) link = &next->next;
         if (next && (char *)next == (char *)b + b->size && b->size + next->size >= need) {
@@ -128,16 +127,21 @@ int kmem_grow(void *p, size_t size)
             taken(b->size - was);
         }
     }
-    UNLOCK(s);
     return ok ? 0 : -1;
 }
 
-void kfree(void *p)
+int kmem_grow(void *p, size_t size)
 {
-    if (!p) return;
+    if (!p) return -1;
     struct block *b = (struct block *)((char *)p - HDR);
     uint32_t s = LOCK();
-    if (!IS_USED(b)) { UNLOCK(s); return; }     /* double free or foreign pointer: ignore */
+    int e = IS_USED(b) ? grow_block(b, size) : -1;
+    UNLOCK(s);
+    return e;
+}
+
+static void free_block(struct block *b)
+{
     free_now += b->size;
     struct block **link = &free_list, *next;
     while ((next = *link) && next < b) link = &next->next;
@@ -154,7 +158,51 @@ void kfree(void *p)
             prev->next = b->next;
         }
     }
+}
+
+void kfree(void *p)
+{
+    if (!p) return;
+    struct block *b = (struct block *)((char *)p - HDR);
+    uint32_t s = LOCK();
+    if (IS_USED(b)) free_block(b);
     UNLOCK(s);
+}
+
+/* Public calls cannot assume p came from this allocator. Find an exact
+ * allocated payload boundary using existing heap metadata under LOCK. */
+static struct block *user_block(void *p, int (*allowed)(uint16_t))
+{
+    uintptr_t target = (uintptr_t)p;
+    if (target < (uintptr_t)heap_base + HDR || target >= (uintptr_t)heap_limit || (target & 7u)) return 0;
+    struct block *f = free_list;
+    for (char *at = heap_base; (uintptr_t)at + HDR <= target; ) {
+        struct block *b = (struct block *)at;
+        if (b == f) f = f->next;
+        else if ((uintptr_t)at + HDR == target && IS_USED(b) && allowed((uint16_t)b->tag)) return b;
+        if (b->size < HDR || b->size > (size_t)(heap_limit - at)) break;
+        at += b->size;
+    }
+    return 0;
+}
+
+int kmem_user_free(void *p, int (*allowed)(uint16_t))
+{
+    if (!p) return 0;
+    uint32_t s = LOCK();
+    struct block *b = user_block(p, allowed);
+    if (b) free_block(b);
+    UNLOCK(s);
+    return b ? 0 : -1;
+}
+
+int kmem_user_grow(void *p, size_t size, int (*allowed)(uint16_t))
+{
+    uint32_t s = LOCK();
+    struct block *b = user_block(p, allowed);
+    int e = b ? grow_block(b, size) : -1;
+    UNLOCK(s);
+    return e;
 }
 
 void kmem_set_owner(void *p, uint16_t owner)
@@ -199,9 +247,9 @@ int kmem_free_owned(uint16_t owner)
     for (;;) {
         uint32_t s = LOCK();
         void *p = find_owned(owner);
+        if (p) free_block((struct block *)((char *)p - HDR));
         UNLOCK(s);
         if (!p) return n;
-        kfree(p);
         ++n;
     }
 }

@@ -66,6 +66,7 @@ void task_start(struct task *t);       /* make a TASK_PAUSED task runnable */
 #define TASK_LONG_LIVED 2                /* stack from the top of the heap (login shells) */
 #define TASK_PAUSED    4                 /* created stopped: the caller sets it up, then task_start() */
 struct task *task_self(void);
+int task_heap_owner(uint16_t pid);   /* IRQ masked: caller owns or shares image */
 void task_yield(void);
 void task_sleep(uint32_t ms);
 /* Sleep in a task, busy-wait before the scheduler starts or in an interrupt. */

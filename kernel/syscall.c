@@ -131,8 +131,8 @@ static int32_t sys_alloc_k(uint32_t n, uint32_t flags)
     if (p) kmem_set_owner(p, task_self()->pid);   /* freed with the task if the program does not */
     return (int32_t)(uintptr_t)p;
 }
-static int32_t sys_free_k(void *p) { kfree(p); return 0; }
-static int32_t sys_grow_k(void *p, uint32_t n) { return kmem_grow(p, n); }
+static int32_t sys_free_k(void *p) { return kmem_user_free(p, task_heap_owner) ? SYS_EINVAL : 0; }
+static int32_t sys_grow_k(void *p, uint32_t n) { return kmem_user_grow(p, n, task_heap_owner); }
 
 /* Child programs: the argv copy lives in one block owned by the task. The task
  * holds a reference to the loaded image it runs (image != 0: a program just

@@ -75,11 +75,14 @@ static void sync(void)
     inputq_sync(&claim->q, &now, now_ms());
 }
 
-static void deliver(const struct nn_input_event *e, int n)
+/* BUTTONS: the mouse buttons now, or -1. Set with interrupts still off:
+ * the owner may release the claim (and free it) right after. */
+static void deliver(const struct nn_input_event *e, int n, int buttons)
 {
     uint32_t s = irq_save();
     sync();
     for (int i = 0; i < n; ++i) queue(&e[i]);
+    if (claim && buttons >= 0) claim->buttons = (uint8_t)buttons;
     irq_restore(s);
 }
 
@@ -91,7 +94,7 @@ static void event(const struct ch9350_event *ev)
         uint8_t bytes[24];
         struct nn_input_event e[INPUT_KEY_EVENTS];
         if (!input_report_valid(ev->data)) break;      /* rollover: not the keys' state (R52) */
-        if (claim) deliver(e, input_key_events(kbd.prev, ev->data, kbd.caps, now_ms(), e, INPUT_KEY_EVENTS));
+        if (claim) deliver(e, input_key_events(kbd.prev, ev->data, kbd.caps, now_ms(), e, INPUT_KEY_EVENTS), -1);
         int n = kbd_report(&kbd, ev->data, jiffies, bytes, sizeof bytes);   /* the last report, Caps Lock, repeats */
         if (!claim) console_input(bytes, n);
         break;
@@ -99,7 +102,7 @@ static void event(const struct ch9350_event *ev)
     case CH9350_MOUSE: {
         mouse_reports++;
         struct nn_input_event e = { NN_INPUT_MOUSE, ev->data[0], ev->data[3], 0, (int8_t)ev->data[1], (int8_t)ev->data[2], now_ms() };
-        if (claim) { deliver(&e, 1); claim->buttons = ev->data[0]; }
+        if (claim) deliver(&e, 1, ev->data[0]);
         else console_mouse(ev->data[0], (int8_t)ev->data[1], (int8_t)ev->data[2], (int8_t)ev->data[3]);
         break;
     }
@@ -110,7 +113,7 @@ static void event(const struct ch9350_event *ev)
         static const uint8_t none[8];
         int n = input_key_events(kbd.prev, none, 0, now_ms(), e, INPUT_KEY_EVENTS);
         if (claim && claim->buttons) e[n++] = (struct nn_input_event){ NN_INPUT_MOUSE, 0, 0, 0, 0, 0, now_ms() };
-        if (claim) { deliver(e, n); claim->buttons = 0; }
+        if (claim) deliver(e, n, 0);
         console_mouse_reset();
         kbd = (struct kbd){ 0 };
         break;
@@ -191,7 +194,7 @@ static void board_keys(void)
     if (m != seen) { seen = m; return; }          /* not settled yet */
     uint16_t was = keys;
     struct nn_input_event e[9];
-    if (claim) deliver(e, input_pad_events(was & 0x1ffu, m & 0x1ffu, now_ms(), e, 9));   /* keys: still the state before */
+    if (claim) deliver(e, input_pad_events(was & 0x1ffu, m & 0x1ffu, now_ms(), e, 9), -1);   /* keys: still the state before */
     keys = m;
     uint16_t pressed = m & ~was;
     if (!claim && !console_lcd_owner() && !stopping) {
@@ -271,7 +274,9 @@ uint16_t input_owner(void) { return owner; }
 
 int input_read(void *buf, uint32_t n, int nonblock)
 {
-    if (n < sizeof(struct nn_input_event)) return SYS_EINVAL;
+    /* Events are copied with halfword stores: an odd address would fault
+     * the whole system on the Cortex-M0, not just the program. */
+    if (n < sizeof(struct nn_input_event) || ((uintptr_t)buf & 1u)) return SYS_EINVAL;
     struct nn_input_event *out = buf;
     uint32_t max = n / sizeof *out, got = 0;
     uint32_t s = irq_save();

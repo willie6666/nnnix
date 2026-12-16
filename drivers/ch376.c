@@ -332,7 +332,10 @@ uint8_t ch376_write(const void *buf, uint32_t len)
         while (s == 0x1e) {
             begin(0x2d);                               /* WR_REQ_DATA */
             uint32_t n = spi_xfer8(0);
-            if (!n || n > chunk - done) return end() ? CH376_SPI_ERROR : CH376_BAD_DATA;
+            if (!n || n > chunk - done) {              /* mid BYTE_WRITE: reset at the next boundary */
+                media_event = 1;
+                return end() ? CH376_SPI_ERROR : CH376_BAD_DATA;
+            }
             for (uint32_t i = 0; i < n; ++i) spi_xfer8(p[done + i]);
             if (end()) return CH376_SPI_ERROR;
             done += n;
@@ -362,7 +365,7 @@ uint8_t ch376_read(void *buf, uint32_t len, uint32_t *got)
                 if (done + i < chunk) p[done + i] = v;
             }
             if (end()) return CH376_SPI_ERROR;
-            if (!n || n > chunk - done) return CH376_BAD_DATA;
+            if (!n || n > chunk - done) { media_event = 1; return CH376_BAD_DATA; }   /* mid BYTE_READ */
             done += n;
             s = op(0x3b, 0, 0);                        /* BYTE_RD_GO */
         }

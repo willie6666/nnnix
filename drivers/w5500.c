@@ -388,13 +388,22 @@ int w5500_push(int sn)
     /* Only one SEND may be in flight: a SEND issued before the previous SEND_OK
      * is ignored, which loses the tail of a stream. */
     uint32_t gen = generation;
-    if (wait_send_ok(sn, 5000)) return -1;
+    int err = wait_send_ok(sn, 5000);
     lock();
-    int err = gen != generation || command(sn, CR_SEND);
-    if (!err) {
-        send_pending[sn] = 1;
+    if (gen == generation) {
+        /* A SEND_OK left over from a SEND counted complete without it
+         * must not release this one early. */
+        if (!err) {
+            err = read_events(sn) < 0;
+            events[sn] &= (uint8_t)~(IR_SEND_OK | IR_TIMEOUT);
+        }
+        if (!err) err = command(sn, CR_SEND);
+        if (!err) send_pending[sn] = 1;
+        /* Sent or not, these bytes were for this SEND only: the next write
+         * starts again at Sn_TX_WR as of the last SEND, so they are never
+         * sent glued to the next datagram. */
         queued[sn] = 0;
-    }
+    } else err = 1;
     unlock();
     return err ? -1 : 0;
 }

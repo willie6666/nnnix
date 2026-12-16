@@ -243,7 +243,7 @@ def update(ns, host, data):
         t.send(f'fwupdate {remote}\r\n')
         try:
             t.read_until('restarting through the bootloader', 60)
-        except (TimeoutError, ConnectionError):
+        except OSError:           # Python 3.9's socket.timeout is not a TimeoutError
             raise RuntimeError('not staged: ' + t.text.strip().replace('\r\n', ' | ')) from None
     finally:
         t.close()                 # reset means no FIN

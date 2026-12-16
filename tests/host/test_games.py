@@ -855,7 +855,9 @@ check('slide: Song 0:' in out and [v for _, v in tones_of(sound, 'volume')] == [
 # including its 128-byte red zone, so cap these paths at half that stack.
 with tempfile.TemporaryDirectory() as d:
     frames = {}
-    for src, opt, defs in (('bin/slide.c', '-Oz', []), ('bin/picker.c', '-Oz', []), ('bin/game.c', '-Os', ['-DSLIDE_FRAME_HEAP']),
+    # The flags of the Makefile's rules for these objects (slide.o, picker.o, slide_game.o).
+    for src, opt, defs in (('bin/slide.c', '-Oz', []), ('bin/picker.c', '-Oz', ['-fno-jump-tables']),
+                           ('bin/game.c', '-Oz', ['-fno-jump-tables', '-DSLIDE_FRAME_HEAP']),
                            ('bin/main.c', '-Os', ['-DMAIN=cmd_slide']), ('sdk/crt0.c', '-Os', [])):
         stem = Path(src).stem
         r = subprocess.run([os.environ.get('CLANG') or 'clang', '--target=arm-none-eabi', '-mcpu=cortex-m0',
@@ -896,13 +898,13 @@ with tempfile.TemporaryDirectory() as d:
         picker_delete += ('delete_menu',)
     track('file manager delete dialog', *picker_delete, 'gray_show', 'compose', entry='cmd_picker')
 
-    # Build edit and usbedit with their production -Os flags and retain
+    # Build edit and usbedit with their production flags (LCD_SMALL) and retain
     # separate frame maps so identically named helpers cannot replace ones
     # measured from a different translation unit.
     editor = {}
     for stem in ('edit', 'usbedit'):
         r = subprocess.run([os.environ.get('CLANG') or 'clang', '--target=arm-none-eabi', '-mcpu=cortex-m0',
-                            '-mthumb', '-Os', '-ffreestanding', '-fno-builtin', '-ffunction-sections',
+                            '-mthumb', '-Oz', '-fno-jump-tables', '-ffreestanding', '-fno-builtin', '-ffunction-sections',
                             '-fdata-sections', '-fropi', '-frwpi', '-std=c11', '-Isdk/include', '-Ilib',
                             '-fstack-usage', '-c', f'bin/{stem}.c', '-o', f'{d}/{stem}.o'],
                            cwd=ROOT, capture_output=True, text=True)

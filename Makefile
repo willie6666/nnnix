@@ -250,7 +250,9 @@ build/bin/%.nxe: build/bin/%.elf tools/mknxe.py $(BUILD_RULES)
 BOOT_OBJS = build/boot/boot.o build/boot/update.o
 BOOT_CFLAGS = $(filter-out $(OPT),$(CFLAGS)) -Os
 BOOT_CONFIG := $(call nnnix_quote,$(filter-out -DNNNIX_VERSION=%,$(BOOT_CFLAGS)))
-build/boot/%.o: boot/%.c lib/fwupdate.h boot/update.h build/.version $(BUILD_RULES) build/.arm-config
+# A static pattern rule: Make 3.81 (macOS) takes the first matching pattern
+# rule, which would be build/%.o above, with the kernel's flags.
+$(BOOT_OBJS): build/boot/%.o: boot/%.c lib/fwupdate.h boot/update.h build/.version $(BUILD_RULES) build/.arm-config
 	@mkdir -p $(dir $@)
 	$(CLANG) $(BOOT_CFLAGS) -DBOOT_VERSION='"$(VERSION)"' -MMD -MP -c $< -o $@
 build/boot.elf: $(BOOT_OBJS) boot/link.ld $(BUILD_RULES) build/.arm-config
@@ -305,9 +307,10 @@ host-vox-fixtures:
 	    mv "$$tmp/vox.events" "$$events"; mv "$$tmp/vox.bin" "$$bin"; \
 	fi
 
-build/host/test_textinput: tests/host/test_textinput.c bin/textinput.c bin/textedit.c
+# The test includes the font sources itself.
+build/host/test_textinput: tests/host/test_textinput.c bin/textinput.c bin/textedit.c drivers/font3x5.c drivers/font5x7.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -iquote sdk/include -iquote lib -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -iquote sdk/include -iquote lib -fsanitize=undefined -fno-sanitize-recover=undefined $(filter-out drivers/%,$(filter %.c,$^)) -o $@
 
 build/host/test_vox_world: tests/host/test_vox_world.c bin/vox_world.c bin/vox_render.c bin/vox_proto.c
 	@mkdir -p build/host

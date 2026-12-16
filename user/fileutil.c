@@ -66,9 +66,12 @@ static int fail(const char *cmd, const char *what, int e)
     return 1;
 }
 
+/* The last component; a trailing slash stays with it ("a/b/" gives "b/"),
+ * which path normalization drops later. */
 static const char *base_name(const char *path)
 {
     const char *s = path + strlen(path);
+    while (s > path && s[-1] == '/') --s;
     while (s > path && s[-1] != '/') --s;
     return s;
 }
@@ -259,6 +262,7 @@ static int copy_move(const char *source, const char *target)
     struct nn_fileguard before;
     struct nn_moveguards verify;
     struct nn_stat st;
+    int created = 0;                    /* a new USB file of ours, maybe partial */
     int e = sys_stat(source, &st);
     if (e) return e;
     if (st.type != NN_TYPE_FILE) return SYS_EISDIR;
@@ -284,6 +288,7 @@ static int copy_move(const char *source, const char *target)
                     if (!target_media || (before.media && before.media != target_media))
                         out = SYS_EBUSY;
                     else out = sys_mutate(target, 0, &parent, NN_MUTATE_CREATE | NN_MUTATE_NO_JOURNAL);
+                    created = out >= 0;
                 }
                 temp[0] = 0;
             } else out = nn_save_open(target, temp);
@@ -302,8 +307,13 @@ static int copy_move(const char *source, const char *target)
     if (!e) e = verify_copy(in, target, before.size);
     int closed = sys_close(in);
     if (!e) e = closed;
-    if (!e) e = sys_finish_move(source, target, &verify);
-    return e;
+    if (e) {
+        /* Do not leave a half copy that looks finished and blocks a retry. */
+        if (created && !sys_fileguard(target, &verify.to))
+            sys_mutate(target, 0, &verify.to, NN_MUTATE_NO_JOURNAL);
+        return e;
+    }
+    return sys_finish_move(source, target, &verify);
 }
 
 #endif

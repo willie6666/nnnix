@@ -299,6 +299,10 @@ int vfs_rename(const char *from, const char *to)
     if (e) return e;
     e = vfs_abspath(task_self()->cwd, to, abs2, sizeof abs2);
     if (e < 0) return e;
+    /* A directory moved under itself would leave littlefs a cycle that
+     * nothing reaches: the whole tree would be lost. */
+    uint32_t n = (uint32_t)strlen(abs);
+    if (!strncmp(abs2, abs, n) && abs2[n] == '/') return SYS_EINVAL;
     if (lookup(abs2, &r.path2) != r.m) return SYS_EXDEV;
     return run(&r);
 }

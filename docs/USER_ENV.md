@@ -739,6 +739,16 @@ use per stack size, also of tasks that have ended.
   one file open at a time; nnnix switches between them). An error while the
   drive writes back a file's size is reported by `close`, so `cp` and `mv`
   report it too, and `mv` then keeps the source.
+- A regular USB file with a short name can be renamed within its own
+  directory with `mv` or `rename()`. The new name must not exist; a
+  case-only rename does nothing. The controller updates the existing FAT
+  directory entry rather than copying the file. Close the source file
+  first. USB directory renames and long-name aliases are not supported.
+  When the controller cannot inspect the preceding directory entry to
+  rule out a long-name alias, it refuses the rename rather than risking
+  damage. Moves of ordinary files between directories can still copy
+  and remove the source after a successful copy. This is not atomic
+  replacement: the graphical editor still opens USB text files read-only.
 - `cp` refuses to copy a file onto itself, also under another name (`./x`,
   `../dir/x`, or a different case on `/usb`); `mv` onto itself does nothing.
   It copies plain files only: a directory or a device as the source is

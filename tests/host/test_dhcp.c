@@ -314,5 +314,24 @@ int main(void)
     CHECK_EQ_INT(state(), NN_DHCP_BOUND);
     jiffies += 1; net_poll();
     CHECK_EQ_INT(state(), NN_DHCP_RENEWING);
+    fail_set = -1;                           /* the expired address could not be removed yet */
+    jiffies += 500; net_poll();
+    net_config(&c, NN_NET_GET);
+    CHECK_EQ_INT(c.lease, 0);
+    CHECK_EQ_INT(c.link, 0);
+    before = pushes;
+    jiffies += 999; net_poll();
+    CHECK_EQ_INT(pushes, before);             /* do not request again with a revoked address */
+    fail_set = 0; jiffies += 1; net_poll();
+    CHECK_EQ_INT(state(), NN_DHCP_SELECTING);
+    CHECK(!memcmp(applied.ip, (uint8_t[4]){0}, 4));
+    CHECK_EQ_INT(pushes, before + 1);
+
+    offered(); n = reply(p, 5);
+    memset(p + 251, 0, 4);                    /* /0 is distinct from a missing mask */
+    queue(p, n, 67); net_poll();
+    CHECK_EQ_INT(state(), NN_DHCP_BOUND);
+    CHECK_EQ_INT(net_prefix(applied.mask), 0);
+
     return check_summary("test_dhcp");
 }

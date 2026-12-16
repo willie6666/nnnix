@@ -181,6 +181,31 @@ gateway should be `172.31.252.1` and the board should get an address from
 terminal to stop and remove the temporary interface address and NAT rules.
 The helper does not replace `/etc/pf.conf` or `/etc/bootpd.plist`.
 
+## Integrity checks and limits
+
+A warm XIP launch verifies the source NXE text and relocation CRC as well as
+the occupied APROM slot. A cache hit still avoids erasing and programming
+APROM, but reads the source; a damaged source is not accepted just because
+an earlier copy is cached.
+
+LDROM checks the stored recovery payload. With a completed update record
+and valid APROM vectors, it reports an APROM checksum mismatch but does
+not restore over that image: Nu-Link may have deliberately installed a
+different firmware. A staged update can still be retried, and invalid
+vectors can still trigger recovery. This is integrity checking, not image
+authentication.
+
+Diagnostic `/proc/meminfo` adds heap exhaustion, fragmentation and worst
+allocation-list scan counters. These are build/runtime diagnostics, not
+measurements of maximum interrupt latency. The mutex implementation does
+not provide priority inheritance; the host contention test documents its
+wake and cancellation behavior without claiming a real-time bound.
+
+USB guards rely on connection events the CH376 controller reports. The
+host models cover observed media changes and close/write failures; they
+cannot establish physical hot-swap behavior, power-loss timing or on-board
+stack high-water marks.
+
 ## Tests without or with a board
 
 `make host-test` runs unit tests, fault models, synthetic media and network

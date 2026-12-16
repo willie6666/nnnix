@@ -38,9 +38,10 @@ static inline int nn_under_mount(const char *path, const char *mount, unsigned l
 
 static inline int nn_under_usb(const char *p) { return nn_under_mount(p, "/usb", 4); }
 
-/* Start a replacement in the destination directory on littlefs. USB FAT has
- * no rename operation; retain its direct-write semantics. A staging failure
- * must never silently fall back to truncation on littlefs. */
+/* Stage and atomically replace on littlefs. USB FAT can rename to an unused
+ * short name but cannot atomically replace an existing file. Keep legacy
+ * direct writes here; the USB GUI editor uses its own recovery journal.
+ * A staging failure must never silently fall back to truncation on littlefs. */
 static inline int nn_save_open(const char *path, char temp[NN_PATH_MAX])
 {
     temp[0] = 0;

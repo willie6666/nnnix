@@ -197,6 +197,49 @@ int usbedit_recover(void)
     return resume();
 }
 
+static void prep_name(char stage[NN_PATH_MAX], const char *ext)
+{
+    strcpy(stage, tmp);
+    strcpy(stage + strlen(stage) - 3, ext);
+}
+
+static int prepare(const void *edited, unsigned len)
+{
+    /* A FAT sector's first entry is conservatively refused by rename.
+     * Keep an owned first candidate in that slot while trying one other.
+     * Removing it before retry can lead FAT to reuse the same slot. */
+    char stage[NN_PATH_MAX];
+    prep_name(stage, "pre");
+    int e = marker();
+    if (!e) e = exclusive(stage, edited, len);
+    if (e < 0) return e;
+    if (identify(stage) != NEW) return SYS_EIO;
+    e = marker();
+    if (e < 0) return e;
+    e = sys_rename(stage, tmp);
+    if (e == SYS_ENOTSUP) {
+        if (marker() || identify(stage) != NEW || identify(tmp) != ABSENT) return SYS_EIO;
+        prep_name(stage, "try");
+        e = exclusive(stage, edited, len);
+        if (!e) {
+            if (identify(stage) != NEW || marker()) return SYS_EIO;
+            e = sys_rename(stage, tmp);
+            if (e == SYS_ENOTSUP && !marker() && identify(stage) == NEW && identify(tmp) == ABSENT)
+                sys_unlink(stage);
+        }
+        prep_name(stage, "pre");
+        if (!marker() && identify(stage) == NEW) sys_unlink(stage);
+    }
+    if (e < 0) {
+        /* Do not assume an uncertain rename failed. Leave any candidate
+         * whose ownership is not independently proven. */
+        if (e != SYS_EIO && !marker() && identify(stage) == NEW && identify(tmp) == ABSENT)
+            sys_unlink(stage);
+        if (e != SYS_EIO && !marker() && identify(tmp) == ABSENT) sys_unlink(key);
+    }
+    return e;
+}
+
 int usbedit_save(const char *path, uint32_t old_crc, unsigned old_len,
                  const void *edited, unsigned len)
 {
@@ -231,26 +274,12 @@ int usbedit_save(const char *path, uint32_t old_crc, unsigned old_len,
         paths();
     }
     if (e < 0) return e;
-    /* Prove the staging slot is renameable before moving the original.
-     * Renaming within its directory doesn't change the FAT entry slot. */
-    char stage[NN_PATH_MAX];
-    strcpy(stage, tmp);
-    strcpy(stage + strlen(stage) - 3, "pre");
-    e = marker();
-    if (!e) e = exclusive(stage, edited, len);
+    e = prepare(edited, len);
     if (e < 0) return e;
-    if (identify(stage) != NEW) return SYS_EIO;
-    e = marker();
-    if (e < 0) return e;
-    e = sys_rename(stage, tmp);
-    if (e < 0) {
-        if (!marker() && identify(stage) == NEW && identify(tmp) == ABSENT &&
-            !sys_unlink(stage) && !marker()) sys_unlink(key);
-        return e;
-    }
     if (identify(tmp) != NEW || identify(tx.path) != OLD || identify(bak) != ABSENT) return SYS_EIO;
     e = marker();
     if (e < 0) return e;
+    char stage[NN_PATH_MAX];
     int fd = nn_save_open(JOURNAL, stage);
     if (fd < 0) return fd;
     e = nn_write_all(fd, &tx, sizeof tx);

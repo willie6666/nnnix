@@ -20,7 +20,7 @@ static struct file_image {
 } file[NFILE];
 
 static int opened;
-static unsigned pos, medium, tick, nth, cuts_at, updates_at, fail_at, fail_cleanup;
+static unsigned pos, medium, tick, nth, cuts_at, updates_at, fail_at, fail_again, fail_cleanup;
 static int cut_after, fail_with;
 static jmp_buf restart;
 
@@ -127,20 +127,21 @@ intptr_t host_syscall(int cmd, intptr_t a, intptr_t b, intptr_t c)
         if (suffix(path, ".bak") || !strcmp(path, TX)) {
             ++nth;
             if (nth == cuts_at && !cut_after) cut(0);
-            if (nth == fail_at) return fail_with;
+            if (nth == fail_at || nth == fail_again) return fail_with;
             file[i].path[0] = 0;
             if (nth == cuts_at) cut(1);
         } else file[i].path[0] = 0;
         return 0;
     case SYS_RENAME: {
         const char *to = (const char *)b;
+        if (suffix(path, ".try")) CHECK(extension(".pre") >= 0);
         i = lookup(path);
         if (i < 0) return SYS_ENOENT;
         int dest = lookup(to);
         if (dest >= 0 && usb(path)) return SYS_EEXIST;
         ++nth;
         if (nth == cuts_at && !cut_after) cut(0);
-        if (nth == fail_at) return fail_with;
+        if (nth == fail_at || nth == fail_again) return fail_with;
         if (nth == updates_at) put(path, "external edit");
         if (dest >= 0) file[dest].path[0] = 0;
         strcpy(file[i].path, to);
@@ -165,7 +166,7 @@ static void initialise(void)
 {
     memset(file, 0, sizeof file);
     opened = -1; medium = 1;
-    nth = cuts_at = updates_at = fail_at = fail_cleanup = 0;
+    nth = cuts_at = updates_at = fail_at = fail_again = fail_cleanup = 0;
     cut_after = fail_with = 0;
     put(TARGET, OLD_DATA);
 }
@@ -259,13 +260,22 @@ int main(void)
     CHECK_EQ_INT(usbedit_recover(), 0);
     CHECK(extension(".bak") < 0 && lookup(TX) < 0);
 
+    initialise();
+    fail_at = 1;                              /* PRE is in sector slot zero */
+    fail_with = SYS_ENOTSUP;
+    CHECK_EQ_INT(save(), 0);                  /* TRY stays in a different slot */
+    CHECK(has(TARGET, NEW_DATA));
+    CHECK(lookup(TX) < 0 && extension(".pre") < 0 && extension(".try") < 0 &&
+          extension(".tmp") < 0 && extension(".bak") < 0 && extension(".key") < 0);
+
     for (unsigned p = 1; p <= 4; p += (p == 1 ? 2 : 1)) {
         initialise();
         fail_at = p;
+        fail_again = p == 1 ? 2 : 0;         /* both PRE and TRY refused */
         fail_with = SYS_ENOTSUP;
         CHECK_EQ_INT(save(), SYS_ENOTSUP);
         CHECK(has(TARGET, OLD_DATA));
-        CHECK(lookup(TX) < 0 && extension(".pre") < 0 && extension(".tmp") < 0 &&
+        CHECK(lookup(TX) < 0 && extension(".pre") < 0 && extension(".try") < 0 && extension(".tmp") < 0 &&
               extension(".bak") < 0 && extension(".key") < 0);
     }
 

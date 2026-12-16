@@ -149,6 +149,50 @@ static void keypad_command(void)
     char *argv[] = {"textinput"};
     run(1, argv, 0, "ls /home");
 }
+static void mouse_click(int x, int y, int *px, int *py)
+{
+    events[n++] = (struct nn_input_event){ .type = NN_INPUT_MOUSE, .code = NN_MOUSE_LEFT,
+        .dx = (int8_t)(x - *px), .dy = (int8_t)(y - *py) };
+    events[n++] = (struct nn_input_event){ .type = NN_INPUT_MOUSE };
+    *px = x; *py = y;
+}
+
+static void mouse_commands(void)
+{
+    int x = 112, y = 3;
+#define CLICK(X, Y) mouse_click((X), (Y), &x, &y)
+#define TILE(K) CLICK(3 + (K - 1) % 3 * 43, 27 + (K - 1) / 3 * 10)
+    char *text[] = {"textinput"};
+    events[n++] = (struct nn_input_event){ .type = NN_INPUT_MOUSE, .code = NN_MOUSE_RIGHT };
+    events[n++] = (struct nn_input_event){ .type = NN_INPUT_MOUSE };
+    TILE(7); TILE(2);   /* right click opens the menu, then choose uppercase A */
+    CLICK(6, 58); TILE(6); TILE(1);   /* numeric 1 */
+    CLICK(6, 58); TILE(4); TILE(2); TILE(2); /* symbol / */
+    CLICK(6, 58); TILE(3); TILE(2);   /* lower a */
+    CLICK(88, 58);
+    run(1, text, 0, "A1/a");
+    x = 112; y = 3;
+    char *draft[] = {"textinput", "abc"};
+    CLICK(112, 3); TILE(8); TILE(2); TILE(6); /* menu, EDIT, HOME, right */
+    TILE(7);           /* forward delete b from a|bc */
+    TILE(1); TILE(3);   /* type d at a|c */
+    CLICK(88, 58);
+    run(2, draft, 0, "adc");
+    x = 112; y = 3;
+    char *ip[] = {"textinput", "-i", "192.168.1"};
+    CLICK(66, 58); CLICK(46, 58);     /* dot and zero */
+    CLICK(88, 58);
+    run(3, ip, 0, "192.168.1.0");
+    x = 112; y = 3;
+    char *num[] = {"textinput", "-n", "9"};
+    CLICK(26, 58); TILE(2); CLICK(46, 58); CLICK(88, 58);
+    run(3, num, 0, "20");
+    x = 112; y = 3;
+    CLICK(110, 58);
+    run(1, text, 1, 0);
+#undef TILE
+#undef CLICK
+}
 int main(void)
 {
     char *text[] = {"textinput"};
@@ -218,5 +262,6 @@ int main(void)
     write_error = 1; key(NN_KEY_ENTER, 0); run(1, text, 2, 0);
     write_error = 0;
     keypad_command();
+    mouse_commands();
     return check_summary("test_textinput");
 }

@@ -6,6 +6,14 @@ Hold 1 for menu: 3 abc, 7 ABC, 6 123, 4 SYM, 2 DEL, 5 OK, 8 EDIT, 9 cancel.
 EDIT: 4/6 left/right, 2/8 home/end, 5 DEL left, 7 FWD right, 1 type, 9 menu.
 USB arrows, Home/End, Backspace, Delete, Enter and Esc also work.
 
+Mouse: move to reveal the pointer and buttons. Left-click the grid; click
+the same letter group repeatedly to cycle through it, just like keypad taps.
+Right-click, click the top-right badge, or click MENU to choose a layer or
+open EDIT for cursor movement. Use DEL, OK, and X in the bottom bar for
+backspace, confirmation, and cancel. Digits have a 0 button, and IPv4 also
+has a dot button. Click the grid's SPACE key twice if a letter is pending:
+the first click commits it.
+
 Writes NUL-terminated text on success, nothing on cancel.
 
 In Console, press 5 at the local prompt to edit, then 9 after returning to the prompt to run the command. The editor itself never runs it.

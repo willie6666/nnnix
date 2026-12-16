@@ -48,6 +48,11 @@ static volatile uint8_t waiting;     /* a writer waits for room: given space whe
 static uint32_t wake;
 static struct sem space;
 static volatile uint8_t busy;
+/* Q8 gain for PCM/ADPCM only. Slew over at most 8 ms at 8 kHz. */
+static volatile uint16_t sample_target;
+static uint16_t sample_gain;
+
+void audio_gain(unsigned gain) { sample_target = (uint16_t)gain; }
 
 /* The tone synthesizer (/dev/tone with a waveform): the timer runs at
  * SYNTH_RATE and computes each level from a 64-step wave, a 32-bit phase and an
@@ -85,7 +90,15 @@ void TMR0_IRQHandler(void)
     }
     int s = ar_next(&ring);
     if (s >= 0) {
-        PWM_CMR0 = CMR((uint32_t)s);
+        int gain = sample_gain, target = sample_target;
+        if (gain != target) {
+            int delta = target - gain;
+            gain += delta > 4 ? 4 : delta < -4 ? -4 : delta;
+            sample_gain = (uint16_t)gain;
+        }
+        unsigned level = gain == 256 ? (unsigned)s :
+                         gain ? (unsigned)(128 + ((s - 128) * gain >> 8)) : 0;
+        PWM_CMR0 = CMR(level);
         ++played;
     } else if (counting) {
         ++underruns;                 /* keep the last level: no click */
@@ -165,6 +178,7 @@ int audio_open(int adpcm)
     wake = adpcm ? AUDIO_WAKE_ADPCM : size / 2u;
     underruns = played = late_max = took_max = 0;
     counting = waiting = 0;
+    sample_gain = sample_target = 256;
     space = (struct sem){ 0 };
     hardware(HW_SAMPLES);
     return 0;

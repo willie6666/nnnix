@@ -122,6 +122,16 @@ static int d_write(struct file *f, const void *buf, uint32_t n)
     }
 }
 
+int devfs_audiogain(int fd, unsigned gain)
+{
+    struct file *f = vfs_get(fd);
+    if (!f || f->mnt->ops != &devfs_ops || (f->flags & O_ACCMODE) == O_RDONLY) return SYS_EBADF;
+    uintptr_t dev = (uintptr_t)f->priv;
+    if ((dev != DEV_AUDIO && dev != DEV_ADPCM) || gain > 256u) return SYS_EINVAL;
+    audio_gain(gain);
+    return 0;
+}
+
 static int d_close(struct file *f)
 {
     if ((uintptr_t)f->priv == DEV_INPUT) input_release();

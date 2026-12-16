@@ -317,6 +317,7 @@ static const uintptr_t table[SYS_COUNT] = {
     [SYS_MKFS] = (uintptr_t)sys_mkfs_k,
     [SYS_EXEC] = (uintptr_t)sys_exec_k,
     [SYS_LAUNCH] = (uintptr_t)sys_launch_k,
+    [SYS_AUDIOGAIN] = (uintptr_t)devfs_audiogain,
     [SYS_LCDMODE] = (uintptr_t)console_lcd_mode,
     [SYS_FWUPDATE] = (uintptr_t)sys_fwupdate_k,
 };

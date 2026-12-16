@@ -21,6 +21,7 @@
 #define AUDIO_RING_MIN 1024u         /* 128 ms */
 #define AUDIO_WAKE_ADPCM 32u         /* a waiting ADPCM writer goes on once this much is free: 8 ms */
 
+void audio_gain(unsigned gain);     /* PCM/ADPCM only; Q8, 0 off, 256 unchanged */
 int  audio_open(int adpcm);          /* 0, SYS_EBUSY or SYS_ENOMEM */
 /* Queue samples, or ADPCM sound records; blocks while the ring is full, and
  * while another task sharing the open file writes. Returns the number of bytes

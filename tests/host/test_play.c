@@ -13,6 +13,8 @@ static uint8_t nnv[NNV_HEADER + 2 * (NNV_RECORD + NNV_FRAME)] =
 static unsigned end, offset, shown, input, alloc, lcd, file, delay, tty, fail_input, reads;
 static unsigned allocations, claims, cap, needs_lcd, fail_lcd;
 static intptr_t alloc_size[3];
+static unsigned audio, knob_sent, gains, gain_values[2];
+static int allow_audio;
 
 const char *errstr(int n) { (void)n; return "test error"; }
 
@@ -31,7 +33,17 @@ intptr_t host_syscall(int op, intptr_t a, intptr_t b, intptr_t c)
         ++alloc;
         return (intptr_t)malloc((size_t)a);
     case SYS_FREE: --alloc; free((void *)a); return 0;
+    case SYS_AUDIOGAIN:
+        CHECK_EQ_INT(a, 8);
+        CHECK(gains < 2);
+        if (gains < 2) gain_values[gains++] = (unsigned)b;
+        return 0;
     case SYS_OPEN:
+        if (!strcmp((const char *)a, "/dev/adpcm")) {
+            if (!allow_audio) return SYS_EBUSY;
+            ++audio;
+            return 8;
+        }
         if (!strcmp((const char *)a, "/pic.nnv")) { ++file; return 3; }
         if (!strcmp((const char *)a, "/dev/lcd")) {
             CHECK(!lcd);
@@ -50,7 +62,14 @@ intptr_t host_syscall(int op, intptr_t a, intptr_t b, intptr_t c)
         if (!strcmp((const char *)a, "/dev/tty")) return tty ? 6 : SYS_ENODEV;
         break;
     case SYS_READ:
-        if (a == 7) return SYS_EAGAIN;
+        if (a == 7) {
+            if (!audio || knob_sent >= 2) return SYS_EAGAIN;
+            struct nn_input_event *e = (void *)b;
+            *e = (struct nn_input_event){ .type = NN_INPUT_KNOB, .code = 7,
+                .value = knob_sent ? 255 : 0, .ch = knob_sent ? 15 : 0 };
+            ++knob_sent;
+            return sizeof *e;
+        }
         if (a == 5) {
             struct nn_input_event *e = (void *)b;
             *e = (struct nn_input_event){ .type = NN_INPUT_PAD, .code = 5, .value = (uint8_t)reads++ };
@@ -68,6 +87,7 @@ intptr_t host_syscall(int op, intptr_t a, intptr_t b, intptr_t c)
     case SYS_CLOSE:
         if (a == 3) --file;
         if (a == 4) --lcd;
+        if (a == 8) --audio;
         return 0;
     }
     CHECK(0);
@@ -89,6 +109,24 @@ static void play(const char *name, const char *path, unsigned count, unsigned cl
     CHECK_EQ_INT(claims, 1);
 }
 
+static void check_gain(void)
+{
+    char *argv[] = {"play", "-s", "/pic.nnv", 0};
+    nnv[8] = 2;
+    nnv[12] = 0;
+    nnv[14] = 0x40; nnv[15] = 0x1f;  /* 8 kHz */
+    end = sizeof nnv;
+    for (allow_audio = 0; allow_audio <= 1; ++allow_audio) {
+        offset = shown = input = reads = delay = allocations = claims = knob_sent = gains = 0;
+        CHECK_EQ_INT(cmd_play(3, argv), 0);
+        CHECK_EQ_INT(input, allow_audio);    /* silent fallback leaves ordinary input ownership alone */
+        CHECK_EQ_INT(gains, allow_audio * 2);
+        CHECK_EQ_INT(audio, 0);
+    }
+    CHECK_EQ_INT(gain_values[0], 0);
+    CHECK_EQ_INT(gain_values[1], 256);
+    nnv[14] = nnv[15] = 0;
+}
 int main(void)
 {
     nnv[NNV_HEADER + 2] = nnv[NNV_HEADER + NNV_RECORD + NNV_FRAME + 2] = 4;
@@ -133,5 +171,7 @@ int main(void)
     CHECK_EQ_INT(allocations, 2);
     CHECK_EQ_INT(claims, 1);
     CHECK_EQ_INT(alloc + lcd + file, 0);
+    cap = needs_lcd = fail_lcd = tty = 0;
+    check_gain();
     return check_summary("test_play");
 }

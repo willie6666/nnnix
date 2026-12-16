@@ -5,3 +5,8 @@ Play NNV media from a file or standard input. -l loops a file; it cannot loop a 
 Video Player: use Apps > Video Player or launch play --library. Add or remove file/folder links without changing the media.
 
 The default source is /usb/video when present, otherwise /usb. Saved folders show only their own videos.
+
+With sound enabled and present, turn VR1 to adjust volume. Fully down
+mutes the buzzer; fully up is the original level. If input is busy, playback
+keeps its normal volume. The onboard 2.4 kHz buzzer is narrowband, so this
+changes the electrical signal's level, not the speaker's fidelity.

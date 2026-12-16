@@ -55,6 +55,7 @@ enum {
     SYS_GROW    = 43,  /* grow(pointer, bytes) -> 0 if the block now holds that many bytes in place, else -1 */
     SYS_LAUNCH  = 44,  /* launch(nn_exec *) -> pid: shell hands off, then must return/exit */
     SYS_LCDMODE = 45,  /* lcdmode(NN_LCD_*): only the /dev/lcd writer; restored on close */
+    SYS_AUDIOGAIN = 46, /* audiogain(fd, 0..256): writable PCM/ADPCM device */
     SYS_COUNT
 };
 #define SYS_REBOOT_MAGIC 0x1d0cu
@@ -348,6 +349,7 @@ static inline int sys_exec(const struct nn_exec *e) { return NN_SYSCALL1(SYS_EXE
 /* Shell handoff: no redirected fds; success requires the caller to exit.
  * Ordinary loaded programs use sys_exec and cannot call sys_launch. */
 static inline int sys_launch(const struct nn_exec *e) { return NN_SYSCALL1(SYS_LAUNCH, (uintptr_t)e); }
+static inline int sys_audiogain(int fd, unsigned gain) { return NN_SYSCALL2(SYS_AUDIOGAIN, fd, gain); }
 static inline int sys_lcdmode(unsigned mode) { return NN_SYSCALL1(SYS_LCDMODE, mode); }
 static inline int sys_fwupdate(const char *path, int flags, struct nn_fwinfo *info)
 {

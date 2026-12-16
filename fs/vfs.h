@@ -90,6 +90,7 @@ int vfs_task_exit(void);             /* close all files and return the first err
 int vfs_abspath(const char *cwd, const char *path, char *out, uint32_t size);
 
 /* File systems. */
+int devfs_audiogain(int fd, unsigned gain);
 extern const struct fs_ops lfs_ops, usbfs_ops, devfs_ops, procfs_ops;
 int  rootfs_mount(struct mount *m);  /* in fsd: mount; format only a blank flash */
 int  rootfs_format(struct mount *m); /* in fsd: format and mount, only while not mounted (or legacy, unused) */

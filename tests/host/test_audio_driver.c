@@ -61,6 +61,25 @@ int main(void)
     CHECK(TMR0_TCSR & TIMER_RUN);
     TMR0_IRQHandler();                            /* empty PCM does not park the timer */
     CHECK(TMR0_TCSR & TIMER_RUN);
+    uint8_t pcm[128];
+    memset(pcm, 192, sizeof pcm);
+    CHECK_EQ_INT(audio_write(pcm, sizeof pcm), sizeof pcm);
+    TMR0_IRQHandler();
+    CHECK_EQ_INT(PWM_CMR0, CMR(192));             /* unity is bit-exact */
+    audio_gain(128);
+    TMR0_IRQHandler();
+    CHECK_EQ_INT(PWM_CMR0, CMR(191));             /* volume moves gradually */
+    for (int i = 0; i < 31; ++i) TMR0_IRQHandler();
+    CHECK_EQ_INT(PWM_CMR0, CMR(160));             /* centered amplitude halves */
+    audio_gain(0);
+    for (int i = 0; i < 32; ++i) TMR0_IRQHandler();
+    CHECK_EQ_INT(PWM_CMR0, CMR(0));               /* buzzer physically off */
+    for (int i = 0; i < 64; ++i) TMR0_IRQHandler();
+    audio_close();
+    CHECK_EQ_INT(audio_open(0), 0);
+    CHECK_EQ_INT(audio_write(pcm, 1), 1);
+    TMR0_IRQHandler();
+    CHECK_EQ_INT(PWM_CMR0, CMR(192));             /* independent next stream */
     audio_close();
     return check_summary("test_audio_driver");
 }

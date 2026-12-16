@@ -272,7 +272,7 @@ These are programs in `/bin` (see [Programs](#programs)).
 | --- | --- |
 | `wc [FILE...]` | Count newline characters, whitespace-separated words and bytes |
 | `head [-n COUNT] [FILE...]` | Print the first lines (default 10) |
-| `tail [-n COUNT] [FILE...]` | Print the last lines (default 10); from a pipe or the terminal, of the last 2 KiB of it |
+| `tail [-n COUNT] [FILE...]` | Print the last lines (default 10); from a pipe or the terminal, keeps up to 2 KiB (512 B or 64 B with low memory) |
 | `grep [-nv] [--] TEXT [FILE...]` | Literal substring search; `-n` line numbers, `-v` the lines without TEXT, `--` before a TEXT starting with `-` |
 | `hexdump [FILE]` | 16 bytes per row, offset, hexadecimal and printable ASCII |
 

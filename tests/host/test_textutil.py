@@ -9,6 +9,7 @@ message to a telnet terminal (vprintf, the tty, the W5500 driver) took
 frame was 336 bytes then (its 192-byte line and the reader inlined into
 cmd_grep). The tools' own frames must stay small.
 """
+import os
 import subprocess
 import tempfile
 import unittest
@@ -107,6 +108,22 @@ class OtherTools(unittest.TestCase):
             dump = run('hexdump', str(path)).stdout.decode()
             self.assertTrue(dump.startswith('00000000  6c 69 6e 65 20 31 0a'), dump[:60])
             self.assertEqual(run('wc', str(Path(d) / 'missing')).returncode, 1)
+
+    def test_tail_unseekable_input_with_small_or_no_heap(self):
+        text = b'alpha\nbeta'
+        for limit, capacity in [(2048, 2048), (512, 512), (0, 64)]:
+            with self.subTest(limit=limit):
+                env = dict(os.environ, NN_TEST_ALLOC_LIMIT=str(limit))
+                def tail(data, lines):
+                    p = subprocess.run([SIM, 'tail', '-n', str(lines)], input=data,
+                                       capture_output=True, timeout=5, env=env)
+                    self.assertEqual((p.returncode, p.stderr), (0, b''), p.stdout)
+                    return p.stdout
+                self.assertEqual(tail(text, 1), b'beta')
+                self.assertEqual(tail(text, 0), b'')
+                self.assertEqual(tail(b'', 10), b'')
+                self.assertEqual(tail(b'x' * 2200 + b'\nshort\nlast\n', 2), b'short\nlast\n')
+                self.assertEqual(tail(b'y' * (capacity + 10) + b'\n', 1), b'y' * (capacity - 1) + b'\n')
 
 
 class Frames(unittest.TestCase):

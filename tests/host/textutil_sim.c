@@ -14,6 +14,7 @@ int cmd_hexdump(int argc, char **argv);
 static FILE *fds[8];
 static union { long double align; unsigned char bytes[2048]; } heap;
 static int heap_used;
+static int heap_limit = sizeof heap.bytes;
 
 const char *errstr(int e)
 {
@@ -52,7 +53,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         if (fds[a] == stdin || fseek(fds[a], (long)b, (int)c)) return SYS_EINVAL;
         return ftell(fds[a]);
     case SYS_ALLOC:
-        if (heap_used || a > (intptr_t)sizeof heap.bytes) return 0;
+        if (heap_used || a > heap_limit) return 0;
         heap_used = 1;
         return (intptr_t)heap.bytes;
     case SYS_FREE:
@@ -69,6 +70,12 @@ int main(int argc, char **argv)
         { "wc", cmd_wc }, { "head", cmd_head }, { "tail", cmd_head }, { "grep", cmd_grep }, { "hexdump", cmd_hexdump },
     };
     fds[0] = stdin; fds[1] = stdout; fds[2] = stderr;
+    const char *limit = getenv("NN_TEST_ALLOC_LIMIT");
+    if (limit) {
+        long n = strtol(limit, NULL, 10);
+        if (n < 0 || n > heap_limit) return 125;
+        heap_limit = (int)n;
+    }
     if (argc < 2) return 125;
     for (unsigned i = 0; i < sizeof cmds / sizeof cmds[0]; ++i) {
         const char *name = strrchr(argv[1], '/');

@@ -14,7 +14,7 @@
 
 struct reader { int fd, pos, len; char buf[64]; };
 static struct reader in;            /* one input at a time */
-static char chunk[64];              /* head's output, tail's seeks */
+static char chunk[64];              /* head output, tail reads and low-memory ring */
 
 static struct reader *reader(int fd)
 {
@@ -94,7 +94,7 @@ static int head_fd(int fd, uint32_t lines)
 }
 
 /* The last lines of input that cannot seek (a pipe, the terminal): the
- * stream's last TAIL_RING bytes are kept, so at most that much comes out,
+ * stream's last TAIL_RING bytes are kept (less if memory is tight),
  * starting at a whole line when the lines asked for do not all fit. */
 #define TAIL_RING 2048u
 
@@ -103,7 +103,7 @@ static int tail_stream(int fd, uint32_t lines)
     uint32_t size = TAIL_RING;
     char *ring = sys_alloc(size);
     if (!ring) ring = sys_alloc(size = 512u);
-    if (!ring) return SYS_ENOMEM;
+    if (!ring) { ring = chunk; size = sizeof chunk; }
     uint32_t total = 0;
     int e;
     for (;;) {
@@ -113,7 +113,7 @@ static int tail_stream(int fd, uint32_t lines)
         if (e <= 0) break;
         total += (uint32_t)e;
     }
-    if (e < 0) { sys_free(ring); return e; }
+    if (e < 0) goto done;
     uint32_t have = total < size ? total : size, first = total - have, start = first, newline = 0;
     for (uint32_t i = total; i-- > first;) {                 /* back over the lines asked for */
         if (ring[i % size] != '\n' || i == total - 1) continue;
@@ -129,7 +129,8 @@ static int tail_stream(int fd, uint32_t lines)
         if (write_all(ring + at, (int)n)) e = SYS_EIO;
         i += n;
     }
-    sys_free(ring);
+done:
+    if (ring != chunk) sys_free(ring);
     return e;
 }
 

@@ -106,7 +106,9 @@ int launch_finish(const struct nn_exec *req)
 {
     if (!pending.block) return SYS_EINVAL;
     if (launcher) return SYS_EBUSY;    /* worker's stack has not been freed yet */
-    return exec_start(&pending, req, &program);
+    int pid = exec_start(&pending, req, &program);
+    if (pid > 0) program->prio = 5;  /* menu worker priority, not kd priority */
+    return pid;
 }
 
 void launch_task_reaped(uint16_t pid)

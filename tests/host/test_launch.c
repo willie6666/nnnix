@@ -28,7 +28,7 @@ int exec_prepare(const struct nn_exec *r, struct task **out)
         CHECK_EQ_INT(starts, 0);
     }
     if (result < 0) return result;
-    child = (struct task){ .pid = (uint16_t)result, .state = TASK_SLEEPING };
+    child = (struct task){ .pid = (uint16_t)result, .state = TASK_SLEEPING, .prio = 2 };
     *out = &child;
     return result;
 }
@@ -85,7 +85,7 @@ int exec_start(struct exec_image *image, const struct nn_exec *r, struct task **
     if (!r) return SYS_EINVAL;
     ++stage_starts;
     if (result < 0) return result;
-    child = (struct task){ .pid = (uint16_t)result, .state = TASK_SLEEPING };
+    child = (struct task){ .pid = (uint16_t)result, .state = TASK_SLEEPING, .prio = 2 };
     *out = &child;
     return result;
 }
@@ -162,6 +162,7 @@ int main(void)
         }
         if (i == 2) {
             CHECK_EQ_INT(launch_finish(&req), 31);
+            CHECK_EQ_INT(child.prio, 5);
             CHECK(launch_active() && !staged_live);
             tty_refs = 1;
             launch_poll(); launch_poll();

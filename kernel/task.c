@@ -75,8 +75,11 @@ int sched_block(struct waitq *q, uint32_t timeout_ms, uint32_t primask)
     t->wait_result = 0;
     t->wake_at = 0;
     if (timeout_ms) {
+        /* Signed distance to a finite deadline must stay within half the
+         * tick range. Zero is reserved for indefinite waiting. */
+        if (timeout_ms > INT32_MAX) timeout_ms = INT32_MAX;
         t->wake_at = jiffies + timeout_ms;
-        if (!t->wake_at) t->wake_at = 1;
+        if (!t->wake_at) t->wake_at = timeout_ms == INT32_MAX ? UINT32_MAX : 1;
     }
     t->state = q ? TASK_BLOCKED : TASK_SLEEPING;
     if (q) waitq_append(q, t);

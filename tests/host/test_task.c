@@ -79,6 +79,19 @@ int main(void)
     jiffies = 3; sched_tick(); CHECK_EQ_INT(b.state, TASK_READY);
     CHECK_EQ_INT(b.wait_result, -ETIMEDOUT);
     CHECK_EQ_INT(b.wake_at, 0); CHECK(pended > 0);
+    /* Direct sleep/wait (not just semaphore) bounds large finite delays. */
+    setup(); jiffies = 100;
+    sched_block(0, (uint32_t)INT32_MAX + 1u, 0);
+    CHECK_EQ_INT(a.wake_at, 100u + INT32_MAX);
+    sched_tick(); CHECK_EQ_INT(a.state, TASK_SLEEPING);
+    setup(); jiffies = (uint32_t)INT32_MAX + 2u;
+    sched_block(0, INT32_MAX, 0);  /* exact mathematical deadline is zero */
+    CHECK_EQ_INT(a.wake_at, UINT32_MAX);
+    sched_tick(); CHECK_EQ_INT(a.state, TASK_SLEEPING);
+    jiffies = UINT32_MAX; sched_tick(); CHECK_EQ_INT(a.state, TASK_READY);
+    setup(); jiffies = UINT32_MAX;
+    sched_block(0, 1, 0);
+    CHECK_EQ_INT(a.wake_at, 1);
     /* Expire one waiter without disturbing the remaining wait queue. */
     setup();
     struct waitq timed = { 0 };

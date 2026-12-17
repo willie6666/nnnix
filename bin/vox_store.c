@@ -163,6 +163,15 @@ void vs_unload(int32_t cx, int32_t cz)
 #ifdef VOX_DETAIL
 static unsigned layer_size(unsigned enhanced) { return enhanced ? ENH_LAYER : LAYER; }
 
+__attribute__((noinline)) static unsigned read_column(int fd, uint8_t *buf)
+{
+    if (sys_read(fd, buf, HEAD) != HEAD) return 0;
+    unsigned mask = (unsigned)buf[0] | (unsigned)buf[1] << 8, format = buf[2];
+    if (!mask || (format && format != ENH_FORMAT)) return 0;
+    int end = (int)(HEAD + stored_sections(mask) * layer_size(format) * 16);
+    return sys_lseek(fd, 0, SEEK_END) == end ? mask | (format << 16) : 0;
+}
+
 static int read_layer(int fd, uint8_t *buf, unsigned enhanced)
 {
     if (!enhanced) return sys_read(fd, buf, LAYER) == LAYER;
@@ -211,16 +220,12 @@ void vs_detail_pull(struct vw *w, uint8_t *buf)
             }
             return;  /* avoid retrying a transient descriptor failure forever */
         }
-        int ok = sys_read(fd, buf, HEAD) == HEAD && buf[2] == ENH_FORMAT;
-        unsigned mask = (unsigned)buf[0] | (unsigned)buf[1] << 8, bit = 1u << (y >> 4);
-        /* Only fully published, validated columns have an in-memory key.
-         * Reuse a quarter-layer scratch in RX and invalidate the column's
-         * detail before rendering if any operation fails. */
-        ok = ok && mask && sys_lseek(fd, 0, SEEK_END) == (int)(HEAD + stored_sections(mask) * 16u * ENH_LAYER);
+        unsigned header = read_column(fd, buf), mask = header & 65535u, bit = 1u << (y >> 4);
+        /* Invalidate the column's detail before rendering if the read fails. */
+        int ok = (header >> 16) == ENH_FORMAT;
         if (ok && (mask & bit)) {
             unsigned layer = 16u * stored_sections(mask & (bit - 1)) + (unsigned)(y & 15);
             int off = (int)(HEAD + layer * ENH_LAYER);
-            ok = sys_lseek(fd, off, SEEK_SET) == off;
             /* Read only the four-row strips that overlap the active window. */
             for (unsigned b = 0; b < 16 && ok; b += 4) {
                 int32_t z = cz * 16 + (int32_t)b;
@@ -251,19 +256,18 @@ __attribute__((noinline)) static int load(struct vw *w, int32_t cx, int32_t cz, 
     if (i < 0) return 0;
     int fd = sys_open(name((unsigned)i), O_RDONLY);
     if (fd < 0) return 0;
-    unsigned mask = 0, ok = sys_read(fd, buf, HEAD) == HEAD;
 #ifdef VOX_DETAIL
-    unsigned enhanced = ok ? buf[2] : 0, bytes = layer_size(enhanced);
+    unsigned header = read_column(fd, buf), mask = header & 65535u;
+    unsigned enhanced = header >> 16, bytes = layer_size(enhanced);
+    int ok = header != 0;
 #else
+    unsigned mask = 0, ok = sys_read(fd, buf, HEAD) == HEAD;
     unsigned bytes = LAYER;
-#endif
     if (ok) {
         mask = (unsigned)buf[0] | (unsigned)buf[1] << 8;
         ok = mask && sys_lseek(fd, 0, SEEK_END) == (int)(HEAD + stored_sections(mask) * bytes * 16);
-#ifdef VOX_DETAIL
-        ok = ok && (!enhanced || enhanced == ENH_FORMAT);
-#endif
     }
+#endif
     int touched = 0;
     for (unsigned sy = 0, at = HEAD; ok && sy < 16; ++sy) {
         if (!(mask >> sy & 1)) continue;
@@ -272,16 +276,15 @@ __attribute__((noinline)) static int load(struct vw *w, int32_t cx, int32_t cz, 
             int off = (int)(at + (uint32_t)(y0 - lo) * bytes);
             ok = sys_lseek(fd, off, SEEK_SET) == off;
 #ifdef VOX_DETAIL
-            if (enhanced) {
-                for (int32_t y = y0; ok && y < y1; ++y) {
-                    ok = read_layer(fd, buf, 1);
-                    if (ok) { touched = 1; vw_layer(w, cx, cz, y, buf, 0); }
-                }
-            } else
-#endif
+            int batch = enhanced ? 1 : 2;
+            for (int32_t y = y0; ok && y < y1; y += batch) {
+                int two = batch == 2 && y + 1 < y1, n = two ? 2 * LAYER : LAYER;
+                ok = enhanced ? read_layer(fd, buf, 1) : sys_read(fd, buf, n) == n;
+#else
             for (int32_t y = y0; ok && y < y1; y += 2) {
                 int two = y + 1 < y1;
                 ok = sys_read(fd, buf, two ? 2 * LAYER : LAYER) == (two ? 2 * LAYER : LAYER);
+#endif
                 if (!ok) break;
                 touched = 1;
                 vw_layer(w, cx, cz, y, buf, 0);
@@ -384,16 +387,15 @@ __attribute__((noinline)) static int save(struct vw *w, int32_t cx, int32_t cz, 
     for (unsigned sy = 0; ok && sy < 16; ++sy) {
         if (!(now >> sy & 1)) continue;
 #ifdef VOX_DETAIL
-        if (enhanced) {
-            for (int32_t y = (int32_t)sy * 16; ok && y < (int32_t)sy * 16 + 16; ++y) {
-                if (mask >> sy & 1) ok = read_layer(in, buf, 1);
-                else memset(buf, 0, LAYER);
-                vw_layer(w, cx, cz, y, buf, 1);
-                ok = ok && sys_write(out, buf, LAYER) == LAYER;
-            }
-            continue;
+        int batch = enhanced ? 1 : 2, n = batch * LAYER;
+        for (int32_t y = (int32_t)sy * 16; ok && y < (int32_t)sy * 16 + 16; y += batch) {
+            if (mask >> sy & 1) ok = enhanced ? read_layer(in, buf, 1) : sys_read(in, buf, n) == n;
+            else memset(buf, 0, (unsigned)n);
+            vw_layer(w, cx, cz, y, buf, 1);
+            if (batch == 2) vw_layer(w, cx, cz, y + 1, buf + LAYER, 1);
+            ok = ok && sys_write(out, buf, n) == n;
         }
-#endif
+#else
         for (int32_t y = (int32_t)sy * 16; ok && y < (int32_t)sy * 16 + 16; y += 2) {
             if (mask >> sy & 1) ok = sys_read(in, buf, 2 * LAYER) == 2 * LAYER;
             else memset(buf, 0, 2 * LAYER);
@@ -401,6 +403,7 @@ __attribute__((noinline)) static int save(struct vw *w, int32_t cx, int32_t cz, 
             vw_layer(w, cx, cz, y + 1, buf + LAYER, 1);
             ok = ok && sys_write(out, buf, 2 * LAYER) == 2 * LAYER;
         }
+#endif
     }
     if (sys_close(in)) ok = 0;
     if (out >= 0 && sys_close(out)) ok = 0;

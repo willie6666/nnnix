@@ -118,19 +118,28 @@ Wood and Nether-brick fences have visible posts and rails, use neighbor
 data to connect, and are 1.5 blocks high for collisions. Wood and Nether
 fences do not connect to one another. Doors, trapdoors and gates use the
 server's open/closed state; panes and bars use neighboring connections.
-Layered snow, carpet, pressure plates and rails are drawn as thin
-surfaces; beds, single chests, cacti, cake bites, daylight sensors,
-lily pads, crops and ladders have simple silhouettes. Block-use packets
-carry the aimed point in sixteenths instead of a fixed midpoint; door
-items use targeted placement while food can still be used in air.
-Outside the detailed window, or without neighbor data, rendering falls
-back to simpler geometry. There is no glass alpha blending, rail slope
-physics, ladder climbing or double-chest join rendering.
+Layered snow, carpet and pressure plates are drawn as thin surfaces.
+Ascending rails have a continuous incline in all four directions, but
+there is no minecart simulation. Compatible normal chests and trapped
+chests fill the shared seam; Ender chests remain single. When in a
+ladder cell, hold forward into its backing block or press jump to
+climb; releasing those controls allows a slow descent.
+
+The renderer lets selected rays pass through clear and tinted glass and
+panes in a fixed grayscale stipple. Clear glass reveals more background
+than tinted glass. This is not color blending: aiming and collision
+still hit glass, and iron bars remain unchanged. Block-use packets carry
+the point in sixteenths; door items use targeted placement and food can
+still be used in air. Beyond the detailed window, or without neighbor
+data, models fall back to simpler geometry.
 
 The experimental client uses a separate disposable column cache at
 `/home/.vox-detail`. It backfills the detail window in small reads outside
 ray traversal; drawing and turning do not read one tile or block at a
-time. Supplemental terrain data is capped at 480 KiB of logical file
+time. Coarse and enhanced files share the header check and layer replay,
+without dropping the paired reads of coarse data. The experimental
+renderer uses 97 reciprocal knots instead of 225 and retains the same
+0.03% plus one-unit error test across all ray directions. Supplemental terrain data is capped at 480 KiB of logical file
 data, and only admits supplemental sections with more than 1,152 KiB
 initially free. This conservative threshold leaves room for coarse data
 and littlefs overhead; it is an estimate, not a storage reservation.

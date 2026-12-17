@@ -329,7 +329,7 @@ build/host/test_textinput: tests/host/test_textinput.c bin/textinput.c bin/texte
 build/host/test_vox_world: tests/host/test_vox_world.c bin/vox_world.c bin/vox_render.c bin/vox_proto.c
 	@mkdir -p build/host
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined,address -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
-build/host/test_vox_detail: tests/host/test_vox_detail.c bin/vox_world.c
+build/host/test_vox_detail: tests/host/test_vox_detail.c bin/vox_world.c bin/vox_render.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -DVOX_DETAIL -fsanitize=undefined,address -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 

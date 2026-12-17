@@ -146,6 +146,72 @@ def item_use_packets(folder):
         assert click is not None and click[1:9] == expected, (item, click)
 
 
+def ladder_motion(folder):
+    """Checks sustained climb and the effect of releasing forward."""
+    wall = [(x, y, 11, 16) for x in range(7, 10) for y in range(4, 11)]
+    ladder = [(8, y, 10, (65 << 4) | 2) for y in range(4, 10)]
+    for want_climb in (False, True):
+        frames = run(folder, scene(wall + (ladder if want_climb else [])),
+                     '550:+w 1650:-w 2250:esc')
+        heights = [unpack_from('>ddd', f, 1)[1] for f in frames if f[0] == 6]
+        assert heights
+        if want_climb:
+            assert max(heights) > 4.6, heights
+            assert heights[-1] < max(heights), heights
+        else:
+            assert max(heights) == 4.0, heights
+
+
+def joined_chests(folder):
+    """A join fills the inner gap only when both boxes are compatible."""
+    lone = [(8, 5, 10, (54 << 4) | 2), (8, 5, 12, 16)]
+    cases = (([], 12), ([(9, 5, 10, (54 << 4) | 2)], 10),
+             ([(9, 5, 10, (146 << 4) | 2)], 12))
+    for neighbor, z in cases:
+        frames = run(folder, scene(lone + neighbor, player_x=8.96875),
+                     '850:+equal 1100:-equal 1250:esc')
+        assert first_target(frames) == position_word(8, 5, z), (neighbor, first_target(frames))
+
+
+def rail_incline(folder):
+    """A horizontal ray passes above a flat rail but hits the ascending one."""
+    for meta, z in ((0, 12), (5, 10)):
+        data = scene([(8, 5, 10, (66 << 4) | meta), (8, 5, 12, 16)])
+        frames = run(folder, data, '850:+equal 1100:-equal 1250:esc')
+        assert first_target(frames) == position_word(8, 5, z), (meta, first_target(frames))
+
+
+def glass_shows_background(folder):
+    """Glass reveals the wall behind it but the crosshair still hits glass."""
+    asset = folder / 'usr/share/vox/terrain.vxt'
+    asset.parent.mkdir(parents=True, exist_ok=True)
+    env = {**os.environ, 'NNNIX_SIM_ROOT': str(folder)}
+    glass = [(x, y, 10, 20 << 4) for x in range(4, 13) for y in range(4, 10)]
+    wall = [(x, y, 11, 3 << 4) for x in range(4, 13) for y in range(4, 10)]
+    data = scene(glass + wall)
+    times = list(range(920, 1011, 10))
+    actions = ' '.join(f'{at}:shot' for at in times) + ' 1080:+equal 1230:-equal 1300:esc'
+    counts = []
+    for tone in (0, 255):
+        atlas = bytearray(4 + 256 * 16)
+        atlas[:4] = b'VXT1'
+        atlas[4 + 20 * 16:4 + 21 * 16] = bytes([255]) * 16
+        atlas[4 + 3 * 16:4 + 4 * 16] = bytes([tone]) * 16
+        asset.write_bytes(atlas)
+        frames = run(folder, data, actions, block=20 << 4, env=env)
+        assert first_target(frames) == position_word(8, 5, 10)
+        count = 0
+        for at in times:
+            rows = (folder / f'{at:06}.pbm').read_bytes().splitlines()[2:]
+            count += sum(row[47:81].count(b'1') for row in rows[21:40])
+        counts.append(count)
+    assert counts[0] > 50 and counts[1] > counts[0] + 100, counts
+    for cells, blocked in ((glass, True), ([], False)):
+        frames = run(folder, scene(cells), '550:+w 1280:-w 1400:esc')
+        z = max(unpack_from('>ddd', f, 1)[2] for f in frames if f[0] == 6)
+        assert (z < 9.71 if blocked else z > 10.5), (blocked, z)
+
+
 def slab_walk(folder):
     # Hold forward just long enough to step onto the lower slab, not off it.
     actions = '600:+w 1090:-w 1400:esc'
@@ -237,6 +303,10 @@ if __name__ == '__main__':
         hinges_and_panes(folder)
         gate_packets_and_walk(folder)
         item_use_packets(folder)
+        ladder_motion(folder)
+        rail_incline(folder)
+        joined_chests(folder)
+        glass_shows_background(folder)
         slab_walk(folder)
         reload_from_flash(folder)
         reload_higher_section(folder)
@@ -246,4 +316,4 @@ if __name__ == '__main__':
         atlas_pixels(folder, 85)  # canonical texture for non-full fence geometry.
         atlas_pixels(folder, 11)  # independent lava texture rather than water.
         atlas_pixels(folder, 35, 11)  # VXT2 blue wool, not the base block tile.
-    print('test_vox_detail_sim: slabs, straight/outer-corner stairs, fences, hinges, panes, collision, live update, Flash reload and atlas passed')
+    print('test_vox_detail_sim: slabs, straight/outer-corner stairs, fences, hinges, panes, ladder, rail slopes, chest joins, glass, Flash reload and atlas passed')

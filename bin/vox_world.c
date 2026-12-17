@@ -30,10 +30,16 @@ static unsigned block_shape(unsigned word)
 {
     unsigned id = word >> 4;
     if (id == 44 || id == 126 || id == 182) return VD_SLAB + !!(word & 8);
-    switch (id) {
-    case 53: case 67: case 108: case 109: case 114: case 128: case 134:
-    case 135: case 136: case 156: case 163: case 164: case 180: return VD_STAIR + (word & 7);
-    }
+    /* One bit per legacy block ID; cheaper than the Thumb switch. */
+#define BIT(id) (UINT32_C(1) << ((id) & 31))
+    static const uint32_t stairs[] = {
+        0, BIT(53), BIT(67), BIT(108) | BIT(109) | BIT(114),
+        BIT(128) | BIT(134) | BIT(135) | BIT(136) | BIT(156),
+        BIT(163) | BIT(164) | BIT(180),
+    };
+    if (id < 32 * (sizeof stairs / sizeof *stairs) && (stairs[id >> 5] & BIT(id)))
+        return VD_STAIR + (word & 7);
+#undef BIT
     return 0;
 }
 
@@ -79,11 +85,16 @@ unsigned vw_detail_code(unsigned word)
     if (id == 96 || id == 167) return VD_TRAP + meta;
     if (id == 78) return VD_SNOW + (meta & 7);
     if (id == 171) return VD_CARPET;
-    if (id == 27 || id == 28 || id == 66 || id == 157) return VD_RAIL;
+    if (id == 27 || id == 28 || id == 66 || id == 157) {
+        unsigned rail = id == 66 ? meta : meta & 7;
+        return rail >= 2 && rail <= 5 ? VD_SLOPE_RAIL + rail - 2 : VD_RAIL;
+    }
     if (id == 70 || id == 72 || id == 147 || id == 148) return VD_PLATE;
     switch (id) {
     case 26: return VD_BED;
-    case 54: case 130: case 146: return VD_CHEST;
+    case 54: case 146:
+        return meta >= 2 && meta <= 5 ? VD_DOUBLE_CHEST + meta - 2 + (id == 146 ? 4 : 0) : VD_CHEST;
+    case 130: return VD_CHEST;        /* Ender chest never joins */
     case 59: case 104: case 105: case 115: case 141: case 142: return VD_CROP;
     case 65: return meta >= 2 && meta <= 5 ? VD_LADDER + meta - 2 : 0;
     case 81: return VD_CACTUS;
@@ -91,20 +102,12 @@ unsigned vw_detail_code(unsigned word)
     case 111: return VD_LILY;
     case 151: case 178: return VD_SENSOR;
     }
-    unsigned material = vr_material_state(word);
-    if (material) return material;
-    /* A few full opaque cubes with no catalogue tile still make links. */
-    switch (id) {
-    case 23: case 43: case 61: case 62: case 74: case 84: case 97: case 99:
-    case 100: case 125: case 137: case 153: case 158: case 170: case 181:
-        return VD_OPAQUE;
-    }
-    return 0;
+    return vr_material_state(word);
 }
 
 void vw_detail_store(struct vw *w, int32_t x, int32_t y, int32_t z, unsigned code)
 {
-    if (in_detail(w, x, y, z)) detail_set(w, x, y, z, code <= VD_OPAQUE ? code : 0);
+    if (in_detail(w, x, y, z)) detail_set(w, x, y, z, code < VD_DETAIL_END ? code : 0);
 }
 
 void vw_detail_put(struct vw *w, int32_t x, int32_t y, int32_t z, unsigned word)
@@ -183,9 +186,8 @@ unsigned vw_fence_links(const struct vw *w, int32_t x, int32_t y, int32_t z, uns
     unsigned links = 0;
     for (unsigned side = 0; side < 4; ++side) {
         unsigned n = detail_along(w, x, y, z, side);
-        unsigned id = vr_material_id(n);
-        if (n == d || n == VD_OPAQUE || vr_material_fence_solid(n) ||
-            (pane ? n == VD_TINT_PANE || id == 20 || id == 95 : vw_is_gate(n)))
+        if (n == d || vr_material_fence_solid(n) ||
+            (pane ? n == VD_TINT_PANE || n == vr_material_code(20) || n == vr_material_code(95) : vw_is_gate(n)))
             links |= 1u << side;
     }
     return links;
@@ -194,6 +196,12 @@ unsigned vw_fence_links(const struct vw *w, int32_t x, int32_t y, int32_t z, uns
 unsigned vw_special_state(const struct vw *w, int32_t x, int32_t y, int32_t z, unsigned d)
 {
     if (d < VD_GATE) return d | vw_fence_links(w, x, y, z, d) << 8;
+    if (d >= VD_DOUBLE_CHEST) {
+        unsigned side = (d - VD_DOUBLE_CHEST) & 2;
+        unsigned join = detail_along(w, x, y, z, side) == d ? 1 :
+                        detail_along(w, x, y, z, side + 1) == d ? 2 : 0;
+        return d | join << 8;
+    }
     if (d < VD_DOOR || d >= VD_TRAP) return d;
     unsigned m = d - VD_DOOR, lower = m, upper = m;
     if (m >= 8) lower = vw_detail_at(w, x, y - 1, z) - VD_DOOR;
@@ -252,8 +260,15 @@ int vw_special_box(unsigned state, unsigned i, int collision, struct vw_box *b)
         }
         return 1;
     }
+    if (d >= VD_SLOPE_RAIL && d < VD_DOUBLE_CHEST) return 0; /* continuous visual slope, no collision */
     if (i) return 0;
-    if (d < VD_TRAP) thin_wall(b, aux);
+    if (d >= VD_DOUBLE_CHEST) {
+        unsigned a = (d - VD_DOUBLE_CHEST) & 2;
+        b->lo[0] = b->lo[2] = 1;
+        b->hi[0] = b->hi[2] = 15; b->hi[1] = 14;
+        if (aux == 1) b->hi[a] = 16;
+        if (aux == 2) b->lo[a] = 0;
+    } else if (d < VD_TRAP) thin_wall(b, aux);
     else if (d < VD_SNOW) {
         unsigned m = d - VD_TRAP;
         static const uint8_t side[4] = { 3, 1, 2, 0 };
@@ -532,18 +547,52 @@ static int cast_special(const struct vw *w, const int32_t eye[3], const struct v
     return found;
 }
 
+/* Subtract the incline from y, then intersect the 1/16-thick
+ * rail in that transformed axis. The outer DDA clips it to this cell. */
+static int cast_slope(const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h,
+                      unsigned slope, uint32_t end)
+{
+    unsigned a = slope & 2;
+    int32_t u = eye[a] - h->b[a] * 4096, du = r->d[a];
+    if (slope == 1 || slope == 2) { u = 4096 - u; du = -du; }
+    int32_t y = eye[1] - h->b[1] * 4096 - u, d = r->d[1] - du;
+    if (!d) return (uint32_t)y < 256;
+    int32_t inv = vw_inv(d), lo = -y, hi = 256 - y;
+    int32_t enter = plane_t(d > 0 ? lo : hi, d, inv), leave = plane_t(d > 0 ? hi : lo, d, inv);
+    if (enter > h->t) {
+        h->t = enter;
+        h->axis = 1;
+        h->step = d > 0 ? 1 : -1;
+    }
+    return h->t <= r->tmax && (uint32_t)h->t < end && h->t < leave;
+}
+
 static int cast_detail(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h,
                        unsigned d, uint32_t end)
 {
+    if (d >= VD_SLOPE_RAIL && d < VD_DOUBLE_CHEST)
+        return cast_slope(eye, r, h, d - VD_SLOPE_RAIL, end);
     if (d >= VD_FENCE_WOOD) return cast_special(w, eye, r, h, d, end);
     return cast_shape(eye, r, h, vw_stair_shape_at(w, h->b[0], h->b[1], h->b[2], d), end);
 }
 
 #endif
 
+#ifdef VOX_DETAIL
+static unsigned glass_code(unsigned d)
+{
+    if (d == VD_PANE || d == vr_material_code(20)) return 1;
+    return d == VD_TINT_PANE || d == vr_material_code(95) ? 2 : 0;
+}
+#endif
+
 /* Keep each axis's next crossing in a register in the hot loop. Ties
  * still prefer Z, then Y, then X, including at block corners. */
+#ifdef VOX_DETAIL
+int vw_cast_render(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h, unsigned glass_mask)
+#else
 int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h)
+#endif
 {
     uint32_t tx = first(eye, r, 0), ty = first(eye, r, 1), tz = first(eye, r, 2);
     int32_t x = eye[0] >> 12, y = (eye[1] >> 12) - w->yb, z = eye[2] >> 12;
@@ -552,7 +601,7 @@ int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, st
     if ((uint32_t)y < VW_H && (uint32_t)(x - w->ox) < VW_W && (uint32_t)(z - w->oz) < VW_W) {
         unsigned detail = vw_detail_at(w, x, y + w->yb, z);
         unsigned cls = vw_get(w, x, y + w->yb, z);
-        if (vw_is_shape(detail)) {
+        if (vw_is_shape(detail) && !(glass_mask && (glass_mask & glass_code(detail)))) {
             uint32_t end = tx < ty ? tx : ty;
             if (tz < end) end = tz;
             *h = (struct vw_hit){ { x, y + w->yb, z }, 0, 1, (uint8_t)(cls ? cls : VW_LIGHT), (int8_t)sy };
@@ -584,6 +633,7 @@ int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, st
 #ifdef VOX_DETAIL
         unsigned shape = t < (7u << 12) && y >= 0 ? vw_detail_at(w, x, y + w->yb, z) : 0;
         if (!cls && !vw_is_shape(shape)) continue;
+        if (glass_mask && (glass_mask & glass_code(shape))) continue;
         if (!cls) cls = VW_LIGHT;
 #else
         if (!cls) continue;
@@ -605,3 +655,10 @@ int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, st
         return 1;
     }
 }
+
+#ifdef VOX_DETAIL
+int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h)
+{
+    return vw_cast_render(w, eye, r, h, 0);
+}
+#endif

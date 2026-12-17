@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "../../bin/vox_world.h"
+#include "../../bin/vox_render.h"
 #include <assert.h>
 #include <stdio.h>
 
@@ -104,8 +105,71 @@ static void test_thin_blocks(void)
 
 }
 
+static void test_links_and_slopes(void)
+{
+    struct vw_box b;
+    reset();
+    blocks(0, 5, 0, 54u << 4 | 2);
+    blocks(1, 5, 0, 54u << 4 | 2);
+    unsigned chest = vw_detail_at(&w, 0, 5, 0);
+    assert(vw_special_box(vw_special_state(&w, 0, 5, 0, chest), 0, 1, &b) && b.hi[0] == 16);
+    assert(vw_special_box(vw_special_state(&w, 1, 5, 0, chest), 0, 1, &b) && b.lo[0] == 0);
+    blocks(1, 5, 0, 146u << 4 | 2);              /* trapped doesn't join ordinary */
+    assert(vw_special_box(vw_special_state(&w, 0, 5, 0, chest), 0, 1, &b) && b.hi[0] == 15);
+    blocks(0, 5, 0, 146u << 4 | 4);
+    blocks(0, 5, -1, 146u << 4 | 4);
+    chest = vw_detail_at(&w, 0, 5, 0);
+    assert(vw_special_box(vw_special_state(&w, 0, 5, 0, chest), 0, 0, &b) && b.lo[2] == 0);
+    assert(vw_special_box(vw_special_state(&w, 0, 5, -1, chest), 0, 0, &b) && b.hi[2] == 16);
+    assert(vw_detail_code(130u << 4 | 4) == VD_CHEST);
+    struct vw_hit h;
+    const int32_t above[] = { 1024, 6 * 4096 + 2048, 1024 };
+    for (unsigned direction = 0; direction < 4; ++direction) {
+        reset();
+        unsigned rail = vw_detail_code(66u << 4 | (2 + direction));
+        assert(rail == VD_SLOPE_RAIL + direction);
+        assert(vw_detail_code(27u << 4 | (10 + direction)) == rail); /* powered metadata */
+        blocks(0, 5, 0, 66u << 4 | (2 + direction));
+        assert(cast(above, 1, -1, &h) && h.b[1] == 5 && h.axis == 1);
+        assert(h.t == (direction == 1 || direction == 2 ? 2816 : 4864));
+        assert(!vw_special_box(rail, 0, 1, &b));
+    }
+    assert(vw_detail_code(66u << 4 | 9) == VD_RAIL); /* curved ordinary rail, flat */
+    assert(vw_is_ladder(vw_detail_code(65u << 4 | 2)) && !vw_is_ladder(VD_SLOPE_RAIL));
+}
+
+static void test_glass_cast(void)
+{
+    struct vw_hit h;
+    struct vw_ray r = { .d = { 0, 0, 4096 }, .tmax = 5 * 4096 };
+    const int32_t eye[3] = { 2048, 5 * 4096 + 2048, -2048 };
+    for (unsigned i = 0; i < 3; ++i) r.inv[i] = vw_inv(r.d[i]);
+    reset();
+    blocks(0, 5, 0, 20u << 4);              /* clear */
+    blocks(0, 5, 1, 95u << 4 | 5);          /* stained */
+    blocks(0, 5, 2, 1u << 4);
+    assert(vw_cast(&w, eye, &r, &h) && h.b[2] == 0);
+    assert(vw_cast_render(&w, eye, &r, &h, 1) && h.b[2] == 1);
+    assert(vw_cast_render(&w, eye, &r, &h, 3) && h.b[2] == 2);
+    blocks(0, 5, 0, 101u << 4);             /* iron bars never transparent */
+    assert(vw_cast_render(&w, eye, &r, &h, 3) && h.b[2] == 0);
+    blocks(0, 5, 0, 102u << 4);
+    assert(vw_cast(&w, eye, &r, &h) && h.b[2] == 0);
+    assert(vw_cast_render(&w, eye, &r, &h, 3) && h.b[2] == 2);
+}
+
+static void compact_reciprocals(void)
+{
+    for (int32_t d = -9000; d <= 9000; ++d) {
+        double want = d > -5 && d < 5 ? 1 << 22 : 16777216.0 / (d < 0 ? -d : d);
+        int32_t got = vr_inv(d);
+        assert(got >= want * 0.9997 - 1 && got <= want * 1.0003 + 1);
+    }
+}
+
 int main(void)
 {
+    compact_reciprocals();
     struct vw_hit h;
     const unsigned faces[] = { 0xaa, 0x55, 0xcc, 0x33 };
     reset();
@@ -181,6 +245,8 @@ int main(void)
     vw_detail_move(&w, 2, 5, 2, 1);
     assert(vw_detail_at(&w, 0, 5, 0) == 0);
     test_thin_blocks();
-    puts("test_vox_detail: joins, fences, doors, gates, panes, trapdoors and thin surfaces passed");
+    test_links_and_slopes();
+    test_glass_cast();
+    puts("test_vox_detail: connected models, thin surfaces, rail slopes and glass casts passed");
     return 0;
 }

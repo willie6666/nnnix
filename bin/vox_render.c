@@ -108,7 +108,7 @@ void vr_atlas_store(unsigned slot, unsigned code, const uint8_t tile[VR_ATLAS_BY
     X(VD_CHEST, VD_CACTUS, 54) \
     X(VD_CACTUS, VD_CAKE, 81) \
     X(VD_CAKE, VD_LADDER, 92) \
-    X(VD_LADDER, VD_OPAQUE, 65)
+    X(VD_LADDER, VD_SLOPE_RAIL, 65)
 
 enum {
     G_NONE = VR_ATLAS_SHAPES - 1,
@@ -134,9 +134,11 @@ static const uint8_t *atlas_tile(unsigned code)
     static const uint8_t shape_key[] = {
 #define G_MAP(lo, hi, id) [(lo)-VD_SLAB ... (hi)-VD_SLAB-1] = G_##lo,
         SHAPE_TILES(G_MAP)
+        [VD_SLOPE_RAIL - VD_SLAB ... VD_DOUBLE_CHEST - VD_SLAB - 1] = G_VD_RAIL,
+        [VD_DOUBLE_CHEST - VD_SLAB ... VD_DETAIL_END - VD_SLAB - 1] = G_VD_CHEST,
 #undef G_MAP
     };
-    if (code >= VD_SLAB && code < VD_OPAQUE) code = shape_key[code - VD_SLAB];
+    if (code >= VD_SLAB && code < VD_DETAIL_END) code = shape_key[code - VD_SLAB];
     else if (!code || code > VR_MATERIAL_COUNT) return 0;
     if (code <= VR_ATLAS_WARM) return atlas.tile[code - 1];
     for (unsigned i = 0; i < VR_ATLAS_COOL; ++i) {
@@ -197,6 +199,35 @@ static unsigned shade(const struct vw *w, const int32_t eye[3], const struct vw_
     return (unsigned)(lv * 6 + 8) >> 4;
 }
 
+#ifdef VOX_DETAIL
+/* Reciprocal curvature falls as k rises. Double the knot spacing at each
+ * power of two, keeping the same accuracy bound with 256 fewer table bytes.
+ * q represents normalized k in Q6; all three interpolants use Q8 weights. */
+static const uint16_t detail_recip[97] = {
+    32768, 31775, 30840, 29959, 29127, 28340, 27594, 26887, 26214, 25575, 24966,
+    24385, 23831, 23302, 22795, 22310, 21845, 21400, 20972, 20560, 20165, 19784,
+    19418, 19065, 18725, 18396, 18079, 17772, 17476, 17190, 16913, 16644, 16384,
+    15888, 15420, 14980, 14564, 14170, 13797, 13443, 13107, 12788, 12483, 12193,
+    11916, 11651, 11398, 11155, 10923, 10700, 10486, 10280, 10082, 9892, 9709,
+    9533, 9362, 9198, 9039, 8886, 8738, 8595, 8456, 8322, 8192, 7944,
+    7710, 7490, 7282, 7085, 6899, 6722, 6554, 6394, 6242, 6096, 5958,
+    5825, 5699, 5578, 5461, 5350, 5243, 5140, 5041, 4946, 4855, 4766,
+    4681, 4599, 4520, 4443, 4369, 4297, 4228, 4161, 4096,
+};
+
+int32_t vr_inv(int32_t d)
+{
+    uint32_t a = d < 0 ? 0u - (uint32_t)d : (uint32_t)d;
+    if (a < 16 || a >= 8192) return vw_inv(d);
+    unsigned q = a < 128 ? a << 7 : a < 1024 ? a << 4 : a << 1, k, f;
+    if (q < 4096) { k = (q >> 6) - 32; f = (q & 63) << 2; }
+    else if (q < 8192) { k = q >> 7; f = (q & 127) << 1; }
+    else { k = (q >> 8) + 32; f = q & 255; }
+    unsigned v = detail_recip[k];
+    v -= ((v - detail_recip[k + 1]) * f + 128) >> 8;
+    return (int32_t)(a < 128 ? v << 5 : a < 1024 ? v << 2 : (v + 1) >> 1);
+}
+#else
 /* 2^20 / k for k = 32..256 (tools: round(2**20 / k)). */
 static const uint16_t recip[225] = {
     32768, 31775, 30840, 29959, 29127, 28340, 27594, 26887, 26214, 25575, 24966, 24385, 23831, 23302, 22795,
@@ -228,6 +259,7 @@ int32_t vr_inv(int32_t d)
     k = (a >> 5) - 32; f = a & 31;
     return (int32_t)((recip[k] * (32 - f) + recip[k + 1] * f + 32) >> 6);
 }
+#endif
 
 void vr_look(unsigned yaw, int32_t pitch, int32_t d[3])
 {
@@ -292,7 +324,16 @@ void vr_column(int x)
         }
         r.d[1] = pg.dy[y];
         r.inv[1] = pg.inv_row[y];
+#ifdef VOX_DETAIL
+        unsigned checker = (x ^ y) & 1u;
+        /* Spatial stipple, independent of the LCD's grayscale phases.
+         * In each 2x2 ray group, keep one ray on clear glass and two on
+         * tinted glass. The other rays continue to the background. */
+        unsigned glass_mask = checker ? 3u : (unsigned)x & 1u;
+        if (!vw_cast_render(pg.w, pg.eye, &r, &h, glass_mask)) continue;
+#else
         if (!vw_cast(pg.w, pg.eye, &r, &h)) continue;
+#endif
         /* Seven tones: the four levels and, between two of them, a
          * checkerboard of both. */
         unsigned v = (shade(pg.w, pg.eye, &r, &h) + ((x ^ y) & 1)) >> 1;

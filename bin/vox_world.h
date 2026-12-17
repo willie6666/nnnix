@@ -76,11 +76,15 @@ enum {
     VD_SNOW = VD_TRAP + 16,               /* 8 layer counts */
     VD_CARPET = VD_SNOW + 8, VD_RAIL, VD_PLATE, VD_LILY, VD_CROP,
     VD_BED, VD_SENSOR, VD_CHEST, VD_CACTUS,
-    VD_CAKE, VD_LADDER = VD_CAKE + 7, VD_OPAQUE = VD_LADDER + 4
+    VD_CAKE, VD_LADDER = VD_CAKE + 7,
+    VD_SLOPE_RAIL = VD_LADDER + 4,        /* +X, -X, -Z, +Z */
+    VD_DOUBLE_CHEST = VD_SLOPE_RAIL + 4,  /* N/S/W/E, then trapped N/S/W/E */
+    VD_DETAIL_END = VD_DOUBLE_CHEST + 8
 };
 static inline int vw_is_fence(unsigned d) { return d == VD_FENCE_WOOD || d == VD_FENCE_NETHER; }
+static inline int vw_is_ladder(unsigned d) { return d >= VD_LADDER && d < VD_SLOPE_RAIL; }
 static inline int vw_is_gate(unsigned d) { return d >= VD_GATE && d < VD_DOOR; }
-static inline int vw_is_shape(unsigned d) { return d >= VD_SLAB && d < VD_OPAQUE; }
+static inline int vw_is_shape(unsigned d) { return d >= VD_SLAB && d < VD_DETAIL_END; }
 unsigned vw_detail_at(const struct vw *w, int32_t x, int32_t y, int32_t z);
 void vw_detail_put(struct vw *w, int32_t x, int32_t y, int32_t z, unsigned word);
 unsigned vw_detail_code(unsigned word);
@@ -100,5 +104,9 @@ unsigned vw_step_word(unsigned word);
 
 int32_t vw_inv(int32_t d);
 int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h);
+#ifdef VOX_DETAIL
+/* Glass mask: 1 skips clear glass, 2 skips stained glass. Aiming uses vw_cast. */
+int vw_cast_render(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h, unsigned glass_mask);
+#endif
 
 #endif

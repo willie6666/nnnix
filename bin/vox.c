@@ -622,6 +622,14 @@ __attribute__((noinline)) static void tick(unsigned held)
     vr_forward(me.yaw, &fx, &fz);
     int32_t speed = f && s ? 625 : 884, vx = (f * fx - s * fz) * speed >> 12, vz = (f * fz + s * fx) * speed >> 12;
     if (!me.ground) return;                             /* nothing to stand on yet */
+#ifdef VOX_DETAIL
+    int ladder = vw_is_ladder(vw_detail_at(&world, me.pos[0] >> 12, me.pos[1] >> 12, me.pos[2] >> 12));
+    int32_t lx = me.pos[0], lz = me.pos[2];
+    if (ladder) {
+        if (held & GAME_A) me.vy = 819;       /* keypad or jump may explicitly climb */
+        else if (me.vy < -614) me.vy = -614; /* sliding down is limited by the rungs */
+    } else
+#endif
     if ((held & GAME_A) && me.on_ground) me.vy = 1720;
     if (me.vy < -3600) me.vy = -3600;                   /* less than a block a tick */
     me.on_ground = 0;
@@ -629,6 +637,11 @@ __attribute__((noinline)) static void tick(unsigned held)
     move(0, vx);
     move(2, vz);
     me.vy = (me.vy - 328) * 4014 >> 12;
+#ifdef VOX_DETAIL
+    /* Moving into the backing block while in the ladder cell climbs,
+     * matching the server's horizontal-collision climb trigger. */
+    if (ladder && (me.pos[0] - lx != vx || me.pos[2] - lz != vz)) me.vy = 819;
+#endif
 }
 
 /* The block under the crosshair, within reach. */
@@ -688,15 +701,23 @@ static int use_in_air(unsigned id)
 {
     /* Item IDs >= 256 are not necessarily food/tools used in air. These
      * Java 1.8 items need the precise position and face of the block. */
-    static const uint16_t target[] = {
-        259, 287, 290, 291, 292, 293, 294, 295, 321, 323, 324, 328, 330, 331,
-        338, 342, 343, 351, 354, 355, 356, 361, 362, 372, 383, 385, 389, 390,
-        391, 392, 397, 404, 407, 408, 416, 422, 425, 427, 428, 429, 430, 431,
+#define BIT(id) (UINT32_C(1) << ((id) & 31))
+    static const uint32_t target[] = {
+        BIT(259) | BIT(287),
+        BIT(290) | BIT(291) | BIT(292) | BIT(293) | BIT(294) | BIT(295),
+        BIT(321) | BIT(323) | BIT(324) | BIT(328) | BIT(330) | BIT(331) |
+        BIT(338) | BIT(342) | BIT(343) | BIT(351),
+        BIT(354) | BIT(355) | BIT(356) | BIT(361) | BIT(362) | BIT(372) |
+        BIT(383),
+        BIT(385) | BIT(389) | BIT(390) | BIT(391) | BIT(392) | BIT(397) |
+        BIT(404) | BIT(407) | BIT(408),
+        BIT(416) | BIT(422) | BIT(425) | BIT(427) | BIT(428) | BIT(429) |
+        BIT(430) | BIT(431),
     };
     if (id < 256) return 0;
-    for (unsigned i = 0; i < sizeof target / sizeof *target; ++i)
-        if (target[i] == id) return 0;
-    return 1;
+    unsigned index = (id - 256) >> 5;
+    return index >= sizeof target / sizeof *target || !(target[index] & BIT(id));
+#undef BIT
 }
 #endif
 

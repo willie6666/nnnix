@@ -101,6 +101,9 @@ unsigned vw_fence_links(const struct vw *w, int32_t x, int32_t y, int32_t z, uns
 /* A non-stair shape resolved from its cell and neighbours, then enumerated
  * as boxes in sixteenths. Collision boxes may reach Y=24. */
 struct vw_box { uint8_t lo[3], hi[3]; };
+#define VW_MODEL_BYTES 78u
+extern uint8_t vw_models[VW_MODEL_BYTES];    /* defaults loaded with the NXE; optional compatible VXM1 */
+int vw_models_validate(const uint8_t *p);
 unsigned vw_special_state(const struct vw *w, int32_t x, int32_t y, int32_t z, unsigned d);
 int vw_special_box(unsigned state, unsigned index, int collision, struct vw_box *box);
 unsigned vw_step_word(unsigned word);

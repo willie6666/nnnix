@@ -7,7 +7,7 @@ With --bin, also (or only) install the programs for /bin (build/bin/*.nxe:
 If DIR contains nsh.nxe, install /bin before rebooting so the Standard
 firmware can start its shell; the old firmware must still be reachable.
 With --help-dir, also (or only) install text topics in /usr/share/help.
-With --vox-atlas, install an optional Vox terrain atlas in /usr/share/vox.
+With --vox-atlas or --vox-models, install optional Vox resources in /usr/share/vox.
 
   sudo python3 tools/nnupdate.py --iface eth1 build/nnnix.bin --bin build/bin
   python3 tools/nnupdate.py --host BOARD_IP --help-dir help
@@ -216,6 +216,15 @@ def read_vox_atlas(path):
     return data
 
 
+def read_vox_models(path):
+    """Accepts only a complete VXM1 table of nonempty packed boxes."""
+    with path.open('rb') as stream:
+        data = stream.read(83)
+    if len(data) != 82 or data[:4] != b'VXM1' or any((b & 15) > (b >> 4) for b in data[4:]):
+        raise RuntimeError(f'{path}: expected a complete VXM1 model table with valid box bounds')
+    return data
+
+
 def firmware_identity(data):
     # Firmware pads the last word with the erased flash value, then records
     # the rounded size and CRC (kernel/fwupdate.c:image_pass).
@@ -296,11 +305,13 @@ def main():
                         help='install DIR/*.txt in /usr/share/help (after the update)')
     parser.add_argument('--vox-atlas', type=Path, metavar='FILE',
                         help='install FILE as /usr/share/vox/terrain.vxt')
+    parser.add_argument('--vox-models', type=Path, metavar='FILE',
+                        help='install FILE as /usr/share/vox/models.vxm')
     parser.add_argument('--host', default='198.18.0.2')
     parser.add_argument('--iface', help='temporarily use this unused adapter (requires root)')
     args = parser.parse_args()
-    if not (args.image or args.bin or args.help_dir or args.vox_atlas):
-        parser.error('nothing to do: give an image, --bin DIR, --help-dir DIR, or --vox-atlas FILE')
+    if not (args.image or args.bin or args.help_dir or args.vox_atlas or args.vox_models):
+        parser.error('nothing to do: give an image, --bin DIR, --help-dir DIR, --vox-atlas FILE, or --vox-models FILE')
     if args.iface and args.host != '198.18.0.2':
         parser.error('--iface uses the isolated 198.18.0.0/30 test network')
     if args.iface and os.geteuid() != 0:
@@ -308,7 +319,11 @@ def main():
     try:
         data = args.image.read_bytes() if args.image else None
         help_files = read_help(args.help_dir) if args.help_dir else None
-        atlas = read_vox_atlas(args.vox_atlas) if args.vox_atlas else None
+        vox_files = []
+        if args.vox_atlas:
+            vox_files.append(('terrain.vxt', read_vox_atlas(args.vox_atlas)))
+        if args.vox_models:
+            vox_files.append(('models.vxm', read_vox_models(args.vox_models)))
         if data is not None:
             try:
                 firmware_identity(data)
@@ -326,8 +341,8 @@ def main():
                 install_programs(ns, args.host, programs)
             if help_files is not None:
                 install_help(ns, args.host, help_files)
-            if atlas is not None:
-                install_share(ns, args.host, '/usr/share/vox', [('terrain.vxt', atlas)], 'vox-atlas')
+            if vox_files:
+                install_share(ns, args.host, '/usr/share/vox', vox_files, 'vox-atlas')
         if args.iface:
             with Namespace(args.iface) as ns:
                 run(ns)

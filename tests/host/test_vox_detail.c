@@ -216,6 +216,34 @@ static void test_circuit_shapes(void)
     }
 }
 
+static void test_model_override(void)
+{
+    uint8_t saved[VW_MODEL_BYTES], model[VW_MODEL_BYTES] = { 0 };       /* all boxes one unit wide */
+    struct vw_box b;
+    assert(vw_models_validate(model));
+    model[0] = 0x34;                           /* x high equals x low: reject */
+    assert(!vw_models_validate(model));
+    model[0] = 0xe4;                           /* x [4,15) */
+    model[1] = 0x92;                           /* y [2,10) */
+    model[2] = 0xaf;                           /* invalid reversed z */
+    assert(!vw_models_validate(model));
+    model[2] = 0xa6;                           /* z [6,11) */
+    model[8 * 3 + 1] = 0x55;                   /* 1/16 cactus becomes no collision */
+    assert(vw_models_validate(model));
+    for (unsigned i = 0; i < VW_MODEL_BYTES; ++i) {
+        saved[i] = vw_models[i];
+        vw_models[i] = model[i];
+    }
+    assert(vw_special_box(VD_CARPET, 0, 0, &b));
+    assert(b.lo[0] == 4 && b.hi[0] == 15 && b.lo[1] == 2 && b.hi[1] == 10 &&
+           b.lo[2] == 6 && b.hi[2] == 11);
+    assert(vw_special_box(VD_CARPET, 0, 1, &b) && b.hi[1] == 10);
+    assert(vw_special_box(VD_CACTUS, 0, 0, &b) && b.lo[1] == 5 && b.hi[1] == 6);
+    assert(!vw_special_box(VD_CACTUS, 0, 1, &b));
+    for (unsigned i = 0; i < VW_MODEL_BYTES; ++i) vw_models[i] = saved[i];
+    assert(vw_special_box(VD_CARPET, 0, 0, &b) && b.hi[0] == 16 && b.hi[1] == 1);
+}
+
 int main(void)
 {
     compact_reciprocals();
@@ -278,6 +306,8 @@ int main(void)
     int32_t upper_space[] = { 2048, 5 * 4096 + 3072, 2048 };
     assert(cast(upper_space, 1, -1, &h));
     assert(h.b[1] == 5 && h.axis == 1 && h.step == -1 && h.t == 1024);
+    int32_t buried[] = { 2, 5 * 4096 + 1024, 2048 };
+    assert(cast(buried, 0, -1, &h) && h.b[0] == 0 && h.t == 0);
     /* The ring retains the shared region across a signed X/Z tile seam,
      * but masks the same index when it refers to a newly entered cell. */
     blocks(-4, 5, -4, 17u << 4);
@@ -297,6 +327,7 @@ int main(void)
     test_links_and_slopes();
     test_glass_cast();
     test_circuit_shapes();
+    test_model_override();
     puts("test_vox_detail: connected models, rail slopes, glass and circuit components passed");
     return 0;
 }

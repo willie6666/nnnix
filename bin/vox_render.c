@@ -224,7 +224,9 @@ powered_tone:
 /* Reciprocal curvature falls as k rises. Double the knot spacing at each
  * power of two, keeping the same accuracy bound with 256 fewer table bytes.
  * q represents normalized k in Q6; all three interpolants use Q8 weights. */
-static const uint16_t detail_recip[97] = {
+/* Keep the losslessly initialized table in NXE .data, not XIP.
+ * The loader copies it from the installed file once; lookup stays O(1). */
+uint16_t vr_detail_recip[97] = {
     32768, 31775, 30840, 29959, 29127, 28340, 27594, 26887, 26214, 25575, 24966,
     24385, 23831, 23302, 22795, 22310, 21845, 21400, 20972, 20560, 20165, 19784,
     19418, 19065, 18725, 18396, 18079, 17772, 17476, 17190, 16913, 16644, 16384,
@@ -244,8 +246,8 @@ int32_t vr_inv(int32_t d)
     if (q < 4096) { k = (q >> 6) - 32; f = (q & 63) << 2; }
     else if (q < 8192) { k = q >> 7; f = (q & 127) << 1; }
     else { k = (q >> 8) + 32; f = q & 255; }
-    unsigned v = detail_recip[k];
-    v -= ((v - detail_recip[k + 1]) * f + 128) >> 8;
+    unsigned v = vr_detail_recip[k];
+    v -= ((v - vr_detail_recip[k + 1]) * f + 128) >> 8;
     return (int32_t)(a < 128 ? v << 5 : a < 1024 ? v << 2 : (v + 1) >> 1);
 }
 #else

@@ -109,6 +109,9 @@ This experimental client skips the interactive endpoint form. Without
 arguments it can reuse the regular Vox saved IP and port, with the player
 name from `/etc/vox` or its default.
 
+Use the optional [VXM1 model table](VOX_MODELS.md) to change supported
+small-block geometry independently of the terrain atlas.
+
 ### What changes near the player
 
 An 8×8×8 rolling window retains one byte per cell (512 B of cell data)

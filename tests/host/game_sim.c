@@ -160,6 +160,11 @@ static const char *host_path(const char *p, char *buf, size_t size)
     return buf;
 }
 
+#ifdef VOX_DETAIL
+static FILE *model_file;
+static unsigned model_opens, model_reads;
+#endif
+
 static FILE *file_of(intptr_t fd) { return fd >= FD_FILE && fd < FD_FILE + FILES ? files[fd - FD_FILE] : 0; }
 
 /* While a connection is open, `now` keeps up with the real clock. */
@@ -377,6 +382,12 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         const char *mode = (b & O_ACCMODE) == O_RDONLY ? "rb" : b & O_APPEND ? "ab"
                          : b & O_TRUNC || !there ? ((b & O_ACCMODE) == O_RDWR ? "w+b" : "wb") : "r+b";
         files[slot] = fopen(hp, mode);
+#ifdef VOX_DETAIL
+        if (files[slot] && !strcmp((const char *)a, "/usr/share/vox/models.vxm")) {
+            model_file = files[slot];
+            ++model_opens;
+        }
+#endif
         return files[slot] ? FD_FILE + slot : SYS_ENOENT;
     }
     case SYS_FILEGUARD: {
@@ -571,7 +582,12 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     case SYS_CLOSE:
         if (a == FD_LCD) lcd_open = 0;
         if (a == FD_INPUT) input_open = 0;
-        if (file_of(a)) { fclose(files[a - FD_FILE]); files[a - FD_FILE] = 0; }
+        if (file_of(a)) {
+#ifdef VOX_DETAIL
+            if (file_of(a) == model_file) model_file = 0;
+#endif
+            fclose(files[a - FD_FILE]); files[a - FD_FILE] = 0;
+        }
         if (a == FD_DIR && dirp) { closedir(dirp); dirp = 0; }
         if (a == FD_AUDIO && audio) { fclose(audio); fclose(audio_log); audio = audio_log = 0; }
         if (a == FD_TONE && tone) { fprintf(tone, "%u close\n", (unsigned)now); fclose(tone); tone = 0; }
@@ -667,7 +683,12 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
             return (intptr_t)n;
         }
 #endif
-        if (file_of(a)) return (intptr_t)fread((void *)b, 1, (size_t)c, file_of(a));
+        if (file_of(a)) {
+#ifdef VOX_DETAIL
+            if (file_of(a) == model_file) ++model_reads;
+#endif
+            return (intptr_t)fread((void *)b, 1, (size_t)c, file_of(a));
+        }
         if (a == FD_SOCK) {                  /* what came is kept in DIR/net.bin */
             static FILE *net;
             ssize_t got = recv(sock, (void *)b, (size_t)c, MSG_DONTWAIT);
@@ -796,6 +817,14 @@ int main(int argc, char **argv)
     for (i = game_args; i < argc && n < 31; ++i) args[n++] = argv[i];
     args[n] = 0;
     int rc = GAME(n, args);
+#ifdef VOX_DETAIL
+    if (getenv("NNNIX_SIM_MODEL_IO")) {
+        FILE *f = fopen_in_dir("model-io.txt");
+        if (!f) return 2;
+        fprintf(f, "%u %u\n", model_opens, model_reads);
+        fclose(f);
+    }
+#endif
     if (!getenv("NNNIX_SIM_NO_TRAILER")) printf("sim: ended at %u ms\n", (unsigned)now);
     return rc;
 }

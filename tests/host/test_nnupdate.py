@@ -211,6 +211,24 @@ class Update(unittest.TestCase):
             self.assertEqual(self.run_cli('--vox-atlas', atlas), 0, self.log.getvalue())
         self.assertEqual(installed.read_bytes(), v2)
 
+    def test_vox_models_rejects_invalid_before_connecting_and_uses_verified_staging(self):
+        models = self.here / 'models.vxm'
+        good = b'VXM1' + bytes([0xf0]) * 78
+        target = self.board.path('/usr/share/vox/models.vxm')
+        with self.target():
+            for bad in (good[:-1], good + b'\0', b'VXM9' + good[4:], good[:4] + b'\x01' + good[5:]):
+                models.write_bytes(bad)
+                self.assertEqual(self.run_cli('--vox-models', models), 1)
+                self.assertEqual(self.board.commands, [])
+            models.write_bytes(good)
+            self.assertEqual(self.run_cli('--vox-models', models), 0, self.log.getvalue())
+            self.assertEqual(target.read_bytes(), good)
+            self.board.corrupt_at = len(self.board.gets) + 2
+            models.write_bytes(b'VXM1' + bytes([0xe1]) * 78)
+            self.assertEqual(self.run_cli('--vox-models', models), 1)
+            self.assertEqual(target.read_bytes(), good)
+        self.assertEqual(list(self.board.path('/home').iterdir()), [])
+
     def test_preflight_never_connects_for_invalid_local_inputs(self):
         with patch.object(nnupdate, 'Telnet') as telnet, patch.object(nnupdate, 'put') as put:
             self.assertEqual(self.run_cli(self.image, '--help-dir', self.help_dir), 1)

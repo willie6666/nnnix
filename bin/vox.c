@@ -502,21 +502,6 @@ static int blocks_special(const int32_t p[3], int32_t x, int32_t y, int32_t z, u
     return 0;
 }
 
-/* Does the player's Q12 AABB overlap an occupied half-block? */
-__attribute__((noinline))
-static int blocks_shape(const int32_t p[3], int32_t x, int32_t y, int32_t z, unsigned d)
-{
-    if (d >= VD_FENCE_WOOD) return blocks_special(p, x, y, z, d);
-    unsigned mask = vw_stair_shape_at(&world, x, y, z, d);
-    int32_t center[3] = { x * 4096 + 2048, y * 4096 + 2048, z * 4096 + 2048 };
-    for (unsigned o = 0; o < 8; ++o, mask >>= 1) {
-        if (!(mask & 1)) continue;
-        if ((o & 1 ? p[0] + HALF > center[0] : p[0] - HALF < center[0]) &&
-            (o & 4 ? p[1] + HEIGHT > center[1] : p[1] < center[1]) &&
-            (o & 2 ? p[2] + HALF > center[2] : p[2] - HALF < center[2])) return 1;
-    }
-    return 0;
-}
 #endif
 
 /* Is any solid block in the player's box with its feet at p? */
@@ -537,7 +522,7 @@ static int blocked(const int32_t p[3])
                     continue;
                 }
                 if (vw_is_shape(d)) {
-                    if (blocks_shape(p, x, y, z, d)) return 1;
+                    if (blocks_special(p, x, y, z, d)) return 1;
                     continue;
                 }
 #endif
@@ -1621,6 +1606,18 @@ static void read_atlas(void)
     if (!sys_close(fd) && ok) vr_atlas_ok = (uint8_t)version;
 }
 
+/* Read optional boxes once. The NXE loads defaults from .data. A
+ * malformed, short or missing override must leave all defaults intact. */
+static void read_models(void)
+{
+    int fd = sys_open("/usr/share/vox/models.vxm", O_RDONLY);
+    if (fd < 0) return;
+    int len = sys_read(fd, rx, VW_MODEL_BYTES + 5), closed = sys_close(fd);
+    if (len != (int)(VW_MODEL_BYTES + 4) || closed || memcmp(rx, "VXM1", 4) ||
+        !vw_models_validate(rx + 4)) return;
+    memcpy(vw_models, rx + 4, VW_MODEL_BYTES);
+}
+
 /* Service a ray's request after drawing, never from the ray itself. */
 static void update_atlas(void)
 {
@@ -1649,7 +1646,12 @@ __attribute__((noinline)) static const char *dial(const struct nn_sockaddr *addr
 #endif
         /* A chest can populate the workspace during the very first feed. */
         big = sys_alloc(sizeof *big);
-        if (big) return 0;
+        if (big) {
+#ifdef VOX_DETAIL
+            read_models();
+#endif
+            return 0;
+        }
         error = no_ram;
     }
     if (sock >= 0) { sys_close(sock); sock = -1; }

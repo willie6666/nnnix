@@ -208,6 +208,7 @@ unsigned vw_fence_links(const struct vw *w, int32_t x, int32_t y, int32_t z, uns
 
 unsigned vw_special_state(const struct vw *w, int32_t x, int32_t y, int32_t z, unsigned d)
 {
+    if (d < VD_FENCE_WOOD) return d | vw_stair_shape_at(w, x, y, z, d) << 8;
     if (d < VD_GATE) return d | vw_fence_links(w, x, y, z, d) << 8;
     if (d >= VD_WIRE) {
         unsigned links = 0;
@@ -241,47 +242,73 @@ static void thin_wall(struct vw_box *b, unsigned side)
     else b->hi[a] = 3;
 }
 
-/* Decorative electrical components still take aim/use hits. Their
- * circuit state comes from the server, and they never stop a player. */
-static int component_box(unsigned d, unsigned links, unsigned i, struct vw_box *b)
+/* Generated defaults use the same axis-byte encoding as VXM1:
+ * low nibble is the lower endpoint, high nibble is upper minus one. */
+#include "vox_models.inc"
+
+int vw_models_validate(const uint8_t *p)
 {
-    if (d >= VD_WIRE) {
-        if (i >= 2) return 0;
-        unsigned a = i * 2, m = links >> (2 * i);
-        b->lo[a] = m & 2 ? 0 : 7; b->hi[a] = m & 1 ? 16 : 9;
-        b->lo[2 - a] = 7; b->hi[2 - a] = 9;
-        b->hi[1] = 1;
-        return 1;
-    }
-    if (i) return 0;
-    unsigned torch = d < VD_SWITCH, on = d >= VD_SWITCH_ON;
-    unsigned m = torch ? 1 + d - (d >= VD_TORCH_OFF ? VD_TORCH_OFF :
-                                  d >= VD_TORCH_RED ? VD_TORCH_RED : VD_TORCH) :
-                 d - (on ? VD_SWITCH_ON : VD_SWITCH);
-    b->lo[0] = b->lo[2] = torch ? 7 : 5;
-    b->hi[0] = b->hi[2] = torch ? 9 : 11;
-    b->lo[1] = torch ? (m == 5 ? 0 : 4) : 6;
-    b->hi[1] = torch ? (m == 5 ? 10 : 14) : 10;
-    unsigned a = m == 0 || m == 5 ? 1 : m >= 3 ? 2 : 0;
-    if (!torch || a != 1) {
-        unsigned depth = on ? 1 : 3;
-        if (m == 0 || m == 2 || m == 4) { b->lo[a] = 16 - depth; b->hi[a] = 16; }
-        else { b->lo[a] = 0; b->hi[a] = depth; }
-    }
+    for (unsigned i = 0; i < VW_MODEL_BYTES; ++i)
+        if ((p[i] & 15u) > (p[i] >> 4)) return 0;
     return 1;
+}
+
+__attribute__((noinline))
+static void model_box(unsigned n, struct vw_box *b)
+{
+    const uint8_t *p = vw_models + n * 3;
+    for (unsigned a = 0; a < 3; ++a) {
+        b->lo[a] = p[a] & 15;
+        b->hi[a] = 1 + (p[a] >> 4);
+    }
 }
 
 int vw_special_box(unsigned state, unsigned i, int collision, struct vw_box *b)
 {
     unsigned d = state & 255, aux = state >> 8;
+    if (d >= VD_CARPET && d < VD_CAKE) {
+        if (i || (collision && (d == VD_RAIL || d == VD_PLATE || d == VD_CROP))) return 0;
+        model_box(d - VD_CARPET, b);
+        if (collision && d == VD_CACTUS && --b->hi[1] <= b->lo[1]) return 0;
+        return 1;
+    }
+    if (d >= VD_TORCH && d < VD_WIRE) {
+        if (i || collision) return 0;
+        unsigned n = d >= VD_SWITCH ? 14 + d - VD_SWITCH :
+                     9 + d - (d >= VD_TORCH_OFF ? VD_TORCH_OFF :
+                              d >= VD_TORCH_RED ? VD_TORCH_RED : VD_TORCH);
+        model_box(n, b);
+        return 1;
+    }
     *b = (struct vw_box){ { 0, 0, 0 }, { 16, 16, 16 } };
-    if (d < VD_GATE) {
+    if (d < VD_FENCE_WOOD) {
+        /* A solid half plus up to two row spans in the opposite half.
+         * Stairs' neighbour-selected inside/outside corners share this
+         * box representation with feet collision and ray tracing. */
+        unsigned upper = (aux & 240u) == 240u;
+        b->lo[1] = i ? (upper ? 0 : 8) : (upper ? 8 : 0);
+        b->hi[1] = b->lo[1] + 8;
+        if (!i) return 1;
+        unsigned m = upper ? aux & 15u : aux >> 4;
+        if (!m || i > 2) return 0;
+        if ((m & 3) != (m >> 2)) {
+            b->lo[2] = i == 1 ? 0 : 8;
+            b->hi[2] = b->lo[2] + 8;
+            if (i == 2) m >>= 2;
+        } else if (i == 2) return 0;
+        b->lo[0] = m & 1 ? 0 : 8;
+        b->hi[0] = m & 2 ? 16 : m & 1 ? 8 : 0;
+        return 1;
+    }
+    unsigned wire = d >= VD_WIRE;
+    if (d < VD_GATE || wire) {
         unsigned pane = d >= VD_PANE;
+        if (wire && collision) return 0;
         if (!collision && !pane && i == 0) {
             b->lo[0] = b->lo[2] = 6; b->hi[0] = b->hi[2] = 10; /* fence post */
             return 1;
         }
-        if (pane && !aux) aux = 15; /* disconnected vanilla pane: a cross */
+        if (pane && !aux && !wire) aux = 15; /* disconnected vanilla pane: a cross */
         if (!collision && !pane) --i;
         unsigned axis = pane || collision ? i : i >> 1;
         if (axis >= 2) return 0;
@@ -290,8 +317,9 @@ int vw_special_box(unsigned state, unsigned i, int collision, struct vw_box *b)
         b->lo[a] = m & 2 ? 0 : w;
         b->hi[a] = m & 1 ? 16 : 16 - w;
         unsigned rail = !collision && !pane;
-        if (!m && (pane || rail)) { b->hi[0] = 0; return 1; }
+        if (!m && (pane || rail) && !wire) { b->hi[0] = 0; return 1; }
         b->lo[2 - a] = w + rail; b->hi[2 - a] = 16 - w - rail;
+        if (wire) b->hi[1] = 1;
         if (collision && !pane) b->hi[1] = 24;
         if (rail) { b->lo[1] = 6 + (i & 1) * 6; b->hi[1] = b->lo[1] + 3; }
         return 1;
@@ -310,7 +338,6 @@ int vw_special_box(unsigned state, unsigned i, int collision, struct vw_box *b)
         }
         return 1;
     }
-    if (d >= VD_TORCH) return !collision && component_box(d, aux, i, b);
     if (d >= VD_SLOPE_RAIL && d < VD_DOUBLE_CHEST) return 0; /* continuous visual slope, no collision */
     if (i) return 0;
     if (d >= VD_DOUBLE_CHEST) {
@@ -329,14 +356,6 @@ int vw_special_box(unsigned state, unsigned i, int collision, struct vw_box *b)
     } else if (d < VD_CARPET) {
         b->hi[1] = 2 * (d - VD_SNOW + !collision);
         if (!b->hi[1]) return 0;
-    } else if (d < VD_CAKE) {
-        static const uint8_t high[] = { 1, 1, 1, 1, 13, 9, 6, 14, 16 };
-        static const uint8_t inset[] = { 0, 0, 1, 0, 5, 0, 0, 1, 1 };
-        unsigned j = d - VD_CARPET;
-        if (collision && (d == VD_RAIL || d == VD_PLATE || d == VD_CROP)) return 0;
-        b->hi[1] = high[j] - (collision && d == VD_CACTUS);
-        b->lo[0] = b->lo[2] = inset[j];
-        b->hi[0] = b->hi[2] = 16 - inset[j];
     } else if (d < VD_LADDER) {
         unsigned bites = d - VD_CAKE;
         b->lo[0] = 1 + 2 * bites; b->hi[0] = 15;
@@ -520,41 +539,22 @@ static int32_t plane_t(int32_t delta, int32_t d, int32_t inv)
     return (delta < 0) != (d < 0) ? -t : t;
 }
 
-/* Cross the three internal half-planes in t order just like the outer DDA.
- * Each can be crossed at most once before the ray leaves the block. */
-__attribute__((noinline))
-static int cast_shape(const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h,
-                      unsigned mask, uint32_t end)
-{
-    static const uint8_t flip[3] = { 1, 4, 2 };
-    int32_t cross[3], t = h->t;
-    unsigned oct = 0;
-    for (int a = 0; a < 3; ++a) {
-        int32_t d = r->d[a], delta = h->b[a] * 4096 + 2048 - eye[a];
-        int32_t middle = plane_t(delta, d, r->inv[a]);
-        if ((!d && delta <= 0) || (d && ((middle <= t) == (d > 0)))) oct |= flip[a];
-        cross[a] = d && middle > t ? middle : INT32_MAX;
-    }
-    while (!(mask >> oct & 1)) {
-        unsigned a = cross[0] < cross[1] ? 0 : 1;
-        if (cross[2] <= cross[a]) a = 2;
-        if (cross[a] > r->tmax || (uint32_t)cross[a] >= end) return 0;
-        h->t = cross[a];
-        cross[a] = INT32_MAX;
-        oct ^= flip[a];
-        for (unsigned b = 0; b < 3; ++b)
-            if (cross[b] == h->t) { cross[b] = INT32_MAX; oct ^= flip[b]; }
-        h->axis = (uint8_t)a;
-        h->step = r->d[a] > 0 ? 1 : -1;
-    }
-    return 1;
-}
-/* Intersect one thin fence box (in sixteenths), bounded by the current
+/* Intersect a model box (in sixteenths), bounded by the current
  * DDA cell. Keep first actual surface; the outgoing cell face is exclusive. */
 __attribute__((noinline))
 static int cast_box(const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h,
                     const uint8_t lo[3], const uint8_t hi[3], uint32_t end)
 {
+    /* An eye inside the box already hit it, even when a nearby exit
+     * rounds down to t=0 in fixed-point. */
+    if (!h->t) {
+        unsigned a;
+        for (a = 0; a < 3; ++a) {
+            int32_t v = eye[a] - h->b[a] * 4096;
+            if (v < lo[a] * 256 || v >= hi[a] * 256) break;
+        }
+        if (a == 3) return 1;
+    }
     int32_t t = h->t, out = (int32_t)end;
     unsigned axis = h->axis;
     int step = h->step;
@@ -589,6 +589,7 @@ static int cast_special(const struct vw *w, const int32_t eye[3], const struct v
         if (box.hi[0] <= box.lo[0]) continue;
         trial = *h;
         if (cast_box(eye, r, &trial, box.lo, box.hi, end)) {
+            if (trial.t == h->t) { *h = trial; return 1; }
             best = trial;
             end = (uint32_t)trial.t;
             found = 1;
@@ -623,8 +624,7 @@ static int cast_detail(const struct vw *w, const int32_t eye[3], const struct vw
 {
     if (d >= VD_SLOPE_RAIL && d < VD_DOUBLE_CHEST)
         return cast_slope(eye, r, h, d - VD_SLOPE_RAIL, end);
-    if (d >= VD_FENCE_WOOD) return cast_special(w, eye, r, h, d, end);
-    return cast_shape(eye, r, h, vw_stair_shape_at(w, h->b[0], h->b[1], h->b[2], d), end);
+    return cast_special(w, eye, r, h, d, end);
 }
 
 #endif

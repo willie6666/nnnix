@@ -606,6 +606,7 @@ host-test: $(HOST_TESTS) build/bin/wget.elf $(MOVED:%=build/bin/%.nxe) $(GAMES:%
 	@echo "== tests/host/test_mkslide.py"; $(PYTHON) tests/host/test_mkslide.py
 	@echo "== tests/host/test_vox_client.py"; $(PYTHON) tests/host/test_vox_client.py
 	@echo "== tests/host/test_mkvoxt.py"; $(PYTHON) tests/host/test_mkvoxt.py
+	@echo "== tests/host/test_mkvoxmodel.py"; $(PYTHON) tests/host/test_mkvoxmodel.py
 	@echo "== tests/host/test_voxresource.py"; $(PYTHON) tests/host/test_voxresource.py
 	@echo "== tests/host/test_vox_detail_sim.py"; $(PYTHON) tests/host/test_vox_detail_sim.py
 	@echo "== tests/host/test_games.py"; CLANG="$(CLANG)" $(PYTHON) tests/host/test_games.py

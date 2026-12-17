@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Drive Vox through protocol-47 chunks, updates and LCD input/output."""
+import json
 import os
 import tempfile
 from pathlib import Path
@@ -9,6 +10,7 @@ from struct import pack, pack_into, unpack_from
 from functools import partial
 
 from test_vox_client import packet, position_word, run, string, varint
+from mkvoxmodel import compile_models
 
 run = partial(run, executable="sim_voxdetail")
 
@@ -263,6 +265,31 @@ def wire_power_pixels(folder):
     assert off > on + 100, (off, on)
 
 
+def model_resource(folder):
+    """Loads one complete table at start and falls back atomically if invalid."""
+    path = folder / 'usr/share/vox/models.vxm'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    env = {**os.environ, 'NNNIX_SIM_ROOT': str(folder), 'NNNIX_SIM_MODEL_IO': '1'}
+    near, behind = position_word(8, 5, 10), position_word(8, 5, 12)
+    world = scene([(8, 5, 10, (50 << 4) | 5), (8, 5, 12, 16)])
+    actions = '650:dy=16 850:+equal 1100:-equal 1250:esc'
+    override = compile_models(json.dumps({'torch_5': [[0, 0, 7], [3, 10, 9]]}))
+
+    def aim(blob):
+        path.write_bytes(blob)
+        frames = run(folder, world, actions, block=(50 << 4) | 5, env=env)
+        assert (folder / "model-io.txt").read_text() == "1 1\n"
+        return first_target(frames)
+
+    assert aim(compile_models()) == near
+    assert aim(override) == behind
+    # Even with a valid torch entry later, a single invalid earlier cuboid
+    # rejects the table as a whole. Oversized files are likewise ignored.
+    assert aim(override[:4] + b'\x21' + override[5:]) == behind
+    assert aim(override[:4] + b'\x01' + override[5:]) == near
+    assert aim(override + b'\0') == near
+
+
 def slab_walk(folder):
     # Hold forward just long enough to step onto the lower slab, not off it.
     actions = '600:+w 1090:-w 1400:esc'
@@ -361,6 +388,7 @@ if __name__ == '__main__':
         torch_target_and_collision(folder)
         power_circuit_packets(folder)
         wire_power_pixels(folder)
+        model_resource(folder)
         slab_walk(folder)
         reload_from_flash(folder)
         reload_higher_section(folder)

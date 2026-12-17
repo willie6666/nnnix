@@ -20,9 +20,13 @@ python3 tools/nnupdate.py --host BOARD_IP --vox-atlas terrain.vxt
 
 This verifies the transferred bytes and does not flash or reboot the board.
 The original `vox` does not read the atlas. The experimental `voxdetail`
-client currently uses only tiles 1 (stone), 3 (dirt), 5 (planks) and 17
-(logs, also used for ID 162). Other entries are reserved for later support.
-Without a valid atlas, built-in textures still work.
+client recognizes [48 full-cube block IDs](../bin/vox_material.h), including
+bricks, wool, ores, bookshelves, quartz and both log IDs. It keeps four
+common tiles in RAM and fills up to four more slots on demand, at most one
+tile after a frame's rays have finished. If more than four other materials
+are visible, some use built-in shading until a slot frees up. Without a
+valid atlas the built-in textures still work. Relaunch after replacing an
+atlas file.
 
 Supply `--overrides tiles.json` to replace individual tiles. Keys are
 decimal Minecraft Java 1.8 block IDs (0–255), without leading zeros. A tile
@@ -81,12 +85,15 @@ name from `/etc/vox` or its default.
 
 ### What changes near the player
 
-An 8×8×8 rolling window retains four bits per cell (256 B of cell data)
-alongside the unchanged 2-bit terrain. Known slab halves and straight
-stairs use the same occupied half-blocks for aiming and movement. Outside
-the detailed window, or when source data is unavailable, rendering falls
-back to the original simplified terrain. Stair corner joins, fences and
-transparent models are not in this experiment.
+An 8×8×8 rolling window retains one byte per cell (512 B of cell data)
+alongside the unchanged 2-bit terrain. Slab halves and inner and outer
+stair corners use the same occupied half-blocks for aiming and movement.
+Wood and Nether-brick fences have visible posts and rails, use neighbor
+data to connect, and are 1.5 blocks high for collisions. Wood and Nether
+fences do not connect to one another. Gates connect to fences but still
+use the original simplified model and interaction. Outside the detailed window, or without neighbor or source data, rendering falls back
+to simpler geometry. Transparent models and exact per-metadata textures
+are not in this experiment.
 
 The experimental client uses a separate disposable column cache at
 `/home/.vox-detail`. It backfills the detail window in small reads outside
@@ -106,4 +113,5 @@ python3 tests/host/test_vox_detail_sim.py
 ```
 
 The test drives the simulator with a protocol-47 world over loopback and
-checks LCD pixels, selected block coordinates and the player's walk height.
+checks LCD pixels, selected block coordinates, fence collision, and Flash
+backfill when moving between sections or running low on storage.

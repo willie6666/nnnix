@@ -27,8 +27,9 @@ class AtlasTest(unittest.TestCase):
             self.assertEqual(data, b.read_bytes())
             self.assertEqual(data[:4], b'VXT1')
             self.assertEqual(len(data), 4100)
-            tiles = [data[4 + i * 16:20 + i * 16] for i in (1, 3, 5, 17)]
-            self.assertEqual(len(set(tiles)), 4)
+            ids = (1, 3, 5, 17, 2, 4, 12, 14, 16, 35, 45, 47, 49, 89, 98, 162)
+            tiles = [data[4 + i * 16:20 + i * 16] for i in ids]
+            self.assertEqual(len(set(tiles)), len(ids))
 
     def test_exact_byte_order_and_offsets(self):
         with tempfile.TemporaryDirectory() as d:

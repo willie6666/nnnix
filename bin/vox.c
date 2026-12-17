@@ -1200,6 +1200,10 @@ static void look(unsigned *pressed, unsigned *held)
     if (me.pitch < -LOOK_MAX) me.pitch = -LOOK_MAX;
 }
 
+#ifdef VOX_DETAIL
+static void update_atlas(void);
+#endif
+
 static void play(void)
 {
     uint32_t start = sys_uptime(), last = start, shown = last, frames = 0, idle = 0, beat = 0;
@@ -1271,6 +1275,13 @@ static void play(void)
             gray.pages |= (uint8_t)(1u << i);
         }
         me.draw_ms += sys_uptime() - t0;
+#ifdef VOX_DETAIL
+        if (text != 0xff) {
+            uint32_t atlas_start = sys_uptime();
+            update_atlas();
+            me.keep_ms += sys_uptime() - atlas_start;
+        }
+#endif
         if (text == 0xff) pump_for(30);
         else pump();
         game_poll();
@@ -1501,18 +1512,40 @@ closed:;
 }
 
 #ifdef VOX_DETAIL
+static const char atlas_path[] = "/usr/share/vox/terrain.vxt";
+
+static int read_tile(int fd, unsigned slot, unsigned code)
+{
+    int off = 4 + (int)vr_material_id(code) * VR_ATLAS_BYTES;
+    if (sys_lseek(fd, off, SEEK_SET) != off || sys_read(fd, rx, VR_ATLAS_BYTES) != VR_ATLAS_BYTES) return 0;
+    vr_atlas_store(slot, code, rx);
+    return 1;
+}
+
 static void read_atlas(void)
 {
-    static const uint8_t ids[4] = { 1, 3, 5, 17 };
-    int fd = sys_open("/usr/share/vox/terrain.vxt", O_RDONLY);
-    vr_atlas_ok = 0;
+    vr_atlas_reset();
+    int fd = sys_open(atlas_path, O_RDONLY);
     if (fd < 0) return;
     int ok = sys_read(fd, rx, 4) == 4 && !memcmp(rx, "VXT1", 4) && sys_lseek(fd, 0, SEEK_END) == 4100;
-    for (unsigned i = 0; i < sizeof ids && ok; ++i) {
-        int off = 4 + ids[i] * 16;
-        ok = sys_lseek(fd, off, SEEK_SET) == off && sys_read(fd, vr_atlas[i], 16) == 16;
-    }
+    for (unsigned i = 0; i < VR_ATLAS_WARM && ok; ++i) ok = read_tile(fd, i, i + 1);
     if (!sys_close(fd)) vr_atlas_ok = (uint8_t)ok;
+}
+
+/* Service a ray's request after drawing, never from the ray itself. */
+static void update_atlas(void)
+{
+    unsigned slot, code = vr_atlas_choose(&slot);
+    if (!code || !vr_atlas_ok) return;
+    int fd = sys_open(atlas_path, O_RDONLY);
+    if (fd < 0) {
+        /* The column spool may temporarily occupy the last descriptor or
+         * heap space. Rays can request the tile again on the next frame. */
+        if (fd != SYS_EMFILE && fd != SYS_ENOMEM) vr_atlas_ok = 0;
+        return;
+    }
+    int ok = read_tile(fd, slot, code);
+    if (sys_close(fd) || !ok) vr_atlas_ok = 0;
 }
 #endif
 

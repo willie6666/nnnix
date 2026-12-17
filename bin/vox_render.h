@@ -37,8 +37,13 @@ void vr_column(int x);
 /* Moves the water's texture across (a texel each step). */
 extern uint8_t vr_frame;
 #ifdef VOX_DETAIL
-extern uint8_t vr_atlas[4][16]; /* stone, dirt, planks, log */
+#include "vox_material.h"
 extern uint8_t vr_atlas_ok;
+/* Atlas I/O is owned by Vox outside the renderer. Each frame requests at
+ * most one new tile; a missing tile uses the ordinary renderer. */
+void vr_atlas_reset(void);
+unsigned vr_atlas_choose(unsigned *slot);
+void vr_atlas_store(unsigned slot, unsigned code, const uint8_t tile[VR_ATLAS_BYTES]);
 #endif
 
 #endif

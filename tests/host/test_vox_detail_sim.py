@@ -14,14 +14,19 @@ run = partial(run, executable="sim_voxdetail")
 
 
 def scene(cells, player_x=8.5):
-    blocks = bytearray(8192)
-    blocks[:2048] = b'\x30\0' * 1024  # Four layers of dirt; feet at y=4.
+    """Encodes full sections and an initial floor for the loopback world."""
+    floor = bytearray(8192)
+    floor[:2048] = b'\x30\0' * 1024  # Four layers of dirt; feet at y=4.
+    sections = {0: floor}
     for x, y, z, state in cells:
-        pack_into('<H', blocks, 2 * (y * 256 + z * 16 + x), state)
+        blockdata = sections.setdefault(y >> 4, bytearray(8192))
+        pack_into('<H', blockdata, 2 * ((y & 15) * 256 + z * 16 + x), state)
+    mask = sum(1 << sy for sy in sections)
+    column = b''.join(sections[sy] for sy in sorted(sections)) + bytes(4096 * len(sections) + 256)
     return (packet(2, string('0' * 36) + string('vox'))
             + packet(1, pack('>iBbBB', 1, 0, 0, 1, 4) + string('flat') + b'\0')
             + packet(8, pack('>dddffb', player_x, 4.0, 8.5, 0, 0, 0))
-            + packet(0x21, pack('>ii?H', 0, 0, True, 1) + string(bytes(blocks) + bytes(4352))))
+            + packet(0x21, pack('>ii?H', 0, 0, True, mask) + string(column)))
 
 
 def first_target(frames):
@@ -63,6 +68,32 @@ def stairs_targets(folder):
         assert first_target(run(folder, data, actions)) == (far if meta == 0 else near)
 
 
+def outer_corner_target(folder):
+    # The leading stair rises toward +z but the stair it joins at +z
+    # rises toward +x. The west quarter above the tread is empty.
+    corner = scene([(8, 5, 10, (53 << 4) | 2), (8, 5, 11, 53 << 4),
+                    (8, 5, 12, 16)], player_x=8.25)
+    frames = run(folder, corner, '850:+equal 1100:-equal 1250:esc')
+    assert first_target(frames) == position_word(8, 5, 12), first_target(frames)
+
+
+def fence_target_and_collision(folder):
+    """Checks the rail gap, a connected rail, and the higher collision top."""
+    fence = [(8, 5, 10, 85 << 4), (8, 5, 12, 16)]
+    actions = '650:dy=16 850:+equal 1100:-equal 1250:esc'
+    gap = scene(fence, player_x=8.125)
+    assert first_target(run(folder, gap, actions)) == position_word(8, 5, 12)
+    link = scene([*fence, (7, 5, 10, 16)], player_x=8.125)
+    assert first_target(run(folder, link, actions)) == position_word(8, 5, 10)
+
+    walk = scene([(8, 4, 10, 85 << 4)])
+    frames = run(folder, walk,
+                 '600:+w 760:+space 830:-space 1550:-w 1650:esc')
+    path = [unpack_from('>ddd', f, 1) for f in frames if f[0] == 6]
+    assert max(y for _, y, _ in path) > 5.0, path
+    assert max(z for _, _, z in path) < 10.2, path
+
+
 def slab_walk(folder):
     # Hold forward just long enough to step onto the lower slab, not off it.
     actions = '600:+w 1090:-w 1400:esc'
@@ -90,18 +121,30 @@ def reload_from_flash(folder):
     assert first_target(frames) == position_word(8, 5, 14), first_target(frames)
 
 
-def atlas_pixels(folder):
+def reload_higher_section(folder):
+    """Verifies coarse terrain and detail reload across two cached sections."""
+    block = 44 << 4
+    cells = [(x, 20, z, 16) for x in range(6, 11) for z in range(6, 13)]
+    data = scene([*cells, (8, 22, 10, block), (8, 22, 11, 16)])
+    jump = packet(8, pack('>dddffb', 8.5, 21.0, 8.5, 0, 0, 0))
+    frames = run(folder, (data, jump), '1250:+equal 1550:-equal 1700:esc')
+    assert first_target(frames) == position_word(8, 22, 11), first_target(frames)
+    heights = [unpack_from('>d', f, 9)[0] for f in frames if f[0] == 6]
+    assert 21.0 in heights and heights[-1] == 21.0, heights
+
+
+def atlas_pixels(folder, block_id=3):
     asset = folder / 'usr/share/vox/terrain.vxt'
-    asset.parent.mkdir(parents=True)
+    asset.parent.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, 'NNNIX_SIM_ROOT': str(folder)}
-    view = scene([(x, y, 11, 3 << 4) for x in range(4, 13) for y in range(4, 10)])
+    view = scene([(x, y, 11, block_id << 4) for x in range(4, 13) for y in range(4, 10)])
     times = list(range(920, 1011, 10))
     actions = ' '.join(f'{at}:shot' for at in times) + ' 1140:esc'
 
     def dark_pixels(value):
         atlas = bytearray(4 + 256 * 16)
         atlas[:4] = b'VXT1'
-        atlas[4 + 3 * 16:4 + 4 * 16] = bytes((value,)) * 16
+        atlas[4 + block_id * 16:4 + (block_id + 1) * 16] = bytes((value,)) * 16
         asset.write_bytes(atlas)
         run(folder, view, actions, env=env)
         count = 0
@@ -110,7 +153,7 @@ def atlas_pixels(folder):
             count += sum(row[47:81].count(b'1') for row in rows[21:40])
         return count
 
-    # With geometry, packets and input identical, only the dirt texels
+    # With geometry, packets and input identical, only the selected block texels
     # change. Sample multiple LCD phases, not one timing-sensitive PBM.
     dark = dark_pixels(255)
     light = dark_pixels(0)
@@ -126,7 +169,11 @@ if __name__ == '__main__':
         saved_endpoint(folder)
         slab_targets(folder)
         stairs_targets(folder)
+        outer_corner_target(folder)
+        fence_target_and_collision(folder)
         slab_walk(folder)
         reload_from_flash(folder)
+        reload_higher_section(folder)
         atlas_pixels(folder)
-    print('test_vox_detail_sim: lower/upper slab, stairs, half-step collision, live update, Flash reload and atlas passed')
+        atlas_pixels(folder, 45)  # bricks: demand-loaded, not a warm tile.
+    print('test_vox_detail_sim: slabs, straight/outer-corner stairs, fences, collision, live update, Flash reload and atlas passed')

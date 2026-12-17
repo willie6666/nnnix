@@ -51,7 +51,51 @@ static const uint16_t texture[5][8] = {
 
 uint8_t vr_frame;
 #ifdef VOX_DETAIL
-uint8_t vr_atlas[4][16], vr_atlas_ok;
+uint8_t vr_atlas_ok;
+static struct {
+    uint8_t tile[VR_ATLAS_WARM + VR_ATLAS_COOL][VR_ATLAS_BYTES];
+    uint8_t tag[VR_ATLAS_COOL], used, request;
+} atlas;
+
+void vr_atlas_reset(void)
+{
+    vr_atlas_ok = atlas.used = atlas.request = 0;
+    for (unsigned i = 0; i < VR_ATLAS_COOL; ++i) atlas.tag[i] = 0;
+}
+
+unsigned vr_atlas_choose(unsigned *slot)
+{
+    unsigned used = atlas.used, request = atlas.request;
+    atlas.used = atlas.request = 0;
+    if (!request) return 0;
+    /* Reuse a slot that the preceding frame didn't need. Do not shuffle
+     * visible tiles every frame when more than four cold IDs are in view. */
+    for (unsigned i = 0; i < VR_ATLAS_COOL; ++i) {
+        if (used & (1u << i)) continue;
+        *slot = VR_ATLAS_WARM + i;
+        return request;
+    }
+    return 0;
+}
+
+void vr_atlas_store(unsigned slot, unsigned code, const uint8_t tile[VR_ATLAS_BYTES])
+{
+    for (unsigned i = 0; i < VR_ATLAS_BYTES; ++i) atlas.tile[slot][i] = tile[i];
+    if (slot >= VR_ATLAS_WARM) atlas.tag[slot - VR_ATLAS_WARM] = (uint8_t)code;
+}
+
+static const uint8_t *atlas_tile(unsigned code)
+{
+    if (!code || code > VR_MATERIAL_COUNT) return 0;
+    if (code <= VR_ATLAS_WARM) return atlas.tile[code - 1];
+    for (unsigned i = 0; i < VR_ATLAS_COOL; ++i) {
+        if (atlas.tag[i] != code) continue;
+        atlas.used |= (uint8_t)(1u << i);
+        return atlas.tile[VR_ATLAS_WARM + i];
+    }
+    if (!atlas.request) atlas.request = (uint8_t)code;
+    return 0;
+}
 #endif
 
 /* The tone of a face where the ray hits it, 0 (white) to 6 (black). */
@@ -82,9 +126,9 @@ static unsigned shade(const struct vw *w, const int32_t eye[3], const struct vw_
             if (a != 1) row = 7 - row;
 #ifdef VOX_DETAIL
             if (vr_atlas_ok) {
-                unsigned id = vw_detail_at(w, h->b[0], h->b[1], h->b[2]);
-                if (id && id <= VD_LOG)
-                    return 2 * (vr_atlas[id - 1][2 * row + (col >> 2)] >> (2 * (col & 3)) & 3) + (a == 2);
+                const uint8_t *tile = atlas_tile(vw_detail_at(w, h->b[0], h->b[1], h->b[2]));
+                if (tile)
+                    return 2 * (tile[2 * row + (col >> 2)] >> (2 * (col & 3)) & 3) + (a == 2);
             }
 #endif
             if (h->cls == VW_DARK) k = T_STONE;

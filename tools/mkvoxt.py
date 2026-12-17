@@ -60,6 +60,56 @@ def starter():
     ):
         for block_id in ids:
             tiles[block_id] = texture
+    def mineral(x, y, tone):
+        n = noise(x, y)
+        return tone if n < 8 else 2 if n < 21 else 3
+
+    # Separate texture silhouettes survive downsampling on the 128x64 LCD.
+    more = {
+        4: tile(lambda x, y: 3 if (x + 2 * (y // 4)) % 4 == 0 or y % 4 == 0 else 1 + (noise(x, y) > 16)),
+        7: tile(lambda x, y: 3 if noise(x, y) < 16 else 2),
+        13: tile(lambda x, y: 1 + noise(x, y) % 3),
+        14: tile(lambda x, y: mineral(x, y, 0)),
+        15: tile(lambda x, y: mineral(x, y, 1)),
+        16: tile(lambda x, y: mineral(x, y, 3)),
+        19: tile(lambda x, y: 2 if (x + 2 * y) % 4 == 0 else int(noise(x, y) > 9)),
+        21: tile(lambda x, y: mineral(y, x, 0)),
+        22: tile(lambda x, y: 2 if noise(x, y) < 8 else 3),
+        24: tile(lambda x, y: 0 if y % 4 else 1),
+        35: tile(lambda x, y: 1 if noise(x, y) < 11 else 0),
+        41: tile(lambda x, y: 0 if x == 1 or y == 1 else 2 if x == 7 or y == 7 else 1),
+        42: tile(lambda x, y: 2 if x in (0, 7) and y in (0, 7) else int(x < y)),
+        46: tile(lambda x, y: 0 if 2 <= y <= 4 else 3 if x in (0, 7) else 2),
+        47: tile(lambda x, y: 2 if y % 4 == 0 else (x + (x // 3)) % 3),
+        48: tile(lambda x, y: 3 if y % 4 == 0 else 1 + (noise(x, y) > 10)),
+        49: tile(lambda x, y: 2 if (x - y) % 4 == 0 else 3),
+        56: tile(lambda x, y: mineral((x + 1) & 7, (y + 1) & 7, 0)),
+        57: tile(lambda x, y: 0 if x in (1, 2) or y in (1, 2) else 1),
+        73: tile(lambda x, y: mineral(y, (x + 2) & 7, 3)),
+        80: tile(lambda x, y: int(y == 7)),
+        82: tile(lambda x, y: 1 if noise(x, y) < 7 else 2),
+        86: tile(lambda x, y: 2 if x % 3 == 0 else 1),
+        87: tile(lambda x, y: 1 + (noise(x, y) > 4) + (noise(x, y) > 17)),
+        89: tile(lambda x, y: 0 if (x + y) % 4 < 2 else int(noise(x, y) < 16)),
+        98: tile(lambda x, y: 0 if (x + 4 * (y // 4)) % 8 == 0 or y % 4 == 0 else 2),
+        103: tile(lambda x, y: 2 if x % 4 in (0, 3) else int(noise(x, y) < 16)),
+        110: tile(lambda x, y: 1 + (noise(x, y) % 5 != 0)),
+        112: tile(lambda x, y: 2 if (x + 2 * (y // 2)) % 4 == 0 or y % 2 == 0 else 3),
+        121: tile(lambda x, y: 2 if noise(x, y) == 0 else int(noise(x, y) < 6)),
+        129: tile(lambda x, y: mineral((x + y) & 7, y, 0)),
+        133: tile(lambda x, y: 2 if x in (0, 7) or y in (0, 7) else int((x + y) % 4 > 1)),
+        152: tile(lambda x, y: 1 if x == 1 or y == 1 else 3 if x == 7 or y == 7 else 2),
+        155: tile(lambda x, y: int(x in (0, 7)) + int(y in (0, 7))),
+        159: tile(lambda x, y: 1 if noise(x, y) < 4 else 2),
+        162: tile(lambda x, y: 3 if (x - (y >= 4)) % 3 == 0 else 1),
+        168: tile(lambda x, y: 3 if (x - y) % 4 == 0 else int(noise(x, y) > 7)),
+        169: tile(lambda x, y: int(x in (0, 7) or y in (0, 7))),
+        172: tile(lambda x, y: 1 if noise(x, y) < 2 else 2),
+        173: tile(lambda x, y: 2 if noise(x, y) < 3 else 3),
+        179: tile(lambda x, y: 1 if y % 4 == 0 else 2 if x % 4 == 0 and y % 4 == 2 else 0),
+    }
+    for block_id, rows in more.items():
+        tiles[block_id] = pack(rows)
     return tiles
 
 

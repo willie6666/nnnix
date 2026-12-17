@@ -143,13 +143,19 @@ def starter():
         11: tile(lambda x, y: 3 if (x + y) % 5 < 2 else 1 + (noise(y, x) < 7)),
         26: tile(lambda x, y: 0 if x < 3 else 3 if y in (0, 7) else 2),
         44: tile(lambda x, y: 3 if y % 4 == 3 else 1 + (noise(x, y) < 14)),
+        50: tile(lambda x, y: 0 if y < 3 else 1 if x % 2 else 2),
         53: tile(lambda x, y: 2 if y in (1, 4, 7) or (x + y // 2) % 8 == 0 else 1),
+        55: tile(lambda x, y: 3 if x in (3, 4) or y in (3, 4) else 2),
         54: tile(lambda x, y: 0 if x in (3, 4) and y in (3, 4) else 3 if y in (0, 3, 7) else 1),
         59: tile(lambda x, y: 1 if (x + (7 - y) // 3) % 3 == 0 or y < 2 and x % 2 else 2),
         64: tile(lambda x, y: 0 if x == 6 and y == 4 else 3 if x in (0, 7) or y in (0, 4, 7) else 1),
         65: tile(lambda x, y: 3 if x in (1, 6) else 2 if y in (1, 5) else 1),
         66: tile(lambda x, y: 0 if x in (2, 5) else 3 if y % 3 == 0 else 2),
+        69: tile(lambda x, y: 1 if x + y in (5, 6) else 2 if y >= 5 else 3),
         70: tile(lambda x, y: 2 if x in (0, 7) or y in (0, 7) else 1 + (noise(x, y) < 3)),
+        75: tile(lambda x, y: 3 if y < 3 else 2 if x % 2 else 1),
+        76: tile(lambda x, y: 0 if y < 3 and x % 2 else 1 if (x + y) % 3 else 2),
+        77: tile(lambda x, y: 3 if x in (0, 7) or y in (0, 7) else 1 + (noise(x, y) < 4)),
         78: tile(lambda x, y: 1 if x in (0, 7) and y in (0, 7) else 0),
         81: tile(lambda x, y: 3 if x % 4 == 0 else 0 if (x + y) % 7 == 0 else 1),
         85: tile(lambda x, y: 3 if x in (0, 7) else 2 if y % 4 == 1 else 1),
@@ -206,6 +212,8 @@ def starter_variants():
     series(24, 2, lambda x, y, m: 2 if x in (0, 7) and m == 1 else int(y in (0, 7) or m == 2 and x == y))
     series(35, 15, pigment)
     series(43, 7, lambda x, y, m: 3 if y % 4 == 0 else (m + x + 2 * y) % 3 if x == m else 1 + (noise(x + m, y) > 10))
+    variants[(55, 15)] = pack(tile(lambda x, y: 0 if x in (3, 4) or y in (3, 4) else 1))
+    variants[(69, 8)] = pack(tile(lambda x, y: 0 if x + y in (5, 6) else 1 if y >= 5 else 2))
     series(98, 3, brick)
     series(125, 5, wood)
     series(155, 2, lambda x, y, m: int(x % 3 == 1) if m == 2 else 2 if x in (1, 6) or y in (1, 6) else 0)

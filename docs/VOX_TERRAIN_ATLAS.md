@@ -133,6 +133,15 @@ the point in sixteenths; door items use targeted placement and food can
 still be used in air. Beyond the detailed window, or without neighbor
 data, models fall back to simpler geometry.
 
+Normal and redstone torches, levers, buttons and redstone dust can be
+aimed at without blocking the player's movement. The client draws dust
+connections to supported neighbors on the same layer. It does not model
+vertical wire links, show all sixteen signal levels, propagate redstone
+power or compute lever/button timers; the server owns those states. The
+switches share a compact model. A powered switch or wire is brighter with
+the built-in palette and VXT1, and can instead have its own tile with VXT2
+(state keys `69:8` and `55:15`).
+
 The experimental client uses a separate disposable column cache at
 `/home/.vox-detail`. It backfills the detail window in small reads outside
 ray traversal; drawing and turning do not read one tile or block at a

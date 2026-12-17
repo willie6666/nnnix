@@ -212,6 +212,57 @@ def glass_shows_background(folder):
         assert (z < 9.71 if blocked else z > 10.5), (blocked, z)
 
 
+def torch_target_and_collision(folder):
+    """The torch is targetable but does not stop a walking player."""
+    wall = (8, 5, 12, 16)
+    torch = (8, 5, 10, (50 << 4) | 5)
+    data = scene([torch, wall])
+    frames = run(folder, data, '650:dy=16 850:+equal 1100:-equal 1250:esc')
+    assert first_target(frames) == position_word(8, 5, 10), first_target(frames)
+    frames = run(folder, scene([(8, 4, 10, torch[3])]), '550:+w 1280:-w 1400:esc')
+    z = max(unpack_from('>ddd', f, 1)[2] for f in frames if f[0] == 6)
+    assert z > 11.0, z
+
+
+def power_circuit_packets(folder):
+    """Checks a real-use packet, a server toggle, and aiming at floor wire."""
+    pos = position_word(8, 5, 10)
+    lever = (69 << 4) | 3
+    scene_data = scene([(8, 5, 10, lever), (8, 5, 12, 16)])
+    change = packet(0x23, pos + varint(lever | 8))
+    frames = run(folder, (scene_data, change),
+                 '400:mouse2 900:+equal 1100:-equal 1250:esc', block=lever | 8)
+    assert any(f.startswith(b'\x08' + pos) for f in frames), frames
+    assert first_target(frames) == pos, first_target(frames)
+    wire = scene([(8, 4, 10, 16), (8, 5, 10, (55 << 4) | 15)])
+    frames = run(folder, wire, '650:dy=45 850:+equal 1100:-equal 1250:esc')
+    assert first_target(frames) == pos, first_target(frames)
+
+
+def wire_power_pixels(folder):
+    """Observes a server-driven wire update in the grayscale LCD capture."""
+    atlas = folder / 'usr/share/vox/terrain.vxt'
+    atlas.parent.mkdir(parents=True, exist_ok=True)
+    tiles = bytearray(b'VXT2' + bytes(65536))
+    first = 4 + (55 << 4) * 16
+    tiles[first:first + 16] = bytes([255]) * 16  # powered 55:15 stays white
+    atlas.write_bytes(tiles)
+    coords = [(x, 4, z) for z in range(9, 12) for x in range(4, 12)]
+    data = scene([(*xyz, 55 << 4) for xyz in coords])
+    powers = b''.join(packet(0x23, position_word(*xyz) + varint((55 << 4) | 15)) for xyz in coords)
+    before = range(355, 476, 12)
+    after = range(920, 1041, 12)
+    actions = '165:dy=111 ' + ' '.join(f'{at}:shot' for at in (*before, *after)) + ' 1190:esc'
+    run(folder, (data, powers), actions, env={**os.environ, 'NNNIX_SIM_ROOT': str(folder)})
+
+    def count(times):
+        return sum(row[47:81].count(b'1') for at in times
+                   for row in (folder / f'{at:06}.pbm').read_bytes().splitlines()[2:][21:40])
+
+    off, on = count(before), count(after)
+    assert off > on + 100, (off, on)
+
+
 def slab_walk(folder):
     # Hold forward just long enough to step onto the lower slab, not off it.
     actions = '600:+w 1090:-w 1400:esc'
@@ -307,6 +358,9 @@ if __name__ == '__main__':
         rail_incline(folder)
         joined_chests(folder)
         glass_shows_background(folder)
+        torch_target_and_collision(folder)
+        power_circuit_packets(folder)
+        wire_power_pixels(folder)
         slab_walk(folder)
         reload_from_flash(folder)
         reload_higher_section(folder)
@@ -316,4 +370,4 @@ if __name__ == '__main__':
         atlas_pixels(folder, 85)  # canonical texture for non-full fence geometry.
         atlas_pixels(folder, 11)  # independent lava texture rather than water.
         atlas_pixels(folder, 35, 11)  # VXT2 blue wool, not the base block tile.
-    print('test_vox_detail_sim: slabs, straight/outer-corner stairs, fences, hinges, panes, ladder, rail slopes, chest joins, glass, Flash reload and atlas passed')
+    print('test_vox_detail_sim: slabs, straight/outer-corner stairs, fences, hinges, panes, ladder, rail slopes, chest joins, glass, redstone, Flash reload and atlas passed')

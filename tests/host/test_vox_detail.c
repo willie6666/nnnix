@@ -167,6 +167,55 @@ static void compact_reciprocals(void)
     }
 }
 
+static void test_circuit_shapes(void)
+{
+    struct vw_box b;
+    struct vw_hit h;
+    reset();
+    for (unsigned mount = 1; mount <= 5; ++mount) {
+        assert(vw_detail_code(50u << 4 | mount) == VD_TORCH + mount - 1);
+        assert(vw_detail_code(76u << 4 | mount) == VD_TORCH_RED + mount - 1);
+        assert(vw_detail_code(75u << 4 | mount) == VD_TORCH_OFF + mount - 1);
+    }
+    blocks(0, 5, 0, 50u << 4 | 5);
+    const int32_t eye[] = { 2048, 5 * 4096 + 2048, -2048 };
+    const int32_t miss[] = { 512, 5 * 4096 + 2048, -2048 };
+    assert(cast(eye, 2, 1, &h) && h.b[2] == 0 && h.t == 3840);
+    assert(!cast(miss, 2, 1, &h));
+    assert(!vw_special_box(VD_TORCH + 4, 0, 1, &b));
+
+    assert(vw_detail_code(69u << 4 | 6) == VD_SWITCH + 5);
+    assert(vw_detail_code(69u << 4 | 15) == VD_SWITCH_ON);
+    unsigned mark = vw_detail_code(77u << 4 | 3);
+    assert(mark == VD_SWITCH + 3 && vw_special_box(mark, 0, 0, &b) && b.hi[2] == 3);
+    mark = vw_detail_code(143u << 4 | 11);
+    assert(mark == VD_SWITCH_ON + 3 && vw_special_box(mark, 0, 0, &b) && b.hi[2] == 1);
+    assert(!vw_special_box(mark, 0, 1, &b));
+
+    reset();
+    blocks(0, 5, 0, 55u << 4 | 8);
+    blocks(1, 5, 0, 55u << 4);
+    blocks(0, 5, -1, 75u << 4 | 5);
+    blocks(-1, 5, 0, 50u << 4 | 5);  /* ordinary lamps are not circuit links */
+    assert(vw_detail_at(&w, 0, 5, 0) == VD_WIRE_ON);
+    unsigned wire = vw_special_state(&w, 0, 5, 0, VD_WIRE_ON);
+    assert((wire >> 8) == 9);
+    assert(vw_special_box(wire, 0, 0, &b) && b.lo[0] == 7 && b.hi[0] == 16);
+    assert(vw_special_box(wire, 1, 0, &b) && b.lo[2] == 0 && b.hi[2] == 9 && b.hi[1] == 1);
+    assert(!vw_special_box(wire, 0, 1, &b));
+    assert(vw_detail_code(55u << 4) == VD_WIRE);
+    const int32_t above[] = { 2048, 6 * 4096 + 2048, 2048 };
+    assert(cast(above, 1, -1, &h) && h.b[1] == 5 && h.t == 5888);
+
+    /* The compact trapdoor codec still holds all distinct geometries. */
+    for (unsigned face = 0; face < 4; ++face) {
+        assert(vw_detail_code(96u << 4 | face) == VD_TRAP);
+        assert(vw_detail_code(96u << 4 | face | 8) == VD_TRAP + 1);
+        assert(vw_detail_code(96u << 4 | face | 4) == VD_TRAP + 2 + face);
+        assert(vw_detail_code(96u << 4 | face | 12) == VD_TRAP + 2 + face);
+    }
+}
+
 int main(void)
 {
     compact_reciprocals();
@@ -247,6 +296,7 @@ int main(void)
     test_thin_blocks();
     test_links_and_slopes();
     test_glass_cast();
-    puts("test_vox_detail: connected models, thin surfaces, rail slopes and glass casts passed");
+    test_circuit_shapes();
+    puts("test_vox_detail: connected models, rail slopes, glass and circuit components passed");
     return 0;
 }

@@ -24,6 +24,8 @@ unsigned vw_class(unsigned word)
 #ifdef VOX_DETAIL
 #include "vox_material.h"
 
+_Static_assert(VR_MATERIAL_COUNT < VD_SLAB && VD_DETAIL_END <= 256, "Vox detail code space");
+
 /* Candidate stairs have a rise on the side encoded in the low two
  * bits and are upside down when bit 2 is set (Java 1.8). */
 static unsigned block_shape(unsigned word)
@@ -82,7 +84,7 @@ unsigned vw_detail_code(unsigned word)
     if (id == 101) return VD_BARS;
     if (id == 102 || id == 160) return id == 102 ? VD_PANE : VD_TINT_PANE;
     if (id == 64 || id == 71 || (id >= 193 && id <= 197)) return VD_DOOR + (meta & 8 ? 8 + (meta & 1) : meta);
-    if (id == 96 || id == 167) return VD_TRAP + meta;
+    if (id == 96 || id == 167) return VD_TRAP + (meta & 4 ? 2 + (meta & 3) : meta >> 3);
     if (id == 78) return VD_SNOW + (meta & 7);
     if (id == 171) return VD_CARPET;
     if (id == 27 || id == 28 || id == 66 || id == 157) {
@@ -91,6 +93,17 @@ unsigned vw_detail_code(unsigned word)
     }
     if (id == 70 || id == 72 || id == 147 || id == 148) return VD_PLATE;
     switch (id) {
+    case 50: case 75: case 76:
+        return (id == 50 ? VD_TORCH : id == 76 ? VD_TORCH_RED : VD_TORCH_OFF) +
+               (meta >= 1 && meta <= 5 ? meta - 1 : 4);
+    case 55: return meta ? VD_WIRE_ON : VD_WIRE;
+    case 69: case 77: case 143: {
+        unsigned mount = meta & 7;
+        /* Levers have a second floor/ceiling axis; this silhouette keeps
+         * the attachment face but not the handle's perpendicular twist. */
+        if (mount > 5) mount = mount == 7 ? 0 : 5;
+        return (meta & 8 ? VD_SWITCH_ON : VD_SWITCH) + mount;
+    }
     case 26: return VD_BED;
     case 54: case 146:
         return meta >= 2 && meta <= 5 ? VD_DOUBLE_CHEST + meta - 2 + (id == 146 ? 4 : 0) : VD_CHEST;
@@ -196,6 +209,13 @@ unsigned vw_fence_links(const struct vw *w, int32_t x, int32_t y, int32_t z, uns
 unsigned vw_special_state(const struct vw *w, int32_t x, int32_t y, int32_t z, unsigned d)
 {
     if (d < VD_GATE) return d | vw_fence_links(w, x, y, z, d) << 8;
+    if (d >= VD_WIRE) {
+        unsigned links = 0;
+        for (unsigned side = 0; side < 4; ++side)
+            if (detail_along(w, x, y, z, side) >= VD_TORCH_RED) links |= 1u << side;
+        return d | links << 8;
+    }
+    if (d >= VD_TORCH) return d;
     if (d >= VD_DOUBLE_CHEST) {
         unsigned side = (d - VD_DOUBLE_CHEST) & 2;
         unsigned join = detail_along(w, x, y, z, side) == d ? 1 :
@@ -219,6 +239,36 @@ static void thin_wall(struct vw_box *b, unsigned side)
     unsigned a = (side & 1) * 2;
     if (side & 2) b->lo[a] = 13;
     else b->hi[a] = 3;
+}
+
+/* Decorative electrical components still take aim/use hits. Their
+ * circuit state comes from the server, and they never stop a player. */
+static int component_box(unsigned d, unsigned links, unsigned i, struct vw_box *b)
+{
+    if (d >= VD_WIRE) {
+        if (i >= 2) return 0;
+        unsigned a = i * 2, m = links >> (2 * i);
+        b->lo[a] = m & 2 ? 0 : 7; b->hi[a] = m & 1 ? 16 : 9;
+        b->lo[2 - a] = 7; b->hi[2 - a] = 9;
+        b->hi[1] = 1;
+        return 1;
+    }
+    if (i) return 0;
+    unsigned torch = d < VD_SWITCH, on = d >= VD_SWITCH_ON;
+    unsigned m = torch ? 1 + d - (d >= VD_TORCH_OFF ? VD_TORCH_OFF :
+                                  d >= VD_TORCH_RED ? VD_TORCH_RED : VD_TORCH) :
+                 d - (on ? VD_SWITCH_ON : VD_SWITCH);
+    b->lo[0] = b->lo[2] = torch ? 7 : 5;
+    b->hi[0] = b->hi[2] = torch ? 9 : 11;
+    b->lo[1] = torch ? (m == 5 ? 0 : 4) : 6;
+    b->hi[1] = torch ? (m == 5 ? 10 : 14) : 10;
+    unsigned a = m == 0 || m == 5 ? 1 : m >= 3 ? 2 : 0;
+    if (!torch || a != 1) {
+        unsigned depth = on ? 1 : 3;
+        if (m == 0 || m == 2 || m == 4) { b->lo[a] = 16 - depth; b->hi[a] = 16; }
+        else { b->lo[a] = 0; b->hi[a] = depth; }
+    }
+    return 1;
 }
 
 int vw_special_box(unsigned state, unsigned i, int collision, struct vw_box *b)
@@ -260,6 +310,7 @@ int vw_special_box(unsigned state, unsigned i, int collision, struct vw_box *b)
         }
         return 1;
     }
+    if (d >= VD_TORCH) return !collision && component_box(d, aux, i, b);
     if (d >= VD_SLOPE_RAIL && d < VD_DOUBLE_CHEST) return 0; /* continuous visual slope, no collision */
     if (i) return 0;
     if (d >= VD_DOUBLE_CHEST) {
@@ -272,8 +323,8 @@ int vw_special_box(unsigned state, unsigned i, int collision, struct vw_box *b)
     else if (d < VD_SNOW) {
         unsigned m = d - VD_TRAP;
         static const uint8_t side[4] = { 3, 1, 2, 0 };
-        if (m & 4) thin_wall(b, side[m & 3]);
-        else if (m & 8) b->lo[1] = 13;
+        if (m >= 2) thin_wall(b, side[m - 2]);
+        else if (m) b->lo[1] = 13;
         else b->hi[1] = 3;
     } else if (d < VD_CARPET) {
         b->hi[1] = 2 * (d - VD_SNOW + !collision);

@@ -108,7 +108,14 @@ void vr_atlas_store(unsigned slot, unsigned code, const uint8_t tile[VR_ATLAS_BY
     X(VD_CHEST, VD_CACTUS, 54) \
     X(VD_CACTUS, VD_CAKE, 81) \
     X(VD_CAKE, VD_LADDER, 92) \
-    X(VD_LADDER, VD_SLOPE_RAIL, 65)
+    X(VD_LADDER, VD_SLOPE_RAIL, 65) \
+    X(VD_TORCH, VD_TORCH_RED, 50) \
+    X(VD_TORCH_RED, VD_TORCH_OFF, 76) \
+    X(VD_TORCH_OFF, VD_SWITCH, 75) \
+    X(VD_SWITCH, VD_SWITCH_ON, 69) \
+    X(VD_SWITCH_ON, VD_WIRE, 69) \
+    X(VD_WIRE, VD_WIRE_ON, 55) \
+    X(VD_WIRE_ON, VD_DETAIL_END, 55)
 
 enum {
     G_NONE = VR_ATLAS_SHAPES - 1,
@@ -119,14 +126,16 @@ enum {
 };
 _Static_assert(VR_MATERIAL_COUNT < VR_ATLAS_SHAPES && G_END <= 256, "Vox atlas key overlaps");
 
-unsigned vr_atlas_shape_id(unsigned key)
+unsigned vr_atlas_shape_word(unsigned key)
 {
     static const uint8_t ids[] = {
 #define G_ID(lo, hi, id) id,
         SHAPE_TILES(G_ID)
 #undef G_ID
     };
-    return key - VR_ATLAS_SHAPES < sizeof ids ? ids[key - VR_ATLAS_SHAPES] : 0;
+    if (key - VR_ATLAS_SHAPES >= sizeof ids) return 0;
+    unsigned meta = key == G_VD_WIRE_ON ? 15u : key == G_VD_SWITCH_ON ? 8u : 0;
+    return (unsigned)ids[key - VR_ATLAS_SHAPES] * 16u + meta;
 }
 
 static const uint8_t *atlas_tile(unsigned code)
@@ -135,7 +144,7 @@ static const uint8_t *atlas_tile(unsigned code)
 #define G_MAP(lo, hi, id) [(lo)-VD_SLAB ... (hi)-VD_SLAB-1] = G_##lo,
         SHAPE_TILES(G_MAP)
         [VD_SLOPE_RAIL - VD_SLAB ... VD_DOUBLE_CHEST - VD_SLAB - 1] = G_VD_RAIL,
-        [VD_DOUBLE_CHEST - VD_SLAB ... VD_DETAIL_END - VD_SLAB - 1] = G_VD_CHEST,
+        [VD_DOUBLE_CHEST - VD_SLAB ... VD_TORCH - VD_SLAB - 1] = G_VD_CHEST,
 #undef G_MAP
     };
     if (code >= VD_SLAB && code < VD_DETAIL_END) code = shape_key[code - VD_SLAB];
@@ -178,11 +187,13 @@ static unsigned shade(const struct vw *w, const int32_t eye[3], const struct vw_
             unsigned row = (unsigned)(a == 2 ? fr[1] : fr[0]) >> 9, col = (unsigned)(a == 2 ? fr[0] : fr[1]) >> 9, k;
             if (a != 1) row = 7 - row;
 #ifdef VOX_DETAIL
+            unsigned tone, detail = vw_detail_at(w, h->b[0], h->b[1], h->b[2]);
             if (vr_atlas_ok) {
-                const uint8_t *tile = atlas_tile(vw_detail_at(w, h->b[0], h->b[1], h->b[2]));
+                const uint8_t *tile = atlas_tile(detail);
                 if (tile) {
                     if (h->cls == VW_LIQUID) col = (col + vr_frame) & 7;
-                    return 2 * (tile[2 * row + (col >> 2)] >> (2 * (col & 3)) & 3) + (a == 2);
+                    tone = 2 * (tile[2 * row + (col >> 2)] >> (2 * (col & 3)) & 3) + (a == 2);
+                    goto powered_tone;
                 }
             }
 #endif
@@ -190,7 +201,17 @@ static unsigned shade(const struct vw *w, const int32_t eye[3], const struct vw_
             else if (h->cls == VW_LIQUID) { k = T_WATER; col = (col + vr_frame) & 7; }
             else if (vw_get(w, h->b[0], h->b[1] + 1, h->b[2]) != VW_AIR) k = T_PLANK;
             else k = a == 1 ? T_GRASS : T_SIDE;
+#ifdef VOX_DETAIL
+            tone = 2 * (texture[k][row] >> (2 * col) & 3) + (a == 2);
+powered_tone:
+            /* Legacy atlases have one tile per block ID. Keep redstone
+             * activity visible even without separate per-state texels. */
+            if (vr_atlas_ok != 2 && (detail == VD_WIRE_ON ||
+                (detail >= VD_SWITCH_ON && detail < VD_WIRE))) tone >>= 1;
+            return tone;
+#else
             return 2 * (texture[k][row] >> (2 * col) & 3) + (a == 2);
+#endif
         }
     } else if (t > (14 << 12)) {
         lv -= (t - (14 << 12)) >> 13;                   /* fog: a level lighter every 2 blocks from 14 */

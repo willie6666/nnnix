@@ -981,15 +981,29 @@ static void cell(unsigned x, unsigned k, unsigned focus)
         {6,2,127,2,6}, {127,73,127,73,127}, {62,107,121,107,62},
         {31,7,7,7,31}, {14,62,60,62,14}, {126,14,14,14,126}, {96,124,0,124,96}
     };
+#ifdef VOX_DETAIL
+#define ICON(id, icon) ((id) << 4 | (icon))
+    static const uint16_t icons[] = {
+        ICON(1, 1), ICON(3, 2), ICON(4, 4), ICON(5, 4), ICON(17, 3),
+        ICON(162, 3), ICON(18, 5), ICON(50, 8), ICON(58, 10), ICON(260, 7),
+        ICON(263, 5), ICON(270, 9), ICON(274, 9), ICON(280, 6), ICON(297, 11),
+    };
+#undef ICON
+#else
     static const struct { uint16_t id; uint8_t icon; } icons[] = {
         {1,1},{3,2},{4,4},{5,4},{17,3},{162,3},{18,5},{50,8},{58,10},
         {260,7},{263,5},{270,9},{274,9},{280,6},{297,11}
     };
+#endif
     struct item *s = at(k);
     if (s->n) {
         unsigned id = item_id(s), icon = 0;
         for (unsigned i = 0; i < sizeof icons / sizeof icons[0]; i++)
+#ifdef VOX_DETAIL
+            if (icons[i] >> 4 == id) icon = icons[i] & 15;
+#else
             if (icons[i].id == id) icon = icons[i].icon;
+#endif
         if (id >= 298 && id <= 317) icon = 12 + (id-298)%4;
         memcpy(rx+x, shape[icon], 5);
         char t[4];
@@ -1586,7 +1600,7 @@ static const char atlas_path[] = "/usr/share/vox/terrain.vxt";
 static int read_tile(int fd, unsigned slot, unsigned code, unsigned version)
 {
     unsigned word = code < VR_ATLAS_SHAPES ? vr_material_word(code) :
-                    vr_atlas_shape_id(code) << 4;
+                    vr_atlas_shape_word(code);
     int off = 4 + (int)(version == 2 ? word : word >> 4) * VR_ATLAS_BYTES;
     if (sys_lseek(fd, off, SEEK_SET) != off || sys_read(fd, rx, VR_ATLAS_BYTES) != VR_ATLAS_BYTES) return 0;
     vr_atlas_store(slot, code, rx);

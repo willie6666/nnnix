@@ -1023,7 +1023,7 @@ rendering is still out of scope. Item metadata is read, and nested NBT tags
 are skipped; the server keeps the full stack.
 
 An opt-in [near-terrain experiment](VOX_TERRAIN_ATLAS.md#run-the-experiment)
-tests slabs, stair corners, connected fences, doors, panes and separate
+tests more detailed models, glass, torches, redstone states and separate
 grayscale atlases without changing the standard Vox launcher or connection form.
 
 ### picker: select a file or folder

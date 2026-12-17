@@ -84,9 +84,11 @@ class AtlasTest(unittest.TestCase):
             self.assertEqual(len({pixels(family, meta) for meta in range(upper)}), upper)
         self.assertNotEqual(pixels(181), pixels(181, 8))
         shapes = (TOOL.parents[1] / 'bin/vox_render.c').read_text()
-        shape_ids = [int(key) for key in re.findall(r'X\(VD_\w+, VD_\w+, (\d+)\)', shapes)]
+        shape_ids = {int(key) for key in re.findall(r'X\(VD_\w+, VD_\w+, (\d+)\)', shapes)}
         self.assertGreaterEqual(len(shape_ids), 22)
         self.assertEqual(len({pixels(block) for block in (*shape_ids, 9, 11)}), len(shape_ids) + 2)
+        self.assertNotEqual(pixels(55), pixels(55, 15))
+        self.assertNotEqual(pixels(69), pixels(69, 8))
 
     def test_invalid_override_preserves_existing_atlas(self):
         invalid = (

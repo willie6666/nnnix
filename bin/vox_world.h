@@ -68,18 +68,22 @@ void vw_blocks(struct vw *w, int32_t cx, int32_t cz, unsigned sy, unsigned index
 #ifdef VOX_DETAIL
 enum { VD_STONE = 1, VD_DIRT, VD_PLANK, VD_LOG };
 enum {
-    VD_SLAB = 160, VD_UPPER, VD_STAIR,
+    VD_SLAB = 151, VD_UPPER, VD_STAIR,
     VD_FENCE_WOOD = VD_STAIR + 8, VD_FENCE_NETHER, VD_PANE, VD_TINT_PANE, VD_BARS,
     VD_GATE,                              /* 4: axis, open */
     VD_DOOR = VD_GATE + 4,                /* 8 lower states, 2 upper hinges */
-    VD_TRAP = VD_DOOR + 10,               /* 16 metadata values */
-    VD_SNOW = VD_TRAP + 16,               /* 8 layer counts */
+    VD_TRAP = VD_DOOR + 10,               /* closed low/high, then four open mounts */
+    VD_SNOW = VD_TRAP + 6,               /* 8 layer counts */
     VD_CARPET = VD_SNOW + 8, VD_RAIL, VD_PLATE, VD_LILY, VD_CROP,
     VD_BED, VD_SENSOR, VD_CHEST, VD_CACTUS,
     VD_CAKE, VD_LADDER = VD_CAKE + 7,
     VD_SLOPE_RAIL = VD_LADDER + 4,        /* +X, -X, -Z, +Z */
     VD_DOUBLE_CHEST = VD_SLOPE_RAIL + 4,  /* N/S/W/E, then trapped N/S/W/E */
-    VD_DETAIL_END = VD_DOUBLE_CHEST + 8
+    VD_TORCH = VD_DOUBLE_CHEST + 8,       /* five mountings per torch family */
+    VD_TORCH_RED = VD_TORCH + 5, VD_TORCH_OFF = VD_TORCH_RED + 5,
+    VD_SWITCH = VD_TORCH_OFF + 5,         /* six normalized lever/button faces */
+    VD_SWITCH_ON = VD_SWITCH + 6,
+    VD_WIRE = VD_SWITCH_ON + 6, VD_WIRE_ON, VD_DETAIL_END
 };
 static inline int vw_is_fence(unsigned d) { return d == VD_FENCE_WOOD || d == VD_FENCE_NETHER; }
 static inline int vw_is_ladder(unsigned d) { return d >= VD_LADDER && d < VD_SLOPE_RAIL; }

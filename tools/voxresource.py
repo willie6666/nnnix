@@ -23,6 +23,8 @@ FACES = {
     '33': 'piston_side', '35': 'wool_colored_white', '41': 'gold_block',
     '42': 'iron_block', '43': 'stone_slab_top', '45': 'brick', '46': 'tnt_side',
     '47': 'bookshelf', '48': 'cobblestone_mossy', '49': 'obsidian',
+    '50': 'torch_on', '55': 'redstone_dust_cross', '69': 'lever',
+    '75': 'redstone_torch_off', '76': 'redstone_torch_on',
     '56': 'diamond_ore', '57': 'diamond_block',
     '58': 'crafting_table_front', '60': 'farmland_dry',
     '61': 'furnace_front_off', '62': 'furnace_front_on', '73': 'redstone_ore',
@@ -150,6 +152,10 @@ def main():
         mapping = dict(FACES)
         if not args.base_only:
             mapping['181:8'] = 'red_sandstone_smooth'
+            # Java tints the same source sprite at runtime; keep the atlas
+            # generator's different active texture for each of these blocks.
+            for block in ('55', '69'):
+                mapping[block + ':0'] = mapping.pop(block)
             for block_id, states in KINDS.items():
                 mapping.update({f'{block_id}:{meta}': name for meta, name in enumerate(states)})
         if args.map:

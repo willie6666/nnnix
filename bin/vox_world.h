@@ -69,7 +69,9 @@ void vw_blocks(struct vw *w, int32_t cx, int32_t cz, unsigned sy, unsigned index
 enum { VD_STONE = 1, VD_DIRT, VD_PLANK, VD_LOG, VD_SLAB, VD_UPPER, VD_STAIR };
 unsigned vw_detail_at(const struct vw *w, int32_t x, int32_t y, int32_t z);
 void vw_detail_put(struct vw *w, int32_t x, int32_t y, int32_t z, unsigned word);
-void vw_detail_move(struct vw *w, int32_t x, int32_t y, int32_t z, int discard);
+unsigned vw_detail_code(unsigned word);
+void vw_detail_store(struct vw *w, int32_t x, int32_t y, int32_t z, unsigned code);
+int vw_detail_move(struct vw *w, int32_t x, int32_t y, int32_t z, int discard);
 void vw_detail_clear(struct vw *w, int32_t cx, int32_t cz);
 unsigned vw_shape(unsigned detail);      /* 2×2×2 occupancy; bit = x + 2*z + 4*y */
 unsigned vw_step_word(unsigned word);

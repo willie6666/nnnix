@@ -65,23 +65,34 @@ unsigned vw_detail_at(const struct vw *w, int32_t x, int32_t y, int32_t z)
     return (w->detail[i >> 1] >> (4 * (i & 1))) & 15u;
 }
 
-void vw_detail_put(struct vw *w, int32_t x, int32_t y, int32_t z, unsigned word)
+unsigned vw_detail_code(unsigned word)
 {
-    if (!in_detail(w, x, y, z)) return;
     unsigned id = word >> 4;
-    unsigned code = id == 1 ? VD_STONE : id == 3 ? VD_DIRT : id == 5 ? VD_PLANK :
-                    id == 17 || id == 162 ? VD_LOG : block_shape(word);
-    detail_set(w, x, y, z, code);
+    return id == 1 ? VD_STONE : id == 3 ? VD_DIRT : id == 5 ? VD_PLANK :
+           id == 17 || id == 162 ? VD_LOG : block_shape(word);
 }
 
-void vw_detail_move(struct vw *w, int32_t x, int32_t y, int32_t z, int discard)
+void vw_detail_store(struct vw *w, int32_t x, int32_t y, int32_t z, unsigned code)
 {
-    x -= 4;
-    y -= 2;
-    z -= 4;
+    if (in_detail(w, x, y, z)) detail_set(w, x, y, z, code <= VD_STAIR + 7 ? code : 0);
+}
+
+void vw_detail_put(struct vw *w, int32_t x, int32_t y, int32_t z, unsigned word)
+{
+    if (in_detail(w, x, y, z)) detail_set(w, x, y, z, vw_detail_code(word));
+}
+
+int vw_detail_move(struct vw *w, int32_t x, int32_t y, int32_t z, int discard)
+{
+    /* Two-cell steps reuse old cells and leave time for backfill before
+     * the next shift. Always retain two layers below the normal eye. */
+    x = (x - 4) & ~1;
+    y = (y - 2) & ~1;
+    z = (z - 4) & ~1;
+    int shift = x != w->dx || y != w->dy || z != w->dz;
     if (discard) {
         for (unsigned i = 0; i < sizeof w->detail; ++i) w->detail[i] = 0;
-    } else if (x != w->dx || y != w->dy || z != w->dz) {
+    } else if (shift) {
         for (int32_t k = y; k < y + 8; ++k)
             for (int32_t j = z; j < z + 8; ++j)
                 for (int32_t i = x; i < x + 8; ++i)
@@ -90,6 +101,7 @@ void vw_detail_move(struct vw *w, int32_t x, int32_t y, int32_t z, int discard)
     w->dx = x;
     w->dy = y;
     w->dz = z;
+    return shift || discard;
 }
 
 void vw_detail_clear(struct vw *w, int32_t cx, int32_t cz)
@@ -299,6 +311,8 @@ static int cast_shape(const int32_t eye[3], const struct vw_ray *r, struct vw_hi
         h->t = cross[a];
         cross[a] = INT32_MAX;
         oct ^= flip[a];
+        for (unsigned b = 0; b < 3; ++b)
+            if (cross[b] == h->t) { cross[b] = INT32_MAX; oct ^= flip[b]; }
         h->axis = (uint8_t)a;
         h->step = r->d[a] > 0 ? 1 : -1;
     }
@@ -313,6 +327,18 @@ int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, st
     uint32_t tx = first(eye, r, 0), ty = first(eye, r, 1), tz = first(eye, r, 2);
     int32_t x = eye[0] >> 12, y = (eye[1] >> 12) - w->yb, z = eye[2] >> 12;
     int sx = r->d[0] > 0 ? 1 : -1, sy = r->d[1] > 0 ? 1 : -1, sz = r->d[2] > 0 ? 1 : -1;
+#ifdef VOX_DETAIL
+    if ((uint32_t)y < VW_H && (uint32_t)(x - w->ox) < VW_W && (uint32_t)(z - w->oz) < VW_W) {
+        unsigned detail = vw_detail_at(w, x, y + w->yb, z);
+        unsigned cls = vw_get(w, x, y + w->yb, z);
+        if (detail >= VD_SLAB && cls) {
+            uint32_t end = tx < ty ? tx : ty;
+            if (tz < end) end = tz;
+            *h = (struct vw_hit){ { x, y + w->yb, z }, 0, 1, (uint8_t)cls, (int8_t)sy };
+            if (cast_shape(eye, r, h, vw_shape(detail), end)) return 1;
+        }
+    }
+#endif
     for (;;) {
         uint32_t t;
         int a, step;

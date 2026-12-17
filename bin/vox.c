@@ -290,7 +290,7 @@ __attribute__((noinline)) static void follow(int teleported)
 {
     int32_t x = me.pos[0] >> 12, y = me.pos[1] >> 12, z = me.pos[2] >> 12;
 #ifdef VOX_DETAIL
-    vw_detail_move(&world, x, y, z, 0);
+    if (vw_detail_move(&world, x, y, z, 0)) vs_detail_recenter();
 #endif
     int m = vw_moves(&world, x, y, z);
     if (!m) return;
@@ -428,6 +428,7 @@ static void on_event(void *ctx, const struct vp_event *e)
         vw_column(&world, v[0], v[1], v[3]);
 #ifdef VOX_DETAIL
         if (v[3]) vw_detail_clear(&world, v[0], v[1]);
+        else vs_detail_drop(v[0], v[1]);
 #endif
         vs_column(v[0], v[1], (unsigned)v[2], v[3]);
         if (!v[3])                                      /* some sections only: kept as a change */
@@ -447,7 +448,11 @@ static void on_event(void *ctx, const struct vp_event *e)
         vs_unload(v[0], v[1]); break;
     case VP_BLOCK:
 #ifdef VOX_DETAIL
-        vw_detail_put(&world, v[0], v[1], v[2], (unsigned)v[3]);
+    {
+        unsigned code = vw_detail_code((unsigned)v[3]);
+        if (!code || vw_detail_at(&world, v[0], v[1], v[2]) != code) vs_detail_drop(v[0] >> 4, v[2] >> 4);
+        vw_detail_store(&world, v[0], v[1], v[2], code);
+        change(v[0], v[1], v[2], vw_class((unsigned)v[3]));
 #endif
         if (!memcmp(me.step, v, sizeof me.step)) me.half = half_block((unsigned)v[3]);
         /* The block mined: gone, or what it is (the answer to dig()'s abort). */
@@ -459,7 +464,11 @@ static void on_event(void *ctx, const struct vp_event *e)
             ui.bar = !ui.dug || ui.need == ~0u ? 0 : ui.need > 255 * 64 ? 255 : ui.need / 64 + 1;
             me.owe |= OWE_BAR;
         }
+#ifdef VOX_DETAIL
+    }
+#else
         change(v[0], v[1], v[2], vw_class((unsigned)v[3]));
+#endif
         break;
     case VP_KICK: me.end = "kicked by the server"; break;
     case VP_FATAL: me.end = v[0] == 1 ? "the server is in online mode" : v[0] == 2 ? "the server compresses" : "bad stream"; break;
@@ -534,7 +543,11 @@ static void move(int a, int32_t d)
         int32_t c[3] = { me.pos[0] >> 12, me.pos[1] >> 12, me.pos[2] >> 12 };
         c[a] = (d > 0 ? p[a] + HALF - 1 : p[a] - HALF) >> 12;
         p[1] += 4096;
-        if (!blocked(p)) {
+        if (!blocked(p)
+#ifdef VOX_DETAIL
+            && vw_detail_at(&world, c[0], c[1], c[2]) < VD_SLAB
+#endif
+        ) {
             if (memcmp(c, me.step, sizeof c)) {
                 memcpy(me.step, c, sizeof c);
                 me.half = 0;
@@ -1179,6 +1192,14 @@ static void play(void)
             me.owe = 0;
             follow(1);
         }
+#ifdef VOX_DETAIL
+        if (me.ground) {
+            uint32_t started = sys_uptime();
+            vs_detail_pull(&world, rx);
+            if (sys_uptime() - started < 4) vs_detail_pull(&world, rx);
+            me.keep_ms += sys_uptime() - started;
+        }
+#endif
         if (!ui.page && ui.hp) look(&pressed, &held);
         else { pressed = held = 0; game_mouse_dx(); game_mouse_dy(); }
         uint32_t now = sys_uptime();
@@ -1565,13 +1586,35 @@ int cmd_vox(int argc, char **argv)
         for (int i = 0; i < n && i < 3; ++i) word[i] = argv[i + 1];
     struct nn_sockaddr addr = { .port = (uint16_t)parse_port(word[1]) };
     int ip_ok = n && !parse_ip(word[0], addr.ip), name_ok = strlen(word[2]) <= VP_NAME_MAX;
+#ifdef VOX_DETAIL
+    strcpy(name, name_ok ? word[2] : "nnnix");
+    if (argc == 1) {
+        if (ip_ok) strcpy(host, word[0]);
+        char *last[3];
+        struct nn_sockaddr saved;
+        if (config("/home/.vox-server", last) == 2 && !parse_ip(last[0], saved.ip) &&
+            (saved.port = (uint16_t)parse_port(last[1]))) {
+            ip_ok = 1;
+            addr = saved;
+            strcpy(host, last[0]);
+        }
+    }
+#endif
     if (!edit && (!ip_ok || !addr.port || !name_ok || n > 3)) {
+#ifdef VOX_DETAIL
+        printf("voxdetail [-a SEC] [IP [PORT [NAME]]]\n");
+#else
         printf("vox [-a SEC] [IP [PORT [NAME]]]\n");
+#endif
         return 2;
     }
+#ifdef VOX_DETAIL
+    if (argc > 1 && ip_ok) strcpy(host, word[0]);
+#else
     strcpy(name, name_ok ? word[2] : "nnnix");            /* out of rx, where the packets are made */
     host[0] = 0;
     if (ip_ok) strcpy(host, word[0]);
+#endif
     if (game_open("vox")) return 1;
 #ifdef VOX_DETAIL
     uint32_t began = sys_uptime();

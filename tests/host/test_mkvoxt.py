@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Exercise the Vox terrain atlas compiler through the CLI."""
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -41,6 +42,51 @@ class AtlasTest(unittest.TestCase):
             data = out.read_bytes()
             self.assertEqual(data[4:20], b'\x55' * 16)
             self.assertEqual(data[4084:], b'\xe4\xe4\x1b\x1b' + bytes(12))
+
+    def test_vxt2_offsets_and_override_precedence(self):
+        with tempfile.TemporaryDirectory() as d:
+            out, cfg = Path(d) / 'out', Path(d) / 'config.json'
+            cfg.write_text(json.dumps({'35:15': ['33333333'] * 8,
+                                       '35': ['11111111'] * 8,
+                                       '255:15': ['01230123'] * 8}))
+            result = self.run_tool(out, '--version', '2', '--overrides', str(cfg))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            data = out.read_bytes()
+            self.assertEqual(data[:4], b'VXT2')
+            self.assertEqual(len(data), 65540)
+            offset = 4 + 35 * 256
+            self.assertEqual(data[offset:offset+240], b'\x55' * 240)
+            self.assertEqual(data[offset+240:offset+256], b'\xff' * 16)
+            self.assertEqual(data[-16:], b'\xe4' * 16)
+            v1 = self.run_tool(out, '--overrides', str(cfg))
+            self.assertNotEqual(v1.returncode, 0)
+            self.assertIn('metadata keys require --version 2', v1.stderr)
+            self.assertEqual(out.read_bytes(), data)
+
+    def test_every_catalogued_base_and_each_dye_family_discriminate(self):
+        header = (TOOL.parents[1] / 'bin/vox_material.h').read_text()
+        base = header.split('#define VOX_MATERIAL_VARIANTS', 1)[0]
+        ids = [int(block) for block in re.findall(r'X\(\s*\d+,\s*(\d+)\)', base)]
+        self.assertGreater(len(ids), 48)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'out'
+            result = self.run_tool(path, '--version', '2')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            data = path.read_bytes()
+
+        def pixels(block, meta=0):
+            offset = 4 + (16 * block + meta) * 16
+            return data[offset:offset + 16]
+
+        self.assertEqual(len({pixels(block) for block in ids}), len(ids))
+        for family in (1, 5, 35, 159):
+            upper = {1: 7, 5: 6}.get(family, 16)
+            self.assertEqual(len({pixels(family, meta) for meta in range(upper)}), upper)
+        self.assertNotEqual(pixels(181), pixels(181, 8))
+        shapes = (TOOL.parents[1] / 'bin/vox_render.c').read_text()
+        shape_ids = [int(key) for key in re.findall(r'X\(VD_\w+, VD_\w+, (\d+)\)', shapes)]
+        self.assertGreaterEqual(len(shape_ids), 22)
+        self.assertEqual(len({pixels(block) for block in (*shape_ids, 9, 11)}), len(shape_ids) + 2)
 
     def test_invalid_override_preserves_existing_atlas(self):
         invalid = (

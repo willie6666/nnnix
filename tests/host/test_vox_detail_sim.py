@@ -94,6 +94,58 @@ def fence_target_and_collision(folder):
     assert max(z for _, _, z in path) < 10.2, path
 
 
+def hinges_and_panes(folder):
+    """Checks door/gate state changes and both pane connection directions."""
+    near, far = position_word(8, 5, 10), position_word(8, 5, 12)
+    actions = '650:dy=16 850:+equal 1100:-equal 1250:esc'
+    cases = (
+        ([(8, 5, 10, 107 << 4)], 8.5, near),
+        ([(8, 5, 10, (107 << 4) | 4)], 8.5, far),
+        ([(8, 5, 10, (64 << 4) | 1), (8, 6, 10, (64 << 4) | 8)], 8.5, near),
+        ([(8, 5, 10, (64 << 4) | 5), (8, 6, 10, (64 << 4) | 8)], 8.5, far),
+        ([(8, 5, 10, 102 << 4), (7, 5, 10, 16)], 8.125, near),
+        ([(8, 5, 10, 102 << 4), (9, 5, 10, 16)], 8.125, far),
+        ([(8, 5, 10, 96 << 4)], 8.5, far),
+        ([(8, 5, 10, (96 << 4) | 4)], 8.5, near),
+    )
+    for cells, x, expected in cases:
+        data = scene([*cells, (8, 5, 12, 16)], player_x=x)
+        target = first_target(run(folder, data, actions))
+        assert target == expected, (cells, target, expected)
+
+
+def gate_packets_and_walk(folder):
+    """Checks the wire action, a server-side open update, and player collision."""
+    gate, wall = position_word(8, 5, 10), position_word(8, 5, 12)
+    block = 107 << 4
+    closed = scene([(8, 5, 10, block), (8, 5, 12, 16)])
+    change = packet(0x23, gate + varint(block | 4))
+    actions = '260:dy=16 400:mouse2 900:+equal 1100:-equal 1250:esc'
+    frames = run(folder, (closed, change), actions)
+    click = next(f for f in frames if f.startswith(b'\x08' + gate))
+    assert click[-3] == 8 and click[-2] in (6, 7) and click[-1] in (5, 6), click
+    assert first_target(frames) == wall, first_target(frames)
+
+    actions = '600:+w 1350:-w 1500:esc'
+    for open_gate in (0, 4):
+        data = scene([(8, 4, 10, block | open_gate)])
+        frames = run(folder, data, actions)
+        z = max(unpack_from('>ddd', f, 1)[2] for f in frames if f[0] == 6)
+        assert (z > 11.0 if open_gate else z < 10.2), (open_gate, z)
+
+
+def item_use_packets(folder):
+    """Keeps eating in-air but sends a targeted placement for door items."""
+    block = position_word(8, 5, 10)
+    terrain = scene([(8, 5, 10, 16)])
+    actions = '800:mouse2 1050:esc'
+    for item, expected in ((324, block), (260, bytes([255]) * 8)):
+        held_item = packet(0x2f, pack('>BhHBH', 0, 36, item, 1, 0) + b'\0')
+        frames = run(folder, terrain + held_item, actions)
+        click = next((f for f in frames if f[0] == 8), None)
+        assert click is not None and click[1:9] == expected, (item, click)
+
+
 def slab_walk(folder):
     # Hold forward just long enough to step onto the lower slab, not off it.
     actions = '600:+w 1090:-w 1400:esc'
@@ -133,18 +185,29 @@ def reload_higher_section(folder):
     assert 21.0 in heights and heights[-1] == 21.0, heights
 
 
-def atlas_pixels(folder, block_id=3):
+def unload_drops_near_terrain(folder):
+    """Checks that an unloaded overlapping server column is not still hittable."""
+    data = scene([(8, 5, 10, 16)])
+    unload = packet(0x21, pack('>ii?H', 0, 0, True, 0) + string(b''))
+    frames = run(folder, (data, unload), '850:+equal 1100:-equal 1250:esc')
+    assert first_target(frames) is None, frames
+
+
+def atlas_pixels(folder, block_id=3, meta=None):
+    """Checks that the LCD displays the selected atlas tile, not a fallback."""
     asset = folder / 'usr/share/vox/terrain.vxt'
     asset.parent.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, 'NNNIX_SIM_ROOT': str(folder)}
-    view = scene([(x, y, 11, block_id << 4) for x in range(4, 13) for y in range(4, 10)])
+    word = (block_id << 4) | (meta or 0)
+    view = scene([(x, y, 11, word) for x in range(4, 13) for y in range(4, 10)])
     times = list(range(920, 1011, 10))
     actions = ' '.join(f'{at}:shot' for at in times) + ' 1140:esc'
 
     def dark_pixels(value):
-        atlas = bytearray(4 + 256 * 16)
-        atlas[:4] = b'VXT1'
-        atlas[4 + block_id * 16:4 + (block_id + 1) * 16] = bytes((value,)) * 16
+        atlas = bytearray(4 + 16 * (256 if meta is None else 4096))
+        atlas[:4] = b'VXT1' if meta is None else b'VXT2'
+        index = block_id if meta is None else word
+        atlas[4 + index * 16:4 + (index + 1) * 16] = bytes((value,)) * 16
         asset.write_bytes(atlas)
         run(folder, view, actions, env=env)
         count = 0
@@ -158,7 +221,7 @@ def atlas_pixels(folder, block_id=3):
     dark = dark_pixels(255)
     light = dark_pixels(0)
     assert dark > light + 100, (dark, light)
-    asset.write_bytes(b'VXT1')  # Truncated file falls back without a crash.
+    asset.write_bytes(b'VXT1' if meta is None else b'VXT2')  # Truncated file falls back without a crash.
     run(folder, view, '800:shot 900:esc', env=env)
     assert (folder / '000800.pbm').stat().st_size > 8192
 
@@ -171,9 +234,16 @@ if __name__ == '__main__':
         stairs_targets(folder)
         outer_corner_target(folder)
         fence_target_and_collision(folder)
+        hinges_and_panes(folder)
+        gate_packets_and_walk(folder)
+        item_use_packets(folder)
         slab_walk(folder)
         reload_from_flash(folder)
         reload_higher_section(folder)
+        unload_drops_near_terrain(folder)
         atlas_pixels(folder)
         atlas_pixels(folder, 45)  # bricks: demand-loaded, not a warm tile.
-    print('test_vox_detail_sim: slabs, straight/outer-corner stairs, fences, collision, live update, Flash reload and atlas passed')
+        atlas_pixels(folder, 85)  # canonical texture for non-full fence geometry.
+        atlas_pixels(folder, 11)  # independent lava texture rather than water.
+        atlas_pixels(folder, 35, 11)  # VXT2 blue wool, not the base block tile.
+    print('test_vox_detail_sim: slabs, straight/outer-corner stairs, fences, hinges, panes, collision, live update, Flash reload and atlas passed')

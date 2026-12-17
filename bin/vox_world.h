@@ -68,11 +68,19 @@ void vw_blocks(struct vw *w, int32_t cx, int32_t cz, unsigned sy, unsigned index
 #ifdef VOX_DETAIL
 enum { VD_STONE = 1, VD_DIRT, VD_PLANK, VD_LOG };
 enum {
-    VD_SLAB = 64, VD_UPPER, VD_STAIR,
-    VD_FENCE_WOOD = VD_STAIR + 8, VD_FENCE_NETHER, VD_GATE, VD_OPAQUE
+    VD_SLAB = 160, VD_UPPER, VD_STAIR,
+    VD_FENCE_WOOD = VD_STAIR + 8, VD_FENCE_NETHER, VD_PANE, VD_TINT_PANE, VD_BARS,
+    VD_GATE,                              /* 4: axis, open */
+    VD_DOOR = VD_GATE + 4,                /* 8 lower states, 2 upper hinges */
+    VD_TRAP = VD_DOOR + 10,               /* 16 metadata values */
+    VD_SNOW = VD_TRAP + 16,               /* 8 layer counts */
+    VD_CARPET = VD_SNOW + 8, VD_RAIL, VD_PLATE, VD_LILY, VD_CROP,
+    VD_BED, VD_SENSOR, VD_CHEST, VD_CACTUS,
+    VD_CAKE, VD_LADDER = VD_CAKE + 7, VD_OPAQUE = VD_LADDER + 4
 };
 static inline int vw_is_fence(unsigned d) { return d == VD_FENCE_WOOD || d == VD_FENCE_NETHER; }
-static inline int vw_is_shape(unsigned d) { return d >= VD_SLAB && d <= VD_FENCE_NETHER; }
+static inline int vw_is_gate(unsigned d) { return d >= VD_GATE && d < VD_DOOR; }
+static inline int vw_is_shape(unsigned d) { return d >= VD_SLAB && d < VD_OPAQUE; }
 unsigned vw_detail_at(const struct vw *w, int32_t x, int32_t y, int32_t z);
 void vw_detail_put(struct vw *w, int32_t x, int32_t y, int32_t z, unsigned word);
 unsigned vw_detail_code(unsigned word);
@@ -82,9 +90,11 @@ void vw_detail_clear(struct vw *w, int32_t cx, int32_t cz);
 unsigned vw_shape(unsigned detail);      /* unjoined 2×2×2 occupancy; bit = x + 2*z + 4*y */
 unsigned vw_stair_shape_at(const struct vw *w, int32_t x, int32_t y, int32_t z, unsigned d);
 unsigned vw_fence_links(const struct vw *w, int32_t x, int32_t y, int32_t z, unsigned d);
-/* Fence solid spans in X/Z sixteenths; one per horizontal axis (0 X, 1 Z).
- * Minecraft movement uses the two spans from floor up to 1.5 blocks. */
-void vw_fence_span(unsigned links, unsigned axis, unsigned *lo, unsigned *hi);
+/* A non-stair shape resolved from its cell and neighbours, then enumerated
+ * as boxes in sixteenths. Collision boxes may reach Y=24. */
+struct vw_box { uint8_t lo[3], hi[3]; };
+unsigned vw_special_state(const struct vw *w, int32_t x, int32_t y, int32_t z, unsigned d);
+int vw_special_box(unsigned state, unsigned index, int collision, struct vw_box *box);
 unsigned vw_step_word(unsigned word);
 #endif
 

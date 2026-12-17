@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Build a VXT1 atlas with original 8x8 tiles and optional JSON overrides."""
+"""Build a VXT1/VXT2 atlas with original 8x8 tiles and optional JSON overrides."""
 
 import argparse
 import json
@@ -19,7 +19,7 @@ def pack(rows):
 
 
 def tile(pixel):
-    return tuple(''.join(str(pixel(x, y)) for x in range(8)) for y in range(8))
+    return tuple(''.join(str(int(pixel(x, y))) for x in range(8)) for y in range(8))
 
 
 def noise(x, y):
@@ -108,9 +108,113 @@ def starter():
         173: tile(lambda x, y: 2 if noise(x, y) < 3 else 3),
         179: tile(lambda x, y: 1 if y % 4 == 0 else 2 if x % 4 == 0 and y % 4 == 2 else 0),
     }
+    more.update({
+        20: tile(lambda x, y: 2 if x in (0, 7) or y in (0, 7) else int(x + y in (5, 8))),
+        23: tile(lambda x, y: 3 if 2 <= x <= 5 and 2 <= y <= 5 else 1 if y <= 1 or x == 0 else 2),
+        25: tile(lambda x, y: 3 if not (x % 3 and y % 3) else 1 + (y % 2)),
+        43: tile(lambda x, y: 1 if y in (0, 4) else 2 if y in (3, 7) else int(noise(x, y) < 10)),
+        58: tile(lambda x, y: 1 if x in (0, 7) or y in (0, 7) else 3 if x % 3 == y % 3 == 0 else 2),
+        61: tile(lambda x, y: 3 if (x in range(2, 6) and y in (2, 5, 6)) else 1 if noise(x, y) < 4 else 2),
+        62: tile(lambda x, y: (y == 5 and x % 2) if (x in range(2, 6) and y in (2, 5, 6)) else 2),
+        74: tile(lambda x, y: mineral(y + 1, x + 2, 0)),
+        79: tile(lambda x, y: 1 if (x - y) % 7 == 0 or x + y == 4 else 0),
+        84: tile(lambda x, y: 3 if 2 <= x <= 5 and y == 2 else 2 if x in (0, 7) else 1),
+        91: tile(lambda x, y: 0 if 2 <= y <= 3 and x in (2, 5) or y == 5 and 2 <= x <= 5 else 2),
+        95: tile(lambda x, y: 3 if x in (0, 7) or y in (0, 7) else 1 + int(x + y in (5, 8))),
+        97: tile(lambda x, y: 0 if x == y and 2 <= x <= 5 else 1 if noise(x, y) < 15 else 2),
+        99: tile(lambda x, y: 2 if x % 4 == 0 and y % 4 == 0 else 1),
+        100: tile(lambda x, y: 0 if x % 4 in (0, 1) and y % 4 in (0, 1) else 3),
+        123: tile(lambda x, y: 3 if (x in (0, 7) or y in (0, 7)) else 1 + (noise(x, y) < 12)),
+        124: tile(lambda x, y: 1 if x in (0, 7) or y in (0, 7) else int(noise(x, y) < 6)),
+        125: tile(lambda x, y: 3 if y in (0, 4) else 2 if (x + y // 2) % 7 == 0 else 1),
+        137: tile(lambda x, y: 3 if x in (0, 7) or y in (0, 7) else 0 if x == y or x + y == 7 else 1),
+        153: tile(lambda x, y: 0 if noise(x, y) < 9 else 3),
+        158: tile(lambda x, y: 3 if x in (3, 4) and y in (2, 3) else 2 if y % 4 else 1),
+        161: tile(lambda x, y: 3 if noise(y, x) < 9 else 2 if noise(x, y) < 12 else 1),
+        165: tile(lambda x, y: 2 if x in (0, 7) or y in (0, 7) else int(noise(x, y) < 5)),
+        170: tile(lambda x, y: 3 if y in (2, 5) else 1 if (x + (y & 1)) % 3 == 0 else 0),
+        174: tile(lambda x, y: 2 if (x + y) % 6 == 0 else int(noise(x, y) < 12)),
+        181: tile(lambda x, y: 2 if y in (0, 4) else 1 if y in (1, 5) else 0),
+    })
+    # Representative shapes have separate tiles, used across their
+    # orientations/variants. Alpha and precise face models are not in VXT.
+    more.update({
+        9: tile(lambda x, y: 0 if (x + 2 * y) % 7 < 3 else 1 if y % 2 else 2),
+        11: tile(lambda x, y: 3 if (x + y) % 5 < 2 else 1 + (noise(y, x) < 7)),
+        26: tile(lambda x, y: 0 if x < 3 else 3 if y in (0, 7) else 2),
+        44: tile(lambda x, y: 3 if y % 4 == 3 else 1 + (noise(x, y) < 14)),
+        53: tile(lambda x, y: 2 if y in (1, 4, 7) or (x + y // 2) % 8 == 0 else 1),
+        54: tile(lambda x, y: 0 if x in (3, 4) and y in (3, 4) else 3 if y in (0, 3, 7) else 1),
+        59: tile(lambda x, y: 1 if (x + (7 - y) // 3) % 3 == 0 or y < 2 and x % 2 else 2),
+        64: tile(lambda x, y: 0 if x == 6 and y == 4 else 3 if x in (0, 7) or y in (0, 4, 7) else 1),
+        65: tile(lambda x, y: 3 if x in (1, 6) else 2 if y in (1, 5) else 1),
+        66: tile(lambda x, y: 0 if x in (2, 5) else 3 if y % 3 == 0 else 2),
+        70: tile(lambda x, y: 2 if x in (0, 7) or y in (0, 7) else 1 + (noise(x, y) < 3)),
+        78: tile(lambda x, y: 1 if x in (0, 7) and y in (0, 7) else 0),
+        81: tile(lambda x, y: 3 if x % 4 == 0 else 0 if (x + y) % 7 == 0 else 1),
+        85: tile(lambda x, y: 3 if x in (0, 7) else 2 if y % 4 == 1 else 1),
+        92: tile(lambda x, y: 3 if y < 2 and x % 3 == 1 else 0 if y < 4 else 1 + int(y == 7)),
+        96: tile(lambda x, y: 3 if x in (0, 4, 7) or y in (0, 4, 7) else 1),
+        101: tile(lambda x, y: 3 if x % 3 == 0 else 0 if x % 3 == 1 else 1),
+        102: tile(lambda x, y: 2 if y in (0, 7) else int(x + y in (5, 8))),
+        107: tile(lambda x, y: 3 if y in (1, 6) or x in (0, 7) else 0 if x == 4 and y == 4 else 1),
+        111: tile(lambda x, y: 3 if x == y or x in (0, 7) or y in (0, 7) else 1),
+        113: tile(lambda x, y: 2 if x in (1, 2) or y in (2, 6) else 3),
+        151: tile(lambda x, y: (x + y) % 2 + int(x in (0, 7) or y in (0, 7))),
+        160: tile(lambda x, y: 3 if y in (0, 7) else 1 + int(x + y in (5, 8))),
+        171: tile(lambda x, y: 1 + ((x ^ y) & 1) + int(noise(x, y) == 0)),
+    })
     for block_id, rows in more.items():
         tiles[block_id] = pack(rows)
     return tiles
+
+
+def starter_variants():
+    """Selected state families; the rest inherit their block's base tile."""
+    variants = {}
+
+    def series(block, count, pixel):
+        for state in range(1, count + 1):
+            variants[(block, state)] = pack(tile(lambda x, y: pixel(x, y, state)))
+
+    def pigment(x, y, meta, clay=False):
+        # Dye colors have similar luminance on this LCD. Within adjacent
+        # shades, give each color a different sparse stitch/grain pattern.
+        shade = (0, 1, 1, 1, 0, 1, 1, 3, 1, 2, 2, 2, 2, 2, 2, 3)[meta]
+        n = noise(x + (meta & 3), y + (meta >> 2)) if clay else (x * (2 * meta + 1) + y * (3 * meta + 5)) % 19
+        if n >= (5 if clay else 6):
+            return shade
+        return shade + 1 if shade < 3 else 2
+
+    def wood(x, y, meta):
+        seam = 2 + (meta & 1)
+        return 3 if y % (4 - (meta == 3)) == seam or (x + (y // 3) * meta) % 8 == 0 else (
+            0 if meta in (2, 3) else 2 if meta == 5 else 1)
+
+    def brick(x, y, meta):
+        if y % 4 == 0 or (x + 4 * (y // 4)) % 8 == 0:
+            return 0
+        return 1 + (noise(x + meta, y) < 6 + 3 * meta) + (meta == 2)
+
+    series(1, 6, lambda x, y, m: (m >= 3) + (m < 5) +
+           ((noise(x + m, y) < 3 * m) - (m in (3, 5))))
+    series(3, 2, lambda x, y, m: 1 + ((x + (2 + m) * y) % 7 < m + 2) + (noise(x, y) < 4))
+    series(5, 5, wood)
+    series(12, 1, lambda x, y, m: 1 + (noise(x + 1, y) < 5))
+    series(17, 3, lambda x, y, m: 3 if (x + (y == 4)) % (m + 2) == 0 else int(m != 2) + (m == 3))
+    series(19, 1, lambda x, y, m: 3 if (x + 2 * y) % 4 == 0 else 1 + int(noise(x, y) > 9))
+    series(24, 2, lambda x, y, m: 2 if x in (0, 7) and m == 1 else int(y in (0, 7) or m == 2 and x == y))
+    series(35, 15, pigment)
+    series(43, 7, lambda x, y, m: 3 if y % 4 == 0 else (m + x + 2 * y) % 3 if x == m else 1 + (noise(x + m, y) > 10))
+    series(98, 3, brick)
+    series(125, 5, wood)
+    series(155, 2, lambda x, y, m: int(x % 3 == 1) if m == 2 else 2 if x in (1, 6) or y in (1, 6) else 0)
+    series(159, 15, lambda x, y, m: pigment(x, y, m, clay=True))
+    series(162, 1, lambda x, y, m: 3 if x in (2, 6) else 2 - (x in (1, 4)))
+    series(168, 2, lambda x, y, m: 3 if x % (6 - m) == 0 or y % 4 == 0 else 1 + (noise(x + m, y) < 8))
+    series(179, 2, lambda x, y, m: 2 if x in (0, 7) or y % (m + 2) == 0 else 1)
+    variants[(181, 8)] = pack(tile(lambda x, y: 1 + (noise(x, y) < 8)))
+    return variants
 
 
 def unique_object(pairs):
@@ -122,33 +226,57 @@ def unique_object(pairs):
     return obj
 
 
-def build(overrides=None):
+def decimal(field, maximum):
+    if not field.isascii() or not field.isdecimal() or len(field) > 3:
+        raise ValueError(f'invalid decimal field {field!r}')
+    value = int(field)
+    if value > maximum or str(value) != field:
+        raise ValueError(f'invalid decimal field {field!r}')
+    return value
+
+
+def build(overrides=None, version=1):
+    if version not in (1, 2):
+        raise ValueError('atlas version must be 1 or 2')
     tiles = starter()
+    base_overrides, exact_overrides = {}, {}
     if overrides is not None:
         obj = json.loads(overrides, object_pairs_hook=unique_object)
         if not isinstance(obj, dict):
             raise ValueError('expected an object mapping block IDs to tiles')
         for key, rows in obj.items():
-            if not key.isascii() or not key.isdecimal() or len(key) > 3:
-                raise ValueError(f'invalid block ID {key!r}')
-            block_id = int(key)
-            if not 0 <= block_id <= 255 or str(block_id) != key:
-                raise ValueError(f'invalid block ID {key!r}')
             try:
-                tiles[block_id] = pack(rows)
+                first, separator, last = key.partition(':')
+                block = decimal(first, 255)
+                if separator:
+                    if version != 2:
+                        raise ValueError('metadata keys require --version 2')
+                    exact_overrides[(block, decimal(last, 15))] = pack(rows)
+                else:
+                    base_overrides[block] = pack(rows)
             except ValueError as exc:
-                raise ValueError(f'block {block_id}: {exc}') from exc
-    return b'VXT1' + b''.join(tiles)
+                raise ValueError(f'block {key!r}: {exc}') from exc
+    if version == 1:
+        return b'VXT1' + b''.join(base_overrides.get(block, value)
+                                  for block, value in enumerate(tiles))
+
+    states = starter_variants()
+    return b'VXT2' + b''.join(exact_overrides.get(
+        (block, meta), base_overrides.get(block, states.get((block, meta), value)))
+        for block, value in enumerate(tiles) for meta in range(16))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--version', type=int, choices=(1, 2), default=1,
+                        help='1: block ID (default), 2: ID and metadata')
     parser.add_argument('--overrides', type=Path,
-                        help='JSON object mapping decimal block IDs to eight 0..3 rows')
+                        help='JSON object mapping ID or VXT2 ID:meta keys to eight 0..3 rows')
     args = parser.parse_args()
     try:
-        atlas = build(args.overrides.read_text(encoding='utf-8') if args.overrides else None)
+        atlas = build(args.overrides.read_text(encoding='utf-8') if args.overrides else None,
+                      args.version)
         args.output.write_bytes(atlas)
     except (OSError, ValueError) as exc:
         parser.exit(1, f'{parser.prog}: {exc}\n')

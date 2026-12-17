@@ -444,6 +444,8 @@ static void on_event(void *ctx, const struct vp_event *e)
     case VP_UNLOAD:
 #ifdef VOX_DETAIL
         vw_detail_clear(&world, v[0], v[1]);
+        vw_column(&world, v[0], v[1], 1);
+        if (v[0] == me.pos[0] >> 16 && v[1] == me.pos[2] >> 16) me.ground = 0;
 #endif
         vs_unload(v[0], v[1]); break;
     case VP_BLOCK:
@@ -485,20 +487,18 @@ static void on_blocks(void *ctx, int32_t cx, int32_t cz, unsigned sy, unsigned i
 static const struct vp_sink sink = { on_event, on_blocks, 0 };
 
 #ifdef VOX_DETAIL
-/* Fences have a 1.5-block collision height and two thin horizontal
- * spans joined in the middle, even where there's a gap between rails. */
+/* Decorative gaps don't cut the solid collision span of a fence/gate.
+ * Thin models share catalogue boxes with the ray renderer. */
 __attribute__((noinline))
-static int blocks_fence(const int32_t p[3], int32_t x, int32_t y, int32_t z, unsigned d)
+static int blocks_special(const int32_t p[3], int32_t x, int32_t y, int32_t z, unsigned d)
 {
-    if (p[1] >= y * 4096 + 6144) return 0;
-    unsigned links = vw_fence_links(&world, x, y, z, d);
-    int32_t v[2] = { p[0] - x * 4096, p[2] - z * 4096 };
-    for (unsigned a = 0; a < 2; ++a) {
-        unsigned lo, hi;
-        vw_fence_span(links, a, &lo, &hi);
-        if (v[a] + HALF > (int32_t)lo * 256 && v[a] - HALF < (int32_t)hi * 256 &&
-            v[a ^ 1] + HALF > 1536 && v[a ^ 1] - HALF < 2560) return 1;
-    }
+    unsigned state = vw_special_state(&world, x, y, z, d);
+    int32_t px = p[0] - x * 4096, py = p[1] - y * 4096, pz = p[2] - z * 4096;
+    struct vw_box b;
+    for (unsigned i = 0; vw_special_box(state, i, 1, &b); ++i)
+        if (b.hi[0] > b.lo[0] && px + HALF > b.lo[0] * 256 && px - HALF < b.hi[0] * 256 &&
+            py + HEIGHT > b.lo[1] * 256 && py < b.hi[1] * 256 &&
+            pz + HALF > b.lo[2] * 256 && pz - HALF < b.hi[2] * 256) return 1;
     return 0;
 }
 
@@ -506,7 +506,7 @@ static int blocks_fence(const int32_t p[3], int32_t x, int32_t y, int32_t z, uns
 __attribute__((noinline))
 static int blocks_shape(const int32_t p[3], int32_t x, int32_t y, int32_t z, unsigned d)
 {
-    if (vw_is_fence(d)) return blocks_fence(p, x, y, z, d);
+    if (d >= VD_FENCE_WOOD) return blocks_special(p, x, y, z, d);
     unsigned mask = vw_stair_shape_at(&world, x, y, z, d);
     int32_t center[3] = { x * 4096 + 2048, y * 4096 + 2048, z * 4096 + 2048 };
     for (unsigned o = 0; o < 8; ++o, mask >>= 1) {
@@ -533,17 +533,16 @@ static int blocked(const int32_t p[3])
 #ifdef VOX_DETAIL
                 unsigned d = vw_detail_at(&world, x, y, z);
                 if (y < floor) {
-                    if (vw_is_fence(d) && blocks_fence(p, x, y, z, d)) return 1;
+                    if ((vw_is_fence(d) || vw_is_gate(d)) && blocks_special(p, x, y, z, d)) return 1;
+                    continue;
+                }
+                if (vw_is_shape(d)) {
+                    if (blocks_shape(p, x, y, z, d)) return 1;
                     continue;
                 }
 #endif
                 unsigned c = vw_get(&world, x, y, z);
-                if (c == VW_DARK || c == VW_LIGHT) {
-#ifdef VOX_DETAIL
-                    if (vw_is_shape(d) && !blocks_shape(p, x, y, z, d)) continue;
-#endif
-                    return 1;
-                }
+                if (c == VW_DARK || c == VW_LIGHT) return 1;
             }
     return 0;
 }
@@ -633,14 +632,33 @@ __attribute__((noinline)) static void tick(unsigned held)
 }
 
 /* The block under the crosshair, within reach. */
-static int aim(struct vw_hit *h)
+static int aim(struct vw_hit *h
+#ifdef VOX_DETAIL
+               , unsigned *cursor
+#endif
+)
 {
     int32_t eye[3] = { me.pos[0], me.pos[1] + EYE, me.pos[2] };
     struct vw_ray r;
     vr_look(me.yaw, me.pitch, r.d);
     for (int a = 0; a < 3; ++a) r.inv[a] = vw_inv(r.d[a]);
     r.tmax = 5 << 12;
+#ifdef VOX_DETAIL
+    if (!vw_cast(&world, eye, &r, h)) return 0;
+    if (cursor) {
+        unsigned packed = 0;
+        for (unsigned a = 0; a < 3; ++a) {
+            /* Protocol 47 expects local hit coordinates in sixteenths,
+             * important for placing an upper/lower slab or a stair. */
+            int32_t local = ((eye[a] - h->b[a] * 4096 + (h->t * r.d[a] >> 12)) >> 8);
+            packed = packed << 8 | (unsigned)(local < 0 ? 0 : local > 15 ? 15 : local);
+        }
+        *cursor = packed;
+    }
+    return 1;
+#else
     return vw_cast(&world, eye, &r, h);
+#endif
 }
 
 static void dig_packet(unsigned action)
@@ -665,12 +683,33 @@ static void dig(unsigned action)
     }
 }
 
+#ifdef VOX_DETAIL
+static int use_in_air(unsigned id)
+{
+    /* Item IDs >= 256 are not necessarily food/tools used in air. These
+     * Java 1.8 items need the precise position and face of the block. */
+    static const uint16_t target[] = {
+        259, 287, 290, 291, 292, 293, 294, 295, 321, 323, 324, 328, 330, 331,
+        338, 342, 343, 351, 354, 355, 356, 361, 362, 372, 383, 385, 389, 390,
+        391, 392, 397, 404, 407, 408, 416, 422, 425, 427, 428, 429, 430, 431,
+    };
+    if (id < 256) return 0;
+    for (unsigned i = 0; i < sizeof target / sizeof *target; ++i)
+        if (target[i] == id) return 0;
+    return 1;
+}
+#endif
+
 __attribute__((noinline)) static void use(unsigned pressed, unsigned held, uint32_t now)
 {
     struct vw_hit h;
     if (ui.dug && (!(held & DIG) || ui.page || !ui.hp || ui.mode == 1)) dig(1);
     if (!(((pressed | held) & DIG) || (pressed & PLACE))) return;
+#ifdef VOX_DETAIL
+    if ((pressed & PLACE) && hand()->n && use_in_air(item_id(hand()))) {
+#else
     if ((pressed & PLACE) && item_id(hand()) >= 256 && hand()->n) {
+#endif
         begin(8);                        /* use in air, e.g. eat */
         for (int i = 0; i < 9; ++i) put(255);
         put_item(hand());
@@ -678,7 +717,12 @@ __attribute__((noinline)) static void use(unsigned pressed, unsigned held, uint3
         send();
         return;
     }
+#ifdef VOX_DETAIL
+    unsigned cursor = 0x080808;
+    if (!aim(&h, pressed & PLACE ? &cursor : 0)) { if (ui.dug) dig(1); return; }
+#else
     if (!aim(&h)) { if (ui.dug) dig(1); return; }
+#endif
     unsigned face = (h.axis == 1 ? 0u : h.axis == 2 ? 2u : 4u) + (h.step < 0);   /* the side hit, as the server numbers it */
     if ((pressed | held) & DIG) {
         if (ui.dug && memcmp(h.b, ui.block, sizeof ui.block)) dig(1);
@@ -693,7 +737,11 @@ __attribute__((noinline)) static void use(unsigned pressed, unsigned held, uint3
         put_position(h.b);
         put(face);
         put_item(hand());
+#ifdef VOX_DETAIL
+        put_be(cursor, 3);
+#else
         put_be(0x080808, 3);
+#endif
         send();
     }
 }
@@ -1514,9 +1562,11 @@ closed:;
 #ifdef VOX_DETAIL
 static const char atlas_path[] = "/usr/share/vox/terrain.vxt";
 
-static int read_tile(int fd, unsigned slot, unsigned code)
+static int read_tile(int fd, unsigned slot, unsigned code, unsigned version)
 {
-    int off = 4 + (int)vr_material_id(code) * VR_ATLAS_BYTES;
+    unsigned word = code < VR_ATLAS_SHAPES ? vr_material_word(code) :
+                    vr_atlas_shape_id(code) << 4;
+    int off = 4 + (int)(version == 2 ? word : word >> 4) * VR_ATLAS_BYTES;
     if (sys_lseek(fd, off, SEEK_SET) != off || sys_read(fd, rx, VR_ATLAS_BYTES) != VR_ATLAS_BYTES) return 0;
     vr_atlas_store(slot, code, rx);
     return 1;
@@ -1527,9 +1577,13 @@ static void read_atlas(void)
     vr_atlas_reset();
     int fd = sys_open(atlas_path, O_RDONLY);
     if (fd < 0) return;
-    int ok = sys_read(fd, rx, 4) == 4 && !memcmp(rx, "VXT1", 4) && sys_lseek(fd, 0, SEEK_END) == 4100;
-    for (unsigned i = 0; i < VR_ATLAS_WARM && ok; ++i) ok = read_tile(fd, i, i + 1);
-    if (!sys_close(fd)) vr_atlas_ok = (uint8_t)ok;
+    unsigned version = 0;
+    if (sys_read(fd, rx, 4) == 4 && !memcmp(rx, "VXT", 3) && (rx[3] == '1' || rx[3] == '2'))
+        version = rx[3] - '0';
+    int size = version == 2 ? 65540 : 4100;
+    int ok = version && sys_lseek(fd, 0, SEEK_END) == size;
+    for (unsigned i = 0; i < VR_ATLAS_WARM && ok; ++i) ok = read_tile(fd, i, i + 1, version);
+    if (!sys_close(fd) && ok) vr_atlas_ok = (uint8_t)version;
 }
 
 /* Service a ray's request after drawing, never from the ray itself. */
@@ -1544,7 +1598,7 @@ static void update_atlas(void)
         if (fd != SYS_EMFILE && fd != SYS_ENOMEM) vr_atlas_ok = 0;
         return;
     }
-    int ok = read_tile(fd, slot, code);
+    int ok = read_tile(fd, slot, code, vr_atlas_ok);
     if (sys_close(fd) || !ok) vr_atlas_ok = 0;
 }
 #endif

@@ -209,9 +209,10 @@ def install_help(ns, host, files):
 
 def read_vox_atlas(path):
     with path.open('rb') as stream:
-        data = stream.read(4101)
-    if len(data) != 4100 or not data.startswith(b'VXT1'):
-        raise RuntimeError(f'{path}: expected a 4100-byte VXT1 atlas')
+        data = stream.read(65541)
+    sizes = {b'VXT1': 4100, b'VXT2': 65540}
+    if len(data) != sizes.get(data[:4], -1):
+        raise RuntimeError(f'{path}: expected a complete VXT1 or VXT2 atlas')
     return data
 
 

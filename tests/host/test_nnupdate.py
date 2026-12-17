@@ -203,6 +203,13 @@ class Update(unittest.TestCase):
         self.assertEqual(installed.read_bytes(), b'previous file')
         self.assertEqual(list(self.board.path('/home').iterdir()), [])
         self.assertTrue(all(name.startswith('/home/.vox-atlas-') for name, _ in self.board.puts))
+        v2 = b'VXT2' + bytes(range(256)) * 256
+        with self.target():
+            atlas.write_bytes(v2[:-1])
+            self.assertEqual(self.run_cli('--vox-atlas', atlas), 1)
+            atlas.write_bytes(v2)
+            self.assertEqual(self.run_cli('--vox-atlas', atlas), 0, self.log.getvalue())
+        self.assertEqual(installed.read_bytes(), v2)
 
     def test_preflight_never_connects_for_invalid_local_inputs(self):
         with patch.object(nnupdate, 'Telnet') as telnet, patch.object(nnupdate, 'put') as put:

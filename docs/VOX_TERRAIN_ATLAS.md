@@ -1,9 +1,10 @@
-# Vox terrain atlas (VXT1)
+# Vox terrain atlases (VXT1 and VXT2)
 
 Build a starter atlas:
 
 ```sh
 python3 tools/mkvoxt.py terrain.vxt
+python3 tools/mkvoxt.py terrain.vxt --version 2
 ```
 
 The starter tiles are original drawings, not Minecraft assets. The compiler
@@ -20,8 +21,12 @@ python3 tools/nnupdate.py --host BOARD_IP --vox-atlas terrain.vxt
 
 This verifies the transferred bytes and does not flash or reboot the board.
 The original `vox` does not read the atlas. The experimental `voxdetail`
-client recognizes [48 full-cube block IDs](../bin/vox_material.h), including
-bricks, wool, ores, bookshelves, quartz and both log IDs. It keeps four
+client recognizes [75 block IDs and 73 additional visual states](../bin/vox_material.h),
+including wood, colored wool, stained clay, ores, bookshelves and quartz.
+It also assigns representative tiles to 22 non-full model families
+(such as fences, doors and panes) and distinguishes water from lava.
+VXT1 uses a single tile per supported ID; VXT2 can vary the tile by
+metadata. Neither format changes collision or adds alpha blending. It keeps four
 common tiles in RAM and fills up to four more slots on demand, at most one
 tile after a frame's rays have finished. If more than four other materials
 are visible, some use built-in shading until a slot frees up. Without a
@@ -29,7 +34,11 @@ valid atlas the built-in textures still work. Relaunch after replacing an
 atlas file.
 
 Supply `--overrides tiles.json` to replace individual tiles. Keys are
-decimal Minecraft Java 1.8 block IDs (0–255), without leading zeros. A tile
+decimal Minecraft Java 1.8 block IDs (0–255), without leading zeros.
+With VXT2, a key like `"35:11"` may also override one exact metadata state
+(blue wool). The exact state wins over an ID-only entry. The renderer
+normalizes metadata it does not use visually; the catalogue above lists
+which states can select different tiles. A tile
 is eight rows, each eight characters. The four shades are `0` (white)
 through `3` (black). For example, this replaces only block 5 (planks):
 
@@ -48,18 +57,35 @@ through `3` (black). For example, this replaces only block 5 (planks):
 }
 ```
 
+### Import from a local resource pack
+
+The optional importer needs Pillow; the standalone procedural atlas generator
+does not. Use a local ZIP or client JAR you have permission to use:
+
+```sh
+python3 tools/voxresource.py my-pack.zip tiles.json --base path/to/1.8.8.jar
+python3 tools/mkvoxt.py terrain.vxt --version 2 --overrides tiles.json
+```
+
+The importer samples one representative 1.8 texture per mapped ID and state;
+it prefers the pack over the optional base JAR and takes the first frame
+of animated strips. PNGs are downsampled to four shades; transparent pixels
+are composited onto white, not rendered with alpha. Unmapped or absent
+textures retain the starter atlas. `--map` adds custom ID or ID:meta to PNG
+name mappings; `--base-only` produces non-metadata keys for VXT1. No
+Minecraft art is included in the repository.
+
 ## Binary format
 
-An atlas is exactly 4,100 bytes: ASCII `VXT1`, then 256 tiles in ascending
-block ID order. Tile `id` starts at byte offset `4 + 16 * id`. A tile
-contains eight little-endian 16-bit row words, top row first; its leftmost
-pixel occupies bits 0–1 of each row. For instance `01230123` is stored as
-the two bytes `e4 e4`.
+- **VXT1:** 4,100 bytes. ASCII `VXT1`, then 256 tiles in ascending block-ID
+  order. Tile `id` starts at `4 + 16 * id`.
+- **VXT2:** 65,540 bytes. ASCII `VXT2`, then 4,096 tiles in
+  `(id << 4) | meta` order. Tile `word` starts at `4 + 16 * word`.
 
-There is one tile per numeric block ID. VXT1 does not describe transparency,
-separate face textures, or per-metadata texture selection. It also does not
-describe the shape of the block: geometry and collision are separate from
-the atlas.
+A tile is eight little-endian 16-bit row words, top row first. The leftmost
+pixel occupies bits 0–1 of each row. For instance `01230123` is stored as
+the two bytes `e4 e4`. Neither format describes per-face, animated, or
+transparent materials: geometry and collision are separate.
 
 ## Run the experiment
 
@@ -90,10 +116,16 @@ alongside the unchanged 2-bit terrain. Slab halves and inner and outer
 stair corners use the same occupied half-blocks for aiming and movement.
 Wood and Nether-brick fences have visible posts and rails, use neighbor
 data to connect, and are 1.5 blocks high for collisions. Wood and Nether
-fences do not connect to one another. Gates connect to fences but still
-use the original simplified model and interaction. Outside the detailed window, or without neighbor or source data, rendering falls back
-to simpler geometry. Transparent models and exact per-metadata textures
-are not in this experiment.
+fences do not connect to one another. Doors, trapdoors and gates use the
+server's open/closed state; panes and bars use neighboring connections.
+Layered snow, carpet, pressure plates and rails are drawn as thin
+surfaces; beds, single chests, cacti, cake bites, daylight sensors,
+lily pads, crops and ladders have simple silhouettes. Block-use packets
+carry the aimed point in sixteenths instead of a fixed midpoint; door
+items use targeted placement while food can still be used in air.
+Outside the detailed window, or without neighbor data, rendering falls
+back to simpler geometry. There is no glass alpha blending, rail slope
+physics, ladder climbing or double-chest join rendering.
 
 The experimental client uses a separate disposable column cache at
 `/home/.vox-detail`. It backfills the detail window in small reads outside

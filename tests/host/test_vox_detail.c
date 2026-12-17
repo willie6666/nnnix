@@ -26,6 +26,84 @@ static int cast(const int32_t eye[3], int a, int sign, struct vw_hit *h)
     return vw_cast(&w, eye, &r, h);
 }
 
+static void test_thin_blocks(void)
+{
+    const int32_t eye[] = { 2048, 5 * 4096 + 1792, -2048 };
+    const int32_t upper[] = { 2048, 6 * 4096 + 1792, -2048 };
+    struct vw_hit h;
+    struct vw_box b;
+    unsigned state;
+
+    reset();
+    blocks(0, 5, 0, 64u << 4 | 1);
+    blocks(0, 6, 0, 64u << 4 | 8);
+    assert(cast(eye, 2, 1, &h) && h.b[1] == 5 && h.b[2] == 0);
+    assert(cast(upper, 2, 1, &h) && h.b[1] == 6 && h.b[2] == 0);
+    blocks(0, 5, 0, 64u << 4 | 5);         /* open door uses the upper hinge */
+    assert(!cast(eye, 2, 1, &h) && !cast(upper, 2, 1, &h));
+    state = vw_special_state(&w, 0, 5, 0, VD_DOOR + 5);
+    assert(vw_special_box(state, 0, 1, &b) && b.lo[0] == 13 && b.hi[0] == 16);
+    blocks(0, 6, 0, 64u << 4 | 9);         /* other hinge rotates to opposite X wall */
+    state = vw_special_state(&w, 0, 5, 0, VD_DOOR + 5);
+    assert(vw_special_box(state, 0, 1, &b) && b.lo[0] == 0 && b.hi[0] == 3);
+    blocks(0, 6, 0, 0);                    /* without hinge, no spurious open passage */
+    assert(cast(eye, 2, 1, &h));
+
+    reset();
+    blocks(0, 5, 0, 107u << 4);
+    assert(cast(eye, 2, 1, &h) && h.b[2] == 0);
+    assert(vw_special_box(VD_GATE, 0, 1, &b) && b.hi[1] == 24 && b.hi[0] == 16);
+    blocks(0, 5, 0, 107u << 4 | 4);
+    assert(!cast(eye, 2, 1, &h));          /* walk/aim through middle of open gate */
+    assert(!vw_special_box(VD_GATE + 2, 0, 1, &b));
+
+    reset();
+    blocks(0, 5, 0, 102u << 4);
+    const int32_t left[] = { 512, 5 * 4096 + 1792, -2048 };
+    blocks(1, 5, 0, 1u << 4);              /* draw only the east arm */
+    assert(vw_fence_links(&w, 0, 5, 0, VD_PANE) == 1);
+    assert(!cast(left, 2, 1, &h));
+    blocks(1, 5, 0, 0);
+    blocks(-1, 5, 0, 95u << 4);
+    assert(vw_fence_links(&w, 0, 5, 0, VD_PANE) == 2);
+    assert(cast(left, 2, 1, &h) && h.t == 3840);
+    state = vw_special_state(&w, 0, 5, 0, VD_PANE);
+    assert(vw_special_box(state, 0, 1, &b) && b.lo[0] == 0 && b.hi[0] == 9);
+    assert(b.lo[2] == 7 && b.hi[2] == 9);
+
+    reset();
+    const int32_t above[] = { 2048, 6 * 4096 + 1024, 2048 };
+    blocks(0, 5, 0, 96u << 4);
+    assert(cast(above, 1, -1, &h) && h.t == 4352);
+    blocks(0, 5, 0, 96u << 4 | 8);
+    assert(cast(above, 1, -1, &h) && h.t == 1024);
+    blocks(0, 5, 0, 96u << 4 | 4);
+    assert(!cast(above, 1, -1, &h));
+    blocks(0, 5, 0, 171u << 4);             /* coarse air still exposes thin geometry */
+    assert(cast(above, 1, -1, &h) && h.t == 4864);
+    blocks(0, 5, 0, 78u << 4 | 2);
+    assert(cast(above, 1, -1, &h) && h.t == 3584);
+    assert(vw_special_box(VD_SNOW + 2, 0, 1, &b) && b.hi[1] == 4);
+    assert(!vw_special_box(VD_RAIL, 0, 1, &b));
+    static const struct {
+        unsigned id, code, top, solid;
+    } examples[] = {
+        {26, VD_BED, 9, 1}, {54, VD_CHEST, 14, 1}, {59, VD_CROP, 13, 0},
+        {65, VD_LADDER, 16, 0}, {81, VD_CACTUS, 16, 1}, {111, VD_LILY, 1, 1},
+        {151, VD_SENSOR, 6, 1},
+    };
+    for (unsigned i = 0; i < sizeof examples / sizeof *examples; ++i) {
+        unsigned meta = examples[i].id == 65 ? 2 : 0;
+        unsigned d = vw_detail_code(examples[i].id << 4 | meta);
+        assert(d == examples[i].code && vw_special_box(d, 0, 0, &b));
+        assert(b.hi[1] == examples[i].top);
+        assert((unsigned)vw_special_box(d, 0, 1, &b) == examples[i].solid);
+    }
+    assert(vw_special_box(vw_detail_code(92u << 4 | 3), 0, 1, &b));
+    assert(b.lo[0] == 7 && b.hi[1] == 8);
+
+}
+
 int main(void)
 {
     struct vw_hit h;
@@ -102,6 +180,7 @@ int main(void)
     assert(vw_detail_at(&w, 0, 5, 0) == 0);
     vw_detail_move(&w, 2, 5, 2, 1);
     assert(vw_detail_at(&w, 0, 5, 0) == 0);
-    puts("test_vox_detail: stair joins, fence rails, slab rays and rolling cache passed");
+    test_thin_blocks();
+    puts("test_vox_detail: joins, fences, doors, gates, panes, trapdoors and thin surfaces passed");
     return 0;
 }

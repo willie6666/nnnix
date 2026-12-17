@@ -84,9 +84,60 @@ void vr_atlas_store(unsigned slot, unsigned code, const uint8_t tile[VR_ATLAS_BY
     if (slot >= VR_ATLAS_WARM) atlas.tag[slot - VR_ATLAS_WARM] = (uint8_t)code;
 }
 
+/* State ranges use one representative tile per shape family. Keep the
+ * cache key independent from the voxel's orientation/half/connection. */
+#define SHAPE_TILES(X) \
+    X(VD_SLAB, VD_STAIR, 44) \
+    X(VD_STAIR, VD_FENCE_WOOD, 53) \
+    X(VD_FENCE_WOOD, VD_FENCE_NETHER, 85) \
+    X(VD_FENCE_NETHER, VD_PANE, 113) \
+    X(VD_PANE, VD_TINT_PANE, 102) \
+    X(VD_TINT_PANE, VD_BARS, 160) \
+    X(VD_BARS, VD_GATE, 101) \
+    X(VD_GATE, VD_DOOR, 107) \
+    X(VD_DOOR, VD_TRAP, 64) \
+    X(VD_TRAP, VD_SNOW, 96) \
+    X(VD_SNOW, VD_CARPET, 78) \
+    X(VD_CARPET, VD_RAIL, 171) \
+    X(VD_RAIL, VD_PLATE, 66) \
+    X(VD_PLATE, VD_LILY, 70) \
+    X(VD_LILY, VD_CROP, 111) \
+    X(VD_CROP, VD_BED, 59) \
+    X(VD_BED, VD_SENSOR, 26) \
+    X(VD_SENSOR, VD_CHEST, 151) \
+    X(VD_CHEST, VD_CACTUS, 54) \
+    X(VD_CACTUS, VD_CAKE, 81) \
+    X(VD_CAKE, VD_LADDER, 92) \
+    X(VD_LADDER, VD_OPAQUE, 65)
+
+enum {
+    G_NONE = VR_ATLAS_SHAPES - 1,
+#define G_KEY(lo, hi, id) G_##lo,
+    SHAPE_TILES(G_KEY)
+#undef G_KEY
+    G_END
+};
+_Static_assert(VR_MATERIAL_COUNT < VR_ATLAS_SHAPES && G_END <= 256, "Vox atlas key overlaps");
+
+unsigned vr_atlas_shape_id(unsigned key)
+{
+    static const uint8_t ids[] = {
+#define G_ID(lo, hi, id) id,
+        SHAPE_TILES(G_ID)
+#undef G_ID
+    };
+    return key - VR_ATLAS_SHAPES < sizeof ids ? ids[key - VR_ATLAS_SHAPES] : 0;
+}
+
 static const uint8_t *atlas_tile(unsigned code)
 {
-    if (!code || code > VR_MATERIAL_COUNT) return 0;
+    static const uint8_t shape_key[] = {
+#define G_MAP(lo, hi, id) [(lo)-VD_SLAB ... (hi)-VD_SLAB-1] = G_##lo,
+        SHAPE_TILES(G_MAP)
+#undef G_MAP
+    };
+    if (code >= VD_SLAB && code < VD_OPAQUE) code = shape_key[code - VD_SLAB];
+    else if (!code || code > VR_MATERIAL_COUNT) return 0;
     if (code <= VR_ATLAS_WARM) return atlas.tile[code - 1];
     for (unsigned i = 0; i < VR_ATLAS_COOL; ++i) {
         if (atlas.tag[i] != code) continue;
@@ -127,8 +178,10 @@ static unsigned shade(const struct vw *w, const int32_t eye[3], const struct vw_
 #ifdef VOX_DETAIL
             if (vr_atlas_ok) {
                 const uint8_t *tile = atlas_tile(vw_detail_at(w, h->b[0], h->b[1], h->b[2]));
-                if (tile)
+                if (tile) {
+                    if (h->cls == VW_LIQUID) col = (col + vr_frame) & 7;
                     return 2 * (tile[2 * row + (col >> 2)] >> (2 * (col & 3)) & 3) + (a == 2);
+                }
             }
 #endif
             if (h->cls == VW_DARK) k = T_STONE;

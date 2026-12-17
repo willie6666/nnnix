@@ -38,9 +38,11 @@ void vr_column(int x);
 extern uint8_t vr_frame;
 #ifdef VOX_DETAIL
 #include "vox_material.h"
-extern uint8_t vr_atlas_ok;
+extern uint8_t vr_atlas_ok;            /* 0 = absent, otherwise VXT file version */
 /* Atlas I/O is owned by Vox outside the renderer. Each frame requests at
  * most one new tile; a missing tile uses the ordinary renderer. */
+#define VR_ATLAS_SHAPES 160u
+unsigned vr_atlas_shape_id(unsigned key);
 void vr_atlas_reset(void);
 unsigned vr_atlas_choose(unsigned *slot);
 void vr_atlas_store(unsigned slot, unsigned code, const uint8_t tile[VR_ATLAS_BYTES]);

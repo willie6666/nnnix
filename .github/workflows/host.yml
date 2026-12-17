@@ -28,7 +28,7 @@ jobs:
           echo 'deb [signed-by=/usr/share/keyrings/llvm.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-21 main' |
             sudo tee /etc/apt/sources.list.d/llvm21.list >/dev/null
           sudo apt-get update
-          sudo apt-get install -y clang-21 lld-21 llvm-21 python3-numpy ffmpeg
+          sudo apt-get install -y clang-21 lld-21 llvm-21 python3-numpy python3-pil ffmpeg
           echo /usr/lib/llvm-21/bin >> "$GITHUB_PATH"
       - name: Build ARM profiles and run host regressions
         run: make -j2 host-test standard diagnostic boot voxdetail

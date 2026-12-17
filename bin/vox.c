@@ -485,11 +485,29 @@ static void on_blocks(void *ctx, int32_t cx, int32_t cz, unsigned sy, unsigned i
 static const struct vp_sink sink = { on_event, on_blocks, 0 };
 
 #ifdef VOX_DETAIL
+/* Fences have a 1.5-block collision height and two thin horizontal
+ * spans joined in the middle, even where there's a gap between rails. */
+__attribute__((noinline))
+static int blocks_fence(const int32_t p[3], int32_t x, int32_t y, int32_t z, unsigned d)
+{
+    if (p[1] >= y * 4096 + 6144) return 0;
+    unsigned links = vw_fence_links(&world, x, y, z, d);
+    int32_t v[2] = { p[0] - x * 4096, p[2] - z * 4096 };
+    for (unsigned a = 0; a < 2; ++a) {
+        unsigned lo, hi;
+        vw_fence_span(links, a, &lo, &hi);
+        if (v[a] + HALF > (int32_t)lo * 256 && v[a] - HALF < (int32_t)hi * 256 &&
+            v[a ^ 1] + HALF > 1536 && v[a ^ 1] - HALF < 2560) return 1;
+    }
+    return 0;
+}
+
 /* Does the player's Q12 AABB overlap an occupied half-block? */
 __attribute__((noinline))
 static int blocks_shape(const int32_t p[3], int32_t x, int32_t y, int32_t z, unsigned d)
 {
-    unsigned mask = vw_shape(d);
+    if (vw_is_fence(d)) return blocks_fence(p, x, y, z, d);
+    unsigned mask = vw_stair_shape_at(&world, x, y, z, d);
     int32_t center[3] = { x * 4096 + 2048, y * 4096 + 2048, z * 4096 + 2048 };
     for (unsigned o = 0; o < 8; ++o, mask >>= 1) {
         if (!(mask & 1)) continue;
@@ -504,14 +522,25 @@ static int blocks_shape(const int32_t p[3], int32_t x, int32_t y, int32_t z, uns
 /* Is any solid block in the player's box with its feet at p? */
 static int blocked(const int32_t p[3])
 {
-    for (int32_t y = p[1] >> 12; y <= (p[1] + HEIGHT - 1) >> 12; ++y)
+    int32_t floor = p[1] >> 12, y0 = floor;
+#ifdef VOX_DETAIL
+    /* The top half of a fence can intersect feet in the cell above it. */
+    if ((p[1] & 4095) < 2048) --y0;
+#endif
+    for (int32_t y = y0; y <= (p[1] + HEIGHT - 1) >> 12; ++y)
         for (int32_t z = (p[2] - HALF) >> 12; z <= (p[2] + HALF - 1) >> 12; ++z)
             for (int32_t x = (p[0] - HALF) >> 12; x <= (p[0] + HALF - 1) >> 12; ++x) {
+#ifdef VOX_DETAIL
+                unsigned d = vw_detail_at(&world, x, y, z);
+                if (y < floor) {
+                    if (vw_is_fence(d) && blocks_fence(p, x, y, z, d)) return 1;
+                    continue;
+                }
+#endif
                 unsigned c = vw_get(&world, x, y, z);
                 if (c == VW_DARK || c == VW_LIGHT) {
 #ifdef VOX_DETAIL
-                    unsigned d = vw_detail_at(&world, x, y, z);
-                    if (d >= VD_SLAB && !blocks_shape(p, x, y, z, d)) continue;
+                    if (vw_is_shape(d) && !blocks_shape(p, x, y, z, d)) continue;
 #endif
                     return 1;
                 }
@@ -545,7 +574,7 @@ static void move(int a, int32_t d)
         p[1] += 4096;
         if (!blocked(p)
 #ifdef VOX_DETAIL
-            && vw_detail_at(&world, c[0], c[1], c[2]) < VD_SLAB
+            && !vw_is_shape(vw_detail_at(&world, c[0], c[1], c[2]))
 #endif
         ) {
             if (memcmp(c, me.step, sizeof c)) {

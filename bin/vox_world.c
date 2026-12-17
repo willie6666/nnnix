@@ -22,15 +22,17 @@ unsigned vw_class(unsigned word)
 }
 
 #ifdef VOX_DETAIL
+#include "vox_material.h"
+
 /* Candidate stairs have a rise on the side encoded in the low two
  * bits and are upside down when bit 2 is set (Java 1.8). */
 static unsigned block_shape(unsigned word)
 {
     unsigned id = word >> 4;
-    if (id == 44 || id == 126 || id == 182) return 5 + !!(word & 8);
+    if (id == 44 || id == 126 || id == 182) return VD_SLAB + !!(word & 8);
     switch (id) {
     case 53: case 67: case 108: case 109: case 114: case 128: case 134:
-    case 135: case 136: case 156: case 163: case 164: case 180: return 7 + (word & 7);
+    case 135: case 136: case 156: case 163: case 164: case 180: return VD_STAIR + (word & 7);
     }
     return 0;
 }
@@ -38,7 +40,7 @@ static unsigned block_shape(unsigned word)
 unsigned vw_step_word(unsigned word)
 {
     unsigned shape = block_shape(word), id = word >> 4;
-    return shape == 5 || (shape >= 7 && shape < 11) ||
+    return shape == VD_SLAB || (shape >= VD_STAIR && shape < VD_STAIR + 4) ||
            id == 26 || id == 92 || id == 151 || id == 178;
 }
 
@@ -54,27 +56,34 @@ static int in_detail(const struct vw *w, int32_t x, int32_t y, int32_t z)
 
 static void detail_set(struct vw *w, int32_t x, int32_t y, int32_t z, unsigned code)
 {
-    unsigned i = detail_index(x, y, z), s = 4 * (i & 1);
-    w->detail[i >> 1] = (uint8_t)((w->detail[i >> 1] & ~(15u << s)) | code << s);
+    w->detail[detail_index(x, y, z)] = (uint8_t)code;
 }
 
 unsigned vw_detail_at(const struct vw *w, int32_t x, int32_t y, int32_t z)
 {
-    if (!in_detail(w, x, y, z)) return 0;
-    unsigned i = detail_index(x, y, z);
-    return (w->detail[i >> 1] >> (4 * (i & 1))) & 15u;
+    return in_detail(w, x, y, z) ? w->detail[detail_index(x, y, z)] : 0;
 }
 
 unsigned vw_detail_code(unsigned word)
 {
-    unsigned id = word >> 4;
-    return id == 1 ? VD_STONE : id == 3 ? VD_DIRT : id == 5 ? VD_PLANK :
-           id == 17 || id == 162 ? VD_LOG : block_shape(word);
+    unsigned id = word >> 4, shape = block_shape(word);
+    if (shape) return shape;
+    if (id == 85 || (id >= 188 && id <= 192)) return VD_FENCE_WOOD;
+    if (id == 113) return VD_FENCE_NETHER;
+    if (id == 107 || (id >= 183 && id <= 187)) return VD_GATE;
+    /* Additional known full opaque cubes with no dedicated starter tile.
+     * Keep transparent/partial blocks and gourds out of this group. */
+    switch (id) {
+    case 23: case 43: case 61: case 62: case 74: case 84: case 97: case 99:
+    case 100: case 125: case 137: case 153: case 158: case 170: case 181:
+        return VD_OPAQUE;
+    }
+    return vr_material_code(id);
 }
 
 void vw_detail_store(struct vw *w, int32_t x, int32_t y, int32_t z, unsigned code)
 {
-    if (in_detail(w, x, y, z)) detail_set(w, x, y, z, code <= VD_STAIR + 7 ? code : 0);
+    if (in_detail(w, x, y, z)) detail_set(w, x, y, z, code <= VD_OPAQUE ? code : 0);
 }
 
 void vw_detail_put(struct vw *w, int32_t x, int32_t y, int32_t z, unsigned word)
@@ -112,15 +121,66 @@ void vw_detail_clear(struct vw *w, int32_t cx, int32_t cz)
                 for (int32_t y = w->dy; y < w->dy + 8; ++y) detail_set(w, x, y, z, 0);
 }
 
+static const uint8_t rise[4] = { 0xaa, 0x55, 0xcc, 0x33 };
+static const int8_t step_x[4] = { 1, -1, 0, 0 }, step_z[4] = { 0, 0, 1, -1 };
+
 unsigned vw_shape(unsigned d)
 {
-    if (d < VD_SLAB) return 255;
     if (d == VD_SLAB) return 15;
     if (d == VD_UPPER) return 240;
-    const uint8_t rise[4] = { 0xaa, 0x55, 0xcc, 0x33 };
+    if (d < VD_STAIR || d >= VD_STAIR + 8) return 255;
     d -= VD_STAIR;
     return (d & 4 ? 240u : 15u) | rise[d & 3];
 }
+
+static unsigned detail_along(const struct vw *w, int32_t x, int32_t y, int32_t z, unsigned dir)
+{
+    return vw_detail_at(w, x + step_x[dir], y, z + step_z[dir]);
+}
+
+unsigned vw_stair_shape_at(const struct vw *w, int32_t x, int32_t y, int32_t z, unsigned d)
+{
+    if (d < VD_STAIR || d >= VD_STAIR + 8) return vw_shape(d);
+    unsigned m = d - VD_STAIR, f = m & 3, base = m & 4 ? 240u : 15u, upper = rise[f];
+    /* In front, a perpendicular stair of the same half can carve away
+     * one quadrant. Behind, it can fill one quadrant. Give outer joins
+     * priority; a matching stair at the adjoining side suppresses the
+     * join so a straight row of stairs doesn't get clipped. */
+    for (unsigned behind = 0; behind <= 1; ++behind) {
+        unsigned n = detail_along(w, x, y, z, f ^ behind) - VD_STAIR;
+        if (n >= 8 || ((m ^ n) >> 1) != 1) continue;
+        unsigned side = (n & 3) ^ !behind;
+        if (detail_along(w, x, y, z, side) == d) continue;
+        return base | (behind ? upper | rise[n & 3] : upper & rise[n & 3]);
+    }
+    return base | upper;
+}
+
+unsigned vw_fence_links(const struct vw *w, int32_t x, int32_t y, int32_t z, unsigned d)
+{
+    unsigned links = 0;
+    for (unsigned side = 0; side < 4; ++side) {
+        unsigned n = detail_along(w, x, y, z, side);
+        if (n == d || n == VD_GATE || n == VD_OPAQUE)
+            links |= 1u << side;
+        else if (n && n <= VR_MATERIAL_COUNT) {
+            /* The visual catalogue also includes a few translucent cubes
+             * and pumpkins/melons. Vanilla fences don't connect to those. */
+            unsigned id = vr_material_id(n);
+            if (id != 46 && id != 86 && id != 89 && id != 103 && id != 169)
+                links |= 1u << side;
+        }
+    }
+    return links;
+}
+
+void vw_fence_span(unsigned links, unsigned axis, unsigned *lo, unsigned *hi)
+{
+    unsigned dirs = links >> (2 * axis);
+    *lo = dirs & 2 ? 0 : 6;
+    *hi = dirs & 1 ? 16 : 10;
+}
+
 #endif
 
 static unsigned index_of(int32_t x, int32_t wy, int32_t z)
@@ -282,6 +342,16 @@ static inline int32_t first(const int32_t eye[3], const struct vw_ray *r, int a)
 }
 
 #ifdef VOX_DETAIL
+/* The same approximate inverse as DDA. A plane farther from the
+ * eye along one axis than 16 world blocks cannot be hit inside our
+ * near LOD (<7 blocks of ray travel, direction at most 2 per axis). */
+static int32_t plane_t(int32_t delta, int32_t d, int32_t inv)
+{
+    int32_t mag = delta < 0 ? -delta : delta;
+    int32_t t = mag > 65536 ? INT32_MAX : ((mag >> 4) * (inv >> 4)) >> 4;
+    return (delta < 0) != (d < 0) ? -t : t;
+}
+
 /* Cross the three internal half-planes in t order just like the outer DDA.
  * Each can be crossed at most once before the ray leaves the block. */
 __attribute__((noinline))
@@ -293,14 +363,7 @@ static int cast_shape(const int32_t eye[3], const struct vw_ray *r, struct vw_hi
     unsigned oct = 0;
     for (int a = 0; a < 3; ++a) {
         int32_t d = r->d[a], delta = h->b[a] * 4096 + 2048 - eye[a];
-        /* At <7 blocks the product fits int32_t when both factors lose 4
-         * fraction bits (product rescaled back to Q12). */
-        int32_t mag = delta < 0 ? -delta : delta;
-        /* The outer ray may reach the cell through a steep direction; a
-         * midpoint >16 world blocks away cannot be reached at this t. */
-        if (mag > 65536) return 1;
-        int32_t middle = ((mag >> 4) * (r->inv[a] >> 4)) >> 4;
-        if ((delta < 0) != (d < 0)) middle = -middle;
+        int32_t middle = plane_t(delta, d, r->inv[a]);
         if ((!d && delta <= 0) || (d && ((middle <= t) == (d > 0)))) oct |= flip[a];
         cross[a] = d && middle > t ? middle : INT32_MAX;
     }
@@ -318,6 +381,70 @@ static int cast_shape(const int32_t eye[3], const struct vw_ray *r, struct vw_hi
     }
     return 1;
 }
+/* Intersect one thin fence box (in sixteenths), bounded by the current
+ * DDA cell. Keep first actual surface; the outgoing cell face is exclusive. */
+__attribute__((noinline))
+static int cast_box(const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h,
+                    const uint8_t lo[3], const uint8_t hi[3], uint32_t end)
+{
+    int32_t t = h->t, out = (int32_t)end;
+    unsigned axis = h->axis;
+    int step = h->step;
+    for (unsigned a = 0; a < 3; ++a) {
+        int32_t local = eye[a] - h->b[a] * 4096, d = r->d[a];
+        int32_t p = lo[a] * 256 - local, q = hi[a] * 256 - local;
+        if (!d) {
+            if (p > 0 || q <= 0) return 0;
+            continue;
+        }
+        int32_t enter = plane_t(d > 0 ? p : q, d, r->inv[a]);
+        int32_t leave = plane_t(d > 0 ? q : p, d, r->inv[a]);
+        if (enter > t) { t = enter; axis = a; step = d > 0 ? 1 : -1; }
+        if (leave < out) out = leave;
+        if (t >= out || t > r->tmax) return 0;
+    }
+    h->t = t;
+    h->axis = (uint8_t)axis;
+    h->step = (int8_t)step;
+    return 1;
+}
+
+__attribute__((noinline))
+static int cast_fence(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h,
+                      unsigned d, uint32_t end)
+{
+    unsigned links = vw_fence_links(w, h->b[0], h->b[1], h->b[2], d);
+    struct vw_hit trial = *h, best;
+    uint8_t lo[3] = { 6, 0, 6 }, hi[3] = { 10, 16, 10 };
+    int found = cast_box(eye, r, &trial, lo, hi, end);
+    if (found) { best = trial; end = (uint32_t)trial.t; }
+    for (unsigned dir = 0; dir < 2; ++dir) {
+        if (!(links >> (2 * dir) & 3)) continue;
+        unsigned a = 2 * dir, b = 2 - a, l, u;
+        vw_fence_span(links, dir, &l, &u);
+        lo[a] = (uint8_t)l; hi[a] = (uint8_t)u;
+        lo[b] = 7; hi[b] = 9;
+        for (unsigned rail = 0; rail < 2; ++rail) {
+            lo[1] = (uint8_t)(6 + 6 * rail); hi[1] = (uint8_t)(9 + 6 * rail);
+            trial = *h;
+            if (cast_box(eye, r, &trial, lo, hi, end)) {
+                best = trial;
+                end = (uint32_t)trial.t;
+                found = 1;
+            }
+        }
+    }
+    if (found) *h = best;
+    return found;
+}
+
+static int cast_detail(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h,
+                       unsigned d, uint32_t end)
+{
+    if (vw_is_fence(d)) return cast_fence(w, eye, r, h, d, end);
+    return cast_shape(eye, r, h, vw_stair_shape_at(w, h->b[0], h->b[1], h->b[2], d), end);
+}
+
 #endif
 
 /* Keep each axis's next crossing in a register in the hot loop. Ties
@@ -331,11 +458,11 @@ int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, st
     if ((uint32_t)y < VW_H && (uint32_t)(x - w->ox) < VW_W && (uint32_t)(z - w->oz) < VW_W) {
         unsigned detail = vw_detail_at(w, x, y + w->yb, z);
         unsigned cls = vw_get(w, x, y + w->yb, z);
-        if (detail >= VD_SLAB && cls) {
+        if (vw_is_shape(detail) && cls) {
             uint32_t end = tx < ty ? tx : ty;
             if (tz < end) end = tz;
             *h = (struct vw_hit){ { x, y + w->yb, z }, 0, 1, (uint8_t)cls, (int8_t)sy };
-            if (cast_shape(eye, r, h, vw_shape(detail), end)) return 1;
+            if (cast_detail(w, eye, r, h, detail, end)) return 1;
         }
     }
 #endif
@@ -371,10 +498,10 @@ int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, st
 #ifdef VOX_DETAIL
         if (t < (7u << 12)) {
             unsigned shape = vw_detail_at(w, x, y + w->yb, z);
-            if (shape >= VD_SLAB) {
+            if (vw_is_shape(shape)) {
                 uint32_t end = tx < ty ? tx : ty;
                 if (tz < end) end = tz;
-                if (!cast_shape(eye, r, h, vw_shape(shape), end)) continue;
+                if (!cast_detail(w, eye, r, h, shape, end)) continue;
             }
         }
 #endif

@@ -40,7 +40,7 @@ def join(step=False):
     return stream
 
 
-def run(folder, data, steps, block=3 << 4, ack=False, setup=None):
+def run(folder, data, steps, block=3 << 4, ack=False, setup=None, env=None, executable="sim_vox"):
     with socket.socket() as server:
         server.bind(('127.0.0.1', 0))
         server.settimeout(5)
@@ -49,8 +49,8 @@ def run(folder, data, steps, block=3 << 4, ack=False, setup=None):
         game_args = ['127.0.0.1', str(port), 'vox']
         if setup:
             steps, game_args, name = setup(port)
-        args = [str(ROOT / 'build/host/sim_vox'), '-o', str(folder), *steps.split(), '--', *game_args]
-        proc = subprocess.Popen(args, stdout=subprocess.PIPE)
+        args = [str(ROOT / 'build/host' / executable), '-o', str(folder), *steps.split(), '--', *game_args]
+        proc = subprocess.Popen(args, stdout=subprocess.PIPE, env=env)
         try:
             conn, _ = server.accept()
             with conn:

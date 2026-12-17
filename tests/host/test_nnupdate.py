@@ -185,6 +185,25 @@ class Update(unittest.TestCase):
         self.assertIn('status=0', result.stdout)
         self.assertEqual(dest.read_bytes(), (topics / 'cp.txt').read_bytes())
 
+    def test_vox_atlas_validates_stages_verifies_and_restores(self):
+        atlas = self.here / 'terrain.vxt'
+        data = b'VXT1' + bytes(range(256)) * 16
+        installed = self.board.path('/usr/share/vox/terrain.vxt')
+        with self.target():
+            for invalid in (data[:4], b'JUNK' + data[4:], data + b'!'):
+                atlas.write_bytes(invalid)
+                self.assertEqual(self.run_cli('--vox-atlas', atlas), 1)
+                self.assertEqual(self.board.commands, [])
+            atlas.write_bytes(data)
+            self.assertEqual(self.run_cli('--vox-atlas', atlas), 0, self.log.getvalue())
+            self.assertEqual(installed.read_bytes(), data)
+            installed.write_bytes(b'previous file')
+            self.board.corrupt_at = len(self.board.gets) + 2
+            self.assertEqual(self.run_cli('--vox-atlas', atlas), 1)
+        self.assertEqual(installed.read_bytes(), b'previous file')
+        self.assertEqual(list(self.board.path('/home').iterdir()), [])
+        self.assertTrue(all(name.startswith('/home/.vox-atlas-') for name, _ in self.board.puts))
+
     def test_preflight_never_connects_for_invalid_local_inputs(self):
         with patch.object(nnupdate, 'Telnet') as telnet, patch.object(nnupdate, 'put') as put:
             self.assertEqual(self.run_cli(self.image, '--help-dir', self.help_dir), 1)

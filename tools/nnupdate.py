@@ -7,6 +7,7 @@ With --bin, also (or only) install the programs for /bin (build/bin/*.nxe:
 If DIR contains nsh.nxe, install /bin before rebooting so the Standard
 firmware can start its shell; the old firmware must still be reachable.
 With --help-dir, also (or only) install text topics in /usr/share/help.
+With --vox-atlas, install an optional Vox terrain atlas in /usr/share/vox.
 
   sudo python3 tools/nnupdate.py --iface eth1 build/nnnix.bin --bin build/bin
   python3 tools/nnupdate.py --host BOARD_IP --help-dir help
@@ -144,10 +145,10 @@ def checked(t, command):
         raise RuntimeError(f'{command}: {output or "exit " + str(status)}')
 
 
-def install_topic(ns, host, t, path, data):
+def install_share_file(ns, host, t, path, data, prefix):
     # HTTP permits only /home and /bin. Use a same-filesystem move after
     # validating the staging bytes; read the installed bytes back via a copy.
-    stage = '/home/.help-' + secrets.token_hex(6)
+    stage = '/home/.' + prefix + '-' + secrets.token_hex(6)
     backup = stage + '.old'
     kept = False
     publish_attempted = False
@@ -156,7 +157,7 @@ def install_topic(ns, host, t, path, data):
         if status not in (201, 204):
             raise RuntimeError(f'{path}: HTTP {status}')
         if ns.call(get, host, stage) != data:
-            raise RuntimeError(f'{path}: staged readback differs from local topic')
+            raise RuntimeError(f'{path}: staged readback differs from local file')
         if not shell_status(t, f'test -e {path}')[0]:
             checked(t, f'test -f {path}')
             checked(t, f'cp {path} {backup}')
@@ -165,7 +166,7 @@ def install_topic(ns, host, t, path, data):
         checked(t, f'mv {stage} {path}')
         checked(t, f'cp {path} {stage}')
         if ns.call(get, host, stage) != data:
-            raise RuntimeError(f'{path}: installed readback differs from local topic')
+            raise RuntimeError(f'{path}: installed readback differs from local file')
     except TRANSFER_ERRORS as exc:
         if publish_attempted:
             try:
@@ -187,19 +188,31 @@ def install_topic(ns, host, t, path, data):
             print(f'nnupdate: could not clean {stage}', file=sys.stderr)
 
 
-def install_help(ns, host, files):
+def install_share(ns, host, dest, files, prefix):
     t = open_shell(ns, host)
     try:
-        for path in ('/usr', '/usr/share', HELP_DIR):
+        for path in ('/usr', '/usr/share', dest):
             if shell_status(t, f'test -d {path}')[0]:
                 checked(t, f'mkdir {path}')
         for name, data in files:
-            install_topic(ns, host, t, f'{HELP_DIR}/{name}', data)
+            install_share_file(ns, host, t, f'{dest}/{name}', data, prefix)
         t.send('exit\r\n')
         t.wait_closed()
     finally:
         t.close()
-    print(f'installed in {HELP_DIR}: {" ".join(name for name, _ in files)}')
+    print(f'installed in {dest}: {" ".join(name for name, _ in files)}')
+
+
+def install_help(ns, host, files):
+    install_share(ns, host, HELP_DIR, files, 'help')
+
+
+def read_vox_atlas(path):
+    with path.open('rb') as stream:
+        data = stream.read(4101)
+    if len(data) != 4100 or not data.startswith(b'VXT1'):
+        raise RuntimeError(f'{path}: expected a 4100-byte VXT1 atlas')
+    return data
 
 
 def firmware_identity(data):
@@ -280,11 +293,13 @@ def main():
     parser.add_argument('--bin', type=Path, metavar='DIR', help='install DIR/*.nxe in /bin (before reboot if it contains nsh.nxe)')
     parser.add_argument('--help-dir', type=Path, metavar='DIR',
                         help='install DIR/*.txt in /usr/share/help (after the update)')
+    parser.add_argument('--vox-atlas', type=Path, metavar='FILE',
+                        help='install FILE as /usr/share/vox/terrain.vxt')
     parser.add_argument('--host', default='198.18.0.2')
     parser.add_argument('--iface', help='temporarily use this unused adapter (requires root)')
     args = parser.parse_args()
-    if not (args.image or args.bin or args.help_dir):
-        parser.error('nothing to do: give an image, --bin DIR, or --help-dir DIR')
+    if not (args.image or args.bin or args.help_dir or args.vox_atlas):
+        parser.error('nothing to do: give an image, --bin DIR, --help-dir DIR, or --vox-atlas FILE')
     if args.iface and args.host != '198.18.0.2':
         parser.error('--iface uses the isolated 198.18.0.0/30 test network')
     if args.iface and os.geteuid() != 0:
@@ -292,6 +307,7 @@ def main():
     try:
         data = args.image.read_bytes() if args.image else None
         help_files = read_help(args.help_dir) if args.help_dir else None
+        atlas = read_vox_atlas(args.vox_atlas) if args.vox_atlas else None
         if data is not None:
             try:
                 firmware_identity(data)
@@ -309,6 +325,8 @@ def main():
                 install_programs(ns, args.host, programs)
             if help_files is not None:
                 install_help(ns, args.host, help_files)
+            if atlas is not None:
+                install_share(ns, args.host, '/usr/share/vox', [('terrain.vxt', atlas)], 'vox-atlas')
         if args.iface:
             with Namespace(args.iface) as ns:
                 run(ns)

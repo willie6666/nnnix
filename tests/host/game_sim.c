@@ -450,7 +450,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     case SYS_STATFS: {
         /* Model the board filesystem, not the test runner's real disk quota. */
         struct nn_statfs *st = (struct nn_statfs *)b;
-        *st = (struct nn_statfs){4096, 480, 350};
+        *st = (struct nn_statfs){4096, 480, getenv("NNNIX_SIM_SMALL_FLASH") ? 128 : 350};
         return 0;
     }
     case SYS_MKDIR: {

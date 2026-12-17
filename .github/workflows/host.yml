@@ -31,7 +31,7 @@ jobs:
           sudo apt-get install -y clang-21 lld-21 llvm-21 python3-numpy ffmpeg
           echo /usr/lib/llvm-21/bin >> "$GITHUB_PATH"
       - name: Build ARM profiles and run host regressions
-        run: make -j2 host-test standard diagnostic boot
+        run: make -j2 host-test standard diagnostic boot voxdetail
       - name: Report flash, SRAM and NXE sizes
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -49,3 +49,4 @@ jobs:
             fi
           fi
           python3 tools/nnbudget.py "${opts[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 tools/nnsize.py --programs build/experimental --require voxdetail build/compact/nnnix.bin | tee -a "$GITHUB_STEP_SUMMARY"

@@ -56,3 +56,54 @@ There is one tile per numeric block ID. VXT1 does not describe transparency,
 separate face textures, or per-metadata texture selection. It also does not
 describe the shape of the block: geometry and collision are separate from
 the atlas.
+
+## Run the experiment
+
+The original Games > Vox entry and its connection form are unchanged.
+Build the experimental client explicitly:
+
+```sh
+make voxdetail
+```
+
+Install the experimental client separately on a Standard system, not over
+`/bin/vox`:
+
+```sh
+python3 tools/nncp.py --host BOARD_IP put build/experimental/voxdetail.nxe /bin/voxdetail
+```
+
+Run it with `launch voxdetail IP [PORT [PLAYER]]` to release the Console's
+memory.
+This experimental client skips the interactive endpoint form. Without
+arguments it can reuse the regular Vox saved IP and port, with the player
+name from `/etc/vox` or its default.
+
+### What changes near the player
+
+An 8×8×8 rolling window retains four bits per cell (256 B of cell data)
+alongside the unchanged 2-bit terrain. Known slab halves and straight
+stairs use the same occupied half-blocks for aiming and movement. Outside
+the detailed window, or when source data is unavailable, rendering falls
+back to the original simplified terrain. Stair corner joins, fences and
+transparent models are not in this experiment.
+
+The experimental client uses a separate disposable column cache at
+`/home/.vox-detail`. It backfills the detail window in small reads outside
+ray traversal; drawing and turning do not read one tile or block at a
+time. Supplemental terrain data is capped at 480 KiB of logical file
+data, and only admits supplemental sections with more than 1,152 KiB
+initially free. This conservative threshold leaves room for coarse data
+and littlefs overhead; it is an estimate, not a storage reservation.
+Block changes invalidate stale supplemental data; ordinary Vox's
+`/home/.vox-v2` is untouched.
+
+Run the host integration test without a board:
+
+```sh
+make build/host/sim_voxdetail
+python3 tests/host/test_vox_detail_sim.py
+```
+
+The test drives the simulator with a protocol-47 world over loopback and
+checks LCD pixels, selected block coordinates and the player's walk height.

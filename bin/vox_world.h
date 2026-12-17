@@ -33,6 +33,10 @@ enum { VW_AIR, VW_DARK, VW_LIGHT, VW_LIQUID };
 struct vw {
     int32_t ox, oz, yb;                  /* the window's lowest x, z (multiples of 8) and y */
     uint8_t cell[VW_W * VW_W * VW_H / 4];
+#ifdef VOX_DETAIL
+    int32_t dx, dy, dz;
+    uint8_t detail[256];                 /* rolling 8³ nibbles, zero = coarse fallback */
+#endif
 };
 
 /* A ray: direction (Q12, any length), inverse lengths (vw_inv of each), and
@@ -60,6 +64,16 @@ void vw_set(struct vw *w, int32_t x, int32_t y, int32_t z, unsigned cls);
 /* The chunk stream (vox_proto.h's events and blocks). */
 void vw_column(struct vw *w, int32_t cx, int32_t cz, int ground);
 void vw_blocks(struct vw *w, int32_t cx, int32_t cz, unsigned sy, unsigned index, const uint8_t *le, unsigned count);
+
+#ifdef VOX_DETAIL
+enum { VD_STONE = 1, VD_DIRT, VD_PLANK, VD_LOG, VD_SLAB, VD_UPPER, VD_STAIR };
+unsigned vw_detail_at(const struct vw *w, int32_t x, int32_t y, int32_t z);
+void vw_detail_put(struct vw *w, int32_t x, int32_t y, int32_t z, unsigned word);
+void vw_detail_move(struct vw *w, int32_t x, int32_t y, int32_t z, int discard);
+void vw_detail_clear(struct vw *w, int32_t cx, int32_t cz);
+unsigned vw_shape(unsigned detail);      /* 2×2×2 occupancy; bit = x + 2*z + 4*y */
+unsigned vw_step_word(unsigned word);
+#endif
 
 int32_t vw_inv(int32_t d);
 int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h);

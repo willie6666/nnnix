@@ -289,6 +289,9 @@ static void send_move(void)
 __attribute__((noinline)) static void follow(int teleported)
 {
     int32_t x = me.pos[0] >> 12, y = me.pos[1] >> 12, z = me.pos[2] >> 12;
+#ifdef VOX_DETAIL
+    vw_detail_move(&world, x, y, z, 0);
+#endif
     int m = vw_moves(&world, x, y, z);
     if (!m) return;
     uint32_t t = sys_uptime();
@@ -316,6 +319,9 @@ __attribute__((noinline)) static void teleport(const struct vp_event *e)
     me.yaw = (uint16_t)((e->v[5] & 8 ? me.yaw : 0) + e->v[3]);
     me.vy = 0;
     if (!me.placed) {                                   /* nothing kept yet: the columns follow */
+#ifdef VOX_DETAIL
+        vw_detail_move(&world, me.pos[0] >> 12, me.pos[1] >> 12, me.pos[2] >> 12, 1);
+#endif
         vw_reset(&world, me.pos[0] >> 12, me.pos[1] >> 12, me.pos[2] >> 12);
         me.ground = 0;
     }
@@ -331,6 +337,7 @@ static void change(int32_t x, int32_t y, int32_t z, unsigned cls)
     vs_dirty(&world, x, z);
 }
 
+#ifndef VOX_DETAIL
 /* Is block WORD (id << 4 | meta) at most half a block high, so that walking
  * steps onto it as in 1.8 (step height 0.6)? Bottom slabs, stairs the right
  * way up, beds, cakes, daylight sensors. vox's window holds them as whole
@@ -343,6 +350,10 @@ static int half_block(unsigned word)
         if (ids[i] == word >> 4) return i < 4 || !(word & (i < 7 ? 8u : 4u));
     return 0;
 }
+
+#else
+#define half_block vw_step_word
+#endif
 
 static void progress(uint8_t interval)
 {
@@ -415,6 +426,9 @@ static void on_event(void *ctx, const struct vp_event *e)
     case VP_COLUMN:
         me.columns++;
         vw_column(&world, v[0], v[1], v[3]);
+#ifdef VOX_DETAIL
+        if (v[3]) vw_detail_clear(&world, v[0], v[1]);
+#endif
         vs_column(v[0], v[1], (unsigned)v[2], v[3]);
         if (!v[3])                                      /* some sections only: kept as a change */
             for (int32_t z = v[1] * 16; z < v[1] * 16 + 16; z += 8)
@@ -426,8 +440,15 @@ static void on_event(void *ctx, const struct vp_event *e)
     case VP_READY:
         if (me.placed && v[0] == me.pos[0] >> 16 && v[1] == me.pos[2] >> 16) me.ground = 1;
         break;
-    case VP_UNLOAD: vs_unload(v[0], v[1]); break;
+    case VP_UNLOAD:
+#ifdef VOX_DETAIL
+        vw_detail_clear(&world, v[0], v[1]);
+#endif
+        vs_unload(v[0], v[1]); break;
     case VP_BLOCK:
+#ifdef VOX_DETAIL
+        vw_detail_put(&world, v[0], v[1], v[2], (unsigned)v[3]);
+#endif
         if (!memcmp(me.step, v, sizeof me.step)) me.half = half_block((unsigned)v[3]);
         /* The block mined: gone, or what it is (the answer to dig()'s abort). */
         if (ui.dug && !memcmp(ui.block, v, sizeof ui.block)) {
@@ -454,6 +475,23 @@ static void on_blocks(void *ctx, int32_t cx, int32_t cz, unsigned sy, unsigned i
 
 static const struct vp_sink sink = { on_event, on_blocks, 0 };
 
+#ifdef VOX_DETAIL
+/* Does the player's Q12 AABB overlap an occupied half-block? */
+__attribute__((noinline))
+static int blocks_shape(const int32_t p[3], int32_t x, int32_t y, int32_t z, unsigned d)
+{
+    unsigned mask = vw_shape(d);
+    int32_t center[3] = { x * 4096 + 2048, y * 4096 + 2048, z * 4096 + 2048 };
+    for (unsigned o = 0; o < 8; ++o, mask >>= 1) {
+        if (!(mask & 1)) continue;
+        if ((o & 1 ? p[0] + HALF > center[0] : p[0] - HALF < center[0]) &&
+            (o & 4 ? p[1] + HEIGHT > center[1] : p[1] < center[1]) &&
+            (o & 2 ? p[2] + HALF > center[2] : p[2] - HALF < center[2])) return 1;
+    }
+    return 0;
+}
+#endif
+
 /* Is any solid block in the player's box with its feet at p? */
 static int blocked(const int32_t p[3])
 {
@@ -461,7 +499,13 @@ static int blocked(const int32_t p[3])
         for (int32_t z = (p[2] - HALF) >> 12; z <= (p[2] + HALF - 1) >> 12; ++z)
             for (int32_t x = (p[0] - HALF) >> 12; x <= (p[0] + HALF - 1) >> 12; ++x) {
                 unsigned c = vw_get(&world, x, y, z);
-                if (c == VW_DARK || c == VW_LIGHT) return 1;
+                if (c == VW_DARK || c == VW_LIGHT) {
+#ifdef VOX_DETAIL
+                    unsigned d = vw_detail_at(&world, x, y, z);
+                    if (d >= VD_SLAB && !blocks_shape(p, x, y, z, d)) continue;
+#endif
+                    return 1;
+                }
             }
     return 0;
 }
@@ -474,6 +518,15 @@ static void move(int a, int32_t d)
     if (!d || !vw_pos_ok(p[a])) return;
     if (!blocked(p) || blocked(me.pos)) { me.pos[a] = p[a]; return; }   /* free, or stuck inside: let go */
     if (a != 1 && me.on_ground && !ui.dug) {
+#ifdef VOX_DETAIL
+        p[1] += 2048;
+        int32_t step[3] = { me.pos[0], p[1], me.pos[2] };
+        if (!blocked(step) && !blocked(p)) {
+            memcpy(me.pos, p, sizeof p);
+            return;
+        }
+        p[1] -= 2048;
+#endif
         /* The block walked into at the feet, with room above it: step onto
          * it if it is a half one. Only the server knows; it answers a dig
          * abort with the block (as dig() does). Not while mining: the abort
@@ -497,9 +550,21 @@ static void move(int a, int32_t d)
         }
         p[1] -= 4096;
     }
+#ifdef VOX_DETAIL
+    /* Keep the old position as the clear endpoint. This also stops at an
+     * internal half-plane rather than snapping through it to a cell edge. */
+    int32_t free = me.pos[a], stop = p[a];
+    while (stop - free > 1 || free - stop > 1) {
+        p[a] = free + (stop - free) / 2;
+        if (blocked(p)) stop = p[a];
+        else free = p[a];
+    }
+    me.pos[a] = free;
+#else
     int32_t size = a == 1 ? HEIGHT : HALF, low = a == 1 ? 0 : HALF;
     if (d > 0) me.pos[a] = (int32_t)((uint32_t)((p[a] + size - 1) >> 12) << 12) - size;   /* against its face */
     else me.pos[a] = (int32_t)((uint32_t)(((p[a] - low) >> 12) + 1) << 12) + low;
+#endif
     if (a == 1) {
         me.on_ground = d < 0;
         me.vy = 0;
@@ -1203,6 +1268,7 @@ static void server_page(int i, const char *left, const char *right)
     game_write_page(i, rx);
 }
 
+#ifndef VOX_DETAIL
 static void server_form(const char *ip, const char *port, int field, const char *error)
 {
     server_page(0, "VOX SERVER", 0);
@@ -1312,6 +1378,8 @@ static int server_edit(const char ip[17], const char port[7], struct nn_sockaddr
     }
 }
 
+#endif
+
 /* Split the first line of a server settings file in place. */
 static int config(const char *path, char **word)
 {
@@ -1334,6 +1402,7 @@ static int config(const char *path, char **word)
     return n;
 }
 
+#ifndef VOX_DETAIL
 /* The two validated tokens "IP PORT" on one line. Keep saved form state
  * separate from /etc/vox and the disposable /home/.vox-v2 column files.
  * The exclusive LCD owner is the only writer to the staging file. */
@@ -1349,6 +1418,8 @@ static void save_endpoint(const struct nn_sockaddr *a, struct nn_sockaddr *last,
     if (n == len && !rc && !sys_rename(next_server, last_server)) *last = *a;
     else sys_unlink(next_server);
 }
+
+#endif
 
 static void format_ip(char *out, const struct nn_sockaddr *addr)
 {
@@ -1379,12 +1450,31 @@ closed:;
     return !sys_netcfg(&net, NN_NET_GET) && !(net.link & 1) ? "No Ethernet link" : "Check server IP/port";
 }
 
+#ifdef VOX_DETAIL
+static void read_atlas(void)
+{
+    static const uint8_t ids[4] = { 1, 3, 5, 17 };
+    int fd = sys_open("/usr/share/vox/terrain.vxt", O_RDONLY);
+    vr_atlas_ok = 0;
+    if (fd < 0) return;
+    int ok = sys_read(fd, rx, 4) == 4 && !memcmp(rx, "VXT1", 4) && sys_lseek(fd, 0, SEEK_END) == 4100;
+    for (unsigned i = 0; i < sizeof ids && ok; ++i) {
+        int off = 4 + ids[i] * 16;
+        ok = sys_lseek(fd, off, SEEK_SET) == off && sys_read(fd, vr_atlas[i], 16) == 16;
+    }
+    if (!sys_close(fd)) vr_atlas_ok = (uint8_t)ok;
+}
+#endif
+
 __attribute__((noinline)) static const char *dial(const struct nn_sockaddr *addr)
 {
     server_page(3, "Connecting", 0);
     const char *error = connect(addr);
     if (!error) {
         vs_init();
+#ifdef VOX_DETAIL
+        read_atlas();
+#endif
         /* A chest can populate the workspace during the very first feed. */
         big = sys_alloc(sizeof *big);
         if (big) return 0;
@@ -1465,7 +1555,11 @@ int cmd_vox(int argc, char **argv)
         argc -= 2;
         argv += 2;
     }
+#ifdef VOX_DETAIL
+    int edit = 0;    /* experimental executable uses arguments or /etc/vox */
+#else
     int edit = argc == 1 && !automatic;
+#endif
     int n = argc > 1 ? argc - 1 : config("/etc/vox", word);
     if (argc > 1)
         for (int i = 0; i < n && i < 3; ++i) word[i] = argv[i + 1];
@@ -1479,6 +1573,10 @@ int cmd_vox(int argc, char **argv)
     host[0] = 0;
     if (ip_ok) strcpy(host, word[0]);
     if (game_open("vox")) return 1;
+#ifdef VOX_DETAIL
+    uint32_t began = sys_uptime();
+    me.end = dial(&addr);
+#else
     struct nn_sockaddr saved = { .port = 0 };
     if (edit && config(last_server, word) == 2 && !parse_ip(word[0], saved.ip) &&
         (saved.port = (uint16_t)parse_port(word[1]))) {
@@ -1504,5 +1602,6 @@ int cmd_vox(int argc, char **argv)
         me.end = dial(&addr);
         if (!me.end || !edit) break;
     }
+#endif
     return finish_session(host, name, &addr, began);
 }

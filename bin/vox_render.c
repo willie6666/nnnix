@@ -50,6 +50,9 @@ static const uint16_t texture[5][8] = {
 };
 
 uint8_t vr_frame;
+#ifdef VOX_DETAIL
+uint8_t vr_atlas[4][16], vr_atlas_ok;
+#endif
 
 /* The tone of a face where the ray hits it, 0 (white) to 6 (black). */
 static unsigned shade(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, const struct vw_hit *h)
@@ -77,6 +80,13 @@ static unsigned shade(const struct vw *w, const int32_t eye[3], const struct vw_
              * on a top, from z. */
             unsigned row = (unsigned)(a == 2 ? fr[1] : fr[0]) >> 9, col = (unsigned)(a == 2 ? fr[0] : fr[1]) >> 9, k;
             if (a != 1) row = 7 - row;
+#ifdef VOX_DETAIL
+            if (vr_atlas_ok) {
+                unsigned id = vw_detail_at(w, h->b[0], h->b[1], h->b[2]);
+                if (id && id <= VD_LOG)
+                    return 2 * (vr_atlas[id - 1][2 * row + (col >> 2)] >> (2 * (col & 3)) & 3) + (a == 2);
+            }
+#endif
             if (h->cls == VW_DARK) k = T_STONE;
             else if (h->cls == VW_LIQUID) { k = T_WATER; col = (col + vr_frame) & 7; }
             else if (vw_get(w, h->b[0], h->b[1] + 1, h->b[2]) != VW_AIR) k = T_PLANK;

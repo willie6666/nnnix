@@ -36,5 +36,9 @@ void vr_start(uint8_t lo[64], uint8_t hi[64], int page, const struct vw *w, cons
 void vr_column(int x);
 /* Moves the water's texture across (a texel each step). */
 extern uint8_t vr_frame;
+#ifdef VOX_DETAIL
+extern uint8_t vr_atlas[4][16]; /* stone, dirt, planks, log */
+extern uint8_t vr_atlas_ok;
+#endif
 
 #endif

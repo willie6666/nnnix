@@ -216,7 +216,7 @@ static void test_circuit_shapes(void)
     blocks(-1, 5, 0, 50u << 4 | 5);  /* ordinary lamps are not circuit links */
     assert(vw_detail_at(&w, 0, 5, 0) == VD_WIRE_ON);
     unsigned wire = vw_special_state(&w, 0, 5, 0, VD_WIRE_ON);
-    assert((wire >> 8) == 9);
+    assert((wire >> 9) == 9);
     assert(vw_special_box(wire, 0, 0, &b) && b.lo[0] == 7 && b.hi[0] == 16);
     assert(vw_special_box(wire, 1, 0, &b) && b.lo[2] == 0 && b.hi[2] == 9 && b.hi[1] == 1);
     assert(!vw_special_box(wire, 0, 1, &b));

@@ -18,13 +18,16 @@ static const uint8_t classes[64] = {
 unsigned vw_class(unsigned word)
 {
     unsigned id = word >> 4;
+#ifdef VOX_DETAIL
+    if (id == 166) return VW_AIR;       /* invisible, with near-window collision */
+#endif
     return id > 255 ? VW_DARK : classes[id >> 2] >> ((id & 3) * 2) & 3u;
 }
 
 #ifdef VOX_DETAIL
 #include "vox_material.h"
 
-_Static_assert(VR_MATERIAL_COUNT < VD_SLAB && VD_DETAIL_END <= 256, "Vox detail code space");
+_Static_assert(VR_MATERIAL_COUNT < VD_SLAB && VD_LEGACY_END == 255 && VD_DETAIL_END <= 512, "Vox detail code space");
 
 /* Candidate stairs have a rise on the side encoded in the low two
  * bits and are upside down when bit 2 is set (Java 1.8). */
@@ -64,12 +67,16 @@ static int in_detail(const struct vw *w, int32_t x, int32_t y, int32_t z)
 
 static void detail_set(struct vw *w, int32_t x, int32_t y, int32_t z, unsigned code)
 {
-    w->detail[detail_index(x, y, z)] = (uint8_t)code;
+    unsigned i = detail_index(x, y, z), bit = 1u << (i & 7);
+    w->detail[i] = (uint8_t)code;
+    w->detail_high[i >> 3] = (uint8_t)((w->detail_high[i >> 3] & ~bit) | (code >= 256 ? bit : 0));
 }
 
 unsigned vw_detail_at(const struct vw *w, int32_t x, int32_t y, int32_t z)
 {
-    return in_detail(w, x, y, z) ? w->detail[detail_index(x, y, z)] : 0;
+    if (!in_detail(w, x, y, z)) return 0;
+    unsigned i = detail_index(x, y, z);
+    return w->detail[i] | ((w->detail_high[i >> 3] >> (i & 7)) & 1u) << 8;
 }
 
 unsigned vw_detail_code(unsigned word)
@@ -115,12 +122,31 @@ unsigned vw_detail_code(unsigned word)
     case 111: return VD_LILY;
     case 151: case 178: return VD_SENSOR;
     }
+    static const uint8_t extra[] = {
+#define EXTRA_ID(id, model) [id] = VD_ID_##id - VD_EXTRA,
+        VOX_EXTRA(EXTRA_ID)
+#undef EXTRA_ID
+    };
+    if (id < sizeof extra && extra[id] && id != 36) {
+        unsigned d = VD_EXTRA + extra[id];
+        if (d == VD_ID_90 && (meta & 3) == 2) return VD_EXTRA_STATE + 16;
+        if ((d == VD_ID_68 || d == VD_ID_177) && meta >= 3 && meta <= 5)
+            return VD_EXTRA_STATE + meta + (d == VD_ID_68 ? 14 : 17);
+        if (d == VD_ID_145 && (meta & 1)) return VD_EXTRA_STATE + 23;
+        if (d == VD_ID_60 && meta) return VD_EXTRA_STATE + 24;
+        if (d == VD_ID_139 && (meta & 1)) return VD_EXTRA_STATE + 25;
+        if ((d >= VD_ID_93 && d <= VD_ID_94) || (d >= VD_ID_149 && d <= VD_ID_150)) {
+            unsigned a = meta & 3;
+            if (a) return VD_EXTRA_STATE + 4 * (d >= VD_ID_149 ? d - VD_ID_149 + 2 : d - VD_ID_93) + a;
+        }
+        return d;
+    }
     return vr_material_state(word);
 }
 
 void vw_detail_store(struct vw *w, int32_t x, int32_t y, int32_t z, unsigned code)
 {
-    if (in_detail(w, x, y, z)) detail_set(w, x, y, z, code < VD_DETAIL_END ? code : 0);
+    if (in_detail(w, x, y, z)) detail_set(w, x, y, z, code < VD_DETAIL_END && code != VD_EXTRA ? code : 0);
 }
 
 void vw_detail_put(struct vw *w, int32_t x, int32_t y, int32_t z, unsigned word)
@@ -138,6 +164,7 @@ int vw_detail_move(struct vw *w, int32_t x, int32_t y, int32_t z, int discard)
     int shift = x != w->dx || y != w->dy || z != w->dz;
     if (discard) {
         for (unsigned i = 0; i < sizeof w->detail; ++i) w->detail[i] = 0;
+        for (unsigned i = 0; i < sizeof w->detail_high; ++i) w->detail_high[i] = 0;
     } else if (shift) {
         for (int32_t k = y; k < y + 8; ++k)
             for (int32_t j = z; j < z + 8; ++j)
@@ -199,29 +226,40 @@ unsigned vw_fence_links(const struct vw *w, int32_t x, int32_t y, int32_t z, uns
     unsigned links = 0;
     for (unsigned side = 0; side < 4; ++side) {
         unsigned n = detail_along(w, x, y, z, side);
-        if (n == d || vr_material_fence_solid(n) ||
+        if (n == d || vr_material_fence_solid(n) || (vw_is_wall(d) && vw_is_wall(n)) ||
             (pane ? (n >= VD_PANE && n <= VD_BARS) || n == vr_material_code(20) || n == vr_material_code(95) : vw_is_gate(n)))
             links |= 1u << side;
     }
     return links;
 }
 
+/* Directional components connect wire on their input/output axis only. */
+static int wire_neighbor(unsigned d, unsigned side)
+{
+    unsigned n = d - VD_EXTRA_STATE;
+    if (n < 16) return (side >> 1) == (1u ^ (n & 1));
+    if (d == VD_ID_93 || d == VD_ID_94 || d == VD_ID_149 || d == VD_ID_150) return side >= 2;
+    return d >= VD_TORCH_RED && d < VD_LEGACY_END;
+}
+
 unsigned vw_special_state(const struct vw *w, int32_t x, int32_t y, int32_t z, unsigned d)
 {
-    if (d < VD_FENCE_WOOD) return d | vw_stair_shape_at(w, x, y, z, d) << 8;
-    if (d < VD_GATE) return d | vw_fence_links(w, x, y, z, d) << 8;
+    if (d < VD_FENCE_WOOD) return d | vw_stair_shape_at(w, x, y, z, d) << 9;
+    if (d < VD_GATE) return d | vw_fence_links(w, x, y, z, d) << 9;
+    if (vw_is_wall(d)) return d | vw_fence_links(w, x, y, z, d) << 9;
+    if (d >= VD_EXTRA) return d;
     if (d >= VD_WIRE) {
         unsigned links = 0;
         for (unsigned side = 0; side < 4; ++side)
-            if (detail_along(w, x, y, z, side) >= VD_TORCH_RED) links |= 1u << side;
-        return d | links << 8;
+            if (wire_neighbor(detail_along(w, x, y, z, side), side)) links |= 1u << side;
+        return d | links << 9;
     }
     if (d >= VD_TORCH) return d;
     if (d >= VD_DOUBLE_CHEST) {
         unsigned side = (d - VD_DOUBLE_CHEST) & 2;
         unsigned join = detail_along(w, x, y, z, side) == d ? 1 :
                         detail_along(w, x, y, z, side + 1) == d ? 2 : 0;
-        return d | join << 8;
+        return d | join << 9;
     }
     if (d < VD_DOOR || d >= VD_TRAP) return d;
     unsigned m = d - VD_DOOR, lower = m, upper = m;
@@ -232,7 +270,7 @@ unsigned vw_special_state(const struct vw *w, int32_t x, int32_t y, int32_t z, u
      * rather than incorrectly opening a whole-width passage. */
     unsigned side = lower & 3;
     if ((lower & 4) && upper >= 8 && upper < 10) side = (side + (upper & 1 ? 3 : 1)) & 3;
-    return d | side << 8;
+    return d | side << 9;
 }
 
 static void thin_wall(struct vw_box *b, unsigned side)
@@ -263,9 +301,125 @@ static void model_box(unsigned n, struct vw_box *b)
     }
 }
 
+/* Each fallback cuboid fits in three axis bytes. Flags keep decorative
+ * geometry out of movement prediction. The VXT supplies surface detail. */
+#define EXTRA_MODELS(X) \
+    X(CUBE,       0xf0, 0xf0, 0xf0, 1) \
+    X(PLANT,      0xc3, 0xd0, 0x97, 0) \
+    X(CROSS,      0xf0, 0xf0, 0x97, 0) \
+    X(MUSHROOM,   0xb4, 0x50, 0xb4, 0) \
+    X(PISTON,     0xf0, 0x30, 0xf0, 1) \
+    X(FARM,       0xf0, 0xe0, 0xf0, 1) \
+    X(SIGN,       0xe1, 0xf8, 0x97, 0) \
+    X(WALL_SIGN,  0xf0, 0xc4, 0x10, 0) \
+    X(SOUL,       0xf0, 0xd0, 0xf0, 1) \
+    X(PORTAL,     0xf0, 0xf0, 0x96, 0) \
+    X(DIODE,      0xf0, 0x10, 0xf0, 0) \
+    X(VINE,       0xf0, 0xf0, 0x00, 0) \
+    X(TABLE,      0xf0, 0xb0, 0xf0, 1) \
+    X(BREW,       0xd2, 0x10, 0xd2, 0) \
+    X(CAULDRON,   0xf0, 0x40, 0xf0, 1) \
+    X(FLAT,       0xf0, 0xb8, 0xf0, 0) \
+    X(EGG,        0xc3, 0xf0, 0xc3, 1) \
+    X(POD,        0xb4, 0x70, 0xb4, 0) \
+    X(HOOK,       0xb4, 0xb5, 0x40, 0) \
+    X(WIRE,       0xf0, 0x00, 0x87, 0) \
+    X(WALL,       0xb4, 0xf0, 0xb4, 1) \
+    X(POT,        0xa5, 0x50, 0xa5, 1) \
+    X(ANVIL,      0xf0, 0xfb, 0xc3, 1) \
+    X(HOPPER,     0xf0, 0xf6, 0xf0, 1) \
+    X(BARRIER,    0xf0, 0xf0, 0xf0, 1) \
+    X(BANNER,     0xd2, 0xf0, 0x87, 0) \
+    X(WALL_BANNER,0xd2, 0xf0, 0x10, 0)
+
+enum {
+#define MODEL_ENUM(name, x, y, z, collides) XM_##name,
+    EXTRA_MODELS(MODEL_ENUM)
+#undef MODEL_ENUM
+};
+
+static void decode_box(const uint8_t *p, struct vw_box *b)
+{
+    for (unsigned a = 0; a < 3; ++a) {
+        b->lo[a] = p[a] & 15;
+        b->hi[a] = 1 + (p[a] >> 4);
+    }
+}
+
+static void swap_axis(struct vw_box *b)
+{
+    unsigned lo = b->lo[0], hi = b->hi[0];
+    b->lo[0] = b->lo[2]; b->hi[0] = b->hi[2];
+    b->lo[2] = (uint8_t)lo; b->hi[2] = (uint8_t)hi;
+}
+
+__attribute__((noinline))
+static int extra_box(unsigned d, unsigned links, unsigned i, int collision, struct vw_box *b)
+{
+    static const uint8_t model[] = {
+#define EXTRA_MODEL(id, m) XM_##m,
+        VOX_EXTRA(EXTRA_MODEL)
+#undef EXTRA_MODEL
+    };
+    static const uint8_t box[][3] = {
+#define MODEL_BOX(name, x, y, z, collides) { x, y, z },
+        EXTRA_MODELS(MODEL_BOX)
+#undef MODEL_BOX
+    };
+#define COLLISION_BIT(name, x, y, z, collides) | (uint32_t)collides << XM_##name
+    const uint32_t solid = 0 EXTRA_MODELS(COLLISION_BIT);
+#undef COLLISION_BIT
+    unsigned base = vx_base(d);
+    if (base <= VD_EXTRA || base >= VD_EXTRA_STATE) return 0;
+    unsigned m = model[base - VD_EXTRA - 1];
+    if (collision && !(solid >> m & 1)) return 0;
+    decode_box(box[m], b);
+    if (m == XM_WALL) {
+        if (i > 2) return 0;
+        if (collision) b->hi[1] = 24;
+        if (!i) {
+            if (!collision && (links == 3 || links == 12)) b->hi[1] = 13;
+            return 1;
+        }
+        unsigned a = (i - 1) * 2, ends = links >> a & 3;
+        if (!ends) { b->hi[0] = 0; return 1; }
+        if (!collision) b->hi[1] = 13;
+        b->lo[a] = ends & 2 ? 0 : 4;
+        b->hi[a] = ends & 1 ? 16 : 12;
+        return 1;
+    }
+    unsigned n = d - VD_EXTRA_STATE;
+    if (i) {
+        if ((m == XM_PLANT || m == XM_CROSS) && i == 1) { swap_axis(b); return 1; }
+        if (m == XM_DIODE && i <= 2) {
+            b->lo[0] = 7; b->hi[0] = 9; b->lo[1] = 2; b->hi[1] = 5;
+            b->lo[2] = i == 1 ? 3 : 11; b->hi[2] = b->lo[2] + 2;
+            if (n < 16 && (n & 1)) swap_axis(b);
+            return 1;
+        }
+        if (i != 1) return 0;
+        if (m != XM_HOPPER && m != XM_ANVIL && m != XM_BREW && m != XM_SIGN) return 0;
+        b->lo[0] = b->lo[2] = m == XM_HOPPER || m == XM_ANVIL ? 4 : 7;
+        b->hi[0] = b->hi[2] = 16 - b->lo[0];
+        b->lo[1] = 0; b->hi[1] = m == XM_SIGN ? 8 : m == XM_BREW ? 14 : 11;
+        return 1;
+    }
+    if (n == 16 || n == 23) swap_axis(b);
+    else if (n >= 17 && n <= 22) {
+        unsigned dir = n >= 20 ? n - 20 : n - 17;
+        if (dir != 0) swap_axis(b);
+        if (dir != 1) {
+            unsigned a = dir ? 0 : 2;
+            b->lo[a] = 14; b->hi[a] = 16;
+        }
+    }
+    return 1;
+}
+
 int vw_special_box(unsigned state, unsigned i, int collision, struct vw_box *b)
 {
-    unsigned d = state & 255, aux = state >> 8;
+    unsigned d = state & 511, aux = state >> 9;
+    if (d >= VD_EXTRA) return extra_box(d, aux, i, collision, b);
     if (d >= VD_CARPET && d < VD_CAKE) {
         if (i || (collision && (d == VD_RAIL || d == VD_PLATE || d == VD_CROP))) return 0;
         model_box(d - VD_CARPET, b);
@@ -652,6 +806,7 @@ int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, st
     if ((uint32_t)y < VW_H && (uint32_t)(x - w->ox) < VW_W && (uint32_t)(z - w->oz) < VW_W) {
         unsigned detail = vw_detail_at(w, x, y + w->yb, z);
         unsigned cls = vw_get(w, x, y + w->yb, z);
+        if (detail == VD_ID_166 && (glass_mask & 4)) detail = 0;
         if (vw_is_shape(detail) && !(glass_mask && (glass_mask & glass_code(detail)))) {
             uint32_t end = tx < ty ? tx : ty;
             if (tz < end) end = tz;
@@ -683,7 +838,7 @@ int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, st
         }
 #ifdef VOX_DETAIL
         unsigned shape = t < (7u << 12) && y >= 0 ? vw_detail_at(w, x, y + w->yb, z) : 0;
-        if (!cls && !vw_is_shape(shape)) continue;
+        if ((!cls && !vw_is_shape(shape)) || (shape == VD_ID_166 && (glass_mask & 4))) continue;
         if (glass_mask && (glass_mask & glass_code(shape))) continue;
         if (!cls) cls = VW_LIGHT;
 #else

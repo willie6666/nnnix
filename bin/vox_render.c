@@ -115,7 +115,7 @@ void vr_atlas_store(unsigned slot, unsigned code, const uint8_t tile[VR_ATLAS_BY
     X(VD_SWITCH, VD_SWITCH_ON, 69) \
     X(VD_SWITCH_ON, VD_WIRE, 69) \
     X(VD_WIRE, VD_WIRE_ON, 55) \
-    X(VD_WIRE_ON, VD_DETAIL_END, 55)
+    X(VD_WIRE_ON, VD_LEGACY_END, 55)
 
 enum {
     G_NONE = VR_ATLAS_SHAPES - 1,
@@ -124,7 +124,8 @@ enum {
 #undef G_KEY
     G_END
 };
-_Static_assert(VR_MATERIAL_COUNT < VR_ATLAS_SHAPES && G_END <= 256, "Vox atlas key overlaps");
+enum { G_WET = G_END + VD_EXTRA_STATE - VD_EXTRA - 1, G_MOSS };
+_Static_assert(VR_MATERIAL_COUNT < VR_ATLAS_SHAPES && G_MOSS < 256, "Vox atlas key overlaps");
 
 unsigned vr_atlas_shape_word(unsigned key)
 {
@@ -133,6 +134,16 @@ unsigned vr_atlas_shape_word(unsigned key)
         SHAPE_TILES(G_ID)
 #undef G_ID
     };
+    if (key >= G_END) {
+        static const uint8_t extra[] = {
+#define EXTRA_ID(id, model) id,
+            VOX_EXTRA(EXTRA_ID)
+#undef EXTRA_ID
+        };
+        if (key == G_WET) return 60*16+7;
+        if (key == G_MOSS) return 139*16+1;
+        return key < G_WET ? 16u * extra[key - G_END] : 0;
+    }
     if (key - VR_ATLAS_SHAPES >= sizeof ids) return 0;
     unsigned meta = key == G_VD_WIRE_ON ? 15u : key == G_VD_SWITCH_ON ? 8u : 0;
     return (unsigned)ids[key - VR_ATLAS_SHAPES] * 16u + meta;
@@ -147,7 +158,11 @@ static const uint8_t *atlas_tile(unsigned code)
         [VD_DOUBLE_CHEST - VD_SLAB ... VD_TORCH - VD_SLAB - 1] = G_VD_CHEST,
 #undef G_MAP
     };
-    if (code >= VD_SLAB && code < VD_DETAIL_END) code = shape_key[code - VD_SLAB];
+    if (code > VD_EXTRA && code < VD_DETAIL_END) {
+        if (code == VD_EXTRA_STATE + 24) code = G_WET;
+        else if (code == VD_EXTRA_STATE + 25) code = G_MOSS;
+        else code = G_END + vx_base(code) - VD_EXTRA - 1;
+    } else if (code >= VD_SLAB && code < VD_LEGACY_END) code = shape_key[code - VD_SLAB];
     else if (!code || code > VR_MATERIAL_COUNT) return 0;
     if (code <= VR_ATLAS_WARM) return atlas.tile[code - 1];
     for (unsigned i = 0; i < VR_ATLAS_COOL; ++i) {
@@ -188,6 +203,11 @@ static unsigned shade(const struct vw *w, const int32_t eye[3], const struct vw_
             if (a != 1) row = 7 - row;
 #ifdef VOX_DETAIL
             unsigned tone, detail = vw_detail_at(w, h->b[0], h->b[1], h->b[2]);
+            unsigned n = detail - VD_EXTRA_STATE;
+            if (a == 1 && n < 16) {                 /* rotate diode top with its facing */
+                if (n & 1) { unsigned r0 = row; row = col; col = 7 - r0; }
+                if (n & 2) { row = 7 - row; col = 7 - col; }
+            }
             if (vr_atlas_ok) {
                 const uint8_t *tile = atlas_tile(detail);
                 if (tile) {
@@ -207,7 +227,9 @@ static unsigned shade(const struct vw *w, const int32_t eye[3], const struct vw_
 powered_tone:
             /* Neither a legacy tile nor the built-in fallback on a cold
              * VXT2 miss has per-state texels. */
-            if (detail == VD_WIRE_ON || (detail >= VD_SWITCH_ON && detail < VD_WIRE)) tone >>= 1;
+            if (detail == VD_WIRE_ON || (detail >= VD_SWITCH_ON && detail < VD_WIRE) ||
+                detail == VD_ID_94 || detail == VD_ID_150 ||
+                (n < 16 && (n & 4))) tone >>= 1;
             return tone;
 #else
             return 2 * (texture[k][row] >> (2 * col) & 3) + (a == 2);
@@ -352,7 +374,7 @@ void vr_column(int x)
         /* Spatial stipple, independent of the LCD's grayscale phases.
          * In each 2x2 ray group, keep one ray on clear glass and two on
          * tinted glass. The other rays continue to the background. */
-        unsigned glass_mask = checker ? 3u : (unsigned)x & 1u;
+        unsigned glass_mask = 4u | (checker ? 3u : (unsigned)x & 1u);
         if (!vw_cast_render(pg.w, pg.eye, &r, &h, glass_mask)) continue;
 #else
         if (!vw_cast(pg.w, pg.eye, &r, &h)) continue;

@@ -35,6 +35,7 @@ struct vw {
     uint8_t cell[VW_W * VW_W * VW_H / 4];
 #ifdef VOX_DETAIL
     int32_t dx, dy, dz;
+    uint8_t detail_high[64];             /* one high bit per near cell */
     uint8_t detail[512];                 /* rolling 8³ detail codes, zero = coarse fallback */
 #endif
 };
@@ -83,12 +84,15 @@ enum {
     VD_TORCH_RED = VD_TORCH + 5, VD_TORCH_OFF = VD_TORCH_RED + 5,
     VD_SWITCH = VD_TORCH_OFF + 5,         /* six normalized lever/button faces */
     VD_SWITCH_ON = VD_SWITCH + 6,
-    VD_WIRE = VD_SWITCH_ON + 6, VD_WIRE_ON, VD_DETAIL_END
+    VD_WIRE = VD_SWITCH_ON + 6, VD_WIRE_ON, VD_LEGACY_END
 };
-static inline int vw_is_fence(unsigned d) { return d == VD_FENCE_WOOD || d == VD_FENCE_NETHER; }
+#include "vox_extra.h"
+#define VD_DETAIL_END VD_EXTRA_END
+static inline int vw_is_wall(unsigned d) { return d == VD_ID_139 || d == VD_EXTRA_STATE + 25; }
+static inline int vw_is_fence(unsigned d) { return d == VD_FENCE_WOOD || d == VD_FENCE_NETHER || vw_is_wall(d); }
 static inline int vw_is_ladder(unsigned d) { return d >= VD_LADDER && d < VD_SLOPE_RAIL; }
 static inline int vw_is_gate(unsigned d) { return d >= VD_GATE && d < VD_DOOR; }
-static inline int vw_is_shape(unsigned d) { return d >= VD_SLAB && d < VD_DETAIL_END; }
+static inline int vw_is_shape(unsigned d) { return d >= VD_SLAB && d < VD_DETAIL_END && d != VD_EXTRA; }
 unsigned vw_detail_at(const struct vw *w, int32_t x, int32_t y, int32_t z);
 void vw_detail_put(struct vw *w, int32_t x, int32_t y, int32_t z, unsigned word);
 unsigned vw_detail_code(unsigned word);
@@ -112,7 +116,7 @@ unsigned vw_step_word(unsigned word);
 int32_t vw_inv(int32_t d);
 int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h);
 #ifdef VOX_DETAIL
-/* Glass mask: 1 skips clear glass, 2 skips stained glass. Aiming uses vw_cast. */
+/* Glass mask: 1 skips clear glass, 2 skips stained glass, 4 skips barriers. Aiming uses vw_cast. */
 int vw_cast_render(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h, unsigned glass_mask);
 #endif
 

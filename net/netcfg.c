@@ -16,6 +16,7 @@ struct w5500_netcfg net_cfg = {
 };
 uint8_t net_dns[4];
 #if defined(NNNIX_COMPACT) && !defined(NNNIX_COMPACT_DIAG)
+volatile uint32_t net_http_epoch;
 volatile uint8_t net_services = NN_SVC_TELNETD;
 #else
 volatile uint8_t net_services = NN_SVC_TELNETD | NN_SVC_HTTPD;
@@ -132,13 +133,21 @@ int net_config(struct nn_netcfg *c, int op)
         mutex_unlock(&config);
         return e;
     }
-    case NN_NET_SERVICES:
-        if (c->services & ~(NN_SVC_TELNETD | NN_SVC_HTTPD)) return SYS_EINVAL;
-        if (c->services != net_services)
-            kprintf("net: telnetd %s, httpd %s\n", (c->services & NN_SVC_TELNETD) ? "on" : "off",
-                    (c->services & NN_SVC_HTTPD) ? "on" : "off");
-        net_services = c->services;
+    case NN_NET_SERVICES: {
+        uint8_t services = c->services;
+        if (services & ~(NN_SVC_TELNETD | NN_SVC_HTTPD)) return SYS_EINVAL;
+        uint32_t irq = irq_save();
+        uint8_t changed = services ^ net_services;
+#if defined(NNNIX_COMPACT) && !defined(NNNIX_COMPACT_DIAG)
+        if (changed & NN_SVC_HTTPD) ++net_http_epoch;
+#endif
+        net_services = services;
+        irq_restore(irq);
+        if (changed)
+            kprintf("net: telnetd %s, httpd %s\n", (services & NN_SVC_TELNETD) ? "on" : "off",
+                    (services & NN_SVC_HTTPD) ? "on" : "off");
         return 0;
+    }
     default:
         return SYS_EINVAL;
     }

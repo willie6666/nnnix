@@ -17,6 +17,7 @@ struct http_request {
  * negative = HTTP error status. The line is scratch storage. */
 int http_parse_line(struct http_request *r, char *line);
 int httpd_busy(void);             /* caller holds IRQ lock */
+int httpd_quiesced(void);         /* nonblocking check after launch reservation */
 int httpd_quiesce(void);          /* wait for an idle daemon after reserving launch */
 void httpd_poll(void);              /* socket 4, on-demand worker, port 8080 */
 

@@ -237,6 +237,18 @@ static void close_current(int sn, uint32_t gen)
 
 void w5500_close(int sn) { close_current(sn, generation); }
 
+/* Unlike best-effort connection teardown, stopping a published service must
+ * not mistake an SPI error (which reads as zero) for SOCK_CLOSED. */
+int w5500_close_checked(int sn)
+{
+    if (!live_lock()) return -1;
+    uint8_t state;
+    int err = command(sn, CR_CLOSE) || rd(Sn_SR, SREG(sn), &state, 1) ||
+              state != W5500_SOCK_CLOSED || reset_state(sn);
+    unlock();
+    return err ? -1 : 0;
+}
+
 static int set_peer_locked(int sn, const uint8_t ip[4], uint16_t port)
 {
     uint8_t peer[6] = { ip[0], ip[1], ip[2], ip[3], (uint8_t)(port >> 8), (uint8_t)port };

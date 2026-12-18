@@ -1,3 +1,3 @@
 service [telnetd|httpd start|stop]
 
-Without arguments, show service status. Network services are intended for a trusted LAN.
+Without arguments, show configured service switches (not listener readiness). Run netstat: socket 4 shows whether HTTP is listening. Network services are intended for a trusted LAN.

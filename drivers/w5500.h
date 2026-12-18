@@ -40,6 +40,7 @@ int      w5500_configure(const struct w5500_netcfg *cfg, const uint8_t buffer_ki
 int      w5500_set_addr(const struct w5500_netcfg *cfg);    /* addresses only; sockets stay */
 int      w5500_open(int sn, uint8_t mode, uint16_t port);   /* closes, then opens; 0 on INIT/UDP/IPRAW */
 void     w5500_close(int sn);
+int      w5500_close_checked(int sn);
 int      w5500_tcp_listen(int sn, uint16_t port);   /* 0 on LISTEN */
 int      w5500_tcp_connect(int sn, const uint8_t ip[4], uint16_t port, uint16_t local_port); /* starts */
 int      w5500_set_peer(int sn, const uint8_t ip[4], uint16_t port);    /* destination, UDP */

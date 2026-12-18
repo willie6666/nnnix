@@ -126,6 +126,16 @@ int main(void)
 {
 #ifdef NNNIX_COMPACT
     CHECK_EQ_INT(net_services, NN_SVC_TELNETD);
+    uint32_t initial = net_http_epoch;
+    struct nn_netcfg service = {.services = NN_SVC_HTTPD};
+    CHECK_EQ_INT(net_config(&service, NN_NET_SERVICES), 0);
+    CHECK_EQ_INT(net_http_epoch, initial + 1);
+    service.services |= NN_SVC_TELNETD;
+    CHECK_EQ_INT(net_config(&service, NN_NET_SERVICES), 0);
+    CHECK_EQ_INT(net_http_epoch, initial + 1);    /* unrelated change */
+    service.services &= ~NN_SVC_HTTPD;
+    CHECK_EQ_INT(net_config(&service, NN_NET_SERVICES), 0);
+    CHECK_EQ_INT(net_http_epoch, initial + 2);
 #else
     CHECK_EQ_INT(net_services, NN_SVC_TELNETD | NN_SVC_HTTPD);
 #endif

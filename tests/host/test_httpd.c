@@ -28,6 +28,8 @@ static int attempts, do_close, renamed, responded, reaped, tagged, untagged;
 static int fail_spawn, fast_close;
 #ifdef NNNIX_COMPACT
 static struct loaded_image image;
+volatile uint32_t net_http_epoch;
+static int restart_on_poll, spawns, joins, close_error;
 static int load_error, load_count, releases, polls, idle_wait, drain_wait, stop_during_request;
 int exec_load_http(const char *path, struct exec_image *out)
 {
@@ -46,15 +48,12 @@ void xip_release(struct loaded_image *p)
 void kprintf(const char *fmt, ...) { (void)fmt; }
 void task_sleep(uint32_t n)
 {
-    if (n == 100) {
-        ++idle_wait;
-        net_services = 0;            /* stop after missing-image status */
-    } else if (n == 50) {
+    if (n == 50) {
         ++idle_wait;
         launching = 1;               /* idle daemon yields to local launch */
     } else {
         CHECK_EQ_INT(n, 10);
-        if (++drain_wait == 2) {
+        if (++drain_wait >= 2) {
             worker.state = TASK_ZOMBIE;
             httpd_poll();            /* simulate kd reclaiming the task stack */
         }
@@ -80,6 +79,7 @@ int listener_poll(struct listener *l, int enabled)
     if (race_launch) launching = 1;
 #ifdef NNNIX_COMPACT
     ++polls;
+    if (restart_on_poll) { restart_on_poll = 0; net_http_epoch += 2; }
     if (idle_wait == 0) return 0;    /* no connection: module waits, pins XIP */
 #endif
     return enabled;
@@ -88,10 +88,21 @@ struct task *task_spawn(const char *name, void (*fn)(void *), void *a,
                         uint32_t stack, uint8_t prio, int flags)
 {
     (void)name; (void)stack; (void)prio; (void)flags;
+#ifdef NNNIX_COMPACT
+    CHECK(!httpd_quiesced());           /* even while task_spawn has not returned */
+    ++spawns;
+#endif
     if (fail_spawn) return 0;
     entry = fn; arg = a; worker.state = TASK_READY; return &worker;
 }
-int task_join(struct task *t, uint32_t *ms) { (void)t; (void)ms; return 0; }
+int task_join(struct task *t, uint32_t *ms)
+{
+    CHECK(t == &worker); (void)ms;
+#ifdef NNNIX_COMPACT
+    ++joins;
+#endif
+    return 0;
+}
 int net_recv(int sn, void *p, uint16_t n, uint32_t timeout)
 {
     (void)sn; (void)n; (void)timeout;
@@ -110,6 +121,9 @@ int net_send(int sn, const void *p, uint32_t n)
     return (int)n;
 }
 void net_close(int sn) { CHECK(!fail_spawn); CHECK_EQ_INT(sn, NET_SOCK_HTTP); }
+#ifdef NNNIX_COMPACT
+int w5500_close_checked(int sn) { CHECK_EQ_INT(sn, NET_SOCK_HTTP); ++fast_close; return close_error; }
+#endif
 void w5500_close(int sn) { CHECK_EQ_INT(sn, NET_SOCK_HTTP); ++fast_close; }
 int w5500_tcp_listen(int sn, uint16_t port)
 {
@@ -172,10 +186,26 @@ int main(void)
     CHECK_EQ_INT(load_count, 1);
     CHECK_EQ_INT(releases, 0);
     CHECK_EQ_INT(polls, 0);
-    CHECK_EQ_INT(idle_wait, 1);
+    CHECK_EQ_INT(idle_wait, 0);          /* no sleeping failure worker */
+    worker.state = TASK_ZOMBIE;
+    httpd_poll();
+    CHECK_EQ_INT(joins, 1);
+    CHECK_EQ_INT(spawns, 1);
+    CHECK(httpd_quiesced());             /* even though the service policy is on */
+    net_http_epoch += 2;                 /* off/on before next kd poll */
+    load_error = SYS_ENOMEM;
+    jiffies = UINT32_MAX - 510u;
+    httpd_poll();                        /* explicit restart bypasses the ENOENT backoff */
+    entry(arg);
     worker.state = TASK_ZOMBIE;
     httpd_poll();
 
+    CHECK_EQ_INT(joins, 2);
+    CHECK_EQ_INT(spawns, 2);
+    jiffies += 999;
+    httpd_poll();
+    CHECK_EQ_INT(spawns, 2);             /* retry deadline across wrap */
+    ++jiffies;
     load_error = 0;
     net_services = NN_SVC_HTTPD;
     idle_wait = 0;
@@ -201,14 +231,37 @@ int main(void)
     httpd_poll();
     race_launch = launching = 0;
 
+    restart_on_poll = 1;                 /* enabled both before and after socket poll */
+    close_error = 1;
+    httpd_poll();
+    entry(arg);
+    CHECK_EQ_INT(responded, 0);          /* old epoch cannot admit the ready request */
+    CHECK_EQ_INT(fast_close, 3);
+    worker.state = TASK_ZOMBIE;
+    launching = 1;
+    httpd_poll();
+    CHECK(!httpd_quiesced());            /* no worker left, but hardware is still live */
+    CHECK_EQ_INT(spawns, 5);
+    CHECK_EQ_INT(httpd_quiesce(), SYS_EBUSY); /* repeated failed CLOSE cannot hand off */
+    CHECK(!httpd_quiesced());
+    modules.w5500 = 0;                   /* absent hardware must not block local apps */
+    CHECK(httpd_quiesced());
+    modules.w5500 = 1;
+    CHECK(!httpd_quiesced());
+    int failed_closes = fast_close;
+    close_error = 0;
+    httpd_poll();
+    CHECK_EQ_INT(fast_close, failed_closes + 1);
+    CHECK(httpd_quiesced() && spawns == 5);
+    launching = 0;
     stop_during_request = 1;         /* stop shuts the listener after finishing PUT */
     httpd_poll();
     CHECK(entry && !httpd_busy());
     entry(arg);
     CHECK(!httpd_busy() && !net_services);
-    CHECK_EQ_INT(load_count, 4);
-    CHECK_EQ_INT(releases, 3);
-    CHECK_EQ_INT(fast_close, 3);
+    CHECK_EQ_INT(load_count, 6);
+    CHECK_EQ_INT(releases, 4);
+    CHECK_EQ_INT(fast_close, failed_closes + 2);
 #else
     race_launch = 1;
     httpd_poll();

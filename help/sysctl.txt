@@ -1,3 +1,5 @@
 sysctl [-h | NAME=VALUE...]
 
 Show or change running settings. Use -h to describe them, and put persistent settings in /etc/rc.
+
+httpd=on enables the service; it does not guarantee that TCP port 8080 is open. Use netstat: socket 4 shows LISTEN when ready, ESTAB while serving, or CLOSED. On Standard, module load errors release the worker stack; retries are delayed (1 s for resource errors, 30 s for a missing or invalid file). Stop/start requests a fresh load immediately.

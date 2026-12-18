@@ -15,12 +15,17 @@ static const uint16_t quarter[65] = {
 int32_t vr_sin(unsigned a)
 {
     unsigned i = a >> 8 & 255, q = i & 63;
+#ifdef VOX_DETAIL
+    int32_t v = quarter[(i & 64) ? 64 - q : q];
+    return (i & 128) ? -v : v;
+#else
     switch (i >> 6) {
     case 0: return quarter[q];
     case 1: return quarter[64 - q];
     case 2: return -quarter[q];
     default: return -quarter[64 - q];
     }
+#endif
 }
 
 void vr_forward(unsigned yaw, int32_t *fx, int32_t *fz)
@@ -70,8 +75,8 @@ unsigned vr_atlas_choose(unsigned *slot)
     if (!request) return 0;
     /* Reuse a slot that the preceding frame didn't need. Do not shuffle
      * visible tiles every frame when more than four cold IDs are in view. */
-    for (unsigned i = 0; i < VR_ATLAS_COOL; ++i) {
-        if (used & (1u << i)) continue;
+    for (unsigned i = 0; i < VR_ATLAS_COOL; ++i, used >>= 1) {
+        if (used & 1u) continue;
         *slot = VR_ATLAS_WARM + i;
         return request;
     }
@@ -259,13 +264,16 @@ int32_t vr_inv(int32_t d)
 {
     uint32_t a = d < 0 ? 0u - (uint32_t)d : (uint32_t)d;
     if (a < 16 || a >= 8192) return vw_inv(d);
-    unsigned q = a < 128 ? a << 7 : a < 1024 ? a << 4 : a << 1, k, f;
+    /* Normalize with one shift, then undo it with the matching scale.
+     * The final >> 1 also keeps the former +1 rounding at scale zero. */
+    unsigned shift = a < 128 ? 6 : a < 1024 ? 3 : 0;
+    unsigned q = a << (shift + 1), k, f;
     if (q < 4096) { k = (q >> 6) - 32; f = (q & 63) << 2; }
     else if (q < 8192) { k = q >> 7; f = (q & 127) << 1; }
     else { k = (q >> 8) + 32; f = q & 255; }
     unsigned v = vr_detail_recip[k];
     v -= ((v - vr_detail_recip[k + 1]) * f + 128) >> 8;
-    return (int32_t)(a < 128 ? v << 5 : a < 1024 ? v << 2 : (v + 1) >> 1);
+    return (int32_t)((v + (shift == 0)) << shift >> 1);
 }
 #else
 /* 2^20 / k for k = 32..256 (tools: round(2**20 / k)). */

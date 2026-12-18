@@ -115,5 +115,13 @@ with tempfile.TemporaryDirectory() as tmp:
     check('| experimental/voxdetail stack reservation | 1,024 | -256 |'
           in nnbudget.report(nnbudget.program_budgets(build), current), 'existing baseline comparison')
 
+    (build / 'experimental' / 'voxmob.nxe').write_bytes(detail)
+    mob = nnbudget.program_budgets(build)
+    check(mob['experimental/voxmob text'] == f[3] and
+          mob['experimental/voxmob XIP slot'] == slot and
+          mob['experimental/voxmob static SRAM'] == f[4] + f[5] and
+          mob['experimental/voxmob stack reservation'] == 1280,
+          'separate optional mob image resources')
+
 print(f'test_mknxe: {checks} checks, {failures} failed')
 sys.exit(1 if failures else 0)

@@ -1872,7 +1872,9 @@ int cmd_vox(int argc, char **argv)
     }
 #endif
     if (!edit && (!ip_ok || !addr.port || !name_ok || n > 3)) {
-#ifdef VOX_DETAIL
+#ifdef VOX_MOB
+        printf("voxmob [-a SEC] [IP [PORT [NAME]]]\n");
+#elif defined(VOX_DETAIL)
         printf("voxdetail [-a SEC] [IP [PORT [NAME]]]\n");
 #else
         printf("vox [-a SEC] [IP [PORT [NAME]]]\n");

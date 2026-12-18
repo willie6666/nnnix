@@ -15,7 +15,7 @@ from mkvoxmodel import compile_models
 run = partial(run, executable="sim_voxdetail")
 
 
-def scene(cells, player_x=8.5):
+def scene(cells, player_x=8.5, player_z=8.5, yaw=0, pitch=0):
     """Encodes full sections and an initial floor for the loopback world."""
     floor = bytearray(8192)
     floor[:2048] = b'\x30\0' * 1024  # Four layers of dirt; feet at y=4.
@@ -27,7 +27,7 @@ def scene(cells, player_x=8.5):
     column = b''.join(sections[sy] for sy in sorted(sections)) + bytes(4096 * len(sections) + 256)
     return (packet(2, string('0' * 36) + string('vox'))
             + packet(1, pack('>iBbBB', 1, 0, 0, 1, 4) + string('flat') + b'\0')
-            + packet(8, pack('>dddffb', player_x, 4.0, 8.5, 0, 0, 0))
+            + packet(8, pack('>dddffb', player_x, 4.0, player_z, yaw, pitch, 0))
             + packet(0x21, pack('>ii?H', 0, 0, True, mask) + string(column)))
 
 

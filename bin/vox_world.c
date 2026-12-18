@@ -79,6 +79,21 @@ unsigned vw_detail_at(const struct vw *w, int32_t x, int32_t y, int32_t z)
     return w->detail[i] | ((w->detail_high[i >> 3] >> (i & 7)) & 1u) << 8;
 }
 
+/* Codes are ordered by group; the next group's start is this group's
+ * limit. One catalogue decodes vanilla state and normalizes atlas keys. */
+#define TURNS(X) \
+    X(VD_VINE_FACES, 106, 15, 0) \
+    X(VD_POST_SIGN, 63, 15, 1) X(VD_POST_BANNER, 176, 15, 1) \
+    X(VD_PISTON_HEAD, 34, 7, 2) X(VD_PISTON_OUT, 33, 7, 3) X(VD_STICKY_OUT, 29, 7, 3) \
+    X(VD_COCOA_FACE, 127, 3, 0) X(VD_HOOK_FACE, 131, 3, 0) \
+    X(VD_SKULL_FACE, 144, 7, 4) X(VD_HOPPER_FACE, 154, 7, 4)
+static const uint8_t turns[][4] = {
+#define TURN(start, id, mask, mode) { start - VD_VINE_FACES, VD_ID_##id - VD_EXTRA, mask, mode },
+    TURNS(TURN)
+#undef TURN
+    { VD_EXTRA_END - VD_VINE_FACES, 0, 0, 0 }
+};
+
 unsigned vx_base(unsigned d)
 {
     static const uint8_t offset[] = {
@@ -90,6 +105,11 @@ unsigned vx_base(unsigned d)
     };
     unsigned n = d - VD_EXTRA_STATE;
     if (n < sizeof offset) return VD_EXTRA + offset[n];
+    if (d >= VD_VINE_FACES && d < VD_EXTRA_END) {
+        unsigned i = 0;
+        while (d - VD_VINE_FACES >= turns[i + 1][0]) ++i;
+        return VD_EXTRA + turns[i][1];
+    }
     return d;
 }
 
@@ -163,6 +183,16 @@ unsigned vw_detail_code(unsigned word)
             if ((d >= VD_ID_93 && d <= VD_ID_94) || (d >= VD_ID_149 && d <= VD_ID_150)) {
                 unsigned a = meta & 3;
                 if (a) return VD_EXTRA_STATE + 4 * (d >= VD_ID_149 ? d - VD_ID_149 + 2 : d - VD_ID_93) + a;
+            }
+            for (unsigned i = 0; i + 1 < sizeof turns / sizeof turns[0]; ++i) {
+                if (turns[i][1] != d - VD_EXTRA) continue;
+                unsigned m = meta & turns[i][2], mode = turns[i][3];
+                if (mode == 1) m = ((m + 1) >> 1) & 7;
+                if (mode == 3 && !(meta & 8)) break;
+                if (mode == 4) m -= 2;
+                if (m < (unsigned)turns[i + 1][0] - turns[i][0])
+                    return VD_VINE_FACES + turns[i][0] + m;
+                break;
             }
             return d;
         }
@@ -273,6 +303,10 @@ unsigned vw_special_state(const struct vw *w, int32_t x, int32_t y, int32_t z, u
     if (d < VD_FENCE_WOOD) return d | vw_stair_shape_at(w, x, y, z, d) << 9;
     if (d < VD_GATE) return d | vw_fence_links(w, x, y, z, d) << 9;
     if (vw_is_wall(d)) return d | vw_fence_links(w, x, y, z, d) << 9;
+    if (d >= VD_VINE_FACES && d < VD_POST_SIGN) {
+        unsigned up = vw_detail_at(w, x, y + 1, z);
+        return d | (unsigned)vr_material_fence_solid(up) << 9;
+    }
     if (d >= VD_EXTRA) return d;
     if (d >= VD_WIRE) {
         unsigned links = 0;
@@ -299,11 +333,13 @@ unsigned vw_special_state(const struct vw *w, int32_t x, int32_t y, int32_t z, u
     return d | side << 9;
 }
 
-static void thin_wall(struct vw_box *b, unsigned side)
+static const uint8_t wall_side[] = {3, 1, 2, 0}; /* facing 2–5: N, S, W, E */
+
+__attribute__((noinline)) static void thin_wall(struct vw_box *b, unsigned side, unsigned width)
 {
     unsigned a = (side & 1) * 2;
-    if (side & 2) b->lo[a] = 13;
-    else b->hi[a] = 3;
+    if (side & 2) { b->lo[a] = 16 - width; b->hi[a] = 16; }
+    else { b->lo[a] = 0; b->hi[a] = width; }
 }
 
 /* Generated defaults use the same axis-byte encoding as VXM1:
@@ -342,7 +378,7 @@ int vw_models_validate(const uint8_t *p)
     X(WIRE,       0xf0, 0x00, 0x87, 0) \
     X(WALL,       0xb4, 0xf0, 0xb4, 1) \
     X(POT,        0xa5, 0x50, 0xa5, 1) \
-    X(ANVIL,      0xf0, 0xfb, 0xc3, 1) \
+    X(ANVIL,      0xc3, 0xfb, 0xf0, 1) \
     X(HOPPER,     0xf0, 0xf6, 0xf0, 1) \
     X(BARRIER,    0xf0, 0xf0, 0xf0, 1) \
     X(BANNER,     0xd2, 0xf0, 0x87, 0) \
@@ -370,6 +406,17 @@ static void swap_axis(struct vw_box *b)
     b->lo[2] = (uint8_t)lo; b->hi[2] = (uint8_t)hi;
 }
 
+/* Rotate a cuboid authored along Y toward legacy six-way facing:
+ * 0 down, 1 up, 2 north, 3 south, 4 west, 5 east. */
+static void face_box(struct vw_box *b, unsigned face)
+{
+    static const uint8_t axis[] = {1, 2, 0};
+    unsigned a = axis[face >> 1], lo = b->lo[1], hi = b->hi[1];
+    b->lo[1] = b->lo[a]; b->hi[1] = b->hi[a];
+    b->lo[a] = face & 1 ? 16 - hi : lo;
+    b->hi[a] = face & 1 ? 16 - lo : hi;
+}
+
 __attribute__((noinline))
 static int extra_box(unsigned d, unsigned links, unsigned i, int collision, struct vw_box *b)
 {
@@ -389,7 +436,7 @@ static int extra_box(unsigned d, unsigned links, unsigned i, int collision, stru
     unsigned index = vx_base(d) - (VD_EXTRA + 1);
     if (index >= sizeof model) return 0;
     unsigned m = model[index];
-    if (collision && !(solid >> m & 1)) return 0;
+    if (collision && !(solid >> m & 1) && m != XM_POD) return 0;
     decode_box(box[m], b);
     if (collision && m == XM_FARM) b->hi[1] = 16; /* Java 1.8 collision, unlike its model */
     if (m == XM_WALL) {
@@ -406,12 +453,71 @@ static int extra_box(unsigned d, unsigned links, unsigned i, int collision, stru
         b->hi[a] = ends & 1 ? 16 : 12;
         return 1;
     }
+    if (d >= VD_VINE_FACES && d < VD_POST_SIGN) {
+        if (i > 4) return 0;
+        unsigned mask = (d - VD_VINE_FACES) | links << 4;
+        if (!(mask >> i & 1)) { b->hi[0] = 0; return 1; }
+        static const uint8_t vine_side[] = {3, 0, 1, 2}; /* +Z, -X, -Z, +X */
+        b->hi[2] = 16;
+        if (i == 4) b->lo[1] = 15;
+        else thin_wall(b, vine_side[i], 1);
+        return 1;
+    }
+    if (d >= VD_POST_SIGN && d < VD_PISTON_HEAD) {
+        unsigned dir = (d - VD_POST_SIGN) & 3; /* back has the same blank board */
+        if (!(dir & 1)) {
+            if (!i) { if (dir) swap_axis(b); return 1; }
+        } else if (i < 3) {
+            /* Stair-step the 45° face with three touching strips. */
+            unsigned p = 3 + 3 * i, q = dir == 1 ? p : 12 - p;
+            b->lo[0] = p; b->hi[0] = p + 4; b->lo[2] = q; b->hi[2] = q + 4;
+            return 1;
+        }
+        if (m == XM_BANNER || i != (dir & 1 ? 3u : 1u)) return 0;
+        b->lo[0] = b->lo[2] = 7; b->hi[0] = b->hi[2] = 9;
+        b->lo[1] = 0; b->hi[1] = 8;
+        return 1;
+    }
+    if (d >= VD_PISTON_HEAD && d < VD_COCOA_FACE) {
+        if (i > 1 || (i && m != XM_PISTON)) return 0;
+        if (m != XM_PISTON) {
+            if (collision) return 1; /* Java 1.8 keeps the base collision cube */
+            b->lo[1] = 4;
+        }
+        else if (i) {
+            b->lo[0] = b->lo[2] = 6; b->hi[0] = b->hi[2] = 10;
+            b->lo[1] = 4; b->hi[1] = 16;
+        }
+        unsigned first = m == XM_PISTON ? VD_PISTON_HEAD : d < VD_STICKY_OUT ? VD_PISTON_OUT : VD_STICKY_OUT;
+        face_box(b, d - first);
+        return 1;
+    }
+    if (d >= VD_COCOA_FACE) {
+        if (d < VD_HOPPER_FACE) {
+            if (i) return 0;
+            unsigned facing = d - VD_COCOA_FACE;
+            /* Cocoa sticks to its facing side; hooks face away from the wall. */
+            static const uint8_t sides[] = {3, 0, 1, 2, 1, 2, 3, 0, 3, 1, 2, 0};
+            unsigned side = sides[facing];
+            b->lo[0] = b->lo[2] = 4; b->hi[0] = b->hi[2] = 12;
+            thin_wall(b, side, 6);
+            if (d < VD_HOOK_FACE) { b->lo[1] = 6; b->hi[1] = 13; }
+            return 1;
+        }
+        if (i == 2) {
+            /* Side spout under the hopper bowl. */
+            b->lo[0] = b->lo[2] = 6; b->hi[0] = b->hi[2] = 10;
+            b->lo[1] = 4; b->hi[1] = 8;
+            thin_wall(b, wall_side[(d - VD_HOPPER_FACE) ^ 1], 7);
+            return 1;
+        }
+    }
     unsigned n = d - VD_EXTRA_STATE;
     if (i) {
         static const uint8_t tail[][3] = {
             {0x87, 0x42, 0x43}, {0x87, 0x42, 0xcb}, /* diode pins */
             {0xb4, 0xa0, 0xb4},                     /* anvil/hopper base */
-            {0x87, 0x70, 0x87}, {0x87, 0xd0, 0x87}, /* sign/brewing stand post */
+            {0x87, 0xd0, 0x87},                     /* brewing stand post */
         };
         if (i == 1 && (m == XM_PLANT || m == XM_CROSS)) { swap_axis(b); return 1; }
         if (m == XM_DIODE) {
@@ -420,11 +526,17 @@ static int extra_box(unsigned d, unsigned links, unsigned i, int collision, stru
             if (i == 3 && !comparator) return 0;
             decode_box(tail[i == 1 ? 0 : 1], b);
             if (comparator && i > 1) { b->lo[0] = i == 2 ? 4 : 10; b->hi[0] = b->lo[0] + 2; }
-            if (n < 16 && (n & 1)) swap_axis(b);
+            if (n < 16) {
+                if (n & 1) swap_axis(b);
+                if ((n + 1) & 2) {
+                    unsigned j = n & 1 ? 0 : 2, lo = b->lo[j];
+                    b->lo[j] = 16 - b->hi[j]; b->hi[j] = 16 - lo;
+                }
+            }
             return 1;
         }
         if (i != 1) return 0;
-        unsigned t = m == XM_SIGN ? 3 : m == XM_BREW ? 4 : m == XM_ANVIL || m == XM_HOPPER ? 2 : 0;
+        unsigned t = m == XM_BREW ? 3 : m == XM_ANVIL || m == XM_HOPPER ? 2 : 0;
         if (!t) return 0;
         decode_box(tail[t], b);
         return 1;
@@ -432,11 +544,8 @@ static int extra_box(unsigned d, unsigned links, unsigned i, int collision, stru
     if (d == VD_PORTAL_TURN || d == VD_ANVIL_TURN) swap_axis(b);
     else if (d >= VD_SIGN_TURN && d < VD_ANVIL_TURN) {
         unsigned dir = d - (d >= VD_BANNER_TURN ? VD_BANNER_TURN : VD_SIGN_TURN);
-        if (dir != 0) swap_axis(b);
-        if (dir != 1) {
-            unsigned a = dir ? 0 : 2;
-            b->lo[a] = 0; b->hi[a] = 2;
-        }
+        b->lo[2] = 0; b->hi[2] = 16;
+        thin_wall(b, wall_side[dir + 1], 2);
     }
     return 1;
 }
@@ -525,11 +634,10 @@ int vw_special_box(unsigned state, unsigned i, int collision, struct vw_box *b)
         b->hi[0] = b->hi[2] = 15; b->hi[1] = 14;
         if (aux == 1) b->hi[a] = 16;
         if (aux == 2) b->lo[a] = 0;
-    } else if (d < VD_TRAP) thin_wall(b, aux);
+    } else if (d < VD_TRAP) thin_wall(b, aux, 3);
     else if (d < VD_SNOW) {
         unsigned m = d - VD_TRAP;
-        static const uint8_t side[4] = { 3, 1, 2, 0 };
-        if (m >= 2) thin_wall(b, side[m - 2]);
+        if (m >= 2) thin_wall(b, wall_side[m - 2], 3);
         else if (m) b->lo[1] = 13;
         else b->hi[1] = 3;
     } else if (d < VD_CARPET) {
@@ -540,9 +648,8 @@ int vw_special_box(unsigned state, unsigned i, int collision, struct vw_box *b)
         b->lo[0] = 1 + 2 * bites; b->hi[0] = 15;
         b->lo[2] = 1; b->hi[2] = 15; b->hi[1] = 8;
     } else {
-        static const uint8_t side[4] = { 3, 1, 2, 0 };
         if (collision) return 0;            /* visual ladder; no climbing simulation */
-        thin_wall(b, side[d - VD_LADDER]);
+        thin_wall(b, wall_side[d - VD_LADDER], 2);
     }
     return 1;
 }

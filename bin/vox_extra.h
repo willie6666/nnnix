@@ -23,7 +23,18 @@ enum {
     VD_PORTAL_TURN = VD_EXTRA_STATE + 16,
     VD_SIGN_TURN, VD_BANNER_TURN = VD_SIGN_TURN + 3, /* meta 3..5 */
     VD_ANVIL_TURN = VD_BANNER_TURN + 3,
-    VD_WET_FARMLAND, VD_MOSSY_WALL, VD_EXTRA_END
+    VD_WET_FARMLAND, VD_MOSSY_WALL,
+    VD_VINE_FACES,                       /* vanilla S/W/N/E attachment mask */
+    VD_POST_SIGN = VD_VINE_FACES + 16,
+    VD_POST_BANNER = VD_POST_SIGN + 8,
+    VD_PISTON_HEAD = VD_POST_BANNER + 8,
+    VD_PISTON_OUT = VD_PISTON_HEAD + 6,
+    VD_STICKY_OUT = VD_PISTON_OUT + 6,
+    VD_COCOA_FACE = VD_STICKY_OUT + 6,
+    VD_HOOK_FACE = VD_COCOA_FACE + 4,
+    VD_SKULL_FACE = VD_HOOK_FACE + 4,
+    VD_HOPPER_FACE = VD_SKULL_FACE + 4,
+    VD_EXTRA_END = VD_HOPPER_FACE + 4
 };
 
 /* State codes normalize to their base family for the atlas. */

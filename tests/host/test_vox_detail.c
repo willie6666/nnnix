@@ -313,7 +313,8 @@ static void test_extra_models(void)
             unsigned expected = id == 149 && (meta & 8) ? VD_ID_150 : VD_EXTRA + 1 + i;
             assert(d >= 256 && vw_is_shape(d) && vx_base(d) == expected);
             assert(vw_special_box(d, 0, 0, &b));
-            for (unsigned k = 0; k < 3; ++k) assert(b.lo[k] < b.hi[k] && b.hi[k] <= 16);
+            if (!(id == 106 && !(meta & 1)))
+                for (unsigned k = 0; k < 3; ++k) assert(b.lo[k] < b.hi[k] && b.hi[k] <= 16);
         }
     }
     blocks(-1, 5, 0, 16); /* Clear the high bit independently of the low byte. */
@@ -334,7 +335,7 @@ static void test_extra_models(void)
     assert(!vw_special_box(VD_ID_93, 3, 0, &b));
     assert(vw_special_box(VD_ID_150, 3, 0, &b) && b.lo[0] == 10);
     assert(vw_special_box(VD_ID_93, 1, 0, &b) && b.lo[0] == 7 && b.lo[2] == 3);
-    assert(vw_special_box(vw_detail_code((93 << 4) | 1), 1, 0, &b) && b.lo[0] == 3 && b.lo[2] == 7);
+    assert(vw_special_box(vw_detail_code((93 << 4) | 1), 1, 0, &b) && b.lo[0] == 11 && b.lo[2] == 7);
     assert(vw_special_box(vw_detail_code((68 << 4) | 2), 0, 0, &b) && b.lo[2] == 14);
     assert(vw_special_box(vw_detail_code((68 << 4) | 3), 0, 0, &b) && b.hi[2] == 2);
     assert(vw_special_box(vw_detail_code((68 << 4) | 4), 0, 0, &b) && b.lo[0] == 14);
@@ -375,6 +376,75 @@ static void test_extra_models(void)
         powered += word == (150 << 4);
     }
     assert(wet == 1 && moss_tile == 1 && powered == 1);
+}
+
+static void test_oriented_models(void)
+{
+    struct vw_box b;
+    struct vw_hit h;
+    static const unsigned axes[] = {2, 0, 2, 0};
+    static const unsigned sides[] = {1, 0, 0, 1};
+    reset();
+    for (unsigned mask = 0; mask < 16; ++mask) {
+        unsigned code = vw_detail_code(106 << 4 | mask);
+        assert(code == VD_VINE_FACES + mask);
+        for (unsigned i = 0; i < 4; ++i) {
+            assert(vw_special_box(code, i, 0, &b));
+            if (!(mask & 1u << i)) { assert(b.hi[0] == 0); continue; }
+            unsigned a = axes[i];
+            assert(b.lo[a] == sides[i] * 15 && b.hi[a] == b.lo[a] + 1);
+        }
+        assert(!vw_special_box(code, 0, 1, &b));
+    }
+    const int32_t eye[] = {2048, 5 * 4096 + 2048, -2048};
+    blocks(0, 5, 0, (106 << 4) | 1);
+    assert(cast(eye, 2, 1, &h) && h.t == 2048 + 15 * 256);
+    blocks(0, 5, 0, (106 << 4) | 4);
+    assert(cast(eye, 2, 1, &h) && h.t == 2048);
+    blocks(0, 5, 0, 106 << 4);
+    assert(!cast(eye, 2, 1, &h));
+    blocks(0, 6, 0, 16);
+    unsigned hanging = vw_special_state(&w, 0, 5, 0, VD_VINE_FACES);
+    assert(vw_special_box(hanging, 4, 0, &b) && b.lo[1] == 15 && b.hi[1] == 16);
+
+    for (unsigned facing = 2; facing <= 5; ++facing) {
+        unsigned a = facing < 4 ? 2 : 0;
+        for (unsigned j = 0; j < 4; ++j) {
+            static const unsigned ids[] = {65, 68, 144, 177};
+            unsigned code = vw_detail_code(ids[j] << 4 | facing);
+            assert(vw_special_box(code, 0, 0, &b));
+            assert((facing & 1) ? b.lo[a] == 0 : b.hi[a] == 16);
+            assert(b.hi[a] - b.lo[a] == (j == 2 ? 6 : 2));
+        }
+        unsigned hopper = vw_detail_code(154 << 4 | facing);
+        assert(vw_special_box(hopper, 2, 0, &b));
+        assert((facing & 1) ? b.hi[a] == 16 : b.lo[a] == 0);
+    }
+    for (unsigned rotation = 0; rotation < 8; ++rotation) {
+        unsigned sign = vw_detail_code(63 << 4 | (rotation * 2));
+        unsigned banner = vw_detail_code(176 << 4 | (rotation * 2));
+        assert(sign == VD_POST_SIGN + rotation && banner == VD_POST_BANNER + rotation);
+        assert(vw_special_box(sign, 0, 0, &b) && b.lo[1] == 8);
+        assert(vw_special_box(sign, rotation & 1 ? 3 : 1, 0, &b) && b.hi[1] == 8);
+        assert(!vw_special_box(sign, rotation & 1 ? 4 : 2, 0, &b));
+        assert(!vw_special_box(banner, 0, 1, &b));
+        if (rotation & 1) {
+            unsigned near_x = b.lo[0];
+            assert(vw_special_box(sign, 2, 0, &b) && b.lo[0] > near_x);
+        }
+    }
+    static const unsigned piston_axis[] = {1, 2, 0};
+    for (unsigned f = 0; f < 6; ++f) {
+        unsigned a = piston_axis[f / 2], head = vw_detail_code(34 << 4 | f);
+        assert(vw_special_box(head, 0, 0, &b));
+        assert(b.lo[a] == (f & 1 ? 12u : 0u) && b.hi[a] == b.lo[a] + 4);
+        assert(vw_special_box(head, 1, 1, &b));
+        assert(b.hi[a] - b.lo[a] == 12);
+        unsigned base = vw_detail_code(33 << 4 | (f + 8));
+        assert(vw_special_box(base, 0, 0, &b));
+        assert(b.lo[a] == (f & 1 ? 0u : 4u) && b.hi[a] - b.lo[a] == 12);
+        assert(vw_special_box(base, 0, 1, &b) && b.hi[a] == 16 && b.lo[a] == 0);
+    }
 }
 
 int main(void)
@@ -464,6 +534,7 @@ int main(void)
     test_powered_tile_miss();
     test_model_override();
     test_extra_models();
+    test_oriented_models();
     puts("test_vox_detail: connected models, rail slopes, glass and circuit components passed");
     return 0;
 }

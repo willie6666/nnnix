@@ -6,7 +6,7 @@
 #include "http.h"
 #include "../lib/sys.h"
 
-#define HTTP_TRANSFER_PATH "/bin/httpio"
+#define HTTP_TRANSFER_PATH "/bin/httpd"
 #define HTTP_SOCKET 4
 
 struct http_api {
@@ -38,8 +38,20 @@ struct http_transfer {
     const struct http_api *api;
     uint8_t *temp_scanned;
 };
-typedef void (*http_entry)(struct http_transfer *);
+struct listener;
+struct http_daemon_api {
+    struct http_api transfer;
+    int (*poll)(struct listener *, int);
+    int (*admission)(int);   /* 0 = want service, 1 = claim request, -1 = release */
+    void (*disconnect)(int);
+    void (*abort)(int);
+    void (*sleep)(uint32_t);
+    void *(*alloc)(size_t);
+    void (*free)(void *);
+};
+typedef void (*http_daemon_entry)(const struct http_daemon_api *);
 
+void http_daemon_run(const struct http_daemon_api *api);
 void http_request_run(struct http_transfer *t);
 
 #endif

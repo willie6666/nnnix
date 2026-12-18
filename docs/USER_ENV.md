@@ -742,13 +742,15 @@ built-in Telnet and HTTP handlers.
 
 Standard boots with Telnet on and HTTP off. Use `service httpd start`
 (or `sysctl httpd=on`) before an ordinary `nncp.py` or curl transfer,
-then `service httpd stop` when done. While enabled, port 8080 can
-listen without pinning the handler; `/bin/httpio` loads per request. The existing HTTP allowlist and owner-checked PUT staging still apply;
-Standard HTTP additionally refuses to replace either native service image. Use `sysctl httpd=off` to stop new requests without
-interrupting a transfer already in progress. HTTP and Telnet on this board
-are for a trusted LAN only.
+then `service httpd stop` when done. On Standard, starting loads
+`/bin/httpd`, including the listener and handler. The service holds one
+task stack and its XIP slot until stopped. Stopping drains an active transfer;
+`launch` waits for an idle service to unload before allocating the next
+program and restores enabled services afterward. The HTTP allowlist and
+owner-checked PUT staging still apply; Standard refuses to replace native
+service images through PUT. Use HTTP and Telnet only on a trusted LAN.
 
-Before upgrading Standard, install `httpio.nxe`, `telnetio.nxe` and
+Before upgrading Standard, install `httpd.nxe`, `telnetio.nxe` and
 `nsh.nxe` using `nnupdate.py --bin build/bin`. The updater reads back
 staged bytes before the system shell moves the native image into place,
 then checks required service images on SPI Flash before rebooting.

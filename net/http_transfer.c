@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "http_transfer.h"
+#include "net.h"
 #include "../lib/fs_private.h"
 #include "../lib/string.h"
 
@@ -169,11 +170,7 @@ static void upload(struct http_transfer *t)
     response(t, e ? (e == SYS_EINTR ? 408 : file_error(e)) : (existed ? 204 : 201), 0);
 }
 
-#ifdef NNNIX_HTTP_NXE
-void _start(struct http_transfer *t)
-#else
 void http_request_run(struct http_transfer *t)
-#endif
 {
     t->deadline = HTTP_TICKS + 5000u;
     int e, bytes = 0;
@@ -191,3 +188,32 @@ void http_request_run(struct http_transfer *t)
         else download(t);
     }
 }
+
+
+#ifdef NNNIX_HTTP_NXE
+/* The Standard daemon owns port 8080 and the persistent listener. No state
+ * survives unloading; the next start scans only HTTP-owned staging files. */
+void http_daemon_run(const struct http_daemon_api *api)
+{
+    struct listener listener = { .sn = HTTP_SOCKET, .port = 8080, .name = "httpd", .last_sr = 0xff };
+    uint8_t scanned = 0;
+    while (api->admission(0)) {
+        if (!api->poll(&listener, 1)) {
+            api->sleep(50);
+            continue;
+        }
+        if (!api->admission(1)) break;
+        struct http_transfer *t = api->alloc(sizeof *t);
+        if (t) {
+            memset(t, 0, sizeof *t);
+            t->api = &api->transfer;
+            t->temp_scanned = &scanned;
+            http_request_run(t);
+            api->free(t);
+        }
+        api->disconnect(HTTP_SOCKET);
+        api->admission(-1);
+    }
+    api->abort(HTTP_SOCKET);
+}
+#endif

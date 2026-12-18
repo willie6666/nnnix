@@ -44,7 +44,9 @@ static int reserve(void)
     if (launch_active() || telnetd_busy() || httpd_busy()) { irq_restore(s); return SYS_EBUSY; }
     launcher = task_self()->pid;           /* reserve before loading can block */
     irq_restore(s);
-    return 0;
+    int e = httpd_quiesce();
+    if (e) launcher = 0;
+    return e;
 }
 
 static int defer(const struct nn_exec *req, const struct task *self)

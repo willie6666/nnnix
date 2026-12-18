@@ -237,7 +237,7 @@ int main(void)
     CHECK(!allocated && !locked);
 
     CHECK_EQ_INT(exec_load_http(req.path, &image), SYS_ENOEXEC);
-    fixture.h.magic = NXE_HTTP_MAGIC;
+    fixture.h.magic = NXE_HTTPD_MAGIC;
     fixture.h.data_crc = ~lfs_crc(~0u, &fixture.h, offsetof(struct nxe_header, data_crc));
     CHECK_EQ_INT(exec_load_telnet(req.path, &image), SYS_ENOEXEC);
     CHECK_EQ_INT(exec_load(req.path, &image), SYS_ENOEXEC);

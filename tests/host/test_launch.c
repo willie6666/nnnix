@@ -14,7 +14,12 @@
 static struct task shell = { .pid = 17 }, child;
 static int result = 23, starts, joins, reenter, tty_refs = 1;
 static struct nn_exec req;
-static int telnet_busy, http_busy;
+static int telnet_busy, http_busy, drain_error;
+int httpd_quiesce(void)
+{
+    CHECK(launch_active());
+    return drain_error;
+}
 int httpd_busy(void) { return http_busy; }
 int telnetd_busy(void) { return telnet_busy; }
 
@@ -124,6 +129,10 @@ int main(void)
     CHECK_EQ_INT(launch_load(req.path), SYS_EBUSY);
     CHECK(!launch_active());
     http_busy = 0;
+    drain_error = SYS_EBUSY;
+    CHECK_EQ_INT(launch_program(&req), SYS_EBUSY);
+    CHECK(!launch_active());
+    drain_error = 0;
 
     int errors[] = { SYS_ENOENT, SYS_ENOEXEC, SYS_ENOMEM, SYS_EMFILE };
     for (unsigned i = 0; i < sizeof errors / sizeof errors[0]; ++i) {

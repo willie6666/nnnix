@@ -228,7 +228,7 @@ static int load_image(const char *path, struct exec_image *out, uint32_t magic)
 int exec_load(const char *path, struct exec_image *out) { return load_image(path, out, NXE_MAGIC); }
 int exec_load_telnet(const char *path, struct exec_image *out) { return load_image(path, out, NXE_TELNET_MAGIC); }
 
-int exec_load_http(const char *path, struct exec_image *out) { return load_image(path, out, NXE_HTTP_MAGIC); }
+int exec_load_http(const char *path, struct exec_image *out) { return load_image(path, out, NXE_HTTPD_MAGIC); }
 
 int exec_start(struct exec_image *image, const struct nn_exec *req, struct task **paused)
 {

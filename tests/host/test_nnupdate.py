@@ -105,7 +105,7 @@ class Board:
             raise ConnectionRefusedError("HTTP is off")
         self.puts.append((name, data))
         if (not name.startswith(('/home/', '/bin/')) or
-                name in ('/bin/httpio', '/bin/telnetio')):
+                name in ('/bin/httpd', '/bin/httpio', '/bin/telnetio')):
             return 403
         if self.put_error:
             return self.put_error
@@ -331,6 +331,19 @@ class Update(unittest.TestCase):
             (self.bins / 'httpio.nxe').write_bytes(nxe(native='httpio'))
             self.assertEqual(self.run_cli(self.image, '--bin', self.bins), 0, self.log.getvalue())
             self.assertIn('/bin/httpio', self.board.gets)
+            update.assert_called_once()
+
+    def test_daemon_upgrade_requires_matching_images_before_update(self):
+        self.image.write_bytes(IMAGE + b'/bin/telnetio\0/bin/httpd\0')
+        with self.target(), patch.object(nnupdate, 'update') as update:
+            self.board.path('/bin/telnetio').write_bytes(nxe(native='telnetio'))
+            self.board.path('/bin/httpd').write_bytes(nxe(native='telnetio'))
+            self.assertEqual(self.run_cli(self.image), 1)
+            self.assertIn('valid httpd.nxe', self.log.getvalue())
+            update.assert_not_called()
+            (self.bins / 'httpd.nxe').write_bytes(nxe(native='httpd'))
+            self.assertEqual(self.run_cli(self.image, '--bin', self.bins), 0, self.log.getvalue())
+            self.assertIn('/bin/httpd', self.board.gets)
             update.assert_called_once()
 
     def test_combined_order_and_no_implicit_help_install(self):

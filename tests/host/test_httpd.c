@@ -28,23 +28,38 @@ static int attempts, do_close, renamed, responded, reaped, tagged, untagged;
 static int fail_spawn, fast_close;
 #ifdef NNNIX_COMPACT
 static struct loaded_image image;
-static int load_error, load_count, releases;
+static int load_error, load_count, releases, polls, idle_wait, drain_wait, stop_during_request;
 int exec_load_http(const char *path, struct exec_image *out)
 {
     CHECK(!strcmp(path, HTTP_TRANSFER_PATH));
-    CHECK(httpd_busy());
+    CHECK(!httpd_busy());
     ++load_count;
     if (load_error) return load_error;
-    *out = (struct exec_image){ &image, (int (*)(int, char **))(void *)http_request_run, 1152 };
+    *out = (struct exec_image){ &image, (int (*)(int, char **))(void *)http_daemon_run, 1152 };
     return 0;
 }
 void xip_release(struct loaded_image *p)
 {
-    CHECK(p == &image && httpd_busy());
-    CHECK_EQ_INT(responded, 1);
+    CHECK(p == &image && !httpd_busy());
     ++releases;
 }
 void kprintf(const char *fmt, ...) { (void)fmt; }
+void task_sleep(uint32_t n)
+{
+    if (n == 100) {
+        ++idle_wait;
+        net_services = 0;            /* stop after missing-image status */
+    } else if (n == 50) {
+        ++idle_wait;
+        launching = 1;               /* idle daemon yields to local launch */
+    } else {
+        CHECK_EQ_INT(n, 10);
+        if (++drain_wait == 2) {
+            worker.state = TASK_ZOMBIE;
+            httpd_poll();            /* simulate kd reclaiming the task stack */
+        }
+    }
+}
 #endif
 
 static const char foreign[] = NN_HTTP_STAGE_PREFIX "0.tmp";
@@ -63,6 +78,10 @@ int listener_poll(struct listener *l, int enabled)
 {
     CHECK_EQ_INT(l->sn, NET_SOCK_HTTP);
     if (race_launch) launching = 1;
+#ifdef NNNIX_COMPACT
+    ++polls;
+    if (idle_wait == 0) return 0;    /* no connection: module waits, pins XIP */
+#endif
     return enabled;
 }
 struct task *task_spawn(const char *name, void (*fn)(void *), void *a,
@@ -83,6 +102,10 @@ int net_send(int sn, const void *p, uint32_t n)
 {
     (void)sn;
     CHECK(n > 12 && !memcmp(p, "HTTP/1.0 201", 12));
+#ifdef NNNIX_COMPACT
+    CHECK(httpd_busy());              /* racing launch must not cut the PUT */
+    if (stop_during_request) net_services = 0;
+#endif
     ++responded;
     return (int)n;
 }
@@ -150,6 +173,58 @@ int main(void)
     httpd_poll();
     CHECK(!entry && !httpd_busy());
     launching = 0;
+#ifdef NNNIX_COMPACT
+    net_services = 0;
+    httpd_poll();
+    CHECK(!entry);
+    net_services = NN_SVC_HTTPD;
+
+    load_error = SYS_ENOENT;
+    httpd_poll();
+    CHECK(entry && !httpd_busy());
+    entry(arg);
+    CHECK_EQ_INT(fast_close, 0);
+    CHECK_EQ_INT(load_count, 1);
+    CHECK_EQ_INT(releases, 0);
+    CHECK_EQ_INT(polls, 0);
+    CHECK_EQ_INT(idle_wait, 1);
+    worker.state = TASK_ZOMBIE;
+    httpd_poll();
+
+    load_error = 0;
+    net_services = NN_SVC_HTTPD;
+    idle_wait = 0;
+    httpd_poll();
+    entry(arg);
+    CHECK(launching && !httpd_busy());
+    CHECK_EQ_INT(polls, 1);
+    CHECK_EQ_INT(responded, 0);
+    CHECK_EQ_INT(releases, 1);
+    CHECK_EQ_INT(fast_close, 1);
+    CHECK_EQ_INT(httpd_quiesce(), 0);
+    CHECK_EQ_INT(drain_wait, 2);
+
+    launching = 0;
+    race_launch = 1;
+    httpd_poll();
+    entry(arg);
+    CHECK(launching && !httpd_busy());
+    CHECK_EQ_INT(responded, 0);       /* no admission after polling raced launch */
+    CHECK_EQ_INT(releases, 2);
+    CHECK_EQ_INT(fast_close, 2);
+    worker.state = TASK_ZOMBIE;
+    httpd_poll();
+    race_launch = launching = 0;
+
+    stop_during_request = 1;         /* stop shuts the listener after finishing PUT */
+    httpd_poll();
+    CHECK(entry && !httpd_busy());
+    entry(arg);
+    CHECK(!httpd_busy() && !net_services);
+    CHECK_EQ_INT(load_count, 4);
+    CHECK_EQ_INT(releases, 3);
+    CHECK_EQ_INT(fast_close, 3);
+#else
     race_launch = 1;
     httpd_poll();
     CHECK(!entry && !httpd_busy());
@@ -159,36 +234,21 @@ int main(void)
     httpd_poll();
     CHECK_EQ_INT(fast_close, 2);
     fail_spawn = 0;
-#ifdef NNNIX_COMPACT
-    load_error = SYS_ENOENT;
-    httpd_poll();
-    CHECK(entry && httpd_busy());
-    entry(arg);
-    CHECK_EQ_INT(fast_close, 3);
-    CHECK_EQ_INT(load_count, 1);
-    CHECK_EQ_INT(releases, 0);
-    CHECK_EQ_INT(responded, 0);
-    worker.state = TASK_ZOMBIE;
-    load_error = 0;
-#endif
     httpd_poll();
     CHECK(entry != 0 && httpd_busy());
     if (entry) entry(arg);
+#endif
     CHECK_EQ_INT(attempts, 2);
     CHECK_EQ_INT(renamed, 1);
     CHECK_EQ_INT(responded, 1);
     CHECK_EQ_INT(reaped, 1);
     CHECK_EQ_INT(tagged, 1);
     CHECK_EQ_INT(untagged, 1);
-#ifdef NNNIX_COMPACT
-    CHECK_EQ_INT(load_count, 2);
-    CHECK_EQ_INT(releases, 1);
-#endif
     worker.state = TASK_ZOMBIE;
     modules.w5500 = 0;
     httpd_poll();
     CHECK(!httpd_busy());
-    #ifdef NNNIX_COMPACT
+#ifdef NNNIX_COMPACT
     return check_summary("test_httpd_overlay");
 #else
     return check_summary("test_httpd");

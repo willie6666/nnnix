@@ -59,6 +59,7 @@ struct nn_lib {
 #define NXE_MAGIC   0x3145584eu      /* "NXE1" */
 #define NXE_TELNET_MAGIC 0x3154584eu /* "NXT1": private stateless Telnet transport */
 #define NXE_HTTP_MAGIC 0x3158484eu   /* "NHX1": private stateless HTTP transfer handler */
+#define NXE_HTTPD_MAGIC 0x3144484eu  /* "NHD1": private HTTP listener/transfer daemon */
 #define NXE_VERSION 3u
 #define NXE_RELOC_DATA 1u            /* in a data relocation: the word points into data or bss */
 struct nxe_header {

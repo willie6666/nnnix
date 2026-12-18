@@ -67,7 +67,9 @@ build/compact/kernel/main.o: build/.version
 # (menu keys and pages, device switches, shell built-ins); not on hot paths.
 NO_JUMP_TABLES = kernel/menu.o fs/devfs.o user/shtest.o user/shprintf.o user/shflow.o
 $(NO_JUMP_TABLES:%=build/%) $(NO_JUMP_TABLES:%=build/compact/%): CFLAGS += -fno-jump-tables
-# Recover aligned APROM pages without dropping Standard features.
+# Keep both profiles within the tested NXE layout without dropping features.
+$(addprefix build/,kernel/tty.o kernel/ledit.o lib/fmt.o): CFLAGS += -fno-jump-tables
+$(addprefix build/,fs/usbfs.o lib/fmt.o): CFLAGS += -fno-inline-functions
 $(addprefix build/compact/,kernel/tty.o kernel/ledit.o lib/fmt.o): CFLAGS += -fno-jump-tables
 $(addprefix build/compact/,fs/usbfs.o lib/fmt.o): CFLAGS += -fno-inline-functions
 build/compact/third_party/littlefs/lfs.o: CFLAGS += -w

@@ -95,8 +95,9 @@ skipped and the board keeps its default settings.
    python3 tools/nnupdate.py --host BOARD_IP --bin build/bin
    ```
 
-   This installs `nsh.nxe` as `/bin/nsh` (without the suffix), last, and
-   reads it back over HTTP for an exact byte check. The command does not
+   This installs `telnetio.nxe` as `/bin/telnetio`, `httpd2.nxe` as
+   `/bin/httpd2`, and `nsh.nxe` as `/bin/nsh` (last), with exact readback.
+   Older `/bin/httpd` and `/bin/httpio` are left in place for old firmware. The command does not
    flash or reboot. An older image with a built-in shell keeps using that
    shell even after the new file is installed.
 3. Run `make flash-standard` only after installation succeeds. Use Console
@@ -108,11 +109,14 @@ skipped and the board keeps its default settings.
    the menu and logged; a Telnet user can reconnect and run `dmesg`.
 
 For an LDROM network update, `nnupdate.py build/compact/nnnix.bin --bin build/bin
---host BOARD_IP` installs the package **before** staging and rebooting when
-the specified directory contains `nsh.nxe`. Never send a Standard image by
-itself unless its matching shell and tools are already installed. If the
-upload fails before reboot, no new firmware has booted; rerun the package
-installation after resolving the failure.
+--host BOARD_IP` installs the package **before** reboot. The updater
+checks the required shell, native modules and their placement budgets.
+It holds `/.nnupdate-lock` across the reboot to serialize cooperating
+hosts. After a crash, ensure no updater is still running before clearing a
+stale lock with `rmdir /.nnupdate-lock` on the board. If a killed process
+left the temporary HTTP listener enabled and you are finished transferring
+files, use `service httpd stop`. If the upload fails before reboot, no new
+firmware has booted.
 
 The guarded file operations used by File Manager and the graphical editor
 require current firmware and matching `/bin/picker` and `/bin/edit`. Install
@@ -127,7 +131,8 @@ the full shell: no variables, quoting, redirection or scripts. With a
 prepared USB drive, copy `nsh.nxe` to the drive as `NSH.NXE`, then type
 `mkdir /bin` and `cp /usb/NSH.NXE /bin/nsh` in rescue. Exit and reopen
 Console (or reconnect) to use the full shell; reboot to run the boot
-script. If HTTP is already reachable and `/bin` exists, another option is
+script. From rescue, `service httpd start` is available if `/bin/httpd2`
+is intact. If HTTP is reachable and `/bin` exists, another option is
 `python3 tools/nncp.py --host BOARD_IP put build/bin/nsh.nxe /bin/nsh`.
 If neither recovery route is available, flash Diagnostic and repeat the
 normal install. Do not format littlefs just to restore the shell.

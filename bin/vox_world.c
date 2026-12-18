@@ -874,8 +874,8 @@ static int cutout_solid(const uint8_t *mask, const struct vw_box *box, const int
 {
     /* Project onto the broad face even if the ray hit a thin side edge.
      * The ceiling strip uses X/Z rather than horizontal/Y coordinates. */
-    unsigned x = box->hi[0] - box->lo[0] <= 2 ? 2 : 0;
-    unsigned y = box->hi[1] - box->lo[1] == 1 ? 2 : 1;
+    unsigned x = (box->hi[0] - box->lo[0] != 16) * 2u;
+    unsigned y = 1u + (box->lo[1] == 15);
     unsigned col = ((uint32_t)eye[x] + ((uint32_t)t * r->d[x] >> 12)) >> 9 & 7;
     unsigned row = (((uint32_t)eye[y] + ((uint32_t)t * r->d[y] >> 12)) >> 9 & 7) ^ (y == 1 ? 7 : 0);
     return mask[row] >> col & 1;
@@ -888,8 +888,7 @@ static int cast_special(const struct vw *w, const int32_t eye[3], const struct v
     const uint8_t *mask = 0;
     if (d & VD_RAY_CUTOUT) {
         d &= VD_RAY_CUTOUT - 1;
-        if (vw_is_ladder(d)) mask = ladder_cut;
-        else if (d >= VD_VINE_FACES && d < VD_POST_SIGN) mask = vine_cut;
+        mask = vw_is_ladder(d) ? ladder_cut : d - VD_VINE_FACES < VD_POST_SIGN - VD_VINE_FACES ? vine_cut : 0;
     }
     unsigned state = vw_special_state(w, h->b[0], h->b[1], h->b[2], d);
     struct vw_hit trial = *h, best;
@@ -966,7 +965,7 @@ int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, st
     if ((uint32_t)y < VW_H && (uint32_t)(x - w->ox) < VW_W && (uint32_t)(z - w->oz) < VW_W) {
         unsigned detail = vw_detail_at(w, x, y + w->yb, z);
         unsigned cls = vw_get(w, x, y + w->yb, z);
-        if (vw_is_shape(detail) && !(glass_mask && (glass_mask & glass_code(detail)))) {
+        if (vw_is_shape(detail) && !(glass_mask & glass_code(detail))) {
             uint32_t end = tx < ty ? tx : ty;
             if (tz < end) end = tz;
             *h = (struct vw_hit){ { x, y + w->yb, z }, 0, 1, (uint8_t)(cls ? cls : VW_LIGHT), (int8_t)sy };
@@ -998,7 +997,7 @@ int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, st
 #ifdef VOX_DETAIL
         unsigned shape = t < (7u << 12) && y >= 0 ? vw_detail_at(w, x, y + w->yb, z) : 0;
         if (!cls && !vw_is_shape(shape)) continue;
-        if (glass_mask && (glass_mask & glass_code(shape))) continue;
+        if (glass_mask & glass_code(shape)) continue;
         if (!cls) cls = VW_LIGHT;
 #else
         if (!cls) continue;

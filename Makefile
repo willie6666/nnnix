@@ -103,7 +103,7 @@ size-diagnostic: size
 
 .PHONY: compact flash-compact status-compact
 compact: build/compact/nnnix.bin programs
-	$(PYTHON) tools/nnsize.py --require vox --require textinput --require-group slide,picker --require-group play,picker --require-group picker,textinput --require-group picker,edit,textinput --require-group slide,textinput --require-group remote,textinput --require-group nsh,textinput --require-group vox,textinput --require-group telnetio,nsh,httpd2 --require-edge telnetio,1024 --require-edge httpd2,4096 $<
+	$(PYTHON) tools/nnsize.py --require vox --require textinput --require-group slide,picker --require-group play,picker --require-group picker,textinput --require-group picker,edit,textinput --require-group slide,textinput --require-group remote,textinput --require-group nsh,textinput --require-group vox,textinput --require-group telnetio,nsh,httpd2 --require-edge telnetio,1024 --require-edge httpd2,4096 --require-edge nsh,shell $<
 flash-compact: build/compact/nnnix.bin compact
 	$(PYTHON) tools/flash.py $<
 status-compact: build/compact/nnnix.bin

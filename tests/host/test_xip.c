@@ -252,10 +252,19 @@ int main(void)
     xip_register(&iw);
     CHECK_EQ_INT(xip_begin_at(520, tel), 0);
     CHECK(xip_blocked());
-    CHECK_EQ_INT(install(22592, 13, 555), 0x17020);
+    uint32_t shell = xip_shell_slot(22592);
+    CHECK_EQ_INT(shell, 0x17000);
+    CHECK(!xip_shell_slot(36864 - XIP_HEADER));
+    CHECK_EQ_INT(install_at(22592, 13, 555, shell, UINT32_MAX), shell + XIP_HEADER);
     CHECK(intact(tel + XIP_HEADER, 520, 333) && intact(web + XIP_HEADER, 3316, 444));
     xip_release(&it);
     xip_release(&iw);
+    /* Shell-first also works: starting HTTP later cannot overlap it. */
+    struct loaded_image ish = { .slot = shell };
+    xip_register(&ish);
+    CHECK_EQ_INT(install_at(3316, 14, 777, web, 23), web + XIP_HEADER);
+    CHECK(intact(shell + XIP_HEADER, 22592, 555));
+    xip_release(&ish);
     /* Services use no permanent reservation once disabled. */
     CHECK_EQ_INT(install(36864 - XIP_HEADER, 14, 666), 0x17020);
 

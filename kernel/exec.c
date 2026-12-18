@@ -153,9 +153,13 @@ __attribute__((noinline)) static int load_data(struct file_at *f, const struct n
 
 /* The text in APROM: a slot that has it, or one written now; 0 when there is
  * no room (or writing failed). Under the xip lock. */
-static const uint8_t *text_in_aprom(struct file_at *f, const struct nxe_header *h, uint8_t *sb, int *e)
+static const uint8_t *text_in_aprom(struct file_at *f, const struct nxe_header *h, uint8_t *sb, int shell, int *e)
 {
     uint32_t slot = 0, kind = UINT32_MAX;
+    if (EXEC_NATIVE && shell) {
+        slot = xip_shell_slot(h->text);
+        if (!slot) { *e = SYS_ENOEXEC; return 0; }
+    }
     if (EXEC_NATIVE && h->magic != NXE_MAGIC) {
         kind = h->magic;
         slot = xip_service_slot(h->text, kind == NXE_TELNET_MAGIC);
@@ -164,7 +168,8 @@ static const uint8_t *text_in_aprom(struct file_at *f, const struct nxe_header *
     const uint8_t *text = xip_find_at(h->text_crc, h->text, slot, kind);
     if (text) {
         /* A verified cached copy does not certify the current source. */
-        *e = load_text(f, h, slot ? slot + XIP_HEADER : 0, 0, slot != 0);
+        int native = kind != UINT32_MAX;
+        *e = load_text(f, h, native ? slot + XIP_HEADER : 0, 0, native);
         if (*e != CACHE_DIFFERENT) return *e ? 0 : text;
         /* A different same-key image never becomes a kernel callback. */
     }
@@ -187,7 +192,7 @@ int exec_is_program_code(uint32_t pc)
     return (pc >= xip_base() && pc < 0x20000u && (!EXEC_NATIVE || !xip_kernel_code(pc))) || (pc >= 0x20000000u && pc < 0x20004000u);
 }
 
-static int load_image(const char *path, struct exec_image *out, uint32_t magic)
+static int load_image(const char *path, struct exec_image *out, uint32_t magic, int shell)
 {
     struct file_at f = { vfs_open(path, O_RDONLY), 0 };
     if (f.fd < 0) return f.fd;
@@ -209,7 +214,7 @@ static int load_image(const char *path, struct exec_image *out, uint32_t magic)
         vfs_close(f.fd);
         return SYS_ENOMEM;
     }
-    const uint8_t *text = text_in_aprom(&f, &h, (uint8_t *)(block + 1), &e);
+    const uint8_t *text = text_in_aprom(&f, &h, (uint8_t *)(block + 1), shell, &e);
     if (EXEC_NATIVE && !e && !text && magic != NXE_MAGIC)
         e = xip_blocked() ? EXEC_XIP_BUSY : SYS_ENOMEM; /* never run a native callback from RAM */
     if (!e && !text && kmem_grow(block, bytes + h.text)) {
@@ -239,11 +244,11 @@ static int load_image(const char *path, struct exec_image *out, uint32_t magic)
     return 0;
 }
 
-int exec_load(const char *path, struct exec_image *out) { return load_image(path, out, NXE_MAGIC); }
+int exec_load(const char *path, struct exec_image *out) { return load_image(path, out, NXE_MAGIC, 0); }
 #if EXEC_NATIVE
-int exec_load_telnet(const char *path, struct exec_image *out) { return load_image(path, out, NXE_TELNET_MAGIC); }
+int exec_load_telnet(const char *path, struct exec_image *out) { return load_image(path, out, NXE_TELNET_MAGIC, 0); }
 
-int exec_load_http(const char *path, struct exec_image *out) { return load_image(path, out, NXE_HTTPD2_MAGIC); }
+int exec_load_http(const char *path, struct exec_image *out) { return load_image(path, out, NXE_HTTPD2_MAGIC, 0); }
 #endif
 
 int exec_start(struct exec_image *image, const struct nn_exec *req, struct task **paused)
@@ -276,7 +281,7 @@ int exec_shell(int boot, int *status)
     struct task *self = task_self();
     if (self->user || self->image) return SYS_EINVAL;
     struct exec_image image;
-    int e = exec_load("/bin/nsh", &image);
+    int e = load_image("/bin/nsh", &image, NXE_MAGIC, EXEC_NATIVE);
     if (e) return e;
     if (image.stack > self->stack_size) { xip_release(image.block); return SYS_ENOMEM; }
     /* Do not release on return: children can still share the image until

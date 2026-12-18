@@ -58,8 +58,9 @@ def main():
     if NATIVE_IMAGES.keys() & slots.keys():
         print('Native service images show their NXE stack field, not the firmware worker stack.')
     for entry in args.require_edge:
-        name, limit = entry.split(',')
-        if name not in slots or slots[name] > int(limit) or slots[name] > room:
+        name, budget = entry.split(',')
+        limit = room - 1024 - 4096 if budget == 'shell' else int(budget)
+        if name not in slots or slots[name] > limit or slots[name] > room:
             parser.error(f'{name} is missing or exceeds its {limit} B service edge slot')
     for name in args.require:
         if name not in slots:

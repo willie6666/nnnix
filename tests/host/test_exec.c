@@ -98,6 +98,7 @@ int xip_write(uint32_t addr, const uint32_t *p, uint32_t n)
 int xip_commit_as(uint32_t addr, uint32_t size, uint32_t crc, uint32_t kind)
 { (void)kind; CHECK(cold_aprom == 1 && addr == 0x1c020 && size == 4 && crc == fixture.h.text_crc); return 0; }
 static int cache_matches = 1;
+uint32_t xip_shell_slot(uint32_t size) { (void)size; return 0x1c000; }
 uint32_t xip_service_slot(uint32_t size, int telnet) { (void)size; (void)telnet; return 0x1c000; }
 int xip_matches(uint32_t addr, const void *bytes, uint32_t n)
 {

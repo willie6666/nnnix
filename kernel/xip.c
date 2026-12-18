@@ -132,6 +132,13 @@ uint32_t xip_service_slot(uint32_t size, int telnet)
     return n <= (telnet ? XIP_TELNET_SPAN : XIP_HTTP_SPAN) && end - n >= base ? end - n : 0;
 }
 
+uint32_t xip_shell_slot(uint32_t size)
+{
+    /* Keep the shared login shell below the services, even when HTTP will
+     * start only after a login. Nothing is reserved once it goes idle. */
+    return base + span(size) <= AP_END - XIP_TELNET_SPAN - XIP_HTTP_SPAN ? base : 0;
+}
+
 int xip_matches(uint32_t addr, const void *bytes, uint32_t n) { return !memcmp(AP(addr), bytes, n); }
 
 /* The end of a slot in use that overlaps [from, to), or 0 when none does. */

@@ -469,7 +469,7 @@ def preflight_dependencies(ns, host, image, required, supplied):
             # not of older versions that use the dynamic native allocator.
             if 'httpd2' in required and cap and span > cap:
                 raise ValueError(f'{name} exceeds its {cap}-byte service slot')
-            needed += span
+            needed += cap if cap and "httpd2" in required else span
         except DEPENDENCY_ERRORS as exc:
             raise RuntimeError(f'install a valid {name}.nxe with --bin before this firmware update: {exc}') from exc
     if needed > room:

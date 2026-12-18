@@ -124,6 +124,11 @@ static void offered(void)
 
 int main(void)
 {
+#ifdef NNNIX_COMPACT
+    CHECK_EQ_INT(net_services, NN_SVC_TELNETD);
+#else
+    CHECK_EQ_INT(net_services, NN_SVC_TELNETD | NN_SVC_HTTPD);
+#endif
     uint8_t p[512];
     unsigned n;
     jiffies = 100;
@@ -333,5 +338,9 @@ int main(void)
     CHECK_EQ_INT(state(), NN_DHCP_BOUND);
     CHECK_EQ_INT(net_prefix(applied.mask), 0);
 
+#ifdef NNNIX_COMPACT
+    return check_summary("test_dhcp_standard");
+#else
     return check_summary("test_dhcp");
+#endif
 }

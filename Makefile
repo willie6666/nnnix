@@ -316,7 +316,7 @@ test: build/nnnix.bin programs sdk
 
 HOST_TESTS = build/host/test_lib build/host/test_aeabi build/host/test_input build/host/test_kmem build/host/test_task build/host/test_launch build/host/test_tty build/host/test_telnetd build/host/test_telnet_lifecycle build/host/test_pipe build/host/test_tty_io build/host/test_console build/host/test_shparse build/host/test_http \
              build/host/test_time build/host/test_ed build/host/test_rootfs build/host/test_usbfs build/host/test_boot build/host/test_nnv build/host/test_xip build/host/test_scrollback \
-             build/host/test_url build/host/test_spi build/host/test_ch376 build/host/test_w5500 build/host/test_inputev build/host/test_audio build/host/test_socket build/host/test_dns build/host/test_dhcp build/host/test_wget build/host/test_remote build/host/test_netcmd build/host/test_shprintf build/host/test_modules
+             build/host/test_url build/host/test_spi build/host/test_ch376 build/host/test_w5500 build/host/test_inputev build/host/test_audio build/host/test_socket build/host/test_dns build/host/test_dhcp build/host/test_dhcp_standard build/host/test_wget build/host/test_remote build/host/test_netcmd build/host/test_shprintf build/host/test_modules
 HOST_TESTS += build/host/test_net build/host/test_vfs_path build/host/test_vfs_mutation build/host/test_stdio
 HOST_TESTS += build/host/test_nnfont
 HOST_TESTS += build/host/test_usbedit
@@ -519,6 +519,9 @@ build/host/test_socket: tests/host/test_socket.c net/socket.c
 build/host/test_dhcp: tests/host/test_dhcp.c net/dhcp.c net/netcfg.c net/net.h drivers/w5500.h
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
+build/host/test_dhcp_standard: tests/host/test_dhcp.c net/dhcp.c net/netcfg.c net/net.h drivers/w5500.h
+	@mkdir -p $(dir $@)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -DNNNIX_COMPACT -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_dns: tests/host/test_dns.c lib/dns.c lib/string.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@

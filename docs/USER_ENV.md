@@ -291,6 +291,9 @@ W5500 socket 4 serves one HTTP transfer at a time on TCP port 8080. A worker and
 its small buffers exist only during the connection; the LCD and telnet shells
 keep running while a client transfers a file or waits to send a header.
 
+On Standard, use `service httpd start` before manual file transfers
+and `service httpd stop` when done. `nnupdate.py` does this itself.
+
 From a host with a route to the board:
 
 ```
@@ -737,9 +740,10 @@ jobs exit, the slot can be reused without an immediate flash erase.
 local `launch` disables DHCP or outgoing connections. Diagnostic retains
 built-in Telnet and HTTP handlers.
 
-The same pattern applies to HTTP on Standard. Port 8080 can listen without
-pinning the handler, and `/bin/httpio` is loaded for the duration of each
-request. The existing HTTP allowlist and owner-checked PUT staging still apply;
+Standard boots with Telnet on and HTTP off. Use `service httpd start`
+(or `sysctl httpd=on`) before an ordinary `nncp.py` or curl transfer,
+then `service httpd stop` when done. While enabled, port 8080 can
+listen without pinning the handler; `/bin/httpio` loads per request. The existing HTTP allowlist and owner-checked PUT staging still apply;
 Standard HTTP additionally refuses to replace either native service image. Use `sysctl httpd=off` to stop new requests without
 interrupting a transfer already in progress. HTTP and Telnet on this board
 are for a trusted LAN only.
@@ -747,7 +751,10 @@ are for a trusted LAN only.
 Before upgrading Standard, install `httpio.nxe`, `telnetio.nxe` and
 `nsh.nxe` using `nnupdate.py --bin build/bin`. The updater reads back
 staged bytes before the system shell moves the native image into place,
-then checks required service images on SPI Flash before rebooting. To recover missing or damaged service images without network
+then checks required service images on SPI Flash before rebooting.
+`nnupdate.py` uses Telnet to open HTTP only for transfers, restoring
+it to off afterward if it was off before. If HTTP was already on it
+leaves that setting alone. Diagnostic keeps its previous defaults. To recover missing or damaged service images without network
 access, use a local console and USB storage, or boot Diagnostic.
 
 

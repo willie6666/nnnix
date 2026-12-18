@@ -37,6 +37,7 @@ class Board:
         (root / 'home').mkdir()
         (root / 'bin').mkdir()
         self.status = 0
+        self.http = False
         self.corrupt_at = 0
         self.put_error = 0
         self.puts = []
@@ -69,6 +70,13 @@ class Board:
         if command == 'echo $?':
             return str(self.status)
         op, *args = command.split()
+        if op == 'service':
+            self.status = 0
+            if not args:
+                return f'telnetd  on\r\nhttpd    {"on" if self.http else "off"}\r\n'
+            assert args in (['httpd', 'start'], ['httpd', 'stop'])
+            self.http = args[1] == 'start'
+            return ''
         if op == 'test':
             flag, name = args
             found = {'-e': Path.exists, '-f': Path.is_file, '-d': Path.is_dir}[flag](self.path(name))
@@ -93,6 +101,8 @@ class Board:
         return ''
 
     def put(self, _host, name, data):
+        if not self.http:
+            raise ConnectionRefusedError("HTTP is off")
         self.puts.append((name, data))
         if (not name.startswith(('/home/', '/bin/')) or
                 name in ('/bin/httpio', '/bin/telnetio')):
@@ -103,6 +113,8 @@ class Board:
         return 201
 
     def get(self, _host, name):
+        if not self.http:
+            raise ConnectionRefusedError("HTTP is off")
         if not name.startswith(('/home/', '/bin/')):
             raise AssertionError('GET outside the actual HTTP roots')
         self.gets.append(name)
@@ -144,7 +156,7 @@ class Update(unittest.TestCase):
         self.assertTrue(all(n.startswith('/home/.help-') for n, _ in self.board.puts))
         self.assertEqual(len(self.board.gets), 4)
         self.assertEqual(list(self.board.path('/home').iterdir()), [])
-        self.assertEqual(self.board.closed, 1)
+        self.assertEqual(self.board.closed, 3)
         moves = [timeout for cmd, timeout in self.board.timeouts if cmd.startswith('mv ')]
         self.assertTrue(moves)
         self.assertTrue(all(20 <= timeout <= 30 for timeout in moves))
@@ -325,13 +337,45 @@ class Update(unittest.TestCase):
         (self.bins / 'date.nxe').write_bytes(nxe())
         (self.help_dir / 'test.txt').write_bytes(b'test')
         steps = Mock()
-        with patch.multiple(nnupdate, update=steps.update,
+        with self.target(), patch.multiple(nnupdate, update=steps.update,
                             install_programs=steps.bin, install_help=steps.help):
             self.assertEqual(self.run_cli(self.image, '--bin', self.bins, '--help-dir', self.help_dir), 0)
             self.assertEqual([c[0] for c in steps.mock_calls], ['update', 'bin', 'help'])
             steps.reset_mock()
             self.assertEqual(self.run_cli('--bin', self.bins), 0)
             self.assertEqual([c[0] for c in steps.mock_calls], ['bin'])
+
+    def test_http_prior_state_is_restored_on_success_and_failure(self):
+        (self.help_dir / 'test.txt').write_text('test')
+        with self.target():
+            self.assertEqual(self.run_cli('--help-dir', self.help_dir), 0, self.log.getvalue())
+            self.assertFalse(self.board.http)
+            self.assertIn('service httpd start', self.board.commands)
+            self.assertIn('service httpd stop', self.board.commands)
+            self.board.commands.clear()
+            self.board.put_error = 507
+            self.assertEqual(self.run_cli('--help-dir', self.help_dir), 1)
+            self.assertFalse(self.board.http)
+            self.assertIn('service httpd stop', self.board.commands)
+            self.board.commands.clear()
+            self.board.put_error = 0
+            self.board.http = True
+            self.assertEqual(self.run_cli('--help-dir', self.help_dir), 0)
+            self.assertTrue(self.board.http)
+            self.assertNotIn('service httpd stop', self.board.commands)
+
+    def test_connect_retries_refusal_before_sending_request(self):
+        refused = Mock()
+        refused.connect.side_effect = ConnectionRefusedError
+        ready = Mock()
+        ready.getresponse.return_value.status = 201
+        with patch.object(nnupdate.http.client, 'HTTPConnection', side_effect=[refused, ready]), \
+                patch.object(nnupdate.time, 'sleep'):
+            self.assertEqual(nnupdate.put('board.test', '/home/sample', b'x'), 201)
+        refused.close.assert_called_once()
+        refused.request.assert_not_called()
+        ready.request.assert_called_once()
+        ready.close.assert_called_once()
 
     def test_update_requires_exact_padded_identity_and_closes_failed_session(self):
         size, crc = len(IMAGE) + 3, zlib.crc32(IMAGE + b'\xff' * 3)
@@ -340,6 +384,8 @@ class Update(unittest.TestCase):
             with self.subTest(correct=correct):
                 probe = Mock()
                 probe.read_until_any.return_value = ('nnnix$ ', '')
+                probe.cmd.return_value = 'telnetd on\r\nhttpd on\r\n'
+                self.board.http = True
                 stage = Mock()
                 stage.read_until_any.return_value = ('nnnix$ ', '')
                 stage.cmd.return_value = 'nnnix old'

@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Transfer files to/from nnnix's /home or /bin over HTTP (TCP port 8080).
 
-An existing route can be used directly. --iface temporarily isolates an unused
+On Standard, run 'service httpd start' on the board before transferring and
+'service httpd stop' when done. An existing route can be used directly. --iface temporarily isolates an unused
 Ethernet adapter, as nntest does, and requires root.
 
   sudo python3 tools/nncp.py --iface eth1 put local.bin /home/local.bin

@@ -14,8 +14,10 @@ With --vox-atlas or --vox-models, install optional Vox resources in /usr/share/v
 
 Updating the image needs the bootloader in LDROM (tools/flash.py --ldrom build/boot.bin). The
 board keeps running the old firmware if anything before the restart fails.
+Telnet temporarily enables HTTP for transfers when it was off.
 """
 import argparse
+from contextlib import contextmanager
 import http.client
 import os
 from pathlib import Path
@@ -42,7 +44,7 @@ def open_shell(ns, host, **options):
         prompt, _ = t.read_until_any(SHELL_PROMPTS)
         if prompt == SHELL_PROMPTS[1]:
             raise RuntimeError('board is at rescue$: restore /bin/nsh via nncp.py or USB, '
-                               'then reconnect and rerun nnupdate')
+                               'then reconnect and rerun nnupdate (use service httpd start before nncp.py)')
         return t
     except TRANSFER_ERRORS:
         t.close()
@@ -55,8 +57,24 @@ class Direct:
         return fn(*args)
 
 
+def connect_http(host):
+    # The listener is applied by kd on the next poll. Retry the TCP open
+    # only, never replay a PUT whose request may already have reached it.
+    deadline = time.monotonic() + 3
+    while True:
+        c = http.client.HTTPConnection(host, 8080, timeout=30)
+        try:
+            c.connect()
+            return c
+        except OSError as exc:
+            c.close()
+            if not isinstance(exc, ConnectionRefusedError) or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.1)
+
+
 def put(host, path, data):
-    c = http.client.HTTPConnection(host, 8080, timeout=30)
+    c = connect_http(host)
     try:
         c.request('PUT', path, body=data, headers={'Content-Length': str(len(data))})
         r = c.getresponse()
@@ -67,7 +85,7 @@ def put(host, path, data):
 
 
 def get(host, path):
-    c = http.client.HTTPConnection(host, 8080, timeout=30)
+    c = connect_http(host)
     try:
         c.request('GET', path)
         r = c.getresponse()
@@ -146,6 +164,47 @@ def checked(t, command):
     status, output = shell_status(t, command, timeout)
     if status:
         raise RuntimeError(f'{command}: {output or "exit " + str(status)}')
+
+
+def close_shell(t):
+    t.send('exit\r\n')
+    t.wait_closed()
+
+
+@contextmanager
+def maintenance_http(ns, host):
+    """Enable HTTP over Telnet only for one pre- or post-reboot batch."""
+    restore = False
+    failed = False
+    try:
+        t = open_shell(ns, host)
+        try:
+            status = re.search(r'(?m)^httpd[ \t]+(on|off)[ \t]*\r?$', t.cmd('service'))
+            if not status:
+                raise RuntimeError('could not read HTTP service state')
+            if status[1] == 'off':
+                restore = True   # clean up even if the command's reply is lost
+                checked(t, 'service httpd start')
+            close_shell(t)
+        finally:
+            t.close()
+        yield
+    except BaseException:
+        failed = True
+        raise
+    finally:
+        if restore:
+            try:
+                t = open_shell(ns, host)
+                try:
+                    checked(t, 'service httpd stop')
+                    close_shell(t)
+                finally:
+                    t.close()
+            except TRANSFER_ERRORS as exc:
+                if not failed:
+                    raise RuntimeError(f'could not restore HTTP to off: {exc}') from exc
+                print(f'nnupdate: could not restore HTTP to off: {exc}', file=sys.stderr)
 
 
 def install_native(ns, host, path, data):
@@ -265,29 +324,14 @@ def firmware_identity(data):
 
 def update(ns, host, data):
     size, crc = firmware_identity(data)
-    # Diagnose rescue before uploading anything. Release the probe shell
-    # before HTTP has to allocate its own file and socket buffers.
-    probe = open_shell(ns, host)
-    try:
-        probe.send('exit\r\n')
-        probe.wait_closed()
-    finally:
-        probe.close()
     remote = '/home/.fw-' + secrets.token_hex(6) + '.bin'
-    print(f'uploading {len(data)} bytes to {remote}')
-    deadline = time.monotonic() + 20
-    while True:
-        try:
-            status = ns.call(put, host, remote, data)
-            break
-        except OSError:
-            if time.monotonic() > deadline:
-                raise
-            time.sleep(1)
-    if status not in (201, 204):
-        raise RuntimeError(f'{remote}: HTTP {status}')
-    if ns.call(get, host, remote) != data:
-        raise RuntimeError(f'{remote}: readback differs from local firmware')
+    with maintenance_http(ns, host):
+        print(f'uploading {len(data)} bytes to {remote}')
+        status = ns.call(put, host, remote, data)
+        if status not in (201, 204):
+            raise RuntimeError(f'{remote}: HTTP {status}')
+        if ns.call(get, host, remote) != data:
+            raise RuntimeError(f'{remote}: readback differs from local firmware')
 
     t = open_shell(ns, host)
     try:
@@ -363,26 +407,31 @@ def main():
         before_update = data is not None and programs and any(name in ('nsh', *NATIVE_IMAGES) for name, _ in programs)
 
         def run(ns):
-            if before_update:
-                install_programs(ns, args.host, programs)
             if data is not None:
-                # Read back every service required by the incoming Standard
-                # image before risking loss of the remote update connection.
-                for service in NATIVE_IMAGES:
-                    path = '/bin/' + service
-                    if path.encode() + b'\0' not in data:
-                        continue
-                    try:
-                        validate_nxe(ns.call(get, args.host, path), native=service)
-                    except (ValueError, RuntimeError, OSError) as exc:
-                        raise RuntimeError(f'install a valid {service}.nxe with --bin before this firmware update') from exc
+                required = [name for name in NATIVE_IMAGES if
+                            b'/bin/' + name.encode() + b'\0' in data]
+                if before_update or required:
+                    with maintenance_http(ns, args.host):
+                        if before_update:
+                            install_programs(ns, args.host, programs)
+                        # Check the staged services before a reboot could
+                        # otherwise make remote recovery impossible.
+                        for service in required:
+                            try:
+                                module = ns.call(get, args.host, '/bin/' + service)
+                                validate_nxe(module, native=service)
+                            except (ValueError, RuntimeError, OSError) as exc:
+                                raise RuntimeError(f'install a valid {service}.nxe with --bin before this firmware update') from exc
                 update(ns, args.host, data)
-            if args.bin and not before_update:
-                install_programs(ns, args.host, programs)
-            if help_files is not None:
-                install_help(ns, args.host, help_files)
-            if vox_files:
-                install_share(ns, args.host, '/usr/share/vox', vox_files, 'vox-atlas')
+            after_bin = args.bin and not before_update
+            if after_bin or help_files is not None or vox_files:
+                with maintenance_http(ns, args.host):
+                    if after_bin:
+                        install_programs(ns, args.host, programs)
+                    if help_files is not None:
+                        install_help(ns, args.host, help_files)
+                    if vox_files:
+                        install_share(ns, args.host, '/usr/share/vox', vox_files, 'vox-atlas')
         if args.iface:
             with Namespace(args.iface) as ns:
                 run(ns)

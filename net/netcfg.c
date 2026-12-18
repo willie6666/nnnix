@@ -15,7 +15,11 @@ struct w5500_netcfg net_cfg = {
     .ip = { 198, 18, 0, 2 }, .mask = { 255, 255, 255, 252 }, .gateway = { 0, 0, 0, 0 },
 };
 uint8_t net_dns[4];
+#if defined(NNNIX_COMPACT) && !defined(NNNIX_COMPACT_DIAG)
+volatile uint8_t net_services = NN_SVC_TELNETD;
+#else
 volatile uint8_t net_services = NN_SVC_TELNETD | NN_SVC_HTTPD;
+#endif
 /* 16 KiB per direction in total. */
 const uint8_t net_buffers_kib[8] = { 4, 2, 2, 2, 2, 2, 1, 1 };
 

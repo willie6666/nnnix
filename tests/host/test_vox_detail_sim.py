@@ -300,6 +300,26 @@ def slab_walk(folder):
     assert max(y for _, y, _ in positions) <= 4.51, positions
 
 
+def shaped_steps(folder):
+    """Stand exactly on the highest intersecting top, not a fixed half step."""
+    def walk(cells, height, x=8.5, env=None):
+        frames = run(folder, scene(cells, player_x=x), '600:+w 1090:-w 1400:esc', env=env)
+        path = [unpack_from('>ddd', f, 1) for f in frames if f[0] == 6]
+        assert max(y for _, y, _ in path) == 4 + height / 16, path
+        assert (max(z for _, _, z in path) > 10) == (height != 0), path
+
+    bed = (8, 4, 10, 26 << 4)
+    walk([bed], 9)
+    walk([(8, 4, 10, 171 << 4)], 1)                # no overshoot on a carpet
+    walk([(7, 4, 10, 44 << 4), bed], 9, x=8)       # slab and bed across the same footprint
+    walk([bed, (8, 6, 9, 16)], 0)                  # ceiling over the approach
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        model = Path(tmp) / 'usr/share/vox/models.vxm'
+        model.parent.mkdir(parents=True)
+        model.write_bytes(compile_models(json.dumps({'bed': [[0, 0, 0], [16, 10, 16]]})))
+        walk([bed], 0, env={**os.environ, 'NNNIX_SIM_ROOT': tmp})  # 10/16 > 0.6
+
+
 def reload_from_flash(folder):
     # The first viewport's z range is [4, 12). The destination's slab
     # arrives in the original column, but is never sent again after the
@@ -390,6 +410,7 @@ if __name__ == '__main__':
         wire_power_pixels(folder)
         model_resource(folder)
         slab_walk(folder)
+        shaped_steps(folder)
         reload_from_flash(folder)
         reload_higher_section(folder)
         unload_drops_near_terrain(folder)

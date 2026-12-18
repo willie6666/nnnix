@@ -200,7 +200,7 @@ unsigned vw_fence_links(const struct vw *w, int32_t x, int32_t y, int32_t z, uns
     for (unsigned side = 0; side < 4; ++side) {
         unsigned n = detail_along(w, x, y, z, side);
         if (n == d || vr_material_fence_solid(n) ||
-            (pane ? n == VD_TINT_PANE || n == vr_material_code(20) || n == vr_material_code(95) : vw_is_gate(n)))
+            (pane ? (n >= VD_PANE && n <= VD_BARS) || n == vr_material_code(20) || n == vr_material_code(95) : vw_is_gate(n)))
             links |= 1u << side;
     }
     return links;

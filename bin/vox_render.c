@@ -193,6 +193,7 @@ static unsigned shade(const struct vw *w, const int32_t eye[3], const struct vw_
                 if (tile) {
                     if (h->cls == VW_LIQUID) col = (col + vr_frame) & 7;
                     tone = 2 * (tile[2 * row + (col >> 2)] >> (2 * (col & 3)) & 3) + (a == 2);
+                    if (vr_atlas_ok == 2) return tone;  /* actual per-state tile */
                     goto powered_tone;
                 }
             }
@@ -204,10 +205,9 @@ static unsigned shade(const struct vw *w, const int32_t eye[3], const struct vw_
 #ifdef VOX_DETAIL
             tone = 2 * (texture[k][row] >> (2 * col) & 3) + (a == 2);
 powered_tone:
-            /* Legacy atlases have one tile per block ID. Keep redstone
-             * activity visible even without separate per-state texels. */
-            if (vr_atlas_ok != 2 && (detail == VD_WIRE_ON ||
-                (detail >= VD_SWITCH_ON && detail < VD_WIRE))) tone >>= 1;
+            /* Neither a legacy tile nor the built-in fallback on a cold
+             * VXT2 miss has per-state texels. */
+            if (detail == VD_WIRE_ON || (detail >= VD_SWITCH_ON && detail < VD_WIRE)) tone >>= 1;
             return tone;
 #else
             return 2 * (texture[k][row] >> (2 * col) & 3) + (a == 2);

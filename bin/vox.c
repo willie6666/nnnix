@@ -498,13 +498,14 @@ static int blocks_special(const int32_t p[3], int32_t x, int32_t y, int32_t z, u
     for (unsigned i = 0; vw_special_box(state, i, 1, &b); ++i)
         if (b.hi[0] > b.lo[0] && px + HALF > b.lo[0] * 256 && px - HALF < b.hi[0] * 256 &&
             py + HEIGHT > b.lo[1] * 256 && py < b.hi[1] * 256 &&
-            pz + HALF > b.lo[2] * 256 && pz - HALF < b.hi[2] * 256) return 1;
+            pz + HALF > b.lo[2] * 256 && pz - HALF < b.hi[2] * 256) return b.hi[1] * 256 - py;
     return 0;
 }
 
 #endif
 
-/* Is any solid block in the player's box with its feet at p? */
+/* Is any solid block in the player's box with its feet at p?
+ * Detail: a hit returns the positive Q12 rise to that obstacle's top. */
 static int blocked(const int32_t p[3])
 {
     int32_t floor = p[1] >> 12, y0 = floor;
@@ -517,17 +518,20 @@ static int blocked(const int32_t p[3])
             for (int32_t x = (p[0] - HALF) >> 12; x <= (p[0] + HALF - 1) >> 12; ++x) {
 #ifdef VOX_DETAIL
                 unsigned d = vw_detail_at(&world, x, y, z);
-                if (y < floor) {
-                    if ((vw_is_fence(d) || vw_is_gate(d)) && blocks_special(p, x, y, z, d)) return 1;
-                    continue;
-                }
+                if (y < floor && !vw_is_fence(d) && !vw_is_gate(d)) continue;
                 if (vw_is_shape(d)) {
-                    if (blocks_special(p, x, y, z, d)) return 1;
+                    int rise = blocks_special(p, x, y, z, d);
+                    if (rise) return rise;
                     continue;
                 }
 #endif
                 unsigned c = vw_get(&world, x, y, z);
-                if (c == VW_DARK || c == VW_LIGHT) return 1;
+                if (c == VW_DARK || c == VW_LIGHT)
+#ifdef VOX_DETAIL
+                    return (y + 1) * 4096 - p[1];
+#else
+                    return 1;
+#endif
             }
     return 0;
 }
@@ -538,16 +542,23 @@ static void move(int a, int32_t d)
     int32_t p[3] = { me.pos[0], me.pos[1], me.pos[2] };
     p[a] += d;
     if (!d || !vw_pos_ok(p[a])) return;
-    if (!blocked(p) || blocked(me.pos)) { me.pos[a] = p[a]; return; }   /* free, or stuck inside: let go */
+    int rise = blocked(p);
+    if (!rise || blocked(me.pos)) { me.pos[a] = p[a]; return; }   /* free, or stuck inside: let go */
     if (a != 1 && me.on_ground && !ui.dug) {
 #ifdef VOX_DETAIL
-        p[1] += 2048;
-        int32_t step[3] = { me.pos[0], p[1], me.pos[2] };
-        if (!blocked(step) && !blocked(p)) {
-            memcpy(me.pos, p, sizeof p);
-            return;
+        /* Lift only to an actual collision top. Another part of the
+         * footprint may require a higher step, but never more than 0.6. */
+        while ((p[1] += rise) - me.pos[1] <= 2457) {
+            rise = blocked(p);
+            if (rise) continue;
+            int32_t step[3] = { me.pos[0], p[1], me.pos[2] };
+            if (!blocked(step)) {
+                memcpy(me.pos, p, sizeof p);
+                return;
+            }
+            break;
         }
-        p[1] -= 2048;
+        p[1] = me.pos[1];
 #endif
         /* The block walked into at the feet, with room above it: step onto
          * it if it is a half one. Only the server knows; it answers a dig

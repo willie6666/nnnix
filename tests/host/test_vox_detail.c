@@ -3,6 +3,7 @@
 #include "../../bin/vox_render.h"
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
 
 static struct vw w;
 
@@ -103,6 +104,22 @@ static void test_thin_blocks(void)
     assert(vw_special_box(vw_detail_code(92u << 4 | 3), 0, 1, &b));
     assert(b.lo[0] == 7 && b.hi[1] == 8);
 
+}
+
+/* Glass panes, stained glass panes and bars link symmetrically, regardless
+ * of which cell is resolved first. Do not add links to ordinary fences. */
+static void test_pane_pairs(void)
+{
+    static const unsigned ids[] = { 102, 160, 101 };
+    for (unsigned i = 0; i < 3; ++i)
+        for (unsigned j = 0; j < 3; ++j) {
+            reset();
+            blocks(0, 5, 0, ids[i] << 4);
+            blocks(1, 5, 0, ids[j] << 4);
+            blocks(-1, 5, 0, 85u << 4);
+            assert(vw_fence_links(&w, 0, 5, 0, vw_detail_at(&w, 0, 5, 0)) == 1);
+            assert(vw_fence_links(&w, 1, 5, 0, vw_detail_at(&w, 1, 5, 0)) == 2);
+        }
 }
 
 static void test_links_and_slopes(void)
@@ -216,6 +233,40 @@ static void test_circuit_shapes(void)
     }
 }
 
+static void render_down(uint8_t image[2][64])
+{
+    const int32_t eye[] = { 2048, 6 * 4096, 2048 };
+    vr_page(image[0], image[1], 4, &w, eye, 0, -16384);
+}
+
+static void test_powered_tile_miss(void)
+{
+    static const unsigned powered[] = { 55u << 4 | 15, 69u << 4 | 13 };
+    uint8_t fallback[2][64], result[2][64], legacy[2][64], tile[VR_ATLAS_BYTES];
+    memset(tile, 255, sizeof tile);
+    for (unsigned i = 0; i < sizeof powered / sizeof *powered; ++i) {
+        reset();
+        vr_atlas_reset();
+        blocks(0, 5, 0, powered[i]);
+        render_down(fallback);
+        vr_atlas_ok = 2;
+        render_down(result);
+        assert(!memcmp(result, fallback, sizeof result));
+        unsigned slot, key = vr_atlas_choose(&slot);
+        assert(key && vr_atlas_shape_word(key) == (i ? (69u << 4 | 8) : powered[i]));
+
+        /* An identical hot tile should get legacy brightening for VXT1,
+         * but its per-state VXT2 texels must be used unmodified. */
+        vr_atlas_store(slot, key, tile);
+        vr_atlas_ok = 1;
+        render_down(legacy);
+        vr_atlas_ok = 2;
+        render_down(result);
+        assert(memcmp(legacy, result, sizeof result));
+    }
+    vr_atlas_reset();
+}
+
 static void test_model_override(void)
 {
     uint8_t saved[VW_MODEL_BYTES], model[VW_MODEL_BYTES] = { 0 };       /* all boxes one unit wide */
@@ -324,9 +375,11 @@ int main(void)
     vw_detail_move(&w, 2, 5, 2, 1);
     assert(vw_detail_at(&w, 0, 5, 0) == 0);
     test_thin_blocks();
+    test_pane_pairs();
     test_links_and_slopes();
     test_glass_cast();
     test_circuit_shapes();
+    test_powered_tile_miss();
     test_model_override();
     puts("test_vox_detail: connected models, rail slopes, glass and circuit components passed");
     return 0;

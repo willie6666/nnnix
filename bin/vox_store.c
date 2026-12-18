@@ -28,7 +28,7 @@ _Static_assert(VD_DETAIL_END <= 512, "detail code exceeds its on-flash width");
  * least it allows) and sends each once, so any 7 by 7 must fit without
  * collisions, or a column still needed later would be lost for good. */
 #define SLOTS 64u
-#define KEPT 0x8000u                     /* key[]: the slot's file is this column */
+#define KEPT 2u                          /* key[]: the slot's file is this column */
 #define GONE 1u                          /* key[]: its file, if any, is to be removed */
 #define LAYER 64
 #define SECTION 1024
@@ -42,25 +42,26 @@ static struct {
     uint8_t active, pending, lost, moved, off, n;
 #ifdef VOX_DETAIL
     uint16_t acc;
-    uint8_t nacc;
+    /* Hot accounting fields fit Thumb short-offset loads before the table. */
+    uint8_t nacc, de_plan, de_stale, de_cursor, de_limit, de_hi;
+    uint16_t de_used;
 #else
     uint8_t acc, nacc;
 #endif
     uint16_t dirty;                      /* the window's columns changed since loaded (its column mask) */
-    uint16_t key[SLOTS];                 /* KEPT | coordinates, GONE set, or 0; this connection and dimension */
+    uint32_t key[SLOTS];                 /* KEPT | coordinates, GONE set, or 0; this connection and dimension */
 #ifdef VOX_DETAIL
     uint8_t out[LAYER + ENH_STRIP];        /* 64-byte flush threshold + 8 groups in a 128-byte receive */
-    uint8_t de_blocks[SLOTS], de_plan, de_stale, de_cursor, de_limit;
-    uint8_t de_acc[8], de_hi;
-    uint16_t de_used;
+    uint8_t de_blocks[SLOTS], de_acc[8];
 #else
     uint8_t out[LAYER + 16];
 #endif             /* batch a layer, plus at most 16 bytes per feed */
 } st;
 
 static unsigned slot(int32_t cx, int32_t cz) { return ((unsigned)cx & 7u) * 8u + ((unsigned)cz & 7u); }
-/* Columns sharing a slot are a multiple of 8 apart: tell 128 of them apart per axis. */
-static unsigned key(int32_t cx, int32_t cz) { return KEPT | ((unsigned)cx >> 3 & 127u) << 8 | ((unsigned)cz >> 3 & 127u) << 1; }
+/* Validated signed 16-bit chunk coordinates. The slot already holds z's
+ * three low bits, so use those key bits for flags instead. */
+static uint32_t key(int32_t cx, int32_t cz) { return (uint32_t)cx << 16 | ((uint16_t)cz & ~7u) | KEPT; }
 
 /* Slot i's file: one character, '0' to 'o', so the older 16 slots ('0' to
  * 'f') are among them. One buffer, good until the next call. */
@@ -83,9 +84,11 @@ void vs_reset(void)
     st.active = st.pending = 0;
     st.dirty = 0;
 #ifdef VOX_DETAIL
+    memset(st.de_blocks, 0, sizeof st.de_blocks);
     st.de_cursor = 0;
+    st.de_used = 0;
 #endif
-    for (uint16_t *k = st.key; k < st.key + SLOTS; ++k) *k |= GONE;
+    for (uint32_t *k = st.key; k < st.key + SLOTS; ++k) *k = GONE;
 }
 
 void vs_init(void)
@@ -137,6 +140,8 @@ void vs_column(int32_t cx, int32_t cz, unsigned mask, int ground)
      * For 1–16 sections this bounds ceil((5632*n+3)/4064) -
      * ceil((1024*n+3)/4096), allowing 32 bytes/block for littlefs pointers. */
     unsigned blocks = n + (n + 1u) / 4u;
+    /* vs_unload already refunded the old matching slot; vs_flush
+     * unlinks it before opening the replacement. */
     st.de_plan = st.de_used + blocks <= st.de_limit ? (uint8_t)blocks : 0;
     st.de_stale = st.de_hi = 0;
     st.out[2] = st.de_plan ? ENH_FORMAT : 0;
@@ -176,10 +181,26 @@ void vs_blocks(int32_t cx, int32_t cz, const uint8_t *le, unsigned count)
     }
 }
 
+#ifdef VOX_DETAIL
+__attribute__((noinline)) static void drop_detail(unsigned i)
+{
+    st.de_used -= st.de_blocks[i] & 31u;
+    st.de_blocks[i] = 0;
+}
+#endif
+
+static void retire(unsigned i)
+{
+    st.key[i] = GONE;                 /* vs_flush removes the file */
+#ifdef VOX_DETAIL
+    drop_detail(i);
+#endif
+}
+
 void vs_unload(int32_t cx, int32_t cz)
 {
     int i = cached_slot(cx, cz);
-    if (i >= 0) st.key[i] = GONE;     /* vs_flush removes the file */
+    if (i >= 0) retire((unsigned)i);
     if (st.active && cx == st.cx && cz == st.cz) st.active = st.pending = 0;
 }
 
@@ -212,12 +233,6 @@ static int read_layer(int fd, uint8_t *buf, unsigned enhanced)
     }
     memcpy(buf + ENH_SCRATCH, tail, sizeof tail);
     return 1;
-}
-
-static void drop_detail(unsigned i)
-{
-    st.de_used -= st.de_blocks[i] & 31u;
-    st.de_blocks[i] = 0;
 }
 
 void vs_detail_drop(int32_t cx, int32_t cz)
@@ -334,7 +349,7 @@ static int publish(void)
 {
     unsigned i = slot(st.cx, st.cz);
     if (sys_rename(incoming, name(i))) return -1;
-    st.key[i] = (uint16_t)key(st.cx, st.cz);
+    st.key[i] = key(st.cx, st.cz);
 #ifdef VOX_DETAIL
     drop_detail(i);
     st.de_blocks[i] = st.de_plan ? st.de_plan | (st.de_stale ? BAD_DETAIL : 0) : 0;
@@ -349,9 +364,6 @@ void vs_flush(struct vw *w, uint8_t *buf)
         if (!(st.key[i] & GONE)) continue;
         sys_unlink(name(i));
         st.key[i] = 0;
-#ifdef VOX_DETAIL
-        drop_detail(i);
-#endif
     }
     if (!st.active || st.pending) {
         if (st.fd >= 0 && sys_close(st.fd)) st.lost = 1;
@@ -455,7 +467,7 @@ void vs_save(struct vw *w, uint8_t *buf)
         /* The window is about to move: refuse to reload known-stale data if
          * the latest blocks cannot be saved. Do not cancel a replacement in flight. */
         int i = cached_slot(cx, cz);
-        if (i >= 0 && !save(w, cx, cz, buf, (unsigned)i)) st.key[i] = GONE;
+        if (i >= 0 && !save(w, cx, cz, buf, (unsigned)i)) retire((unsigned)i);
     }
     st.dirty = 0;
 }

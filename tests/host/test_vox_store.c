@@ -163,6 +163,26 @@ static void check_detail_format(void)
             for (int32_t x = w.dx; x < w.dx + 8; ++x)
                 CHECK_EQ_INT(vw_detail_at(&w, x, y, z), 0);
 
+    /* Refreshing the same column at the limit can reuse its allocation.
+     * Repeat the refresh while not looking at the column, then move back. */
+    free_blocks = 290;                       /* reserve 288 + two extra blocks */
+    vs_init();
+    mixed_column(&w, buf, 5);
+    CHECK_EQ_INT(files[0].bytes[2], 3);
+    vw_reset(&w, 300, 38, 300);
+    mixed_column(&w, buf, 5);
+    CHECK_EQ_INT(files[0].size, 3 + 2 * 16 * 352);
+    CHECK_EQ_INT(files[0].bytes[2], 3);
+    vw_reset(&w, 8, 38, 8);
+    CHECK(vs_load(&w, VW_ALL, buf, 0, 0));
+    vw_detail_move(&w, 8, 38, 8, 1);
+    vs_detail_recenter();
+    for (unsigned i = 0; i < 32; ++i) vs_detail_pull(&w, buf);
+    CHECK_EQ_INT(vw_detail_at(&w, 8, 38, 8), vw_detail_code(60u << 4));
+    receive(&w, buf, 0, 1, 4096);
+    CHECK_EQ_INT(files[1].size, 3 + 16 * 64);
+    CHECK_EQ_INT(files[1].bytes[2], 0);
+
     /* Three enhanced sections need four extra physical blocks, not three.
      * Below that budget, the same column still feeds the complete coarse cache. */
     free_blocks = 291;                       /* reserve 288 + three free blocks */
@@ -225,8 +245,26 @@ int main(void)
     CHECK(!vs_load(&w, VW_ALL, buf, 0, 0));
     vw_reset(&w, 136, 6, 8);
     CHECK(vs_load(&w, VW_ALL, buf, 8, 0));
+    /* After a long teleport the old column may still be cached. A
+     * matching slot is not evidence that the destination is ready. */
+    int far = 8 + 1024;
+    vw_reset(&w, far * 16 + 8, 6, 8);
+    CHECK(!vs_load(&w, VW_ALL, buf, far, 0));
+    CHECK_EQ_INT(vw_get(&w, far * 16 + 8, 6, 8), VW_AIR);
+    vw_reset(&w, 136, 6, -1024 * 16 + 8);
+    CHECK(!vs_load(&w, VW_ALL, buf, 8, -1024));
+    /* A late leave notification from either view must not evict the other. */
+    vs_unload(far, 0);
+    vw_reset(&w, 136, 6, 8);
+    CHECK(vs_load(&w, VW_ALL, buf, 8, 0));
+    receive(&w, buf, far, 0, 4096);
     vs_unload(8, 0);
-    CHECK(!vs_load(&w, VW_ALL, buf, 8, 0));
+    vw_reset(&w, far * 16 + 8, 6, 8);
+    CHECK(vs_load(&w, VW_ALL, buf, far, 0));
+    vs_unload(far, 0);
+    CHECK(!vs_load(&w, VW_ALL, buf, far, 0));
+    vs_flush(&w, buf);
+    CHECK(!files[0].present);
 
     /* The server's 7 by 7 view, nearest first or not: every column stays. */
     vs_reset();

@@ -84,19 +84,26 @@ int kmem_grow(void *p, size_t size)
 }
 int xip_blocked(void) { return blocked; }
 uint32_t xip_base(void) { return 0; }
-const uint8_t *xip_find(uint32_t crc, uint32_t size)
+const uint8_t *xip_find_at(uint32_t crc, uint32_t size, uint32_t slot, uint32_t kind)
 {
-    (void)crc; (void)size;
+    (void)crc; (void)size; (void)slot; (void)kind;
     CHECK(locked && allocated);
     ++probes;
     return cold_aprom == 2 ? (const uint8_t *)(uintptr_t)0x1c020 : 0;
 }
-uint32_t xip_begin(uint32_t size)
-{ (void)size; CHECK(locked && allocated); ++begins; return cold_aprom == 1 ? 0x1c020 : 0; }
+uint32_t xip_begin_at(uint32_t size, uint32_t slot)
+{ (void)size; (void)slot; CHECK(locked && allocated); ++begins; return cold_aprom == 1 ? 0x1c020 : 0; }
 int xip_write(uint32_t addr, const uint32_t *p, uint32_t n)
 { CHECK(cold_aprom == 1 && addr == 0x1c020 && n == 1 && *p == fixture.text); return 0; }
-int xip_commit(uint32_t addr, uint32_t size, uint32_t crc)
-{ CHECK(cold_aprom == 1 && addr == 0x1c020 && size == 4 && crc == fixture.h.text_crc); return 0; }
+int xip_commit_as(uint32_t addr, uint32_t size, uint32_t crc, uint32_t kind)
+{ (void)kind; CHECK(cold_aprom == 1 && addr == 0x1c020 && size == 4 && crc == fixture.h.text_crc); return 0; }
+static int cache_matches = 1;
+uint32_t xip_service_slot(uint32_t size, int telnet) { (void)size; (void)telnet; return 0x1c000; }
+int xip_matches(uint32_t addr, const void *bytes, uint32_t n)
+{
+    CHECK(addr == 0x1c020 && n == 4 && !memcmp(bytes, &fixture.text, 4));
+    return cache_matches;
+}
 void xip_register(struct loaded_image *p) { CHECK(locked && allocated && (p->slot == (cold_aprom ? 0x1c000u : 0u))); }
 int xip_kernel_code(uint32_t pc) { (void)pc; return 0; }
 void xip_release(struct loaded_image *p) { kfree(p); }
@@ -206,18 +213,18 @@ int main(void)
     rel.text_crc = ~lfs_crc(lfs_crc(~0u, relocation_text, sizeof relocation_text), &off, 4);
     relocation_case = 1;
     struct file_at file = { 1, ~0u };
-    CHECK_EQ_INT(load_text(&file, &rel, 0x1000, (uint8_t *)rendered), 0);
+    CHECK_EQ_INT(load_text(&file, &rel, 0x1000, (uint8_t *)rendered, 0), 0);
     CHECK_EQ_INT(relocation_reads, 1);
     CHECK_EQ_INT(rendered[0], relocation_text[0]);
     CHECK_EQ_INT(rendered[1], relocation_text[1] + 0x1000);
     relocation_case = 2;
     relocation_reads = 0;
-    CHECK_EQ_INT(load_text(&file, &rel, 0, 0), SYS_ENOEXEC);
+    CHECK_EQ_INT(load_text(&file, &rel, 0, 0, 0), SYS_ENOEXEC);
     CHECK_EQ_INT(relocation_reads, 1);
     relocation_case = 3;
     off = ~0u;
     rel.text_crc = ~lfs_crc(lfs_crc(~0u, relocation_text, sizeof relocation_text), &off, 4);
-    CHECK_EQ_INT(load_text(&file, &rel, 0, 0), SYS_ENOEXEC);
+    CHECK_EQ_INT(load_text(&file, &rel, 0, 0, 0), SYS_ENOEXEC);
     relocation_case = 0;
     blocked = 0;
     fixture.h.magic = NXE_TELNET_MAGIC;
@@ -237,13 +244,20 @@ int main(void)
     CHECK(!allocated && !locked);
 
     CHECK_EQ_INT(exec_load_http(req.path, &image), SYS_ENOEXEC);
-    fixture.h.magic = NXE_HTTPD_MAGIC;
+    fixture.h.magic = NXE_HTTPD2_MAGIC;
     fixture.h.data_crc = ~lfs_crc(~0u, &fixture.h, offsetof(struct nxe_header, data_crc));
     CHECK_EQ_INT(exec_load_telnet(req.path, &image), SYS_ENOEXEC);
     CHECK_EQ_INT(exec_load(req.path, &image), SYS_ENOEXEC);
     CHECK_EQ_INT(exec_load_http(req.path, &image), 0);
     CHECK_EQ_INT(image.block->kernel_text, fixture.h.text);
     xip_release(image.block);
+    CHECK(!allocated && !locked);
+
+    cold_aprom = 2;
+    CHECK_EQ_INT(exec_load_http(req.path, &image), 0);
+    xip_release(image.block);
+    cache_matches = 0;
+    CHECK_EQ_INT(exec_load_http(req.path, &image), SYS_ENOMEM);
     CHECK(!allocated && !locked);
 
     return check_summary("test_exec");

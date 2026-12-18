@@ -101,7 +101,7 @@ size-diagnostic: size
 
 .PHONY: compact flash-compact status-compact
 compact: build/compact/nnnix.bin programs
-	$(PYTHON) tools/nnsize.py --require vox --require textinput --require-group slide,picker --require-group play,picker --require-group picker,textinput --require-group picker,edit,textinput --require-group slide,textinput --require-group remote,textinput --require-group nsh,textinput --require-group vox,textinput $<
+	$(PYTHON) tools/nnsize.py --require vox --require textinput --require-group slide,picker --require-group play,picker --require-group picker,textinput --require-group picker,edit,textinput --require-group slide,textinput --require-group remote,textinput --require-group nsh,textinput --require-group vox,textinput --require-group telnetio,nsh,httpd2 --require-edge telnetio,1024 --require-edge httpd2,4096 $<
 flash-compact: build/compact/nnnix.bin compact
 	$(PYTHON) tools/flash.py $<
 status-compact: build/compact/nnnix.bin
@@ -173,8 +173,8 @@ PROG_CONFIG := $(call nnnix_quote,$(CLANG)) $(call nnnix_quote,$(PROG_CFLAGS)) $
 build/.prog-config: FORCE
 	$(call nnnix_stamp,$(PROG_CONFIG),$(call nnnix_tool,$(CLANG)); $(call nnnix_tool,ld.lld))
 
-programs: $(PROGRAMS:%=build/bin/%.nxe) build/bin/telnetio.nxe build/bin/httpd.nxe
-	@rm -f build/bin/tail.nxe build/bin/httpio.nxe  # retired generated artifact; never touch the board
+programs: $(PROGRAMS:%=build/bin/%.nxe) build/bin/telnetio.nxe build/bin/httpd2.nxe
+	@rm -f build/bin/tail.nxe build/bin/httpio.nxe build/bin/httpd.nxe  # retired generated artifact; never touch the board
 # Private, stateless Telnet transport. Callback code is called from native
 # TTYs without an r9 switch, so this image must have no writable globals.
 build/bin/telnetio.nxe: build/bin/telnetio.elf tools/mknxe.py $(BUILD_RULES)
@@ -190,10 +190,10 @@ build/prog/telnet_wire.o: net/telnet.c $(BUILD_RULES) build/.prog-config
 	$(CLANG) $(PROG_CFLAGS) -Oz -fno-ropi -MMD -MP -c $< -o $@
 # The HTTP module shares the native request code with Diagnostic.
 HTTP_NXE_OBJ = $(addprefix build/prog/httpd/,net/http.o net/http_transfer.o lib/string.o lib/aeabi.o)
-build/bin/httpd.nxe: build/bin/httpd.elf tools/mknxe.py $(BUILD_RULES)
-	$(PYTHON) tools/mknxe.py --native httpd $< $@
-build/bin/httpd.elf: PROG_LDFLAGS += -Wl,-e,http_daemon_run
-build/bin/httpd.elf: $(HTTP_NXE_OBJ) sdk/nxe.ld $(BUILD_RULES)
+build/bin/httpd2.nxe: build/bin/httpd2.elf tools/mknxe.py $(BUILD_RULES)
+	$(PYTHON) tools/mknxe.py --native httpd2 $< $@
+build/bin/httpd2.elf: PROG_LDFLAGS += -Wl,-e,http_daemon_run
+build/bin/httpd2.elf: $(HTTP_NXE_OBJ) sdk/nxe.ld $(BUILD_RULES)
 	@mkdir -p $(@D)
 	$(CLANG) $(PROG_CFLAGS) $(PROG_LDFLAGS) $(filter %.o,$^) -o $@
 $(HTTP_NXE_OBJ): build/prog/httpd/%.o: %.c $(BUILD_RULES) build/.prog-config
@@ -356,6 +356,7 @@ build/host/test_textinput: tests/host/test_textinput.c bin/textinput.c bin/texte
 build/host/test_vox_world: tests/host/test_vox_world.c bin/vox_world.c bin/vox_render.c bin/vox_proto.c
 	@mkdir -p build/host
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined,address -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
+build/host/test_vox_detail build/host/sim_voxdetail: bin/vox_models.inc
 build/host/test_vox_detail: tests/host/test_vox_detail.c bin/vox_world.c bin/vox_render.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -DVOX_DETAIL -fsanitize=undefined,address -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@

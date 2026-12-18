@@ -14,6 +14,8 @@ def main():
     parser.add_argument('--group', action='append', default=[], help='comma-separated NXE names sharing XIP')
     parser.add_argument('--require-group', action='append', default=[], metavar='NAME,NAME',
                         help='fail if listed NXEs cannot share XIP')
+    parser.add_argument('--require-edge', action='append', default=[], metavar='NAME,BYTES',
+                        help='fail if a required edge-placed service exceeds its slot budget')
     parser.add_argument('--require', action='append', default=[], metavar='NAME',
                         help='fail if this NXE is missing or cannot fit in XIP')
     args = parser.parse_args()
@@ -53,6 +55,10 @@ def main():
         if group in args.require_group and needed > room:
             parser.error(f'{group} needs {needed - room} more bytes of XIP')
     print('XIP capacity only; runtime RAM and device ownership also limit concurrency.')
+    for entry in args.require_edge:
+        name, limit = entry.split(',')
+        if name not in slots or slots[name] > int(limit) or slots[name] > room:
+            parser.error(f'{name} is missing or exceeds its {limit} B service edge slot')
     for name in args.require:
         if name not in slots:
             parser.error(f'missing required NXE: {name}')

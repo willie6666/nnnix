@@ -50,15 +50,20 @@ uint32_t lfs_crc(uint32_t crc, const void *buffer, size_t size)   /* fs/lfs_port
 static uint32_t off(const uint8_t *p) { return p ? (uint32_t)(p - host_aprom) : 0; }
 
 /* A program of size bytes whose words are seed + index: 0 when it fits. */
-static uint32_t install(uint32_t size, uint32_t crc, uint32_t seed)
+static uint32_t install_at(uint32_t size, uint32_t crc, uint32_t seed, uint32_t slot, uint32_t kind)
 {
-    uint32_t at = xip_begin(size);
+    uint32_t at = xip_begin_at(size, slot);
     if (!at) return 0;
     for (uint32_t i = 0; i < size / 4u; ++i) {
         uint32_t w = seed + i;
         if (xip_write(at + 4u * i, &w, 1)) return 0;
     }
-    return xip_commit(at, size, crc) ? 0 : at;
+    return xip_commit_as(at, size, crc, kind) ? 0 : at;
+}
+
+static uint32_t install(uint32_t size, uint32_t crc, uint32_t seed)
+{
+    return install_at(size, crc, seed, 0, UINT32_MAX);
 }
 
 static int intact(uint32_t at, uint32_t size, uint32_t seed)
@@ -223,5 +228,36 @@ int main(void)
     before_writes = writes;
     CHECK_EQ_INT(xip_write(0x1c020, &w, 1), -1);  /* no active reservation after commit */
     CHECK_EQ_INT(writes, before_writes);
+    /* Ordinary menu → Telnet → full shell with HTTP enabled. Both service
+     * slots stay together at the high edge regardless of the ring cursor. */
+    memset(host_aprom, 0xff, sizeof host_aprom);
+    host_flash_end = 0x17000;
+    xip_init();
+    CHECK_EQ_INT(install(18832, 10, 125), 0x17020);
+    uint32_t old = install(520, 11, 333);
+    CHECK(old != xip_service_slot(520, 1) + XIP_HEADER);
+    uint32_t tel = xip_service_slot(520, 1), web = xip_service_slot(3316, 0);
+    CHECK_EQ_INT(tel, AP_SIZE - 1024);
+    CHECK_EQ_INT(web, tel - 3584);
+    CHECK(!xip_service_slot(1024, 1) && !xip_service_slot(4096, 0));
+    CHECK(!xip_find_at(11, 520, tel, 22)); /* reject the warm interior entry */
+    CHECK_EQ_INT(install_at(520, 11, 333, tel, 22), tel + XIP_HEADER);
+    CHECK_EQ_INT(install_at(3316, 12, 444, web, 23), web + XIP_HEADER);
+    CHECK(!xip_find_at(11, 520, tel, 23));
+    CHECK_EQ_INT(off(xip_find_at(11, 520, tel, 22)), tel + XIP_HEADER);
+    uint32_t exact = 333;
+    CHECK(xip_matches(tel + XIP_HEADER, &exact, 4));
+    struct loaded_image it = { .slot = tel, .kernel_text = 520 }, iw = { .slot = web, .kernel_text = 3316 };
+    xip_register(&it);
+    xip_register(&iw);
+    CHECK_EQ_INT(xip_begin_at(520, tel), 0);
+    CHECK(xip_blocked());
+    CHECK_EQ_INT(install(22592, 13, 555), 0x17020);
+    CHECK(intact(tel + XIP_HEADER, 520, 333) && intact(web + XIP_HEADER, 3316, 444));
+    xip_release(&it);
+    xip_release(&iw);
+    /* Services use no permanent reservation once disabled. */
+    CHECK_EQ_INT(install(36864 - XIP_HEADER, 14, 666), 0x17020);
+
     return check_summary("test_xip");
 }

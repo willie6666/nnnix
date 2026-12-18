@@ -125,7 +125,7 @@ device (or use dup2 to connect it to stdin). Stdout and stderr go to the UART ke
 pipelines, background `&`, and use as an `if`/`while` condition are rejected.
 The ordinary command and `sys_exec()` behavior is unchanged.
 
-Use the LCD or local serial console for `launch`. If a Telnet session or its
+Use the LCD launcher or local LCD Console for `launch`. UART0 is log output, not an interactive console. If a Telnet session or its
 terminal jobs are still open, or while an HTTP transfer is running, `launch`
 returns `busy` rather than interrupting that work. Log out of the remote
 sessions or finish the transfer, then retry locally. While the program runs,
@@ -719,7 +719,7 @@ free -l                    also the lowest free since boot or `free -r` (which s
 | `console` | `off`, `ask`, `on` | `ask` (default) shows the launcher and starts a shell on demand. `on`: a shell always, restarted after logout. `off`: no shell; a running one logs out at once |
 | `idle_logout` | seconds, `0` = never | a terminal without input for that long reads as end of file, so its shell logs out and frees its RAM. Busy commands are not interrupted. With `console=on` a new console shell starts right away |
 | `telnet_max` | `0`-`3` | how many telnet sessions are accepted at once; sessions already open stay |
-| `telnetd`, `httpd` | `on`, `off` | the same as `service ... start/stop`; idle servers cost no RAM, only their sessions do |
+| `telnetd`, `httpd` | `on`, `off` | the same as `service ... start/stop`; Telnet allocates per session; Standard HTTP reserves a 1,152 B task stack and pins its XIP slot while enabled, even when idle |
 | `watchdog` | `0`, `2`, `7`, `26` | seconds without the kernel daemon before the chip resets (default 26; 0 turns it off) |
 | `console_font` | `normal`, `small` | the LCD's text: 21x8 with the 5x7 font, or 32x10 with a 3x5 one (also Ctrl+- and Ctrl+= on the keyboard). No RAM effect |
 | `console_history` | bytes, `0`-`8192` | the LCD's scrollback, allocated while the console shell runs (default 512, about 30 lines); `0` keeps none. A size that does not fit in RAM is refused (`out of memory`) and the old scrollback kept |
@@ -743,14 +743,14 @@ built-in Telnet and HTTP handlers.
 Standard boots with Telnet on and HTTP off. Use `service httpd start`
 (or `sysctl httpd=on`) before an ordinary `nncp.py` or curl transfer,
 then `service httpd stop` when done. On Standard, starting loads
-`/bin/httpd`, including the listener and handler. The service holds one
+`/bin/httpd2`, including the listener and handler. The service holds one
 task stack and its XIP slot until stopped. Stopping drains an active transfer;
 `launch` waits for an idle service to unload before allocating the next
 program and restores enabled services afterward. The HTTP allowlist and
 owner-checked PUT staging still apply; Standard refuses to replace native
 service images through PUT. Use HTTP and Telnet only on a trusted LAN.
 
-Before upgrading Standard, install `httpd.nxe`, `telnetio.nxe` and
+Before upgrading Standard, install `httpd2.nxe`, `telnetio.nxe` and
 `nsh.nxe` using `nnupdate.py --bin build/bin`. The updater reads back
 staged bytes before the system shell moves the native image into place,
 then checks required service images on SPI Flash before rebooting.
@@ -1304,7 +1304,7 @@ in LDROM and CONFIG0 must select it at power-on. From a Linux test peer
 with a dedicated adapter, one command updates the firmware:
 
 ```
-sudo python3 tools/nnupdate.py --iface eth1 build/compact/nnnix.bin
+sudo python3 tools/nnupdate.py --iface eth1 build/compact/nnnix.bin --bin build/bin
 ```
 
 The example installs Standard; use `build/nnnix.bin` to install Diagnostic.

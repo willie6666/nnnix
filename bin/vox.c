@@ -93,6 +93,17 @@ static void put_real(int32_t q, int scale, int wide)
     uint32_t m = q < 0 ? 0u - (uint32_t)q : (uint32_t)q, hi = 0, lo = 0;
     if (m) {
         int e = 31;
+#ifdef VOX_MOB
+        /* Normalize once; the top bit is implicit in either IEEE format. */
+        while (!(m & 0x80000000u)) { m <<= 1; --e; }
+        uint32_t frac = m << 1;
+        if (wide) {
+            hi = (uint32_t)(1023 + e - scale) << 20 | frac >> 12;
+            lo = frac << 20;
+        } else {
+            hi = (uint32_t)(127 + e - scale) << 23 | frac >> 9;
+        }
+#else
         while (!(m >> e)) --e;
         if (wide) {
             hi = (uint32_t)(1023 + e - scale) << 20 | ((e >= 20 ? m >> (e - 20) : m << (20 - e)) & 0xfffffu);
@@ -100,6 +111,7 @@ static void put_real(int32_t q, int scale, int wide)
         } else {
             hi = (uint32_t)(127 + e - scale) << 23 | ((e >= 23 ? m >> (e - 23) : m << (23 - e)) & 0x7fffffu);
         }
+#endif
         if (q < 0) hi |= 0x80000000u;
     }
     put_be(hi, 4);
@@ -233,6 +245,10 @@ __attribute__((noinline)) static void chat(const char *s, int n)
 }
 
 /* The callbacks must not call into the kernel while vp_feed owns rx. */
+#ifdef VOX_MOB
+/* Keep the non-rendering packet handler out of the event dispatcher. */
+__attribute__((noinline))
+#endif
 static void update(int id, const uint8_t *b, unsigned n)
 {
     if (id == 6 && n >= 9) {
@@ -692,10 +708,13 @@ __attribute__((noinline)) static void tick(unsigned held)
 #endif
 }
 
-/* The block under the crosshair, within reach. */
+/* The block under the crosshair, within reach (1); voxmob can also hit its cow (2). */
 static int aim(struct vw_hit *h
 #ifdef VOX_DETAIL
                , unsigned *cursor
+#endif
+#ifdef VOX_MOB
+               , unsigned attacking
 #endif
 )
 {
@@ -705,7 +724,15 @@ static int aim(struct vw_hit *h
     for (int a = 0; a < 3; ++a) r.inv[a] = vw_inv(r.d[a]);
     r.tmax = 5 << 12;
 #ifdef VOX_DETAIL
+#ifdef VOX_MOB
+    int block = vw_cast(&world, eye, &r, h);
+    if (attacking && vp.cow_key && vw_cow_frame(vp.cow_pos, eye) &&
+        vw_cow_shade(&r, block && h->t < (3 << 12) ? h->t : (3 << 12)))
+        return 2;
+    if (!block) return 0;
+#else
     if (!vw_cast(&world, eye, &r, h)) return 0;
+#endif
     if (cursor) {
         unsigned packed = 0;
         for (unsigned a = 0; a < 3; ++a) {
@@ -792,7 +819,23 @@ __attribute__((noinline)) static void use(unsigned pressed, unsigned held, uint3
     }
 #ifdef VOX_DETAIL
     unsigned cursor = 0x080808;
+#ifdef VOX_MOB
+    int target = aim(&h, pressed & PLACE ? &cursor : 0, (pressed | held) & DIG);
+    if (target == 2) {
+        if (ui.dug) dig(1);
+        if (pressed & DIG) {
+            send_move();               /* This click may also turn the camera. */
+            begin(0x02);               /* Protocol 47 Use Entity */
+            put_varint(vp.cow_key - 1u);
+            put(1);                    /* Attack; no hit coordinates */
+            send();
+        }
+        return;                        /* Do not mine behind the cow while held. */
+    }
+    if (!target) { if (ui.dug) dig(1); return; }
+#else
     if (!aim(&h, pressed & PLACE ? &cursor : 0)) { if (ui.dug) dig(1); return; }
+#endif
 #else
     if (!aim(&h)) { if (ui.dug) dig(1); return; }
 #endif
@@ -921,6 +964,11 @@ static void pack_key(unsigned p)
 __attribute__((noinline)) static int controls(unsigned *pressed, unsigned *held)
 {
     unsigned p = *pressed, modal = ui.page;
+#ifdef VOX_MOB
+    /* The input drain may see press and release in the same batch. Consume
+     * left clicks here so they cannot follow a menu/death into gameplay. */
+    unsigned left_click = game_server_click();
+#endif
     char keys[32];
     int n = game_typed(keys, sizeof keys);
     if (!ui.hp) {
@@ -985,6 +1033,9 @@ __attribute__((noinline)) static int controls(unsigned *pressed, unsigned *held)
         }
     }
     if (modal || ui.page) *pressed = *held = 0;
+#ifdef VOX_MOB
+    else if (left_click) *pressed |= DIG;
+#endif
     return 0;
 }
 
@@ -1352,7 +1403,11 @@ static void look(unsigned *pressed, unsigned *held)
     int k = game_knob(), dx = game_mouse_dx(), dy = game_mouse_dy();
     unsigned b = game_mouse_buttons(), down = b & ~(unsigned)me.buttons;
     if (b) *held &= ~(unsigned)GAME_A;
+#ifdef VOX_MOB
+    if (down & NN_MOUSE_RIGHT) *pressed |= PLACE;
+#else
     *pressed |= (down & NN_MOUSE_LEFT ? DIG : 0) | (down & NN_MOUSE_RIGHT ? PLACE : 0);
+#endif
     me.buttons = (uint8_t)b;
     me.yaw = (uint16_t)(me.yaw + dx * 96);
     me.pitch -= dy * 64;

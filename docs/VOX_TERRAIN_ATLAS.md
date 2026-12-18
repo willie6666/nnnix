@@ -287,10 +287,19 @@ the server; a join, respawn or new connection clears the slot.
 
 The box appears only when its center is within 12 blocks of the eye on
 each axis. An opaque wall hides it. When the crosshair pixel can see it,
-the HUD shows `Cow` in place of the hand label. This is only a visual target:
-there is no local AI, player collision, attack or use-entity handling.
+the HUD shows `Cow` in place of the hand label, even outside melee reach.
 The box uses the existing terrain ray and its hit distance; there is no
 frame-sized depth buffer or per-ray I/O.
+
+Aim at the cow and left-click, press board key `3`, or press `=` on a USB
+keyboard. A tap sends one Protocol 47 Use Entity (Attack) request,
+with the current position and look sent first, if the center ray hits the
+cow's box within three blocks and before any selectable terrain.
+Transparent glass can show the cow but still blocks the attack. Holding
+the button does not auto-attack or mine a block behind an in-range cow;
+when the cow is not the target, mining and placing work as before.
+The server decides damage and removal. There is no local AI, collision,
+attack animation, or right-click entity interaction.
 
 For a simulator-only check run `python3 tests/host/test_vox_mob_sim.py`
 after building `build/host/sim_voxmob`. For a board build, first check the

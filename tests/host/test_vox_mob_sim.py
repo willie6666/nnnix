@@ -10,8 +10,8 @@ import tempfile
 import zlib
 
 import test_vox_client as harness
-from test_vox_client import Buf, packet, string, varint
-from test_vox_detail_sim import scene
+from test_vox_client import Buf, packet, position_word, string, varint
+from test_vox_detail_sim import first_target, scene
 
 
 # Deliberately not a single-byte entity ID.
@@ -67,6 +67,55 @@ def png(path, gray):
     rows = b''.join(b'\0' + gray[y*W:(y+1)*W] for y in range(H))
     path.write_bytes(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', pack('>IIBBBBB', W, H, 8, 0, 0, 0, 0))
                      + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
+
+
+def attack_tests(root):
+    # Metal/stone target behind the cow proves that a held attack cannot
+    # accidentally start mining through it. Player's eyes are at y=5.62.
+    back = (8, 5, 12, 16)
+    land = scene([back])
+    close = spawn(z=11)
+    attack = b'\x02' + varint(COW) + b'\x01'
+    tap = '760:+mouse 761:-mouse'
+    hold = '760:+mouse 1100:-mouse'
+    front = position_word(8, 5, 10)
+    far = position_word(*back[:3])
+
+    def case(name, data, steps, hits=(), dig=None):
+        folder = root / name
+        folder.mkdir()
+        frames = harness.run(folder, data, steps + ' 1600:esc', executable='sim_voxmob',
+                             env={**os.environ, 'NNNIX_SIM_ROOT': str(folder)})
+        assert [f for f in frames if f[:1] == b'\x02'] == list(hits), (name, frames)
+        assert first_target(frames) == dig, (name, frames)
+        for i, frame in enumerate(frames):
+            if frame[:1] == b'\x02':
+                assert frames[i-1][:1] == b'\x06', (name, 'attack without current pose')
+        return frames
+
+    case('attack_tap', land + close, tap, (attack,))
+    case('attack_hold', land + close, hold, (attack,))
+    case('attack_twice', land + close, hold + ' 1300:mouse', (attack, attack))
+    case('attack_key', land + close, '760:+equal 1100:-equal', (attack,))
+    case('attack_pad', land + close, '760:+pad3 1100:-pad3', (attack,))
+    case('attack_miss', land + spawn(x=10.5, z=11), hold, dig=far)
+    case('attack_too_far', scene([(8, 5, 13, 16)]) + spawn(z=12), hold,
+         dig=position_word(8, 5, 13))
+    case('attack_wall', scene([back, (8, 5, 10, 16)]) + close, hold, dig=front)
+    case('attack_glass', scene([back, (8, 5, 10, 20 << 4)]) + close, hold, dig=front)
+    case('attack_destroyed', (land + close, destroy(COW)), hold, dig=far)
+    case('attack_moved', (land + close, relative(COW, 64)), hold, dig=far)
+    new_id = COW + 123
+    case('attack_slot_reused', (land + close, destroy(COW) + spawn(eid=new_id, z=11)), tap,
+         (b'\x02' + varint(new_id) + b'\x01',))
+    # Attack must use the current input's direction, not the previous HUD.
+    case('attack_turn_away', land + close, '760:dx=90 761:+mouse 762:-mouse')
+    case('attack_aim_down', scene([]) + spawn(y=4, z=11), '760:dy=32 761:+mouse 762:-mouse',
+         (attack,))
+    case('attack_chat_no_leak', land + close, '600:t ' + tap + ' 1000:esc')
+    frames = case('attack_right_click', land + close, '760:mouse2')
+    assert any(f.startswith(b'\x08' + far) for f in frames), frames
+    print('voxmob: 16 attack cases verified over protocol-47 loopback')
 
 
 def main(root, gallery=None):
@@ -147,6 +196,7 @@ def main(root, gallery=None):
     for _ in range(2):
         stream.take(stream.varint())
     late('respawn', respawn + land[stream.i:], False)
+    attack_tests(root)
     print('voxmob: verified HUD glyphs, visible/off-axis/occluded body, movement, '
           'teleport, destroy, respawn and slot reuse over protocol-47 loopback')
 

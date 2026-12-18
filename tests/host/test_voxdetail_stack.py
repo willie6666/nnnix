@@ -41,6 +41,12 @@ def main(readelf, elf, nxe):
 
     paths = {'stair ray': STAIR_RAY}
     if Path(nxe).stem == 'voxmob':
+        # The same stair can be selected from use(), whose own stack
+        # and vw_cast wrapper differ from the rendering path.
+        paths['attack obstruction ray'] = (*STAIR_RAY[:4], 'use', 'vw_cast', *STAIR_RAY[5:])
+        paths['attack cow ray'] = (*STAIR_RAY[:4], 'use', 'vw_cow_shade', 'cast_box', 'plane_t')
+        paths['attack pose encoding'] = (*STAIR_RAY[:4], 'use', 'send_move', 'put_real', 'put_be', 'put')
+        paths['attack send (user frames)'] = (*STAIR_RAY[:4], 'use', 'send_move', 'send')
         paths['cow ray'] = (*STAIR_RAY[:5], 'vw_cow_shade', 'cast_box', 'plane_t')
         # A valid entity packet performs bounded fixed reads, no event callback.
         # be32 / want are parallel leaves, not nested frames.

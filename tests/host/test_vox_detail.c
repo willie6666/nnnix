@@ -239,6 +239,36 @@ static void render_down(uint8_t image[2][64])
     vr_page(image[0], image[1], 4, &w, eye, 0, -16384);
 }
 
+static unsigned tile_pixel(unsigned u, unsigned v)
+{
+    /* Look almost perpendicularly at the center of a particular texel. */
+    uint8_t image[2][64];
+    const int32_t eye[] = { (int32_t)u * 512 + 256, 5 * 4096 + 768, (int32_t)v * 512 + 256 };
+    vr_page(image[0], image[1], 4, &w, eye, 0, -16384);
+    return (image[0][32] & 1) | (image[1][32] & 1) << 1;
+}
+
+static void test_diode_texture_facing(void)
+{
+    static const uint8_t positions[][2] = {{3, 1}, {6, 3}, {4, 6}, {1, 4}};
+    for (unsigned f = 0; f < 4; ++f) {
+        reset();
+        vr_atlas_reset();
+        blocks(0, 5, 0, 149u << 4 | f);
+        vr_atlas_ok = 2;
+        (void)tile_pixel(3, 1);
+        unsigned slot, key = vr_atlas_choose(&slot);
+        assert(key && vr_atlas_shape_word(key) == (149u << 4));
+        uint8_t tile[VR_ATLAS_BYTES] = {0};
+        tile[2] = 0xc0; /* a single black marker at U=3, V=1 */
+        vr_atlas_store(slot, key, tile);
+        for (unsigned v = 0; v < 8; ++v)
+            for (unsigned u = 0; u < 8; ++u)
+                assert(tile_pixel(u, v) == (u == positions[f][0] && v == positions[f][1] ? 3u : 0u));
+    }
+    vr_atlas_reset();
+}
+
 static void test_powered_tile_miss(void)
 {
     static const unsigned powered[] = { 55u << 4 | 15, 69u << 4 | 13 };
@@ -500,6 +530,30 @@ static void test_oriented_models(void)
     assert(vw_cast_render(&w, inside_eye, &r, &h, VW_RENDER_CUTOUT) && h.b[0] == 0);
 }
 
+static void test_cutout_plane(void)
+{
+    /* The first and last surfaces of each thick model intersect different
+     * texels. The rendered sheet must show the same pixel from both sides. */
+    const unsigned words[] = {(65 << 4) | 3, (106 << 4) | 4};
+    for (unsigned b = 0; b < 2; ++b) {
+        reset();
+        blocks(0, 5, 0, words[b]);
+        for (unsigned covered = 0; covered < 2; ++covered) {
+            int32_t x = (b ? 1440 : 448) - (covered ? 0 : 512);
+            int32_t eye[] = {x, 5 * 4096 + (b ? 768 : 2304), 0};
+            struct vw_ray r = {.d = {4096, 0, 4096}, .tmax = 5120};
+            for (unsigned k = 0; k < 3; ++k) r.inv[k] = vw_inv(r.d[k]);
+            struct vw_hit h;
+            assert(vw_cast_render(&w, eye, &r, &h, VW_RENDER_CUTOUT) == (int)covered);
+            if (covered) assert(h.b[0] == 0 && h.b[2] == 0 && h.axis == 2);
+            eye[0] += 5120; eye[2] += 5120;
+            r.d[0] = r.d[2] = -4096;
+            assert(vw_cast_render(&w, eye, &r, &h, VW_RENDER_CUTOUT) == (int)covered);
+            if (covered) assert(h.b[0] == 0 && h.b[2] == 0 && h.axis == 2);
+        }
+    }
+}
+
 static void test_cutout(void)
 {
     struct vw_ray r = { .d = {0, 0, 4096}, .tmax = 5 << 12 };
@@ -527,7 +581,7 @@ static void test_cutout(void)
      * in the same voxel. */
     reset();
     blocks(0, 5, 0, (106 << 4) | 6);
-    const int32_t eye[] = {2240, 5 * 4096 + 768, -2048};
+    const int32_t eye[] = {2144, 5 * 4096 + 768, -2048};
     r.d[0] = -2048;
     r.inv[0] = vw_inv(r.d[0]);
     assert(vw_cast(&w, eye, &r, &h) && h.axis == 2);
@@ -639,11 +693,13 @@ int main(void)
     test_links_and_slopes();
     test_glass_cast();
     test_circuit_shapes();
+    test_diode_texture_facing();
     test_powered_tile_miss();
     test_model_override();
     test_extra_models();
     test_container_collision();
     test_oriented_models();
+    test_cutout_plane();
     test_cutout();
     puts("test_vox_detail: connected models, rail slopes, glass and circuit components passed");
     return 0;

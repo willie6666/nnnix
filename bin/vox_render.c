@@ -207,8 +207,8 @@ static unsigned shade(const struct vw *w, const int32_t eye[3], const struct vw_
 #ifdef VOX_DETAIL
             unsigned tone, detail = vw_detail_at(w, h->b[0], h->b[1], h->b[2]);
             unsigned n = detail - VD_EXTRA_STATE;
-            if (a == 1 && n < 16) {                 /* rotate diode top with its facing */
-                if (n & 1) { unsigned r0 = row; row = col; col = 7 - r0; }
+            if (a == 1 && n < 16) {                 /* inverse of the diode geometry rotation */
+                if (n & 1) { unsigned r0 = row; row = 7 - col; col = r0; }
                 if (n & 2) { row = 7 - row; col = 7 - col; }
             }
             if (vr_atlas_ok) {

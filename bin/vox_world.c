@@ -894,16 +894,26 @@ _Static_assert((VW_RENDER_CUTOUT << 6) == VD_RAY_CUTOUT, "render flag layout");
 static const uint8_t ladder_cut[8] = { 0x42, 0xff, 0x42, 0x42, 0x42, 0xff, 0x42, 0x42 };
 static const uint8_t vine_cut[8] = { 0x7c, 0xfe, 0xbf, 0x7d, 0x35, 0x6d, 0x29, 0x18 };
 
-static int cutout_solid(const uint8_t *mask, const struct vw_box *box, const int32_t eye[3],
-                        const struct vw_ray *r, int32_t t)
+/* Sample the same plane from either side. Using the first face of the
+ * thin aim box makes a shallow ray see different texels on reversal. */
+static int cast_cutout(const uint8_t *mask, const struct vw_box *box, const int32_t eye[3],
+                       const struct vw_ray *r, struct vw_hit *h, uint32_t end)
 {
-    /* Project onto the broad face even if the ray hit a thin side edge.
-     * The ceiling strip uses X/Z rather than horizontal/Y coordinates. */
-    unsigned x = (box->hi[0] - box->lo[0] != 16) * 2u;
-    unsigned y = 1u + (box->lo[1] == 15);
-    unsigned col = ((uint32_t)eye[x] + ((uint32_t)t * r->d[x] >> 12)) >> 9 & 7;
-    unsigned row = (((uint32_t)eye[y] + ((uint32_t)t * r->d[y] >> 12)) >> 9 & 7) ^ (y == 1 ? 7 : 0);
-    return mask[row] >> col & 1;
+    unsigned a = box->lo[1] ? 1 : box->hi[0] - box->lo[0] == 16 ? 2 : 0;
+    int32_t d = r->d[a];
+    if (!d) return 0;
+    int32_t delta = h->b[a] * 4096 + (box->lo[a] + box->hi[a]) * 128 - eye[a];
+    int32_t t = plane_t(delta, d, r->inv[a]);
+    if (t < h->t || t > r->tmax || (uint32_t)t >= end) return 0;
+    unsigned x = a == 0 ? 2 : 0, y = a == 1 ? 2 : 1;
+    int32_t u = eye[x] - h->b[x] * 4096 + (t * r->d[x] >> 12);
+    int32_t v = eye[y] - h->b[y] * 4096 + (t * r->d[y] >> 12);
+    if ((uint32_t)(u | v) >= 4096 || !(mask[(v >> 9) ^ (y == 1 ? 7 : 0)] >> (u >> 9) & 1))
+        return 0;
+    h->t = t;
+    h->axis = (uint8_t)a;
+    h->step = d > 0 ? 1 : -1;
+    return 1;
 }
 
 __attribute__((noinline))
@@ -925,8 +935,7 @@ static int cast_special(const struct vw *w, const int32_t eye[3], const struct v
     for (unsigned i = 0; i < box_limit && vw_special_box(state, i, 0, &box); ++i) {
         if (box.hi[0] <= box.lo[0]) continue;
         trial = *h;
-        if (cast_box(eye, r, &trial, box.lo, box.hi, end)) {
-            if (mask && !cutout_solid(mask, &box, eye, r, trial.t)) continue;
+        if (mask ? cast_cutout(mask, &box, eye, r, &trial, end) : cast_box(eye, r, &trial, box.lo, box.hi, end)) {
             if (trial.t == h->t) { *h = trial; return 1; }
             best = trial;
             end = (uint32_t)trial.t;

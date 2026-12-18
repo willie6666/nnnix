@@ -69,9 +69,8 @@ static void mounted_now(uint32_t size)
     static const char *const dirs[] = { "/usb", "/dev", "/proc", "/home", "/etc", "/bin" };
     for (unsigned i = 0; i < sizeof dirs / sizeof dirs[0]; ++i) lfs_mkdir(&lfs, dirs[i]);
     mounted = 1;
-    lfs_ssize_t used = lfs_fs_size(&lfs);
-    kprintf("rootfs: littlefs, %u KiB, %u KiB used\n", size / 1024u,
-            used < 0 ? 0u : (uint32_t)used * SPIFLASH_SECTOR / 1024u);
+    /* Counting allocated blocks traverses littlefs; only df needs it. */
+    kprintf("rootfs: littlefs, %u KiB\n", size / 1024u);
 }
 
 static int format(uint32_t size)

@@ -23,6 +23,15 @@ static uint8_t *flash;               /* shared between the parent and the boots 
 static char log_text[2048];
 static int fail_marker_program;
 
+/* Only rootfs.c is compiled with this wrapper in the host test. Count real
+ * usage traversals, independent of littlefs's internal flash access pattern. */
+static unsigned fs_size_calls;
+lfs_ssize_t test_counted_fs_size(lfs_t *fs)
+{
+    ++fs_size_calls;
+    return lfs_fs_size(fs);
+}
+
 uint32_t spiflash_probe_size(void) { return flash_size; }
 int spiflash_read(uint32_t addr, void *buf, uint32_t n) { memcpy(buf, flash + addr, n); return 0; }
 int spiflash_program(uint32_t addr, const void *buf, uint32_t n)
@@ -86,6 +95,7 @@ static int blank_boot(void)
 {
     CHECK_EQ_INT(rootfs_mount(&root), 0);
     CHECK(strstr(log_text, "blank flash, formatting") != NULL);
+    CHECK_EQ_INT(fs_size_calls, 0);
     CHECK_EQ_INT(write_file("/home/keep", "precious"), 8);
     return check_failures;
 }
@@ -106,8 +116,14 @@ static int recovery_boot(void)
 static int normal_boot(void)
 {
     char buf[32];
+    struct nn_statfs st;
     CHECK_EQ_INT(rootfs_mount(&root), 0);
     CHECK(strstr(log_text, "format") == NULL);
+    CHECK_EQ_INT(fs_size_calls, 0);
+    CHECK_EQ_INT(lfs_ops.statfs(&root, &st), 0);     /* df / */
+    CHECK_EQ_INT(fs_size_calls, 1);
+    CHECK_EQ_INT(st.blocks, flash_size / SPIFLASH_SECTOR);
+    CHECK(st.free_blocks > 0 && st.free_blocks < st.blocks);
     CHECK_EQ_INT(read_file("/home/keep", buf, sizeof buf), 8);
     CHECK(!strcmp(buf, "precious"));
     CHECK_EQ_INT(rootfs_format(&root), SYS_EBUSY);   /* never while mounted */

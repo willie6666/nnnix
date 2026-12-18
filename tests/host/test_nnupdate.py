@@ -20,8 +20,8 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import nnupdate  # noqa: E402
 
 
-def nxe(payload=b'\0\0\0\0', *, native=None):
-    head = struct.pack('<IHHIIIIHHII', nnupdate.NATIVE_IMAGES.get(native, 0x3145584e), 3, 2, len(payload), 0, 0, 1, 0, 0, 0,
+def nxe(payload=b'\0\0\0\0', *, native=None, stack=0):
+    head = struct.pack('<IHHIIIIHHII', nnupdate.NATIVE_IMAGES.get(native, 0x3145584e), 3, 2, len(payload), 0, 0, 1, 0, 0, stack,
                        zlib.crc32(payload))
     return head + struct.pack('<I', zlib.crc32(head)) + payload
 
@@ -86,6 +86,8 @@ class Board:
         try:
             if op == 'mkdir':
                 names[0].mkdir()
+            elif op == 'rmdir':
+                names[0].rmdir()
             elif op == 'rm':
                 names[0].unlink()
             elif op == 'cp':
@@ -142,7 +144,7 @@ class Update(unittest.TestCase):
 
     def target(self):
         return patch.multiple(nnupdate, Telnet=Mock(return_value=self.board),
-                              put=self.board.put, get=self.board.get)
+                              put=self.board.put, get=self.board.get, wait_http=Mock())
 
     def test_help_stages_only_inside_http_roots_and_leaves_binary_text(self):
         self.board.path('/usr/share/help').mkdir(parents=True)
@@ -156,7 +158,7 @@ class Update(unittest.TestCase):
         self.assertTrue(all(n.startswith('/home/.help-') for n, _ in self.board.puts))
         self.assertEqual(len(self.board.gets), 4)
         self.assertEqual(list(self.board.path('/home').iterdir()), [])
-        self.assertEqual(self.board.closed, 3)
+        self.assertEqual(self.board.closed, 5)
         moves = [timeout for cmd, timeout in self.board.timeouts if cmd.startswith('mv ')]
         self.assertTrue(moves)
         self.assertTrue(all(20 <= timeout <= 30 for timeout in moves))
@@ -296,16 +298,19 @@ class Update(unittest.TestCase):
             self.assertEqual(self.run_cli(self.image, '--bin', self.bins), 0, self.log.getvalue())
             self.assertIn(('mkdir /bin', 25), self.board.timeouts)
             self.assertIn(('rm /bin/lcd', 25), self.board.timeouts)
-            self.assertEqual(self.board.puts, [(f'/bin/{name}', nxe()) for name in names])
+            self.assertEqual(self.board.puts[:-1], [(f'/bin/{name}', nxe()) for name in names[:-1]])
+            self.assertTrue(self.board.puts[-1][0].startswith('/home/.service-'))
+            self.assertEqual(self.board.path('/bin/nsh').read_bytes(), nxe())
             update.assert_called_once()
             update.reset_mock()
             self.board.gets.clear()
-            self.board.corrupt_at = 1
+            self.board.corrupt_at = 4
             self.assertEqual(self.run_cli(self.image, '--bin', self.bins), 1)
             update.assert_not_called()
-            self.assertIn('/bin/nsh: readback differs', self.log.getvalue())
+            self.assertIn('/bin/nsh: installed readback differs', self.log.getvalue())
 
     def test_standard_update_checks_telnet_before_reboot(self):
+        self.board.path('/bin/nsh').write_bytes(nxe())
         self.image.write_bytes(IMAGE + b'/bin/telnetio\0')
         with self.target(), patch.object(nnupdate, 'update') as update:
             self.assertEqual(self.run_cli(self.image), 1, self.log.getvalue())
@@ -321,6 +326,7 @@ class Update(unittest.TestCase):
             update.assert_called_once()
 
     def test_upgrade_requires_both_native_services_before_update(self):
+        self.board.path('/bin/nsh').write_bytes(nxe())
         self.image.write_bytes(IMAGE + b'/bin/telnetio\0/bin/httpio\0')
         with self.target(), patch.object(nnupdate, 'update') as update:
             self.board.path('/bin/telnetio').write_bytes(nxe(native='telnetio'))
@@ -341,6 +347,14 @@ class Update(unittest.TestCase):
             self.assertEqual(self.run_cli(self.image), 1)
             self.assertIn('valid httpd.nxe', self.log.getvalue())
             update.assert_not_called()
+            self.board.path('/bin/httpd').write_bytes(nxe(native='httpd'))
+            for prior in (None, nxe()[:-1], nxe(native='httpd')):
+                if prior is not None:
+                    self.board.path('/bin/nsh').write_bytes(prior)
+                self.assertEqual(self.run_cli(self.image), 1)
+                self.assertIn('valid nsh.nxe', self.log.getvalue())
+                update.assert_not_called()
+            (self.bins / 'nsh.nxe').write_bytes(nxe())
             (self.bins / 'httpd.nxe').write_bytes(nxe(native='httpd'))
             self.assertEqual(self.run_cli(self.image, '--bin', self.bins), 0, self.log.getvalue())
             self.assertIn('/bin/httpd', self.board.gets)
@@ -377,6 +391,124 @@ class Update(unittest.TestCase):
             self.assertTrue(self.board.http)
             self.assertNotIn('service httpd stop', self.board.commands)
 
+    def test_target_lock_blocks_overlapping_hosts_and_is_released_on_error(self):
+        lock = self.board.path(nnupdate.UPDATE_LOCK)
+        self.board.path('/home/test').write_bytes(b'untouched')
+        lock.mkdir()
+        with self.target():
+            self.assertEqual(self.run_cli(self.image), 1)
+            self.assertTrue(lock.is_dir())
+            self.assertIn('confirm no updater is running', self.log.getvalue())
+            self.assertFalse(self.board.http)
+            self.assertFalse(self.board.puts)
+            lock.rmdir()
+            (self.help_dir / 'demo.txt').write_bytes(b'test')
+            self.board.put_error = 507
+            self.assertEqual(self.run_cli('--help-dir', self.help_dir), 1)
+            self.assertFalse(lock.exists())
+
+    def test_preflight_legacy_shell_only_and_concurrent_xip_fit(self):
+        with self.target(), patch.object(nnupdate, 'update') as update:
+            self.image.write_bytes(IMAGE + b'/bin/nsh\0')
+            self.assertEqual(self.run_cli(self.image), 1)
+            self.board.path('/bin/nsh').write_bytes(nxe())
+            self.assertEqual(self.run_cli(self.image), 0, self.log.getvalue())
+            self.board.path('/bin/telnetio').write_bytes(nxe(native='telnetio'))
+            self.image.write_bytes((IMAGE + b'/bin/telnetio\0').ljust(128 * 1024 - 512, b'\0'))
+            self.assertEqual(self.run_cli(self.image), 1)
+            self.assertIn('need 1024 B of XIP', self.log.getvalue())
+            update.assert_called_once()
+
+    def test_service_stage_opens_control_before_put_and_undoes_uncertain_publish(self):
+        service = '/bin/telnetio'
+        old, new = nxe(native='telnetio'), nxe(b'abcd', native='telnetio')
+        dest = self.board.path(service)
+        dest.write_bytes(old)
+        self.board.http = True
+        with self.target(), patch.object(nnupdate, 'open_shell', side_effect=TimeoutError('no shell')):
+            with self.assertRaisesRegex(TimeoutError, 'no shell'):
+                nnupdate.install_native(nnupdate.Direct(), 'board.test', service, new)
+            self.assertEqual(self.board.puts, [])
+        orig = self.board.cmd
+        def lost_reply(command, timeout=5):
+            result = orig(command, timeout)
+            if command.startswith('mv /.nnnew-') and command.endswith(service) and dest.read_bytes() == new:
+                raise ConnectionError('rename reply lost')
+            return result
+        with self.target(), patch.object(self.board, 'cmd', side_effect=lost_reply):
+            with self.assertRaisesRegex(ConnectionError, 'reply lost'):
+                nnupdate.install_native(nnupdate.Direct(), 'board.test', service, new)
+        self.assertEqual(dest.read_bytes(), old)
+        self.assertFalse(list(self.board.path('/home').iterdir()))
+        self.assertFalse(list(self.board.root.glob('.nn*')))
+
+    def test_oversized_shell_stack_or_native_slot_is_rejected_before_publishing(self):
+        with patch.dict(nnupdate.NATIVE_IMAGES, httpd2=0x3244484e), self.target(), patch.object(nnupdate, 'update') as update:
+            self.image.write_bytes(IMAGE + b'/bin/telnetio\0/bin/httpd2\0')
+            (self.bins / 'nsh.nxe').write_bytes(nxe(stack=2048))
+            self.assertEqual(self.run_cli(self.image, '--bin', self.bins), 1)
+            self.assertFalse(self.board.commands)
+            self.assertIn('1536 bytes of stack', self.log.getvalue())
+            (self.bins / 'nsh.nxe').write_bytes(nxe(stack=1536))
+            (self.bins / 'telnetio.nxe').write_bytes(nxe(native='telnetio'))
+            (self.bins / 'httpd2.nxe').write_bytes(nxe(bytes(4096), native='httpd2'))
+            self.assertEqual(self.run_cli(self.image, '--bin', self.bins), 1)
+            self.assertIn('exceeds its 4096-byte service slot', self.log.getvalue())
+            self.assertFalse(self.board.puts)
+            update.assert_not_called()
+            (self.bins / 'httpd2.nxe').write_bytes(nxe(bytes(4096 - 32), native='httpd2'))
+            self.assertEqual(self.run_cli(self.image, '--bin', self.bins), 0, self.log.getvalue())
+            update.assert_called_once()
+
+    def test_failed_rollback_keeps_verified_backup_for_recovery(self):
+        path, old, new = '/bin/httpd', nxe(native='httpd'), nxe(b'1234', native='httpd')
+        self.board.path(path).write_bytes(old)
+        self.board.http = True
+        self.board.corrupt_at = 4
+        orig = self.board.cmd
+        def fail_rollback(command, timeout=5):
+            if command.startswith('cp /.nnold-') and ' /.nnnew-' in command:
+                raise ConnectionError('restore unavailable')
+            return orig(command, timeout)
+        with self.target(), patch.object(self.board, 'cmd', side_effect=fail_rollback):
+            with self.assertRaisesRegex(RuntimeError, 'backup retained at /.nnold-'):
+                nnupdate.install_native(nnupdate.Direct(), 'board.test', path, new)
+        backups = list(self.board.root.glob('.nnold-*'))
+        self.assertEqual([b.read_bytes() for b in backups], [old])
+        self.assertFalse(list(self.board.path('/home').iterdir()))
+
+    def test_failed_native_readback_rolls_back_replace_and_fresh_install(self):
+        service = '/bin/telnetio'
+        old, new = nxe(native='telnetio'), nxe(b'abcd', native='telnetio')
+        dest = self.board.path(service)
+        self.board.http = True
+        for existing in (False, True):
+            if existing:
+                dest.write_bytes(old)
+            self.board.gets.clear()
+            self.board.corrupt_at = 4 if existing else 2
+            with self.target(), self.assertRaisesRegex(RuntimeError, 'installed readback differs'):
+                nnupdate.install_native(nnupdate.Direct(), 'board.test', service, new)
+            self.assertEqual(dest.read_bytes() if dest.exists() else None, old if existing else None)
+            self.assertFalse(list(self.board.root.glob('.nn*')))
+            self.assertFalse(list(self.board.path('/home').iterdir()))
+
+    def test_ready_probe_checks_worker_before_any_put_and_restores_state(self):
+        (self.help_dir / 'test.txt').write_text('test')
+        with self.target(), patch.object(nnupdate, 'wait_http', side_effect=RuntimeError('not ready')):
+            self.assertEqual(self.run_cli('--help-dir', self.help_dir), 1)
+        self.assertFalse(self.board.http)
+        self.assertFalse(self.board.puts)
+        self.assertFalse(self.board.path(nnupdate.UPDATE_LOCK).exists())
+        c = Mock()
+        with patch.object(nnupdate, 'connect_http', return_value=c):
+            c.getresponse.return_value.status = 403
+            nnupdate.wait_http('board.test')
+            c.request.assert_called_once_with('GET', '/')
+            c.getresponse.return_value.status = 503
+            with self.assertRaisesRegex(RuntimeError, 'readiness probe'):
+                nnupdate.wait_http('board.test')
+
     def test_connect_retries_refusal_before_sending_request(self):
         refused = Mock()
         refused.connect.side_effect = ConnectionRefusedError
@@ -409,7 +541,7 @@ class Update(unittest.TestCase):
                 after.cmd.side_effect = ['nnnix new',
                                          f'update area: installed, {size} bytes, crc {crc ^ (not correct):08x}\r\n',
                                          '', '0']
-                with self.target(), patch.object(nnupdate, 'Telnet', side_effect=[probe, stage, retry, after]), \
+                with self.target(), patch.object(nnupdate, 'Telnet', side_effect=[self.board, probe, stage, retry, after, self.board]), \
                         patch.object(nnupdate.time, 'sleep'), patch.object(nnupdate.secrets, 'token_hex',
                                                                          return_value='123456789abc'):
                     self.assertEqual(self.run_cli(self.image), int(not correct), self.log.getvalue())

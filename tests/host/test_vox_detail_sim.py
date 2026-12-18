@@ -292,27 +292,32 @@ def powered_pixels(folder, base, update, resolved):
     """A server-driven state update selects the powered asset in the LCD."""
     atlas = folder / 'usr/share/vox/terrain.vxt'
     atlas.parent.mkdir(parents=True, exist_ok=True)
-    tiles = bytearray(b'VXT2' + bytes(65536))
-    first = 4 + base * 16
-    tiles[first:first + 16] = bytes([255]) * 16
-    if resolved != update:
-        wrong = 4 + update * 16
-        tiles[wrong:wrong + 16] = bytes([255]) * 16
-    atlas.write_bytes(tiles)
+    env = {**os.environ, 'NNNIX_SIM_ROOT': str(folder)}
     coords = [(x, 4, z) for z in range(9, 12) for x in range(4, 12)]
     data = scene([(*xyz, base) for xyz in coords])
     powers = b''.join(packet(0x23, position_word(*xyz) + varint(update)) for xyz in coords)
     before = range(355, 476, 12)
     after = range(920, 1041, 12)
     actions = '165:dy=111 ' + ' '.join(f'{at}:shot' for at in (*before, *after)) + ' 1190:esc'
-    run(folder, (data, powers), actions, env={**os.environ, 'NNNIX_SIM_ROOT': str(folder)})
 
-    def count(times):
+    def count(shots, times):
         return sum(row[47:81].count(b'1') for at in times
-                   for row in (folder / f'{at:06}.pbm').read_bytes().splitlines()[2:][21:40])
+                   for row in (shots / f'{at:06}.pbm').read_bytes().splitlines()[2:][21:40])
 
-    off, on = count(before), count(after)
-    assert off > on + 100, (off, on)
+    # In two identical sessions, vary only the resolved tile. A fallback or
+    # an unrelated tile cannot pass, even if the block update makes it brighter.
+    totals = []
+    for shade in (255, 0):
+        tiles = bytearray(b'VXT2' + bytes([255]) * 65536)
+        off = 4 + resolved * 16
+        tiles[off:off + 16] = bytes([shade]) * 16
+        atlas.write_bytes(tiles)
+        with tempfile.TemporaryDirectory(dir=folder) as temp:
+            shots = Path(temp)
+            run(shots, (data, powers), actions, env=env)
+            totals.append((count(shots, before), count(shots, after)))
+    dark, light = totals
+    assert abs(dark[0] - light[0]) < 100 and dark[1] > light[1] + 100, totals
 
 
 def model_resource(folder):
@@ -472,6 +477,8 @@ if __name__ == '__main__':
         atlas_pixels(folder, 45)  # bricks: demand-loaded, not a warm tile.
         atlas_pixels(folder, 85)  # canonical texture for non-full fence geometry.
         atlas_pixels(folder, 11)  # independent lava texture rather than water.
+        atlas_pixels(folder, 31, 1)  # ordinary tallgrass, not dead bush (31:0).
+        atlas_pixels(folder, 59, 7)  # the shared crop uses mature wheat.
         atlas_pixels(folder, 60, 7)  # wet farmland resolves to the canonical VXT2 state.
         atlas_pixels(folder, 35, 11)  # VXT2 blue wool, not the base block tile.
     print('test_vox_detail_sim: slabs, straight/outer-corner stairs, fences, hinges, panes, ladder, rail slopes, chest joins, glass, redstone, Flash reload and atlas passed')

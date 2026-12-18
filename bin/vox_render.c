@@ -139,14 +139,17 @@ unsigned vr_atlas_shape_word(unsigned key)
         SHAPE_TILES(G_ID)
 #undef G_ID
     };
-    if (key >= G_END) {
-        if (key == G_WET) return 60*16+7;
-        if (key == G_MOSS) return 139*16+1;
-        return key < G_WET ? 16u * vx_ids[key - G_END] : 0;
-    }
-    if (key - VR_ATLAS_SHAPES >= sizeof ids) return 0;
-    unsigned meta = key == G_VD_WIRE_ON ? 15u : key == G_VD_SWITCH_ON ? 8u : 0;
-    return (unsigned)ids[key - VR_ATLAS_SHAPES] * 16u + meta;
+    /* Shared crop geometry uses mature wheat, not the seedling. */
+    if (key == G_VD_CROP) return 59u << 4 | 7;
+    if (key == G_WET) return 60u << 4 | 7;
+    unsigned id = 0;
+    if (key >= G_END && key < G_WET) id = vx_ids[key - G_END];
+    else if (key == G_MOSS) id = 139;
+    else if (key - VR_ATLAS_SHAPES < sizeof ids) id = ids[key - VR_ATLAS_SHAPES];
+    /* Use the ordinary tallgrass state; 31:0 is dead bush. */
+    unsigned meta = (id == 31 || key == G_MOSS) ? 1u :
+                    key == G_VD_WIRE_ON ? 15u : key == G_VD_SWITCH_ON ? 8u : 0u;
+    return (id << 4) | meta;
 }
 
 static const uint8_t *atlas_tile(unsigned code)

@@ -95,6 +95,9 @@ A tile is eight little-endian 16-bit row words, top row first. The leftmost
 pixel occupies bits 0–1 of each row. For instance `01230123` is stored as
 the two bytes `e4 e4`. Neither format describes per-face, animated, or
 transparent materials: geometry and collision are separate.
+Voxdetail uses one representative tile for tallgrass (VXT2 key `31:1`)
+and one for the shared crop model (mature wheat, `59:7`). VXT1 still
+uses the corresponding ID-only tiles.
 
 ## Run the experiment
 

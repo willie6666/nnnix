@@ -399,6 +399,27 @@ def reload_from_flash(folder):
     assert first_target(frames) == position_word(8, 5, 14), first_target(frames)
 
 
+def teleport_column_identity(folder):
+    """A long move cannot reuse an unrelated column occupying the same slot."""
+    dx = 16384
+    section = bytearray(8192)
+    section[:2048] = b'\x30\0' * 1024
+    pack_into('<H', section, 2 * (5 * 256 + 11 * 16 + 8), 16)
+    destination = packet(0x21, pack('>ii?H', dx // 16, 0, True, 1)
+                         + string(section + bytes(4096 + 256)))
+    unload_old = packet(0x21, pack('>ii?H', 0, 0, True, 0) + string(b''))
+    teleport = packet(8, pack('>dddffb', dx + 8.5, 4.0, 8.5, 0, 0, 0))
+    initial = scene([(8, 5, 10, 16)])
+    for executable in ('sim_vox', 'sim_voxdetail'):
+        for terrain, expected in ((b'', None),
+                                  (destination + unload_old, position_word(dx + 8, 5, 11))):
+            # The old and new wall positions differ. The old column can also
+            # unload after the new one arrives without evicting the destination.
+            frames = run(folder, (initial, teleport + terrain),
+                         '1200:+equal 1500:-equal 1630:esc', executable=executable)
+            assert first_target(frames) == expected, (executable, first_target(frames), expected)
+
+
 def reload_higher_section(folder):
     """Verifies coarse terrain and detail reload across two cached sections."""
     block = 44 << 4
@@ -478,6 +499,7 @@ if __name__ == '__main__':
         slab_walk(folder)
         shaped_steps(folder)
         reload_from_flash(folder)
+        teleport_column_identity(folder)
         reload_higher_section(folder)
         unload_drops_near_terrain(folder)
         atlas_pixels(folder)

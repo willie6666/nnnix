@@ -106,6 +106,8 @@ Build the experimental client explicitly:
 
 ```sh
 make voxdetail
+# Check the linked ARM stack reservation (LLVM llvm-readelf on PATH):
+make test-voxdetail-stack
 ```
 
 Install the experimental client separately on a Standard system, not over
@@ -211,8 +213,9 @@ python3 tests/host/vox_orientation_gallery.py /tmp/vox-gallery
 ### Cutout foliage and ladders
 
 Near vine faces and ladders use fixed, native 8×8 binary coverage masks.
-A ray continues through empty texels to another vine face or a background
-block; occupied texels retain the normal texture and lighting. The mask
+Both sides sample the same plane, so an oblique ray sees the same holes
+when viewed from the reverse direction. A ray continues through empty
+texels to another vine face or a background block; occupied texels retain the normal texture and lighting. The mask
 does not depend on gray values or on a VXT tile being loaded. Custom packs
 can replace color tiles but cannot replace these two built-in masks.
 Holes do not change aiming, selection or climbing. Signs remain opaque,
@@ -235,8 +238,11 @@ renderer uses 97 reciprocal knots instead of 225 and retains the same
 0.03% plus one-unit error test across all ray directions. The estimated extra flash cost of supplemental terrain data is capped at 480 KiB, and only admits supplemental sections with more than 1,152 KiB
 initially free. This conservative threshold leaves room for coarse data
 and littlefs overhead; it is an estimate, not a storage reservation.
-Block changes invalidate stale supplemental data; ordinary Vox's
-`/home/.vox-v2` is untouched.
+Block changes invalidate stale supplemental data. Cache slots check full chunk
+coordinates, including after a long teleport. Replacing the same chunk can
+reuse its old detail budget. Ordinary Vox uses its own
+`/home/.vox-v2` cache with the same coordinate identity check; neither
+on-disk format has changed for this fix.
 
 Run the host integration test without a board:
 

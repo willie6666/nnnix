@@ -19,33 +19,15 @@ enum {
 #define VX_ENUM(id, model) VD_ID_##id,
     VOX_EXTRA(VX_ENUM)
 #undef VX_ENUM
-    VD_EXTRA_STATE, /* 3 extra orientations for each diode; then axis of thin models */
-    VD_EXTRA_END = VD_EXTRA_STATE + 16 + 10
+    VD_EXTRA_STATE,                        /* four facing slots per diode ID */
+    VD_PORTAL_TURN = VD_EXTRA_STATE + 16,
+    VD_SIGN_TURN, VD_BANNER_TURN = VD_SIGN_TURN + 3, /* meta 3..5 */
+    VD_ANVIL_TURN = VD_BANNER_TURN + 3,
+    VD_WET_FARMLAND, VD_MOSSY_WALL, VD_EXTRA_END
 };
 
 /* State codes normalize to their base family for the atlas. */
 extern const uint8_t vx_ids[VD_EXTRA_STATE - VD_EXTRA - 1];
 unsigned vx_base(unsigned d);
 
-#ifdef VOX_EXTRA_IMPL
-unsigned vx_base(unsigned d)
-{
-    unsigned n = d - VD_EXTRA_STATE;
-    if (n < 16) {
-        n >>= 2;
-        return n < 2 ? VD_ID_93 + n : VD_ID_149 + n - 2;
-    }
-    if (n < 26) {
-        /* The family value is a relative code, not a block ID. */
-        static const uint8_t offset[] = {
-            VD_ID_90-VD_EXTRA, VD_ID_68-VD_EXTRA, VD_ID_68-VD_EXTRA, VD_ID_68-VD_EXTRA,
-            VD_ID_177-VD_EXTRA, VD_ID_177-VD_EXTRA, VD_ID_177-VD_EXTRA, VD_ID_145-VD_EXTRA,
-            VD_ID_60-VD_EXTRA, VD_ID_139-VD_EXTRA
-        };
-        return VD_EXTRA + offset[n - 16];
-    }
-    return d;
-}
-
-#endif /* VOX_EXTRA_IMPL */
 #endif

@@ -154,8 +154,8 @@ static const uint8_t *atlas_tile(unsigned code)
 #undef G_MAP
     };
     if (code > VD_EXTRA && code < VD_DETAIL_END) {
-        if (code == VD_EXTRA_STATE + 24) code = G_WET;
-        else if (code == VD_EXTRA_STATE + 25) code = G_MOSS;
+        if (code == VD_WET_FARMLAND) code = G_WET;
+        else if (code == VD_MOSSY_WALL) code = G_MOSS;
         else code = G_END + vx_base(code) - VD_EXTRA - 1;
     } else if (code >= VD_SLAB && code < VD_LEGACY_END) code = shape_key[code - VD_SLAB];
     else if (!code || code > VR_MATERIAL_COUNT) return 0;

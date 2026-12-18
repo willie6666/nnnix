@@ -88,11 +88,11 @@ enum {
 };
 #include "vox_extra.h"
 #define VD_DETAIL_END VD_EXTRA_END
-static inline int vw_is_wall(unsigned d) { return d == VD_ID_139 || d == VD_EXTRA_STATE + 25; }
+static inline int vw_is_wall(unsigned d) { return d == VD_ID_139 || d == VD_MOSSY_WALL; }
 static inline int vw_is_fence(unsigned d) { return d == VD_FENCE_WOOD || d == VD_FENCE_NETHER || vw_is_wall(d); }
 static inline int vw_is_ladder(unsigned d) { return d >= VD_LADDER && d < VD_SLOPE_RAIL; }
 static inline int vw_is_gate(unsigned d) { return d >= VD_GATE && d < VD_DOOR; }
-static inline int vw_is_shape(unsigned d) { return d >= VD_SLAB && d < VD_DETAIL_END && d != VD_EXTRA; }
+static inline int vw_is_shape(unsigned d) { return d >= VD_SLAB && d < VD_DETAIL_END; }
 unsigned vw_detail_at(const struct vw *w, int32_t x, int32_t y, int32_t z);
 void vw_detail_put(struct vw *w, int32_t x, int32_t y, int32_t z, unsigned word);
 unsigned vw_detail_code(unsigned word);
@@ -102,7 +102,7 @@ void vw_detail_clear(struct vw *w, int32_t cx, int32_t cz);
 unsigned vw_shape(unsigned detail);      /* unjoined 2×2×2 occupancy; bit = x + 2*z + 4*y */
 unsigned vw_stair_shape_at(const struct vw *w, int32_t x, int32_t y, int32_t z, unsigned d);
 unsigned vw_fence_links(const struct vw *w, int32_t x, int32_t y, int32_t z, unsigned d);
-/* A non-stair shape resolved from its cell and neighbours, then enumerated
+/* A near shape resolved from its cell and neighbours, then enumerated
  * as boxes in sixteenths. Collision boxes may reach Y=24. */
 struct vw_box { uint8_t lo[3], hi[3]; };
 #define VW_MODEL_BYTES 78u

@@ -87,6 +87,15 @@ class AtlasTest(unittest.TestCase):
         shape_ids = {int(key) for key in re.findall(r'X\(VD_\w+, VD_\w+, (\d+)\)', shapes)}
         self.assertGreaterEqual(len(shape_ids), 22)
         self.assertEqual(len({pixels(block) for block in (*shape_ids, 9, 11)}), len(shape_ids) + 2)
+        extra = (TOOL.parents[1] / 'bin/vox_extra.h').read_text()
+        extra_ids = {int(block) for block in re.findall(r'X\((\d+), [A-Z_]+\)', extra)}
+        self.assertEqual(len(extra_ids), 44)
+        for block in extra_ids - {36, 166}:
+            self.assertNotEqual(pixels(block), pixels(255), block)
+        for block, meta in ((60, 7), (139, 1)):
+            self.assertNotEqual(pixels(block), pixels(block, meta))
+        self.assertNotEqual(pixels(93), pixels(94))
+        self.assertNotEqual(pixels(149), pixels(150))
         self.assertNotEqual(pixels(55), pixels(55, 15))
         self.assertNotEqual(pixels(69), pixels(69, 8))
 

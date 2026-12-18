@@ -295,6 +295,83 @@ static void test_model_override(void)
     assert(vw_special_box(VD_CARPET, 0, 0, &b) && b.hi[0] == 16 && b.hi[1] == 1);
 }
 
+static void test_extra_models(void)
+{
+    struct vw_box b;
+    struct vw_hit h;
+    reset();
+    /* Every catalogued family except the server's moving piston proxy
+     * survives a round trip through the rolling 9-bit window. */
+    for (unsigned i = 0; i < sizeof vx_ids; ++i) {
+        unsigned id = vx_ids[i];
+        if (i) assert(id > vx_ids[i - 1]);
+        for (unsigned meta = 0; meta < 16; ++meta) {
+            unsigned word = 16 * id + meta, d = vw_detail_code(word);
+            blocks(-1, 5, 0, word);
+            assert(vw_detail_at(&w, -1, 5, 0) == d);
+            if (id == 36) { assert(!d); continue; }
+            assert(d >= 256 && vw_is_shape(d) && vx_base(d) == VD_EXTRA + 1 + i);
+            assert(vw_special_box(d, 0, 0, &b));
+            for (unsigned k = 0; k < 3; ++k) assert(b.lo[k] < b.hi[k] && b.hi[k] <= 16);
+        }
+    }
+    blocks(-1, 5, 0, 16); /* Clear the high bit independently of the low byte. */
+    assert(vw_detail_at(&w, -1, 5, 0) == VD_STONE);
+    blocks(-4, 5, -4, 60 << 4);
+    blocks(-2, 5, -2, 88 << 4);
+    assert(vw_detail_move(&w, 2, 5, 2, 0));
+    assert(vw_detail_at(&w, 4, 5, 4) == 0);
+    assert(vw_detail_at(&w, -2, 5, -2) == VD_ID_88);
+    vw_detail_clear(&w, -1, -1);
+    assert(vw_detail_at(&w, -2, 5, -2) == 0);
+
+    assert(vw_special_box(VD_ID_60, 0, 0, &b) && b.hi[1] == 15);
+    assert(vw_special_box(vw_detail_code((60 << 4) | 7), 0, 1, &b) && b.hi[1] == 16);
+    assert(vw_special_box(VD_ID_88, 0, 1, &b) && b.hi[1] == 14);
+    assert(vw_special_box(VD_ID_93, 1, 0, &b) && b.lo[0] == 7 && b.lo[2] == 3);
+    assert(vw_special_box(vw_detail_code((93 << 4) | 1), 1, 0, &b) && b.lo[0] == 3 && b.lo[2] == 7);
+    assert(vw_special_box(vw_detail_code((68 << 4) | 2), 0, 0, &b) && b.lo[2] == 14);
+    assert(vw_special_box(vw_detail_code((68 << 4) | 3), 0, 0, &b) && b.hi[2] == 2);
+    assert(vw_special_box(vw_detail_code((68 << 4) | 4), 0, 0, &b) && b.lo[0] == 14);
+    assert(vw_special_box(vw_detail_code((68 << 4) | 5), 0, 0, &b) && b.hi[0] == 2);
+
+    reset();
+    blocks(0, 5, 0, 139 << 4);
+    blocks(-1, 5, 0, (139 << 4) | 1);
+    unsigned st = vw_special_state(&w, 0, 5, 0, VD_ID_139);
+    assert(vw_special_box(st, 1, 0, &b) && b.lo[0] == 0 && b.hi[1] == 13);
+    assert(vw_special_box(st, 1, 1, &b) && b.hi[1] == 24);
+    assert(vw_special_box(st, 2, 0, &b) && b.hi[0] == 0);
+    unsigned moss = vw_detail_at(&w, -1, 5, 0);
+    assert(vw_is_wall(moss) && vw_fence_links(&w, -1, 5, 0, moss) == 1);
+
+    reset();
+    blocks(0, 5, 0, 55 << 4);
+    blocks(1, 5, 0, (94 << 4) | 1);
+    blocks(0, 5, 1, (150 << 4) | 2);
+    blocks(-1, 5, 0, (93 << 4) | 2); /* Not a connection on the side. */
+    assert((vw_special_state(&w, 0, 5, 0, VD_WIRE) >> 9) == 5);
+
+    reset();
+    blocks(0, 5, 0, 166 << 4);
+    blocks(0, 5, 1, 16);
+    const int32_t eye[] = {2048, 5 * 4096 + 2048, -2048};
+    struct vw_ray r = { .d = {0, 0, 4096}, .tmax = 5 << 12 };
+    for (unsigned k = 0; k < 3; ++k) r.inv[k] = vw_inv(r.d[k]);
+    assert(vw_cast(&w, eye, &r, &h) && h.b[2] == 0);
+    assert(vw_cast_render(&w, eye, &r, &h, 4) && h.b[2] == 1);
+    assert(vw_special_box(VD_ID_166, 0, 1, &b) && b.hi[1] == 16);
+
+    unsigned wet = 0, moss_tile = 0, powered = 0;
+    for (unsigned k = VR_ATLAS_SHAPES; k < 256; ++k) {
+        unsigned word = vr_atlas_shape_word(k);
+        wet += word == (60 << 4 | 7);
+        moss_tile += word == (139 << 4 | 1);
+        powered += word == (150 << 4);
+    }
+    assert(wet == 1 && moss_tile == 1 && powered == 1);
+}
+
 int main(void)
 {
     compact_reciprocals();
@@ -381,6 +458,7 @@ int main(void)
     test_circuit_shapes();
     test_powered_tile_miss();
     test_model_override();
+    test_extra_models();
     puts("test_vox_detail: connected models, rail slopes, glass and circuit components passed");
     return 0;
 }

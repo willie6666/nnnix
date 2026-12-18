@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* vox's world window and ray caster (vox_world.h). */
-#define VOX_EXTRA_IMPL
 #include "vox_world.h"
 
 /* Block ids 0-255 of 1.8, 2 bits each. Air: air, plants, torches, rails,
@@ -11,7 +10,7 @@
  * quartz, slime, sea lantern, packed ice, red sandstone. Dark: the rest. */
 static const uint8_t classes[64] = {
     0x64, 0x49, 0xff, 0x56, 0x95, 0x56, 0x16, 0x04, 0x94, 0x00, 0x68, 0x55, 0x05, 0x19, 0x19, 0x15,
-    0x41, 0x40, 0x14, 0x80, 0x26, 0x55, 0x49, 0x81, 0x55, 0x65, 0x40, 0x15, 0x15, 0x15, 0x59, 0x55,
+    0x42, 0x40, 0x14, 0x80, 0x26, 0x55, 0x49, 0x81, 0x55, 0x65, 0x40, 0x15, 0x15, 0x15, 0x59, 0x55,
     0x15, 0xa4, 0x56, 0x00, 0x15, 0x40, 0x95, 0x52, 0x96, 0x5a, 0x19, 0x25, 0x90, 0x56, 0x55, 0x55,
     0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
 };
@@ -80,6 +79,25 @@ unsigned vw_detail_at(const struct vw *w, int32_t x, int32_t y, int32_t z)
     return w->detail[i] | ((w->detail_high[i >> 3] >> (i & 7)) & 1u) << 8;
 }
 
+unsigned vx_base(unsigned d)
+{
+    unsigned n = d - VD_EXTRA_STATE;
+    if (n < 16) {
+        n >>= 2;
+        return n < 2 ? VD_ID_93 + n : VD_ID_149 + n - 2;
+    }
+    if (d < VD_EXTRA_END && d >= VD_PORTAL_TURN) {
+        /* The family value is a relative code, not a block ID. */
+        static const uint8_t offset[] = {
+            VD_ID_90-VD_EXTRA, VD_ID_68-VD_EXTRA, VD_ID_68-VD_EXTRA, VD_ID_68-VD_EXTRA,
+            VD_ID_177-VD_EXTRA, VD_ID_177-VD_EXTRA, VD_ID_177-VD_EXTRA, VD_ID_145-VD_EXTRA,
+            VD_ID_60-VD_EXTRA, VD_ID_139-VD_EXTRA
+        };
+        return VD_EXTRA + offset[d - VD_PORTAL_TURN];
+    }
+    return d;
+}
+
 const uint8_t vx_ids[] = {
 #define EXTRA_ID(id, model) id,
     VOX_EXTRA(EXTRA_ID)
@@ -140,12 +158,12 @@ unsigned vw_detail_code(unsigned word)
         else if (id < vx_ids[mid]) hi = mid;
         else {
             unsigned d = VD_EXTRA + 1 + mid;
-            if (d == VD_ID_90 && (meta & 3) == 2) return VD_EXTRA_STATE + 16;
+            if (d == VD_ID_90 && (meta & 3) == 2) return VD_PORTAL_TURN;
             if ((d == VD_ID_68 || d == VD_ID_177) && meta >= 3 && meta <= 5)
-                return VD_EXTRA_STATE + meta + (d == VD_ID_68 ? 14 : 17);
-            if (d == VD_ID_145 && (meta & 1)) return VD_EXTRA_STATE + 23;
-            if (d == VD_ID_60 && meta) return VD_EXTRA_STATE + 24;
-            if (d == VD_ID_139 && (meta & 1)) return VD_EXTRA_STATE + 25;
+                return (d == VD_ID_68 ? VD_SIGN_TURN : VD_BANNER_TURN) + meta - 3;
+            if (d == VD_ID_145 && (meta & 1)) return VD_ANVIL_TURN;
+            if (d == VD_ID_60 && meta) return VD_WET_FARMLAND;
+            if (d == VD_ID_139 && (meta & 1)) return VD_MOSSY_WALL;
             if ((d >= VD_ID_93 && d <= VD_ID_94) || (d >= VD_ID_149 && d <= VD_ID_150)) {
                 unsigned a = meta & 3;
                 if (a) return VD_EXTRA_STATE + 4 * (d >= VD_ID_149 ? d - VD_ID_149 + 2 : d - VD_ID_93) + a;
@@ -246,7 +264,7 @@ unsigned vw_fence_links(const struct vw *w, int32_t x, int32_t y, int32_t z, uns
 }
 
 /* Directional components connect wire on their input/output axis only. */
-static int wire_neighbor(unsigned d, unsigned side)
+__attribute__((noinline)) static int wire_neighbor(unsigned d, unsigned side)
 {
     unsigned n = d - VD_EXTRA_STATE;
     if (n < 16) return (side >> 1) == (1u ^ (n & 1));
@@ -313,7 +331,7 @@ int vw_models_validate(const uint8_t *p)
     X(PISTON,     0xf0, 0x30, 0xf0, 1) \
     X(FARM,       0xf0, 0xe0, 0xf0, 1) \
     X(SIGN,       0xe1, 0xf8, 0x97, 0) \
-    X(WALL_SIGN,  0xf0, 0xc4, 0x10, 0) \
+    X(WALL_SIGN,  0xf0, 0xc4, 0xfe, 0) \
     X(SOUL,       0xf0, 0xd0, 0xf0, 1) \
     X(PORTAL,     0xf0, 0xf0, 0x96, 0) \
     X(DIODE,      0xf0, 0x10, 0xf0, 0) \
@@ -332,7 +350,7 @@ int vw_models_validate(const uint8_t *p)
     X(HOPPER,     0xf0, 0xf6, 0xf0, 1) \
     X(BARRIER,    0xf0, 0xf0, 0xf0, 1) \
     X(BANNER,     0xd2, 0xf0, 0x87, 0) \
-    X(WALL_BANNER,0xd2, 0xf0, 0x10, 0)
+    X(WALL_BANNER,0xd2, 0xf0, 0xfe, 0)
 
 enum {
 #define MODEL_ENUM(name, x, y, z, collides) XM_##name,
@@ -394,27 +412,30 @@ static int extra_box(unsigned d, unsigned links, unsigned i, int collision, stru
     }
     unsigned n = d - VD_EXTRA_STATE;
     if (i) {
-        if ((m == XM_PLANT || m == XM_CROSS) && i == 1) { swap_axis(b); return 1; }
+        static const uint8_t tail[][3] = {
+            {0x87, 0x42, 0x43}, {0x87, 0x42, 0xcb}, /* diode pins */
+            {0xb4, 0xa0, 0xb4},                     /* anvil/hopper base */
+            {0x87, 0x70, 0x87}, {0x87, 0xd0, 0x87}, /* sign/brewing stand post */
+        };
+        if (i == 1 && (m == XM_PLANT || m == XM_CROSS)) { swap_axis(b); return 1; }
         if (m == XM_DIODE && i <= 2) {
-            b->lo[0] = 7; b->hi[0] = 9; b->lo[1] = 2; b->hi[1] = 5;
-            b->lo[2] = i == 1 ? 3 : 11; b->hi[2] = b->lo[2] + 2;
+            decode_box(tail[i - 1], b);
             if (n < 16 && (n & 1)) swap_axis(b);
             return 1;
         }
         if (i != 1) return 0;
-        if (m != XM_HOPPER && m != XM_ANVIL && m != XM_BREW && m != XM_SIGN) return 0;
-        b->lo[0] = b->lo[2] = m == XM_HOPPER || m == XM_ANVIL ? 4 : 7;
-        b->hi[0] = b->hi[2] = 16 - b->lo[0];
-        b->lo[1] = 0; b->hi[1] = m == XM_SIGN ? 8 : m == XM_BREW ? 14 : 11;
+        unsigned t = m == XM_SIGN ? 3 : m == XM_BREW ? 4 : m == XM_ANVIL || m == XM_HOPPER ? 2 : 0;
+        if (!t) return 0;
+        decode_box(tail[t], b);
         return 1;
     }
-    if (n == 16 || n == 23) swap_axis(b);
-    else if (n >= 17 && n <= 22) {
-        unsigned dir = n >= 20 ? n - 20 : n - 17;
+    if (d == VD_PORTAL_TURN || d == VD_ANVIL_TURN) swap_axis(b);
+    else if (d >= VD_SIGN_TURN && d < VD_ANVIL_TURN) {
+        unsigned dir = d - (d >= VD_BANNER_TURN ? VD_BANNER_TURN : VD_SIGN_TURN);
         if (dir != 0) swap_axis(b);
         if (dir != 1) {
             unsigned a = dir ? 0 : 2;
-            b->lo[a] = 14; b->hi[a] = 16;
+            b->lo[a] = 0; b->hi[a] = 2;
         }
     }
     return 1;
@@ -790,6 +811,7 @@ static int cast_detail(const struct vw *w, const int32_t eye[3], const struct vw
 #ifdef VOX_DETAIL
 static unsigned glass_code(unsigned d)
 {
+    if (d == VD_ID_166) return 4;
     if (d == VD_PANE || d == vr_material_code(20)) return 1;
     return d == VD_TINT_PANE || d == vr_material_code(95) ? 2 : 0;
 }
@@ -810,7 +832,6 @@ int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, st
     if ((uint32_t)y < VW_H && (uint32_t)(x - w->ox) < VW_W && (uint32_t)(z - w->oz) < VW_W) {
         unsigned detail = vw_detail_at(w, x, y + w->yb, z);
         unsigned cls = vw_get(w, x, y + w->yb, z);
-        if (detail == VD_ID_166 && (glass_mask & 4)) detail = 0;
         if (vw_is_shape(detail) && !(glass_mask && (glass_mask & glass_code(detail)))) {
             uint32_t end = tx < ty ? tx : ty;
             if (tz < end) end = tz;
@@ -842,7 +863,7 @@ int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, st
         }
 #ifdef VOX_DETAIL
         unsigned shape = t < (7u << 12) && y >= 0 ? vw_detail_at(w, x, y + w->yb, z) : 0;
-        if ((!cls && !vw_is_shape(shape)) || (shape == VD_ID_166 && (glass_mask & 4))) continue;
+        if (!cls && !vw_is_shape(shape)) continue;
         if (glass_mask && (glass_mask & glass_code(shape))) continue;
         if (!cls) cls = VW_LIGHT;
 #else

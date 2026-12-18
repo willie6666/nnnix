@@ -96,6 +96,17 @@ def fence_target_and_collision(folder):
     assert max(z for _, _, z in path) < 10.2, path
 
 
+def cobble_wall(folder):
+    """A mossy neighbor extends a cobblestone wall into the crosshair."""
+    near, far = position_word(8, 5, 10), position_word(8, 5, 12)
+    wall = [(8, 5, 10, 139 << 4), (8, 5, 12, 16)]
+    actions = '650:dy=16 850:+equal 1100:-equal 1250:esc'
+    for mixed in (False, True):
+        cells = wall + ([(7, 5, 10, (139 << 4) | 1)] if mixed else [])
+        frames = run(folder, scene(cells, player_x=8.125), actions)
+        assert first_target(frames) == (near if mixed else far), (mixed, first_target(frames))
+
+
 def hinges_and_panes(folder):
     """Checks door/gate state changes and both pane connection directions."""
     near, far = position_word(8, 5, 10), position_word(8, 5, 12)
@@ -398,6 +409,7 @@ if __name__ == '__main__':
         stairs_targets(folder)
         outer_corner_target(folder)
         fence_target_and_collision(folder)
+        cobble_wall(folder)
         hinges_and_panes(folder)
         gate_packets_and_walk(folder)
         item_use_packets(folder)
@@ -418,5 +430,6 @@ if __name__ == '__main__':
         atlas_pixels(folder, 45)  # bricks: demand-loaded, not a warm tile.
         atlas_pixels(folder, 85)  # canonical texture for non-full fence geometry.
         atlas_pixels(folder, 11)  # independent lava texture rather than water.
+        atlas_pixels(folder, 60, 7)  # wet farmland resolves to the canonical VXT2 state.
         atlas_pixels(folder, 35, 11)  # VXT2 blue wool, not the base block tile.
     print('test_vox_detail_sim: slabs, straight/outer-corner stairs, fences, hinges, panes, ladder, rail slopes, chest joins, glass, redstone, Flash reload and atlas passed')

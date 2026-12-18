@@ -59,7 +59,10 @@ Connected geometry, wire branches, sloped rails, stairs, paired doors and
 collision rules remain procedural. Slab and stair aiming/collision reuse
 the same cuboid enumeration and stair-join state. The visual families of regular, lit
 redstone and unlit redstone torches reuse the same five mounting boxes.
-Levers and buttons reuse the same switch boxes.
+Levers and buttons reuse the same switch boxes. The additional 9-bit block
+families have their own shared compact model catalogue. They do not change
+the VXM1 table or require an override file. See [the terrain atlas guide](VOX_TERRAIN_ATLAS.md)
+for scope and compatibility.
 
 When editing the default geometry, regenerate the checked-in C include:
 

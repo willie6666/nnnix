@@ -27,6 +27,12 @@ def noise(x, y):
     return ((x * 53 + y * 89) ^ (x * y * 13 + 27)) % 23
 
 
+def wall(x, y, mossy=False):
+    if y in (0, 3, 7) or (x + (y // 4) * 3) % 5 == 0:
+        return 3
+    return (2 if mossy else 1) + (noise(x, y) < 5)
+
+
 def starter():
     # Original pixel patterns, designed for contrast rather than copied assets.
     solid = pack(tile(lambda x, y: 1 if noise(x, y) > 18 else 2))
@@ -170,6 +176,55 @@ def starter():
         160: tile(lambda x, y: 3 if y in (0, 7) else 1 + int(x + y in (5, 8))),
         171: tile(lambda x, y: 1 + ((x ^ y) & 1) + int(noise(x, y) == 0)),
     })
+    # Add readable grayscale silhouettes without needing a Minecraft JAR.
+    def plant(x, y, style):
+        shift = 1 + style % 3
+        if x in (3, 4) and y > shift:
+            return 3
+        branch = (x + y * (1 if x < 4 else -1) + style) % 6
+        if branch < 2 and y > 1:
+            return 2
+        return int(y < 5 and noise(x + style, y) > 15)
+
+    def diode(x, y, mode, powered):
+        pins = (2, 5) if mode == 0 else (1, 6)
+        if x in (3, 4) and y in pins or mode and y == 5 and x in (2, 5):
+            return 0 if powered else 3
+        return 1 if y in (0, 7) or x in (0, 7) else 2 if x in (3, 4) else 0
+
+    for style, block in enumerate((6, 31, 32, 37, 38, 39, 40, 83, 106, 127, 175)):
+        more[block] = tile(lambda x, y: plant(x, y, style))
+    for block, mode, state in ((93, 0, 0), (94, 0, 1), (149, 1, 0), (150, 1, 1)):
+        more[block] = tile(lambda x, y: diode(x, y, mode, state))
+    more.update({
+        29: tile(lambda x, y: 2 if x in (0, 7) or y in (0, 7) else noise(x, y) % 2),
+        30: tile(lambda x, y: 3 if x == y or x + y == 7 or x == 3 or y == 4 else 0),
+        33: tile(lambda x, y: 3 if x in (0, 7) or y in (0, 7) else 1 + (y % 3 == 0)),
+        34: tile(lambda x, y: 3 if y in (0, 7) else int(x % 4 == 0)),
+        51: tile(lambda x, y: 1 + int(y > 3) if (x + y // 2) % 3 else 0),
+        52: tile(lambda x, y: 3 if x % 3 == 0 or y % 3 == 0 else 0),
+        60: tile(lambda x, y: 3 if y in (0, 3, 6) else 1 + (noise(x, y) < 4)),
+        63: tile(lambda x, y: 3 if x in (1, 2, 4, 6) and y in (2, 4) else 1 + (y % 3 == 0)),
+        88: tile(lambda x, y: 3 if noise(x + y // 2, y) < 13 else 2 if (x ^ y) & 1 else 1),
+        90: tile(lambda x, y: 0 if (2 * x + y) % 7 == 0 else 2 + (noise(x, y) > 12)),
+        116: tile(lambda x, y: 0 if x in (3, 4) and y in (1, 2) else 3 if y in (0, 7) else 1),
+        117: tile(lambda x, y: 0 if x in (3, 4) else 3 if y in (2, 5, 7) else 2),
+        118: tile(lambda x, y: 1 if x in (0, 7) or y in (1, 6) else 3),
+        119: tile(lambda x, y: 0 if noise(x, y) == 0 else 3),
+        120: tile(lambda x, y: 3 if x in (0, 7) or y in (0, 7) else int(x + y < 8)),
+        122: tile(lambda x, y: 1 if (x + 3 * y) % 9 == 0 else 3),
+        131: tile(lambda x, y: 0 if x in (3, 4) and y in (1, 6) else 2 if y > 5 else 3),
+        132: tile(lambda x, y: 3 if y in (3, 4) and (x + y) % 3 else 0),
+        138: tile(lambda x, y: 2 if x in (0, 7) or y in (0, 7) else int(x == y or x + y == 7)),
+        139: tile(wall),
+        140: tile(lambda x, y: 3 if y in (1, 6) else 2 if x in (0, 7) else 1),
+        144: tile(lambda x, y: 3 if x in (2, 5) and y == 3 or y == 6 and x in (3, 4) else 0),
+        145: tile(lambda x, y: 1 if y in (0, 3) else 2 if noise(x, y) < 4 else 3),
+        154: tile(lambda x, y: 1 if x in (0, 7) or y in (0, 7) else 2 if x in (1, 6) else 3),
+        176: tile(lambda x, y: 3 if abs(x - 3) + abs(y - 3) <= 2 else 1),
+    })
+    more[68] = more[63]
+    more[177] = more[176]
     for block_id, rows in more.items():
         tiles[block_id] = pack(rows)
     return tiles
@@ -214,6 +269,8 @@ def starter_variants():
     series(43, 7, lambda x, y, m: 3 if y % 4 == 0 else (m + x + 2 * y) % 3 if x == m else 1 + (noise(x + m, y) > 10))
     variants[(55, 15)] = pack(tile(lambda x, y: 0 if x in (3, 4) or y in (3, 4) else 1))
     variants[(69, 8)] = pack(tile(lambda x, y: 0 if x + y in (5, 6) else 1 if y >= 5 else 2))
+    variants[(60, 7)] = pack(tile(lambda x, y: 3 if y in (0, 3, 6) or noise(x, y) < 6 else 2))
+    variants[(139, 1)] = pack(tile(lambda x, y: wall(x, y, mossy=True)))
     series(98, 3, brick)
     series(125, 5, wood)
     series(155, 2, lambda x, y, m: int(x % 3 == 1) if m == 2 else 2 if x in (1, 6) or y in (1, 6) else 0)

@@ -23,8 +23,13 @@ This verifies the transferred bytes and does not flash or reboot the board.
 The original `vox` does not read the atlas. The experimental `voxdetail`
 client recognizes [75 block IDs and 73 additional visual states](../bin/vox_material.h),
 including wood, colored wool, stained clay, ores, bookshelves and quartz.
-It also assigns representative tiles to 22 non-full model families
-(such as fences, doors and panes) and distinguishes water from lava.
+It also assigns representative tiles to geometry families such as fences,
+doors, panes, plants and mounted signs, and distinguishes water from lava.
+The expanded catalogue recognizes 196 of the 197 Java 1.8.9 non-air IDs at
+some level (a material, a shared model, or invisible collision). This is
+not a count of exact models or metadata states. ID 36 is a transient
+moving-piston placeholder and still uses coarse terrain; it would need
+tile-entity motion/underlying-block data to draw correctly.
 VXT1 uses a single tile per supported ID; VXT2 can vary the tile by
 metadata. Neither format changes collision or adds alpha blending. It keeps four
 common tiles in RAM and fills up to four more slots on demand, at most one
@@ -67,7 +72,11 @@ python3 tools/voxresource.py my-pack.zip tiles.json --base path/to/1.8.8.jar
 python3 tools/mkvoxt.py terrain.vxt --version 2 --overrides tiles.json
 ```
 
-The importer samples one representative 1.8 texture per mapped ID and state;
+The importer maps 195 non-air IDs; it intentionally skips the invisible
+barrier and the moving-piston placeholder. This does not mean the renderer
+uses every imported metadata state. For objects such as signs, banners and
+heads it samples a representative entity texture; it does not render
+server text, patterns or skins. It samples one representative 1.8 texture per mapped ID and state;
 it prefers the pack over the optional base JAR and takes the first frame
 of animated strips. PNGs are downsampled to four shades; transparent pixels
 are composited onto white, not rendered with alpha. Unmapped or absent
@@ -114,7 +123,7 @@ small-block geometry independently of the terrain atlas.
 
 ### What changes near the player
 
-An 8×8×8 rolling window retains one byte per cell (512 B of cell data)
+An 8×8×8 rolling window retains nine bits per cell (576 B of cell data)
 alongside the unchanged 2-bit terrain. Slab halves and inner and outer
 stair corners use the same occupied half-blocks for aiming and movement.
 Wood and Nether-brick fences have visible posts and rails, use neighbor
@@ -145,14 +154,27 @@ switches share a compact model. A powered switch or wire is brighter with
 the built-in palette and VXT1, and can instead have its own tile with VXT2
 (state keys `69:8` and `55:15`).
 
+The additional compact models include linked cobblestone/mossy wall arms,
+farmland (15/16 visual, full collision in Java 1.8), soul sand (14/16
+collision), and thin oriented repeaters and comparators with separate
+on/off tiles. The atlas uses wet farmland key `60:7` for moisture 1–7 and
+mossy wall key `139:1`. Dry and wet farmland have identical collision.
+The near window handles barriers as invisible, solid cells. Plants and
+other cutout models use small cuboids rather than the original transparency;
+furnishings, portals and pistons have representative silhouettes/tiles.
+The server still owns motion, block-entity contents, portals and redstone.
+The 9-bit catalogue does not change VXM1 or VXT1/VXT2 compatibility.
+
 The experimental client uses a separate disposable column cache at
 `/home/.vox-detail`. It backfills the detail window in small reads outside
 ray traversal; drawing and turning do not read one tile or block at a
 time. Coarse and enhanced files share the header check and layer replay,
-without dropping the paired reads of coarse data. The experimental
+without dropping the paired reads of coarse data. Enhanced layers are now
+352 bytes (eight packed 9-bit model codes and two coarse bytes per group);
+old experimental cache records are not reused. The cache is rebuilt from
+the server each session, not migrated. The experimental
 renderer uses 97 reciprocal knots instead of 225 and retains the same
-0.03% plus one-unit error test across all ray directions. Supplemental terrain data is capped at 480 KiB of logical file
-data, and only admits supplemental sections with more than 1,152 KiB
+0.03% plus one-unit error test across all ray directions. The estimated extra flash cost of supplemental terrain data is capped at 480 KiB, and only admits supplemental sections with more than 1,152 KiB
 initially free. This conservative threshold leaves room for coarse data
 and littlefs overhead; it is an estimate, not a storage reservation.
 Block changes invalidate stale supplemental data; ordinary Vox's

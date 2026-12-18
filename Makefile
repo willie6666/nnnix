@@ -7,6 +7,7 @@
 #   make size-standard / size-diagnostic      section sizes and firmware/NXE XIP capacity
 #   make test       flash Diagnostic firmware + on-target tests (needs sudo for the test netns)
 #   make host-test  unit tests that run on the build machine
+#   make test-voxdetail-stack  check a deep ARM render path (LLVM readelf)
 # Legacy: bare make and all still build Diagnostic. compact still builds
 # Standard; flash/status/size and their existing compact variants still work.
 
@@ -16,6 +17,7 @@ CLANG   ?= clang
 HOSTCC  ?= cc
 OBJCOPY ?= llvm-objcopy
 SIZE    ?= llvm-size
+READELF ?= llvm-readelf
 PYTHON  ?= $(or $(wildcard .venv/bin/python3),python3)
 # Kernel size; use OPT=-Os for comparison. NXE programs set their own flags. LDROM keeps -Os.
 OPT     ?= -Oz
@@ -233,17 +235,26 @@ build/bin/vox.elf: build/prog/vox_game.o Makefile
 # The optional experiment shares gameplay code but uses /etc/vox or explicit
 # CLI arguments instead of pinning the full game alongside the text editor.
 VOX_DETAIL_OBJS = $(VOX_SMALL:build/prog/%.o=build/prog/detail_%.o)
-.PHONY: voxdetail
+# Near stair/fence rays retain the DDA and model frames at the same time.
+# Allow for the Cortex-M0 task switch and its 128-byte red zone as well.
+VOX_DETAIL_STACK = 1280
+.PHONY: voxdetail test-voxdetail-stack
 voxdetail: build/experimental/voxdetail.nxe
-build/experimental/voxdetail.elf: $(VOX_DETAIL_OBJS) build/prog/vox_game.o build/prog/main_voxdetail.o build/prog/crt0.o sdk/nxe.ld $(BUILD_RULES)
+test-voxdetail-stack: build/experimental/voxdetail.nxe build/experimental/voxdetail.elf
+	$(PYTHON) tests/host/test_voxdetail_stack.py "$(READELF)" build/experimental/voxdetail.elf $<
+build/experimental/voxdetail.elf: $(VOX_DETAIL_OBJS) build/prog/vox_game.o build/prog/main_voxdetail.o build/prog/detail_crt0.o sdk/nxe.ld $(BUILD_RULES)
 	@mkdir -p $(dir $@)
 	$(CLANG) $(PROG_CFLAGS) $(PROG_LDFLAGS) -Wl,--icf=safe $(filter %.o,$^) -o $@
 build/experimental/voxdetail.nxe: build/experimental/voxdetail.elf tools/mknxe.py $(BUILD_RULES)
-	$(PYTHON) tools/mknxe.py $< $@
+	$(PYTHON) tools/mknxe.py --stack $(VOX_DETAIL_STACK) $< $@
 .SECONDARY: build/experimental/voxdetail.elf
 $(VOX_DETAIL_OBJS): build/prog/detail_%.o: bin/%.c Makefile build/.prog-config
 	@mkdir -p $(dir $@)
-	$(CLANG) $(PROG_CFLAGS) -Oz -fno-ropi -DVOX_DETAIL -Dcmd_vox=cmd_voxdetail -MMD -MP -c $< -o $@
+	$(CLANG) $(PROG_CFLAGS) -Oz -fno-ropi -fstack-size-section -DVOX_DETAIL -Dcmd_vox=cmd_voxdetail -MMD -MP -c $< -o $@
+build/prog/main_voxdetail.o: PROG_CFLAGS += -fstack-size-section
+build/prog/detail_crt0.o: sdk/crt0.c sdk/include/nnnix.h $(BUILD_RULES) build/.prog-config
+	@mkdir -p $(dir $@)
+	$(CLANG) $(PROG_CFLAGS) -fstack-size-section -MMD -MP -c $< -o $@
 build/prog/vox_game.o: bin/game.c Makefile build/.prog-config
 	@mkdir -p $(@D)
 	$(CLANG) $(PROG_CFLAGS) -DVOX_INPUT -Oz -MMD -MP -c $< -o $@

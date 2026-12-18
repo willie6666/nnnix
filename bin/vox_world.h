@@ -121,4 +121,9 @@ int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, st
 int vw_cast_render(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h, unsigned glass_mask);
 #endif
 
+#ifdef VOX_MOB
+int vw_cow_frame(const int32_t *pos, const int32_t eye[3]);
+unsigned vw_cow_shade(const struct vw_ray *r, int32_t limit);
+#endif
+
 #endif

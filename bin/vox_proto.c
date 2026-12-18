@@ -266,6 +266,42 @@ __attribute__((noinline)) static void step(struct vp *p)
         p->sink->event(p->sink->ctx, &e);
         break;
     }
+#ifdef VOX_MOB
+    case 0x13:                                          /* Destroy Entities: count, ids (all VarInts) */
+        if (!p->step) { p->step = 1; want(p, RD_VARINT, 0); return; }
+        if (p->step == 1) {
+            if (p->v > p->left) goto bad;                /* each id needs at least one byte */
+            p->count = p->v;
+            p->step = 2;
+        } else {
+            if (p->v + 1u == p->cow_key) p->cow_key = 0;
+            --p->count;
+        }
+        if (p->count) { want(p, RD_VARINT, 0); return; }
+        break;
+    case 0x0f: case 0x15: case 0x17: case 0x18:          /* Spawn Mob / Relative Move [+ Look] / Teleport */
+        if (!p->step++) { want(p, RD_VARINT, 0); return; }
+        if (p->step == 2) {
+            if (v < 0) break;
+            uint32_t key = p->v + 1u;
+            if (key != p->cow_key && (p->pid != 0x0f || p->cow_key)) break;
+            p->count = key;
+            unsigned len = p->pid == 0x0f ? 23u : p->pid == 0x18 ? 15u : p->pid == 0x17 ? 6u : 4u;
+            want(p, RD_FIELD, len); return;
+        }
+        if (p->pid == 0x0f) {
+            if (*f++ != 92) { p->cow_key = 0; break; }
+            p->cow_key = p->count;                      /* ignore metadata: always adult-sized */
+        }
+        for (unsigned a = 0; a < 3; ++a) {
+            if (p->pid == 0x15 || p->pid == 0x17) {
+                /* Bound both initial and accumulated coordinates; no signed wrap. */
+                p->cow_pos[a] += (int8_t)*f++;
+            } else { p->cow_pos[a] = (int32_t)be32(f); f += 4; }
+            if ((uint32_t)p->cow_pos[a] + 16777216u > 33554432u) { p->cow_key = 0; break; }
+        }
+        break;
+#endif
     case 0x2f: case 0x30: inventory(p); return;
     case 0x00:                                          /* Keep Alive */
         if (!p->step++) { want(p, RD_VARINT, 0); return; }
@@ -274,6 +310,9 @@ __attribute__((noinline)) static void step(struct vp *p)
     case 0x01:                                          /* Join Game: int eid, u8 mode, i8 dim */
     case 0x07:                                          /* Respawn: int dim, u8 difficulty, u8 mode */
         if (!p->step++) { want(p, RD_FIELD, 6); return; }
+#ifdef VOX_MOB
+        p->cow_key = 0;
+#endif
         if (p->pid == 0x01) {
             p->sky = (int8_t)f[5] == 0;
             event(p, VP_JOIN, (int32_t)be32(f), f[4], (int8_t)f[5], 0);

@@ -324,6 +324,10 @@ void vr_look(unsigned yaw, int32_t pitch, int32_t d[3])
  * Kept here, not on the stack: vox writes the LCD between columns, and a
  * system call there on top of the renderer's frame would not fit its 1 KB
  * stack. */
+#ifdef VOX_MOB
+uint8_t vr_cow_focus, vr_cow_near;
+static uint8_t center_page;
+#endif
 static struct {
     const struct vw *w;
     const int32_t *eye;
@@ -340,6 +344,9 @@ void vr_start(uint8_t lo[64], uint8_t hi[64], int page, const struct vw *w, cons
      * a height c v + s; u is 90 degrees across, v about 53 down. */
     int32_t s = vr_sin((unsigned)pitch), c = vr_sin((unsigned)pitch + 16384u);
     vr_forward(yaw, &pg.fx, &pg.fz);
+#ifdef VOX_MOB
+    center_page = page == 4;
+#endif
     pg.s = s;
     pg.w = w;
     pg.eye = eye;
@@ -380,13 +387,24 @@ void vr_column(int x)
          * In each 2x2 ray group, keep one ray on clear glass and two on
          * tinted glass. The other rays continue to the background. */
         unsigned glass_mask = VW_RENDER_CUTOUT | 4u | (checker ? 3u : (unsigned)x & 1u);
+#ifdef VOX_MOB
+        int terrain = vw_cast_render(pg.w, pg.eye, &r, &h, glass_mask);
+        unsigned cow = vr_cow_near ? vw_cow_shade(&r, terrain ? h.t : r.tmax) : 0;
+        if (center_page && x == 32 && !y) vr_cow_focus = (uint8_t)cow;
+        if (!terrain && !cow) continue;
+#else
         if (!vw_cast_render(pg.w, pg.eye, &r, &h, glass_mask)) continue;
+#endif
 #else
         if (!vw_cast(pg.w, pg.eye, &r, &h)) continue;
 #endif
         /* Seven tones: the four levels and, between two of them, a
          * checkerboard of both. */
-        unsigned v = (shade(pg.w, pg.eye, &r, &h) + ((x ^ y) & 1)) >> 1;
+        unsigned v =
+#ifdef VOX_MOB
+            cow ? cow :
+#endif
+            (shade(pg.w, pg.eye, &r, &h) + ((x ^ y) & 1)) >> 1;
         if (v > 3) v = 3;                               /* tone 7: a black texel on a z side, or past 6 by fog */
         l |= (v & 1u) << y;
         m |= (v >> 1) << y;

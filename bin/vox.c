@@ -1231,7 +1231,11 @@ static void hud(void)
     char s[16], id[6];
     clear_page();
     nn_snprintf(s, sizeof s, hand()->n ? "%s %u" : "%s", label(hand(), id), (unsigned)hand()->n);
+#ifdef VOX_MOB
+    vox_text(1, vr_cow_focus ? "Cow" : s);
+#else
     vox_text(1, s);
+#endif
     nn_snprintf(s, sizeof s, "%u.%u", gray.fps10 / 10u, gray.fps10 % 10u);
     vox_text(104, s);
     if (ui.mode == 1) vox_text(124, "C");
@@ -1434,6 +1438,12 @@ static void play(void)
          * death screen takes them all; playing, the top line and the belt,
          * and pages 5-6 while a chat line is new. */
         unsigned text = ui.page || !ui.hp ? 0xffu : (int32_t)(ui.notice - now) > 0 ? 0xe1u : 0x81u;
+#ifdef VOX_MOB
+        vr_cow_near = (uint8_t)vw_cow_frame(vp.cow_key ? vp.cow_pos : 0, eye);
+        /* Keep the previous frame's center hit until its replacement is drawn:
+         * pump() refreshes HUD phases even between the render columns. */
+        if (!vr_cow_near || text == 0xff) vr_cow_focus = 0;
+#endif
         gray.title = 0;
         gray.ui = (uint8_t)text;
         gray.pages &= (uint8_t)~text;

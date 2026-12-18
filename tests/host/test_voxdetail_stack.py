@@ -39,19 +39,28 @@ def main(readelf, elf, nxe):
             for name in match[2].split(', '):
                 frames[name] = max(int(match[1]), frames.get(name, 0))
 
-    missing = set(STAIR_RAY) - frames.keys()
+    paths = {'stair ray': STAIR_RAY}
+    if Path(nxe).stem == 'voxmob':
+        paths['cow ray'] = (*STAIR_RAY[:5], 'vw_cow_shade', 'cast_box', 'plane_t')
+        # A valid entity packet performs bounded fixed reads, no event callback.
+        # be32 / want are parallel leaves, not nested frames.
+        paths['cow packet (position)'] = (*STAIR_RAY[:4], 'vp_feed', 'step', 'be32')
+        paths['cow packet (read)'] = (*STAIR_RAY[:4], 'vp_feed', 'step', 'want')
+    missing = set.union(*(set(path) for path in paths.values())) - frames.keys()
     if missing:
-        raise SystemExit('Recheck the compiled stair ray stack path; missing: ' + ', '.join(sorted(missing)))
+        raise SystemExit('Recheck the compiled stack paths; missing: ' + ', '.join(sorted(missing)))
 
     header = (ROOT / 'kernel/task.h').read_text()
     redzone = int(re.search(r'^#define TASK_REDZONE\s+(\d+)u', header, re.M)[1])
-    depth = sum(frames[name] for name in STAIR_RAY)
-    required = depth + ARCH_CALL_SB + SAVED_CONTEXT + redzone
     _text, _data, reserved = validate_nxe(Path(nxe).read_bytes())
-    print(f'Vox detail ARM stair ray: {depth} B of frames, {required} B including context and red zone, '
-          f'{reserved} B reserved', flush=True)
-    if reserved < required + SAFETY_MARGIN:
-        raise SystemExit(f'voxdetail stack needs at least {required + SAFETY_MARGIN} B for the stair ray and headroom')
+    for label, path in paths.items():
+        depth = sum(frames[name] for name in path)
+        required = depth + ARCH_CALL_SB + SAVED_CONTEXT + redzone
+        print(f'{Path(nxe).stem} ARM {label}: {depth} B of frames, {required} B including context and red zone, '
+              f'{reserved} B reserved', flush=True)
+        if reserved < required + SAFETY_MARGIN:
+            raise SystemExit(f'{label} needs at least {required + SAFETY_MARGIN} B including headroom')
+
 
 
 if __name__ == '__main__':

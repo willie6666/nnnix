@@ -268,3 +268,33 @@ The generator needs a host C compiler (`--cc`), not a Minecraft JAR. Its
 `--check` mode reproduces the table and compares all 65,536 wire words
 against the compiled board lookup on the host. Only the lookup is linked into
 `voxdetail`. There is no lookup file to install and no per-block flash I/O.
+
+### Optional single-Cow client
+
+`make voxmob build/host/sim_voxmob test-voxmob-stack` builds a separate
+experiment, not an upgrade or replacement for `vox` or `voxdetail`. It uses
+the same server settings, terrain, controls and optional atlas as the detailed
+client. The server must speak Minecraft Java 1.8.x protocol 47 without
+compression or encryption.
+
+The client keeps one entity ID and its three wire coordinates. The first
+Cow it accepts (mob type 92) has a single gray box, 0.9 blocks wide/deep
+and 1.3 high, anchored at its feet. All Cows, including calves, use adult
+dimensions; age, names and other metadata are not interpreted. Other cows
+already in the world are not retained or promoted after it disappears.
+Relative moves, move/look, teleport and batched despawn are streamed from
+the server; a join, respawn or new connection clears the slot.
+
+The box appears only when its center is within 12 blocks of the eye on
+each axis. An opaque wall hides it. When the crosshair pixel can see it,
+the HUD shows `Cow` in place of the hand label. This is only a visual target:
+there is no local AI, player collision, attack or use-entity handling.
+The box uses the existing terrain ray and its hit distance; there is no
+frame-sized depth buffer or per-ray I/O.
+
+For a simulator-only check run `python3 tests/host/test_vox_mob_sim.py`
+after building `build/host/sim_voxmob`. For a board build, first check the
+**actual** experimental NXE against its matching firmware with
+`python3 tools/nnsize.py --programs build/experimental --require voxmob build/compact/nnnix.bin`.
+An ELF/NXE build and a static stack-path check alone do not establish
+board fit, stack high-water or frame rate.

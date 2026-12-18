@@ -787,6 +787,24 @@ static int32_t plane_t(int32_t delta, int32_t d, int32_t inv)
     return (delta < 0) != (d < 0) ? -t : t;
 }
 
+#ifdef VOX_MOB
+/* One camera-relative AABB per frame, no entity array or depth buffer. */
+static int32_t cow_lo[3];
+int vw_cow_frame(const int32_t *pos, const int32_t eye[3])
+{
+    if (!pos) return 0;
+    /* Half-width .45 and height 1.3, rounded once to Q12; a 12-block
+     * center cutoff also keeps every face within plane_t's 16-block range. */
+    for (unsigned a = 0; a < 3; ++a) {
+        int32_t delta = pos[a] - (eye[a] >> 7);       /* bounded signed Q5 */
+        if ((unsigned)(delta + 384) > 768) return 0;
+        cow_lo[a] = delta * 128 - (eye[a] & 127) - (a == 1 ? 0 : 1843);
+    }
+    return 1;
+}
+
+#endif
+
 /* Intersect a model box (in sixteenths), bounded by the current
  * DDA cell. Keep first actual surface; the outgoing cell face is exclusive. */
 __attribute__((noinline))
@@ -795,7 +813,11 @@ static int cast_box(const int32_t eye[3], const struct vw_ray *r, struct vw_hit 
 {
     /* An eye inside the box already hit it, even when a nearby exit
      * rounds down to t=0 in fixed-point. */
-    if (!h->t) {
+    if (!h->t
+#ifdef VOX_MOB
+        && lo
+#endif
+    ) {
         unsigned a;
         for (a = 0; a < 3; ++a) {
             int32_t v = eye[a] - h->b[a] * 4096;
@@ -807,8 +829,18 @@ static int cast_box(const int32_t eye[3], const struct vw_ray *r, struct vw_hit 
     unsigned axis = h->axis;
     int step = h->step;
     for (unsigned a = 0; a < 3; ++a) {
+#ifdef VOX_MOB
+        int32_t p, q, d = r->d[a];
+        if (!lo) {
+            p = cow_lo[a]; q = p + (a == 1 ? 5325 : 3686);
+        } else {
+            int32_t local = eye[a] - h->b[a] * 4096;
+            p = lo[a] * 256 - local; q = hi[a] * 256 - local;
+        }
+#else
         int32_t local = eye[a] - h->b[a] * 4096, d = r->d[a];
         int32_t p = lo[a] * 256 - local, q = hi[a] * 256 - local;
+#endif
         if (!d) {
             if (p > 0 || q <= 0) return 0;
             continue;
@@ -824,6 +856,18 @@ static int cast_box(const int32_t eye[3], const struct vw_ray *r, struct vw_hit 
     h->step = (int8_t)step;
     return 1;
 }
+
+#ifdef VOX_MOB
+/* A null block model asks cast_box for the precomputed adult cow AABB.
+ * Use the same plane/depth arithmetic for both objects. */
+unsigned vw_cow_shade(const struct vw_ray *r, int32_t limit)
+{
+    struct vw_hit h;
+    h.t = 0; h.axis = 2; h.step = 1;
+    if (!cast_box(0, r, &h, 0, 0, (unsigned)limit)) return 0;
+    return h.axis ? h.axis : 3u;
+}
+#endif
 
 /* These binary stencils don't depend on which grayscale tile is cached.
  * Ladder rails are columns 1 and 6, with two full rungs. Vines have a

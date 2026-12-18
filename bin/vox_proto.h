@@ -69,6 +69,11 @@ struct vp {
     uint8_t ground, colsky, sy, bulk_n, bulk_i, odd, odd_byte;
     /* Bulk headers are contiguous and no RD_FIELD occurs while their
      * blocks go by. Keep the wire representation in the field buffer. */
+#ifdef VOX_MOB
+    /* Protocol 47, one tracked Cow; wire positions in signed 1/32 blocks. */
+    uint32_t cow_key;                /* non-negative entity id + 1; zero is empty */
+    int32_t cow_pos[3];
+#endif
     uint8_t field[320];              /* chat prefix or inventory scratch */
 };
 

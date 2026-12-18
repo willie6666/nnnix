@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "check.h"
-#include "../../net/telnetd.c"
+#include <string.h>
+#include "../../net/telnet_io.c"
 
 volatile uint32_t jiffies;
 static uint8_t wire[96], sent[32];
@@ -13,7 +14,7 @@ int net_recv(int sn, void *buf, uint16_t n, uint32_t wait)
     CHECK(receives < sizeof waits / sizeof waits[0]);
     if (receives < sizeof waits / sizeof waits[0]) waits[receives] = wait;
     ++receives;
-    if (wait && elapsed_per_recv >= wait) { jiffies += wait; return -ETIMEDOUT; }
+    if (wait && elapsed_per_recv >= wait) { jiffies += wait; return SYS_ETIMEDOUT; }
     jiffies += elapsed_per_recv;
     unsigned take = len - pos < n ? len - pos : n;
     memcpy(buf, wire + pos, take);
@@ -33,9 +34,15 @@ int net_send(int sn, const void *buf, uint32_t n)
 
 uint16_t w5500_rx_available(int sn) { (void)sn; return (uint16_t)(len - pos); }
 
-static void setup(struct session *s)
+static const struct telnet_io_api api = { &jiffies, net_recv, net_send, w5500_rx_available };
+static volatile uint8_t interrupted;
+
+static void setup(struct telnet_io *s)
 {
     memset(s, 0, sizeof *s);
+    s->api = &api;
+    s->interrupt_pending = &interrupted;
+    interrupted = 0;
     pos = len = elapsed_per_recv = receives = sent_n = 0;
     /* These are ordinary Telnet WILL/option sequences, followed by input. */
     for (unsigned i = 0; i < 22; ++i) {
@@ -49,7 +56,7 @@ static void setup(struct session *s)
 
 int main(void)
 {
-    struct session s;
+    struct telnet_io s;
     setup(&s);
     jiffies = UINT32_MAX - 3u;
     elapsed_per_recv = 4;
@@ -73,10 +80,10 @@ int main(void)
     CHECK_EQ_INT(session_poll(&s), TTY_HANGUP);
 
     setup(&s);
-    s.tty.interrupt_pending = 1;
+    interrupted = 1;
     CHECK_EQ_INT(session_getc(&s, 0), TTY_TIMEOUT);
     CHECK_EQ_INT(receives, 0);
-    s.tty.interrupt_pending = 0;
+    interrupted = 0;
     CHECK_EQ_INT(session_getc(&s, 0), 'a');
     CHECK_EQ_INT(waits[0], 0);
 

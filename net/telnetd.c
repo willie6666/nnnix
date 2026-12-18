@@ -2,138 +2,132 @@
 /* telnet server: three listening sockets on port 23, one nsh task per connection.
  * Polled by the kernel daemon. */
 #include "net.h"
-#include "telnet.h"
+#include "telnet_io.h"
 #include "telnetd.h"
 #include "../kernel/klog.h"
+#include "../kernel/exec.h"
+#include "../kernel/xip.h"
 #include "../kernel/kmem.h"
 #include "../kernel/task.h"
 #include "../kernel/launch.h"
+#include "../kernel/modules.h"
 #include "../kernel/tty.h"
 #include "../arch/nuc140/arch.h"
 #include "../drivers/w5500.h"
 #include "../lib/string.h"
 #include "../user/rescue.h"
 
+#if defined(NNNIX_COMPACT) && !defined(NNNIX_COMPACT_DIAG)
+#define TELNET_OVERLAY
+#endif
+
 #define PORT 23
 #define SESSION_PRIO 5
 
 struct session {
     struct tty tty;
-    struct telnet tn;
+    struct telnet_io io;
     struct task *task;
-    uint8_t sn, rpos, rlen;
-    volatile uint8_t hangup, closing, closed;    /* each flag has one writer */
-    uint8_t rx[32];
+#ifdef TELNET_OVERLAY
+    struct loaded_image *image;
+#endif
+    volatile uint8_t closed;
 };
 
 static struct session *sessions[NET_TELNET_SOCKS];
 static volatile uint8_t max_sessions = NET_TELNET_SOCKS;   /* sysctl telnet_max */
 static struct listener listeners[NET_TELNET_SOCKS];
+static uint8_t accepting;  /* reserved before an accepted connection can block */
+static const struct telnet_io_api stream_api = { &jiffies, net_recv, net_send, w5500_rx_available };
 
-static int session_read(struct session *s, uint32_t timeout_ms, int poll)
+int telnetd_busy(void)
 {
-    uint32_t start = jiffies;
-    unsigned budget = sizeof s->rx;
-    for (;;) {
-        if (s->closing) return TTY_HANGUP;
-        if (!poll && s->tty.interrupt_pending) return TTY_TIMEOUT;
-        while (s->rpos < s->rlen && (!poll || budget)) {
-            if (poll) --budget;
-            int c = telnet_rx(&s->tn, s->rx[s->rpos++]);
-            if (c >= 0) return c;
-        }
-        uint32_t wait = 0;
-        if (poll) {
-            if (!budget) return -1;        /* leave pending bytes for the next poll */
-            if (!w5500_rx_available(s->sn)) return s->hangup ? TTY_HANGUP : -1;
-            wait = 1;
-        } else if (timeout_ms) {
-            uint32_t elapsed = jiffies - start;
-            if (elapsed >= timeout_ms) return TTY_TIMEOUT;
-            wait = timeout_ms - elapsed;
-        }
-        int n = net_recv(s->sn, s->rx, sizeof s->rx, wait);
-        if (n == -ETIMEDOUT) return poll ? -1 : TTY_TIMEOUT;
-        if (n <= 0) return TTY_HANGUP;
-        s->rlen = (uint8_t)n;
-        s->rpos = 0;
-    }
+    /* launch calls this under the same IRQ lock used to reserve an accept. */
+    return accepting || sessions[0] || sessions[1] || sessions[2];
 }
 
-static int session_getc(void *ctx, uint32_t timeout_ms) { return session_read(ctx, timeout_ms, 0); }
-static int session_poll(void *ctx) { return session_read(ctx, 0, 1); }
-
-static void session_write(void *ctx, const char *p, size_t n)
+#ifdef TELNET_OVERLAY
+static const struct telnet_io_ops *load_stream(struct session *s)
 {
-    struct session *s = ctx;
-    static const uint8_t escaped[] = { TELNET_IAC, TELNET_IAC };
-    while (n && !s->closing) {
-        size_t k = 0;
-        while (k < n && (uint8_t)p[k] != TELNET_IAC) ++k;
-        if (k && net_send(s->sn, p, (uint32_t)k) < 0) return;
-        if (k == n) return;
-        if (net_send(s->sn, escaped, sizeof escaped) < 0) return;
-        n -= k + 1;
-        p += k + 1;
+    struct exec_image image;
+    int e = exec_load_telnet(TELNET_IO_PATH, &image);
+    if (!e) {
+        const struct telnet_io_ops *(*entry)(void) = (const struct telnet_io_ops *(*)(void))(void *)image.entry;
+        s->image = image.block;    /* keep until the last tty user is gone */
+        return entry();
     }
+    kprintf("telnetd: %s failed (%d)\n", TELNET_IO_PATH, e);
+    return 0;
 }
-
-static const struct tty_ops session_ops = { session_getc, session_write, session_poll };
+#endif
 
 static void session_main(void *arg)
 {
     struct session *s = arg;
+#ifdef TELNET_OVERLAY
+    const struct telnet_io_ops *ops = load_stream(s);
+    if (!ops) return;        /* kd closes the socket after reaping this task */
+#else
+    const struct telnet_io_ops *ops = &telnet_stream_ops;
+#endif
+    tty_init(&s->tty, &ops->tty, &s->io);
     task_self()->tty = &s->tty;
-    if (net_send(s->sn, telnet_greeting, sizeof telnet_greeting) >= 0) shell_session();
+    if (ops->greet(&s->io) >= 0) shell_session();
     /* Mark the terminal as hung up before closing; dependent tasks can
      * unwind while this session, not kd, waits for the TCP handshake. */
-    s->closing = 1;
+    s->io.closing = 1;
     mutex_lock(&s->tty.wlock);        /* finish any output that was already in flight */
-    net_close(s->sn);
+    net_close(s->io.sn);
     mutex_unlock(&s->tty.wlock);
     s->closed = 1;
 }
 
 static void start(int i)
 {
-    uint8_t sn = (uint8_t)(NET_SOCK_TELNET + i), ip[4];
-    uint16_t port;
-    net_peer(sn, ip, &port);
+    uint8_t sn = (uint8_t)(NET_SOCK_TELNET + i);
     struct session *s = kmalloc_high(sizeof *s);
     if (s) {
         memset(s, 0, sizeof *s);
-        s->sn = sn;
-        tty_init(&s->tty, &session_ops, s);
+        s->io.sn = sn;
+        s->io.api = &stream_api;
+        s->io.interrupt_pending = &s->tty.interrupt_pending;
         s->task = task_spawn("nsh", session_main, s, shell_stack_size(), SESSION_PRIO, TASK_LONG_LIVED);
     }
     if (!s || !s->task) {
         /* No session task to do the graceful close; do not wait in kd. */
         w5500_close(sn);
         kfree(s);
-        kprintf("telnetd: refused %u.%u.%u.%u:%u, out of memory\n", ip[0], ip[1], ip[2], ip[3], port);
+        kprintf("telnetd: out of memory\n");
         return;
     }
     sessions[i] = s;
-    kprintf("telnetd: session %d (pid %u) from %u.%u.%u.%u:%u\n", i, s->task->pid, ip[0], ip[1], ip[2], ip[3], port);
+    kprintf("telnetd: session %u\n", s->task->pid);
 }
 
 /* Reap the shell after its connection close, then free the session once
  * no task uses its terminal any more. */
+static int listening(void)
+{
+    return (net_services & NN_SVC_TELNETD) && modules.w5500 && !launch_active();
+}
+
 static void finish(int i)
 {
     struct session *s = sessions[i];
     if (s->task) {
         task_join(s->task, 0);       /* already a zombie: returns at once */
         s->task = 0;
-        if (!s->closed) w5500_close(s->sn);   /* unexpected exit: abort rather than wait in kd */
+        if (!s->closed) w5500_close(s->io.sn);   /* unexpected exit: abort rather than wait in kd */
     }
     if (task_tty_users(&s->tty)) return;
+#ifdef TELNET_OVERLAY
+    xip_release(s->image);
+#endif
     kfree(s);
     sessions[i] = 0;
-    kprintf("telnetd: session %d closed\n", i);
     /* Listen again at once (see diag.c: a reconnect in the gap waits 3 s);
      * telnetd_poll closes it again if the service is off or full. */
-    if ((net_services & NN_SVC_TELNETD) && !launch_active()) w5500_tcp_listen(NET_SOCK_TELNET + i, PORT);
+    if (listening()) w5500_tcp_listen(NET_SOCK_TELNET + i, PORT);
 }
 
 void telnetd_poll(void)
@@ -146,11 +140,18 @@ void telnetd_poll(void)
             if (!s->task || s->task->state == TASK_ZOMBIE) finish(i);
             /* Check once per daemon poll, not on every foreground tty poll.
              * Buffered input is still drained before session_poll returns EOF. */
-            else if (w5500_status(s->sn) != W5500_SOCK_ESTABLISHED) s->hangup = 1;
+            else if (w5500_status(s->io.sn) != W5500_SOCK_ESTABLISHED) s->io.hangup = 1;
         }
-        else if (listener_poll(&listeners[i], (net_services & NN_SVC_TELNETD) && !launch_active() && active < max_sessions)) {
-            start(i);
-            active++;
+        else if (listener_poll(&listeners[i], listening() && active < max_sessions)) {
+            uint32_t irq = irq_save();
+            int allowed = listening();
+            accepting = (uint8_t)allowed;
+            irq_restore(irq);
+            if (allowed) {
+                start(i);
+                accepting = 0;
+                active++;
+            } else w5500_close(NET_SOCK_TELNET + i);
         }
     }
 }
@@ -158,10 +159,7 @@ void telnetd_poll(void)
 int telnetd_max_sessions(int n)
 {
     if (n > NET_TELNET_SOCKS) return -1;
-    if (n >= 0 && n != max_sessions) {
-        max_sessions = (uint8_t)n;
-        kprintf("telnetd: at most %d sessions\n", n);
-    }
+    if (n >= 0) max_sessions = (uint8_t)n;
     return max_sessions;
 }
 

@@ -14,6 +14,8 @@
 static struct task shell = { .pid = 17 }, child;
 static int result = 23, starts, joins, reenter, tty_refs = 1;
 static struct nn_exec req;
+static int telnet_busy;
+int telnetd_busy(void) { return telnet_busy; }
 
 struct task *task_self(void) { return &shell; }
 int task_tty_users(const struct tty *tty) { (void)tty; return tty_refs; }
@@ -110,6 +112,12 @@ int main(void)
     req.fd_out = 1; CHECK_EQ_INT(launch_program(&req), SYS_EINVAL); req.fd_out = -1;
     shell.user = 1; CHECK_EQ_INT(launch_program(&req), SYS_EINVAL); shell.user = 0;
     CHECK(!launch_active());
+
+    telnet_busy = 1;
+    CHECK_EQ_INT(launch_program(&req), SYS_EBUSY);
+    CHECK_EQ_INT(launch_load(req.path), SYS_EBUSY);
+    CHECK(!launch_active());
+    telnet_busy = 0;
 
     int errors[] = { SYS_ENOENT, SYS_ENOEXEC, SYS_ENOMEM, SYS_EMFILE };
     for (unsigned i = 0; i < sizeof errors / sizeof errors[0]; ++i) {

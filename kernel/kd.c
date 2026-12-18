@@ -84,9 +84,10 @@ static void kd_main(void *arg)
                 diag_poll();
                 net_poll();
                 httpd_poll();
-                if (logins_open()) telnetd_poll();
             }
-            console_poll(logins_open());
+            int logins = logins_open();
+            if (logins) telnetd_poll();   /* reap remote ttys even if W5500 was unplugged */
+            console_poll(logins);
             launch_poll();
         }
         int second = due(second_at);

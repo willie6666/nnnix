@@ -125,9 +125,11 @@ device (or use dup2 to connect it to stdin). Stdout and stderr go to the UART ke
 pipelines, background `&`, and use as an `if`/`while` condition are rejected.
 The ordinary command and `sys_exec()` behavior is unchanged.
 
+Use the LCD or local serial console for `launch`. If a Telnet session
+(or one of its terminal jobs) is still open, `launch` returns `busy` rather
+than disconnecting it. Log out of the remote sessions and retry locally.
 While the program runs, new Telnet logins and automatic LCD shell creation
-are suspended. Existing other shells remain open and still cost RAM. Their
-normal commands work, but a second `launch` returns `busy`. The calling
+are suspended. The calling
 shell's other background jobs are cancelled when it exits, as with logout.
 After the standalone program and its cancelled children have been reaped,
 logins resume according to the original
@@ -142,7 +144,7 @@ running the program.
 The program's initial data/bss and stack must fit while loading, before the
 shell is released. To use the additional space, allocate large working buffers
 with `malloc` after the program starts. On the tested build this recovers
-1,840 bytes compared with keeping its Telnet shell. See
+1,840 bytes in the original handoff measurements. See
 [the implementation and board measurements](LAUNCH_2026-10-20.md).
 
 ## Scripts and boot
@@ -724,6 +726,19 @@ for example:
 ```
 sysctl console=ask idle_logout=900 telnet_max=2
 ```
+
+On Standard, the port 23 listener is small and resident, but the Telnet
+transport in `/bin/telnetio` loads into XIP only when a client connects.
+All live terminals share its APROM slot. Once the final terminal and its
+jobs exit, the slot can be reused without an immediate flash erase.
+`sysctl telnetd=off` stops new logins; it does not kill existing shells.
+`sysctl telnetd=on` allows new logins again. Neither the on/off setting nor a
+local `launch` disables DHCP or outgoing connections. Diagnostic retains
+a built-in Telnet transport. Before upgrading Standard, install the matching
+`telnetio.nxe` alongside `nsh.nxe` using `nnupdate.py --bin build/bin`.
+If the transport is missing or invalid, restore it via a local console or
+use Diagnostic; the listener may open port 23 but cannot start a shell.
+
 
 Other memory is fixed: the kernel daemon, the file system task and the idle
 task (about 3 KiB of stacks), and about 2.4 KiB of static data. `ps` shows each

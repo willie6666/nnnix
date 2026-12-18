@@ -208,6 +208,15 @@ void xip_release(struct loaded_image *image)
     kfree(image);
 }
 
+/* A task preempted in a TTY callback may hold native tty locks. The kill
+ * path must let it return through those frames, just like resident code. */
+int xip_kernel_code(uint32_t pc)
+{
+    for (struct loaded_image *i = images; i; i = i->next)
+        if (pc - (i->slot + XIP_HEADER) < i->kernel_text) return 1;
+    return 0;
+}
+
 void xip_stats(struct xip_stats *st)
 {
     *st = (struct xip_stats){ .base = base, .size = base < AP_END ? AP_END - base : 0, .writes = slots_written,

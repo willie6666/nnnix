@@ -37,7 +37,7 @@ def measure(build, size, nm):
         name = program.stem
         if name == 'lcd':  # retired; see nnsize.py
             continue
-        text, ram, stack = validate_nxe(program.read_bytes())
+        text, ram, stack = validate_nxe(program.read_bytes(), telnet=name == "telnetio")
         result[f'{name} XIP slot'] = (text + 32 + 511) & ~511
         result[f'{name} static SRAM'] = ram
         result[f'{name} stack reservation'] = stack

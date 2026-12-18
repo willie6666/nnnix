@@ -17,7 +17,7 @@ struct loaded_image {
     uint32_t refs;                   /* tasks using it; changed with interrupts off */
     struct loaded_image *next;       /* the list of images in use */
     uint32_t slot;                   /* the APROM slot holding its text, or 0 */
-    uint32_t reserved;               /* keeps the data 8-byte aligned */
+    uint32_t kernel_text;            /* nonzero: size of a native callback image */
 };
 
 void xip_init(void);                         /* scan the slots; logs the area */
@@ -46,6 +46,7 @@ int xip_commit(uint32_t text, uint32_t size, uint32_t crc);
  * frees the image (task_free, or a failed start). */
 void xip_register(struct loaded_image *image);
 void xip_release(struct loaded_image *image);
+int xip_kernel_code(uint32_t pc);           /* caller holds the scheduler IRQ lock */
 
 struct xip_stats { uint32_t base, size, used, writes, damaged; };
 void xip_stats(struct xip_stats *s);

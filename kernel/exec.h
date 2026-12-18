@@ -20,6 +20,7 @@ struct exec_image {
     uint32_t stack;
 };
 #define EXEC_XIP_BUSY (-26)  /* internal: active executable pins the APROM span */
+int exec_load_telnet(const char *path, struct exec_image *out);
 int exec_load(const char *path, struct exec_image *out);
 int exec_start(struct exec_image *image, const struct nn_exec *req, struct task **paused);
 /* Load an NXE file (text preferably in APROM) and start it; pid or an error. */

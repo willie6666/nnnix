@@ -18,7 +18,7 @@ def capture(output):
     asset.write_bytes(build(version=2))
     env = {**os.environ, 'NNNIX_SIM_ROOT': str(output)}
     oblique = {'player_x': 10.2, 'player_z': 8.6, 'yaw': 42}
-    under = {'player_x': 10.2, 'player_z': 12.3, 'yaw': 137, 'pitch': -21}
+    under = {'player_x': 10.2, 'player_z': 12.3, 'yaw': 137}
     cases = (
         ('vine-north', [(8, 5, 10, (106 << 4) | 4)], oblique),
         ('vine-east', [(8, 5, 10, (106 << 4) | 8)], oblique),
@@ -41,7 +41,8 @@ def capture(output):
     for name, cells, view in cases:
         folder = output / name
         folder.mkdir(exist_ok=True)
-        run(folder, scene(cells, **view), actions, env=env)
+        look = '650:dy=-42 ' if name.startswith('hopper-') else ''
+        run(folder, scene(cells, **view), look + actions, env=env)
         for at in times:
             # P1 files are the simulated LCD output, not regenerated models.
             data = (folder / f'{at:06}.pbm').read_bytes()

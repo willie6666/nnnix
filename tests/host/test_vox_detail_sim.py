@@ -15,7 +15,7 @@ from mkvoxmodel import compile_models
 run = partial(run, executable="sim_voxdetail")
 
 
-def scene(cells, player_x=8.5, player_z=8.5, yaw=0, pitch=0):
+def scene(cells, player_x=8.5, player_z=8.5, yaw=0):
     """Encodes full sections and an initial floor for the loopback world."""
     floor = bytearray(8192)
     floor[:2048] = b'\x30\0' * 1024  # Four layers of dirt; feet at y=4.
@@ -27,7 +27,7 @@ def scene(cells, player_x=8.5, player_z=8.5, yaw=0, pitch=0):
     column = b''.join(sections[sy] for sy in sorted(sections)) + bytes(4096 * len(sections) + 256)
     return (packet(2, string('0' * 36) + string('vox'))
             + packet(1, pack('>iBbBB', 1, 0, 0, 1, 4) + string('flat') + b'\0')
-            + packet(8, pack('>dddffb', player_x, 4.0, player_z, yaw, pitch, 0))
+            + packet(8, pack('>dddffb', player_x, 4.0, player_z, yaw, 0, 0))
             + packet(0x21, pack('>ii?H', 0, 0, True, mask) + string(column)))
 
 
@@ -105,6 +105,17 @@ def cobble_wall(folder):
         cells = wall + ([(7, 5, 10, (139 << 4) | 1)] if mixed else [])
         frames = run(folder, scene(cells, player_x=8.125), actions)
         assert first_target(frames) == (near if mixed else far), (mixed, first_target(frames))
+
+
+def orientation_targets(folder):
+    """At a fixed camera, only the correctly oriented thin face is hittable."""
+    near, far = position_word(8, 5, 10), position_word(8, 5, 12)
+    actions = '780:+equal 1000:-equal 1150:esc'
+    for block, facing, expected in ((106, 2, far), (106, 6, near),
+                                    (63, 0, near), (63, 4, far)):
+        data = scene([(8, 5, 10, block << 4 | facing), (8, 5, 12, 16)], player_x=8.25)
+        actual = first_target(run(folder, data, actions))
+        assert actual == expected, (block, facing, actual)
 
 
 def hinges_and_panes(folder):
@@ -413,6 +424,7 @@ if __name__ == '__main__':
         outer_corner_target(folder)
         fence_target_and_collision(folder)
         cobble_wall(folder)
+        orientation_targets(folder)
         hinges_and_panes(folder)
         gate_packets_and_walk(folder)
         item_use_packets(folder)

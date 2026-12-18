@@ -417,9 +417,12 @@ static void test_oriented_models(void)
             assert(b.hi[a] - b.lo[a] == (j == 2 ? 6 : 2));
         }
         unsigned hopper = vw_detail_code(154 << 4 | facing);
+        assert(vw_special_box(hopper, 1, 0, &b) && b.lo[1] == 4);
         assert(vw_special_box(hopper, 2, 0, &b));
         assert((facing & 1) ? b.hi[a] == 16 : b.lo[a] == 0);
     }
+    assert(vw_special_box(VD_ID_154, 1, 0, &b) && b.lo[1] == 0);
+    assert(!vw_special_box(VD_ID_154, 2, 0, &b));
     for (unsigned rotation = 0; rotation < 8; ++rotation) {
         unsigned sign = vw_detail_code(63 << 4 | (rotation * 2));
         unsigned banner = vw_detail_code(176 << 4 | (rotation * 2));

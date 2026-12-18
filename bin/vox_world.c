@@ -377,7 +377,7 @@ int vw_models_validate(const uint8_t *p)
     X(WALL,       0xb4, 0xf0, 0xb4, 1) \
     X(POT,        0xa5, 0x50, 0xa5, 1) \
     X(ANVIL,      0xc3, 0xfb, 0xf0, 1) \
-    X(HOPPER,     0xf0, 0xf6, 0xf0, 1) \
+    X(HOPPER,     0xf0, 0xfa, 0xf0, 1) \
     X(BARRIER,    0xf0, 0xf0, 0xf0, 1) \
     X(BANNER,     0xd2, 0xf0, 0x87, 0) \
     X(WALL_BANNER,0xd2, 0xf0, 0xfe, 0)
@@ -537,6 +537,7 @@ static int extra_box(unsigned d, unsigned links, unsigned i, int collision, stru
         unsigned t = m == XM_BREW ? 3 : m == XM_ANVIL || m == XM_HOPPER ? 2 : 0;
         if (!t) return 0;
         decode_box(tail[t], b);
+        if (d >= VD_HOPPER_FACE) b->lo[1] = 4; /* no bottom nozzle when facing sideways */
         return 1;
     }
     if (d == VD_PORTAL_TURN || d == VD_ANVIL_TURN) swap_axis(b);

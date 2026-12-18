@@ -167,6 +167,44 @@ furnishings, portals and pistons have representative silhouettes/tiles.
 The server still owns motion, block-entity contents, portals and redstone.
 The 9-bit catalogue does not change VXM1 or VXT1/VXT2 compatibility.
 
+### Directional models
+
+Direction is taken from the 1.8.9 block state, not from the texture file.
+The fixed world axes are north −Z, south +Z, west −X, and east +X.
+The new mappings were cross-checked with the blockstates and models in
+[Mojang's Java 1.8.9 client archive](https://launcher.mojang.com/v1/objects/3870888a6c3d349d3771a3e9d16c9bf5e076b908/client.jar).
+
+- Vines draw the enabled wall faces together, with a separate ceiling
+  face if the cached block above is known to be opaque. A zero face mask
+  with no known support above is not drawn.
+- Ladder, wall sign and wall banner keep the four mounts. Standing signs
+  and banners quantize 16 values to eight facings, using stepped strips
+  for the diagonals. Blank front/back share a silhouette: no text or
+  banner patterns are decoded.
+- Piston heads face up, down, north, south, west or east with a plate and
+  shaft. Extended piston bases trim the front visually but keep their
+  full collision cube. The moving placeholder and sticky-head face detail
+  remain out of scope. Closed pistons still use a representative tile.
+- Cocoa and tripwire hooks rotate onto their intended edge; skulls
+  distinguish wall and floor mounts; hoppers rotate the side spout or
+  show the bottom outlet. Species, cocoa growth, skull skins and tripwire
+  wire connections are not decoded here.
+- Anvil long axis agrees with the legacy facing; diode pins turn around
+  on opposite facings. Tile/geometry still approximate fine details.
+
+Still separate work: bed head/foot and chest fronts, flat rail axis and
+curves, end portal frame eye/top orientation, open gate leaves and
+floor-mounted lever axis, per-face textures for furnaces, pumpkins,
+dispensers/droppers and directional log ends. The added states use the
+existing nine-bit cache and the same atlas tile per model family.
+
+Capture real 128×64 output of these scenes on a host after building the sim:
+
+```sh
+make build/host/sim_voxdetail
+python3 tests/host/vox_orientation_gallery.py /tmp/vox-gallery
+```
+
 The experimental client uses a separate disposable column cache at
 `/home/.vox-detail`. It backfills the detail window in small reads outside
 ray traversal; drawing and turning do not read one tile or block at a

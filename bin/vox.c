@@ -39,6 +39,16 @@ static int sock = -1;
 /* rx: the server's bytes; between them the packets sent (all short), the
  * column files' buffer (vox_store.h), a single LCD page, and log text. */
 static uint8_t rx[128];
+/* In detail builds, share the recurring RX address and fixed font argument
+ * instead of loading them at each HUD, menu and inventory call site. */
+#ifdef VOX_DETAIL
+__attribute__((noinline)) static void vox_text(int x, const char *str)
+{
+    game_page_text(rx, x, str, 0);
+}
+#else
+#define vox_text(x, str) game_page_text(rx, (x), (str), 0)
+#endif
 _Static_assert(sizeof rx == GAME_W, "one page fits rx");
 #define tx rx
 static unsigned txn;
@@ -273,14 +283,29 @@ static void send_byte(unsigned id, unsigned b)
 static void send_move(void)
 {
     begin(0x06);
+#ifdef VOX_DETAIL
+    for (unsigned a = 0; a < 3; ++a) put_real(me.pos[a], 12, 1);
+#else
     put_real(me.pos[0], 12, 1);
     put_real(me.pos[1], 12, 1);
     put_real(me.pos[2], 12, 1);
+#endif
     put_real(me.yaw * 45, 13, 0);                       /* 1/65536 turn in degrees */
     put_real(-me.pitch * 45, 13, 0);                    /* degrees, down positive */
     put(me.on_ground);
     send();
 }
+
+#ifdef VOX_DETAIL
+__attribute__((noinline)) static void position_action(unsigned action, const int32_t pos[3], unsigned face)
+{
+    begin(7);
+    put(action);
+    put_position(pos);
+    put(face);
+    send();
+}
+#endif
 
 /* The window moved with the player: what it had written back, what it
  * moves onto loaded (vox_store.h). Called from play() itself: the kernel's
@@ -384,6 +409,15 @@ static void answer(void)
     me.owe &= OWE_FOLLOW;                               /* for play() */
 }
 
+#ifdef VOX_DETAIL
+__attribute__((noinline)) static int in_current_column(const int32_t *v)
+{
+    return v[0] == me.pos[0] >> 16 && v[1] == me.pos[2] >> 16;
+}
+#else
+#define in_current_column(v) ((v)[0] == me.pos[0] >> 16 && (v)[1] == me.pos[2] >> 16)
+#endif
+
 static void on_event(void *ctx, const struct vp_event *e)
 {
     (void)ctx;
@@ -436,16 +470,16 @@ static void on_event(void *ctx, const struct vp_event *e)
                 for (int32_t x = v[0] * 16; x < v[0] * 16 + 16; x += 8) vs_dirty(&world, x, z);
         /* A column spans several network budgets. Do not fall through it
          * while the higher sections are still in flight. */
-        if (v[3] && v[0] == me.pos[0] >> 16 && v[1] == me.pos[2] >> 16) me.ground = 0;
+        if (v[3] && in_current_column(v)) me.ground = 0;
         break;
     case VP_READY:
-        if (me.placed && v[0] == me.pos[0] >> 16 && v[1] == me.pos[2] >> 16) me.ground = 1;
+        if (me.placed && in_current_column(v)) me.ground = 1;
         break;
     case VP_UNLOAD:
 #ifdef VOX_DETAIL
         vw_detail_clear(&world, v[0], v[1]);
         vw_column(&world, v[0], v[1], 1);
-        if (v[0] == me.pos[0] >> 16 && v[1] == me.pos[2] >> 16) me.ground = 0;
+        if (in_current_column(v)) me.ground = 0;
 #endif
         vs_unload(v[0], v[1]); break;
     case VP_BLOCK:
@@ -575,11 +609,15 @@ static void move(int a, int32_t d)
             if (memcmp(c, me.step, sizeof c)) {
                 memcpy(me.step, c, sizeof c);
                 me.half = 0;
+#ifdef VOX_DETAIL
+                position_action(1, c, 1);
+#else
                 begin(7);
                 put(1);
                 put_position(c);
                 put(1);
                 send();
+#endif
             } else if (me.half) {
                 memcpy(me.pos, p, sizeof p);
                 return;
@@ -672,11 +710,15 @@ static int aim(struct vw_hit *h
 
 static void dig_packet(unsigned action)
 {
+#ifdef VOX_DETAIL
+    position_action(action, ui.block, ui.face);
+#else
     begin(7);
     put(action);
     put_position(ui.block);
     put(ui.face);
     send();
+#endif
 }
 
 /* 0 start, 1 cancel, 2 done. A start is preceded by a cancel: the server
@@ -936,6 +978,11 @@ __attribute__((noinline)) static int controls(unsigned *pressed, unsigned *held)
  * draws each of them again for every phase, so a shade is that phase's dots.
  * tone: the rows dark at level 1 and 2 this phase, by x & 7. */
 static const uint8_t (*tone)[8];
+#ifdef VOX_DETAIL
+__attribute__((noinline)) static void clear_page(void) { memset(rx, 0, sizeof rx); }
+#else
+#define clear_page() memset(rx, 0, 128)
+#endif
 
 static unsigned dots(unsigned x, unsigned level) { return level > 2 ? 255u : level ? tone[level - 1][x & 7] : 0u; }
 
@@ -948,6 +995,15 @@ static void shade(unsigned x0, unsigned x1, unsigned rows, unsigned level, unsig
         rx[x] = (uint8_t)(how == 2 ? (p & ~rows) | d : how ? (p & ~rows) | (d & ~p) : p | d);
     }
 }
+
+#ifdef VOX_DETAIL
+__attribute__((noinline)) static void shade_page(unsigned rows, unsigned level, unsigned how)
+{
+    shade(0, 128, rows, level, how);
+}
+#else
+#define shade_page(rows, level, how) shade(0, 128, (rows), (level), (how))
+#endif
 
 /* Small, position-independent labels. Unlisted items keep their numeric ID. */
 static const char *label(const struct item *s, char fallback[6])
@@ -1004,7 +1060,7 @@ static void cell(unsigned x, unsigned k, unsigned focus)
         memcpy(rx+x, shape[icon], 5);
         char t[4];
         nn_snprintf(t, sizeof t, "%u", (unsigned)s->n);
-        game_page_text(rx, x + (s->n < 10 ? 9 : 5), t, 0);
+        vox_text(x + (s->n < 10 ? 9 : 5), t);
     } else if (k >= 5 && k <= 8) {                      /* an empty armour slot: its outline in gray */
         for (unsigned j = 0; j < 5; ++j) rx[x + 4 + j] = (uint8_t)(shape[12 + k - 5][j] & dots(x + 4 + j, 2));
     }
@@ -1014,7 +1070,7 @@ static void cell(unsigned x, unsigned k, unsigned focus)
 
 static void row(unsigned first, unsigned highlight)
 {
-    memset(rx, 0, 128);
+    clear_page();
     for (unsigned i = 0; i < 9; ++i) cell(1 + 14*i, first+i, highlight);
 }
 
@@ -1026,9 +1082,9 @@ static void info(char *t, unsigned hand, const char *note, int x)
     char id[6];
     nn_snprintf(t, 36, "%s %s x%u", hand ? "Hand" : "Slot", label(s, id), (unsigned)s->n);
     if (ui.blocked && hand) strcpy(t, ui.window && ui.kind != TABLE ? "Empty hand first" : "Empty hand and grid first");
-    else game_page_text(rx, x, note, 0);
-    game_page_text(rx, 2, t, 0);
-    shade(0, 128, 255, 2, 1);
+    else vox_text(x, note);
+    vox_text(2, t);
+    shade_page(255, 2, 1);
 }
 
 /* A furnace's or a box's page i: a line on what is chosen, then its slots
@@ -1057,9 +1113,18 @@ static void box_page(int i, char *t)
         r = ui.top + (unsigned)i - 1;
         if (r >= n) { row(9 + 9 * (r - n), k); return; }
         for (unsigned c = 0; c < 9 && r * 9 + c < ui.size; ++c) cell(1 + 14 * c, 64 + r * 9 + c, k);
-        if (r == n - 1) shade(0, 128, 0x80, 2, 2);      /* a line under the box's own rows */
+        if (r == n - 1) shade_page(0x80, 2, 2);      /* a line under the box's own rows */
     }
 }
+
+#ifdef VOX_DETAIL
+__attribute__((noinline)) static void cursor_cell(unsigned x, unsigned k)
+{
+    cell(x, k, ui.cursor);
+}
+#else
+#define cursor_cell(x, k) cell((x), (k), ui.cursor)
+#endif
 
 static void pack_page(int i, char *t)
 {
@@ -1069,24 +1134,24 @@ static void pack_page(int i, char *t)
     };
     if (ui.window && ui.kind != TABLE) box_page(i, t);
     else if (ui.window && i < 3) {
-        for (int j = 0; j < 3; j++) cell(14*j, 46 + 3*i + j, ui.cursor);
-        if (i == 1) { game_page_text(rx, 46, "->", 0); cell(59, 0, ui.cursor); }
-        if (i == 0) game_page_text(rx, 50, "3x3 CRAFT", 0);
+        for (int j = 0; j < 3; j++) cursor_cell(14*j, 46 + 3*i + j);
+        if (i == 1) { vox_text(46, "->"); cursor_cell(59, 0); }
+        if (i == 0) vox_text(50, "3x3 CRAFT");
         if (i == 2) {
             char id[6];
             nn_snprintf(t, 36, "%s x%u", label(ui.slot+45, id), (unsigned)ui.slot[45].n);
-            game_page_text(rx, 55, ui.blocked ? "Empty grid + hand" : t, 0);
+            vox_text(55, ui.blocked ? "Empty grid + hand" : t);
         }
     } else if (i < 2) {
-        cell(1, 5+2*i, ui.cursor);
-        cell(15, 6+2*i, ui.cursor);
+        cursor_cell(1, 5+2*i);
+        cursor_cell(15, 6+2*i);
         memcpy(rx+34, figure[i], 12);
-        cell(58, 1+2*i, ui.cursor);
-        cell(72, 2+2*i, ui.cursor);
-        if (!i) game_page_text(rx, 91, "CRAFT", 0);
+        cursor_cell(58, 1+2*i);
+        cursor_cell(72, 2+2*i);
+        if (!i) vox_text(91, "CRAFT");
         else {
-            game_page_text(rx, 92, "->", 0);
-            cell(108, 0, ui.cursor);
+            vox_text(92, "->");
+            cursor_cell(108, 0);
         }
     } else if (i == 2 || i == 6) info(t, i == 2, i == 2 ? "3 split" : "5 move", 88);
     else row(i == 7 ? 36 : 9*(i-2), ui.cursor);
@@ -1095,22 +1160,22 @@ static void pack_page(int i, char *t)
 __attribute__((noinline)) static void panel(int i)
 {
     char t[36];
-    memset(rx, 0, 128);
+    clear_page();
     if (!ui.hp) {
         if (i == 2) game_page_text(rx, -1, "You died", 1);
-        if (i == 5) game_page_text(rx, -1, "5 / Space to respawn", 0);
-        shade(0, 128, 255, 1, 0);
+        if (i == 5) vox_text(-1, "5 / Space to respawn");
+        shade_page(255, 1, 0);
     } else if (ui.page == TYPE) {
         if (!i) {
-            game_page_text(rx, -1, "CHAT   Enter send   Esc back", 0);
-            shade(0, 128, 255, 2, 1);
+            vox_text(-1, "CHAT   Enter send   Esc back");
+            shade_page(255, 2, 1);
         }
-        if (i >= 2 && i <= 4) game_page_text(rx, 1, ui.line[i-2], 0);
+        if (i >= 2 && i <= 4) vox_text(1, ui.line[i-2]);
         if (i == 7) {
             ui.edit[ui.len] = 0;
             nn_snprintf(t, sizeof t, ">%s_", ui.edit + (ui.len > 29 ? ui.len - 29 : 0));
-            game_page_text(rx, 0, t, 0);
-            shade(0, 128, 255, 1, 0);
+            vox_text(0, t);
+            shade_page(255, 1, 0);
         }
     } else pack_page(i, t);
 }
@@ -1130,14 +1195,14 @@ __attribute__((noinline)) static void panel(int i)
 static void title(int i)
 {
     char t[32];
-    memset(rx, 0, 128);
+    clear_page();
     if (i == 1) game_page_text(rx, -1, "vox", 1);
-    if (i == 4) game_page_text(rx, -1, me.placed ? "loading the world" : "joining", 0);
+    if (i == 4) vox_text(-1, me.placed ? "loading the world" : "joining");
     if (i == 5) {
         nn_snprintf(t, sizeof t, "%u columns, %u KiB", (unsigned)me.columns, (unsigned)(me.bytes >> 10));
-        game_page_text(rx, -1, t, 0);
+        vox_text(-1, t);
     }
-    if (i < 3) shade(0, 128, 255, 1, 0);
+    if (i < 3) shade_page(255, 1, 0);
     for (unsigned x = 0; x < 128 && i >= 6; ++x) {      /* grass with an uneven edge, dirt with stones */
         unsigned grass = i == 7 ? 3u : x * 5 % 7 < 3 ? 0xf0u : 0xe0u;
         unsigned dirt = i == 7 ? (dots(x, 1) | (x * 3 % 11 ? 0u : 8u << x % 5)) & ~grass : 0u;
@@ -1150,23 +1215,23 @@ static void hud(void)
 {
     static const uint8_t icon[2][5] = { {12, 30, 60, 30, 12}, {32, 28, 30, 14, 12} };   /* a heart, a drumstick */
     char s[16], id[6];
-    memset(rx, 0, 128);
+    clear_page();
     nn_snprintf(s, sizeof s, hand()->n ? "%s %u" : "%s", label(hand(), id), (unsigned)hand()->n);
-    game_page_text(rx, 1, s, 0);
+    vox_text(1, s);
     nn_snprintf(s, sizeof s, "%u.%u", gray.fps10 / 10u, gray.fps10 % 10u);
-    game_page_text(rx, 104, s, 0);
-    if (ui.mode == 1) game_page_text(rx, 124, "C", 0);
+    vox_text(104, s);
+    if (ui.mode == 1) vox_text(124, "C");
     for (unsigned k = 0; k < 2; ++k) {
         unsigned x = 47 + 28 * k;
         memcpy(rx + x, icon[k], 5);
         memset(rx + x + 6, 0x3c, k ? ui.food : ui.hp > 20 ? 20 : ui.hp);
     }
-    shade(0, 128, 0x7f, 2, 1);                          /* white on dark gray */
+    shade_page(0x7f, 2, 1);                          /* white on dark gray */
     for (unsigned k = 0; k < 2; ++k) {                  /* what is missing, light gray */
         unsigned x = 53 + 28 * k, v = k ? ui.food : ui.hp > 20 ? 20 : ui.hp;
         shade(x + v, x + 20, 0x3c, 1, 2);
     }
-    shade(0, 128, 0x80, 3, 2);                          /* a line under it */
+    shade_page(0x80, 3, 2);                          /* a line under it */
 }
 
 /* Text page i for this phase, in rx. */
@@ -1177,9 +1242,9 @@ __attribute__((noinline)) static void ui_page(int i)
     else if (!i) hud();
     else if (i == 7) row(36, 36 + ui.selected);
     else {                                              /* 5, 6: the newest chat, over the view */
-        memset(rx, 0, 128);
-        game_page_text(rx, 1, ui.line[i - 4], 0);
-        shade(0, 128, 255, 1, 0);
+        clear_page();
+        vox_text(1, ui.line[i - 4]);
+        shade_page(255, 1, 0);
     }
 }
 
@@ -1203,7 +1268,11 @@ __attribute__((noinline)) static void pump(void)
              * over 2-3, the same in every phase, so it stays sharp on gray. */
 #define CROSS(x, m) (rx[x] = (uint8_t)((rx[x] & ~(m)) | ((m) & ~h[(x) >> 1])))
             if (i == 3) CROSS(64, 0xc0);
+#ifdef VOX_DETAIL
+            if (i == 4) for (unsigned x = 62; x <= 66; ++x) { unsigned m = x == 64 ? 7 : 1; CROSS(x, m); }
+#else
             if (i == 4) { CROSS(62, 1); CROSS(63, 1); CROSS(64, 7); CROSS(65, 1); CROSS(66, 1); }
+#endif
 #undef CROSS
         } else continue;
         /* Page 0 a little before the phase, the others at it (nngray4_show). */
@@ -1285,15 +1354,25 @@ static void update_atlas(void);
 
 static void play(void)
 {
+#ifdef VOX_DETAIL
+    uint32_t start = sys_uptime(), last = start, shown = last, idle = 0, beat = 0;
+#else
     uint32_t start = sys_uptime(), last = start, shown = last, frames = 0, idle = 0, beat = 0;
+#endif
     for (;;) {
         unsigned pressed = game_pressed(), held = game_held();
         if (controls(&pressed, &held)) break;
         if (me.auto_ms && me.ground) {                  /* autopilot: a square walk, a jump, a block */
             uint32_t t = sys_uptime() - start;
             if (t > me.auto_ms) { me.end = "autopilot done"; break; }
+#ifdef VOX_DETAIL
+            unsigned h = t / 100u, step = h / 25u;
+            held = GAME_UP | (h % 40 < 4 ? GAME_RIGHT : 0) | (h % 30 == 0 ? GAME_A : 0);
+            if (step != beat) { beat = step; pressed |= beat & 1 ? DIG : PLACE; }
+#else
             held = GAME_UP | (t % 4000 < 400 ? GAME_RIGHT : 0) | (t % 3000 < 100 ? GAME_A : 0);
             if (t / 2500 != beat) { beat = t / 2500; pressed |= beat & 1 ? DIG : PLACE; }
+#endif
         }
         uint32_t t1 = sys_uptime();
         int got = receive(me.ground ? 150 : 400);      /* a frame takes about 200 ms; joining, more for the columns */
@@ -1365,11 +1444,17 @@ static void play(void)
         else pump();
         game_poll();
         ++me.frames;
+#ifdef VOX_DETAIL
+        if (!(me.frames & 7u)) {
+#else
         if (++frames == 8) {
+#endif
             now = sys_uptime();
             gray.fps10 = (uint16_t)(80000u / (now - shown + 1));
             shown = now;
+#ifndef VOX_DETAIL
             frames = 0;
+#endif
         }
     }
     vs_save(&world, rx);                                /* the files as the window has them */
@@ -1402,7 +1487,7 @@ static void server_page(int i, const char *left, const char *right)
 {
     memset(rx, 0, sizeof rx);
     game_page_text(rx, right ? 4 : -1, left, !i);
-    if (right) game_page_text(rx, 36, right, 0);
+    if (right) vox_text(36, right);
     if (!i)
         for (unsigned x = 0; x < GAME_W; ++x) rx[x] ^= 255;
     game_write_page(i, rx);

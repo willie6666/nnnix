@@ -483,13 +483,25 @@ static void test_cutout(void)
     assert(vw_cast(&w, eye, &r, &h) && h.axis == 2);
     assert(vw_cast_render(&w, eye, &r, &h, VW_RENDER_CUTOUT) && h.axis == 0 && h.b[2] == 0);
 
+    /* Ceiling leaves project onto the X/Z grid, not the vertical grid. */
+    reset();
+    blocks(0, 5, 0, 106 << 4);
+    blocks(0, 6, 0, 16);
+    int32_t upward[] = {256, 4 * 4096 + 2048, 256};
+    r.d[0] = r.d[2] = 0;
+    r.d[1] = 4096;
+    for (unsigned k = 0; k < 3; ++k) r.inv[k] = vw_inv(r.d[k]);
+    assert(vw_cast_render(&w, upward, &r, &h, VW_RENDER_CUTOUT) && h.b[1] == 6);
+    upward[0] = 1280;
+    assert(vw_cast_render(&w, upward, &r, &h, VW_RENDER_CUTOUT) && h.b[1] == 5);
+
     /* A wall sign still occludes its background at the same coordinates. */
     reset();
     blocks(0, 5, 0, (68 << 4) | 2);
     blocks(0, 5, 1, 16);
     const int32_t straight[] = {256, 5 * 4096 + 1792, -2048};
-    r.d[0] = 0;
-    r.inv[0] = vw_inv(0);
+    r.d[1] = 0; r.d[2] = 4096;
+    for (unsigned k = 0; k < 3; ++k) r.inv[k] = vw_inv(r.d[k]);
     assert(vw_cast_render(&w, straight, &r, &h, VW_RENDER_CUTOUT) && h.b[2] == 0);
 }
 

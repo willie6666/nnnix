@@ -865,6 +865,7 @@ static int cast_box(const int32_t eye[3], const struct vw_ray *r, struct vw_hit 
 /* These binary stencils don't depend on which grayscale tile is cached.
  * Ladder rails are columns 1 and 6, with two full rungs. Vines have a
  * leaf cluster and trailing stems. Low bit is the first texture column. */
+#define VD_RAY_CUTOUT 512u
 static const uint8_t ladder_cut[8] = { 0x42, 0xff, 0x42, 0x42, 0x42, 0xff, 0x42, 0x42 };
 static const uint8_t vine_cut[8] = { 0x7c, 0xfe, 0xbf, 0x7d, 0x35, 0x6d, 0x29, 0x18 };
 
@@ -885,8 +886,8 @@ static int cast_special(const struct vw *w, const int32_t eye[3], const struct v
                         unsigned d, uint32_t end)
 {
     const uint8_t *mask = 0;
-    if (d & 512) {
-        d &= 511;
+    if (d & VD_RAY_CUTOUT) {
+        d &= VD_RAY_CUTOUT - 1;
         if (vw_is_ladder(d)) mask = ladder_cut;
         else if (d >= VD_VINE_FACES && d < VD_POST_SIGN) mask = vine_cut;
     }
@@ -932,7 +933,7 @@ static int cast_slope(const int32_t eye[3], const struct vw_ray *r, struct vw_hi
 static int cast_detail(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h,
                        unsigned d, uint32_t end)
 {
-    unsigned code = d & 511;
+    unsigned code = d & (VD_RAY_CUTOUT - 1);
     if (code >= VD_SLOPE_RAIL && code < VD_DOUBLE_CHEST)
         return cast_slope(eye, r, h, code - VD_SLOPE_RAIL, end);
     return cast_special(w, eye, r, h, d, end);
@@ -961,7 +962,7 @@ int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, st
     int32_t x = eye[0] >> 12, y = (eye[1] >> 12) - w->yb, z = eye[2] >> 12;
     int sx = r->d[0] > 0 ? 1 : -1, sy = r->d[1] > 0 ? 1 : -1, sz = r->d[2] > 0 ? 1 : -1;
 #ifdef VOX_DETAIL
-    unsigned cutout = (glass_mask & VW_RENDER_CUTOUT) << 6;
+    unsigned cutout = glass_mask & VW_RENDER_CUTOUT ? VD_RAY_CUTOUT : 0;
     if ((uint32_t)y < VW_H && (uint32_t)(x - w->ox) < VW_W && (uint32_t)(z - w->oz) < VW_W) {
         unsigned detail = vw_detail_at(w, x, y + w->yb, z);
         unsigned cls = vw_get(w, x, y + w->yb, z);

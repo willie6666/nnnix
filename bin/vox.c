@@ -118,6 +118,19 @@ struct item { uint8_t hi, lo, n, damage_hi, damage_lo; };
 enum { PLAY, PACK, TYPE };
 enum { TABLE = 1, FURNACE, BOX };        /* the window open: a workbench, a furnace, a chest or another box */
 static struct {
+#ifdef VOX_DETAIL
+    /* On Thumb-1, the hot menu fields fit small immediate offsets when
+     * placed before the slot and chat buffers. This is private RAM only:
+     * the layout never goes on the wire or into a saved file. */
+    uint16_t prop[4];                    /* a furnace's: fire left, fire in all, cooked, to cook */
+    uint8_t kind, size, top;             /* the window's: its own slots, the first row shown */
+    uint8_t mode, page, selected, cursor, hp, food, seg, pending, face, len, blocked, window, bar;
+    uint16_t action, reject;
+    int32_t block[3];
+    uint32_t notice, dug, need;          /* mining since, and how long it takes (~0: not known yet) */
+    char line[3][32], edit[64];
+    struct item slot[55];      /* 46..54: 3x3 workbench; 46..48: a furnace's input, fuel and result */
+#else
     struct item slot[55];      /* 46..54: 3x3 workbench; 46..48: a furnace's input, fuel and result */
     char line[3][32], edit[64];
     uint32_t notice, dug, need;          /* mining since, and how long it takes (~0: not known yet) */
@@ -126,6 +139,7 @@ static struct {
     uint8_t mode, page, selected, cursor, hp, food, seg, pending, face, len, blocked, window, bar;
     uint8_t kind, size, top;             /* the window's: its own slots, the first row shown */
     uint16_t prop[4];                    /* a furnace's: fire left, fire in all, cooked, to cook */
+#endif
 } ui;
 
 /* The view in four shades: screen pages 1-6 as 64 columns of two pixels,

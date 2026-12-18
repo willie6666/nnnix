@@ -83,12 +83,12 @@ unsigned vw_detail_at(const struct vw *w, int32_t x, int32_t y, int32_t z)
  * limit. One catalogue decodes vanilla state and normalizes atlas keys. */
 #define TURNS(X) \
     X(VD_VINE_FACES, 106, 15, 0) \
-    X(VD_POST_SIGN, 63, 15, 1) X(VD_POST_BANNER, 176, 15, 1) \
-    X(VD_PISTON_HEAD, 34, 7, 2) X(VD_PISTON_OUT, 33, 7, 3) X(VD_STICKY_OUT, 29, 7, 3) \
+    X(VD_POST_SIGN, 63, 15, 0) X(VD_POST_BANNER, 176, 15, 0) \
+    X(VD_PISTON_HEAD, 34, 7, 0) X(VD_PISTON_OUT, 33, 15, 8) X(VD_STICKY_OUT, 29, 15, 8) \
     X(VD_COCOA_FACE, 127, 3, 0) X(VD_HOOK_FACE, 131, 3, 0) \
-    X(VD_SKULL_FACE, 144, 7, 4) X(VD_HOPPER_FACE, 154, 7, 4)
+    X(VD_SKULL_FACE, 144, 7, 2) X(VD_HOPPER_FACE, 154, 7, 2)
 static const uint8_t turns[][4] = {
-#define TURN(start, id, mask, mode) { start - VD_VINE_FACES, VD_ID_##id - VD_EXTRA, mask, mode },
+#define TURN(start, id, mask, offset) { start - VD_VINE_FACES, VD_ID_##id - VD_EXTRA, mask, offset },
     TURNS(TURN)
 #undef TURN
     { VD_EXTRA_END - VD_VINE_FACES, 0, 0, 0 }
@@ -186,10 +186,8 @@ unsigned vw_detail_code(unsigned word)
             }
             for (unsigned i = 0; i + 1 < sizeof turns / sizeof turns[0]; ++i) {
                 if (turns[i][1] != d - VD_EXTRA) continue;
-                unsigned m = meta & turns[i][2], mode = turns[i][3];
-                if (mode == 1) m = ((m + 1) >> 1) & 7;
-                if (mode == 3 && !(meta & 8)) break;
-                if (mode == 4) m -= 2;
+                unsigned m = (meta & turns[i][2]) - turns[i][3];
+                if (i == 1 || i == 2) m = ((m + 1) >> 1) & 7;
                 if (m < (unsigned)turns[i + 1][0] - turns[i][0])
                     return VD_VINE_FACES + turns[i][0] + m;
                 break;

@@ -18,10 +18,11 @@ def capture(output):
     asset.write_bytes(build(version=2))
     env = {**os.environ, 'NNNIX_SIM_ROOT': str(output)}
     oblique = {'player_x': 10.2, 'player_z': 8.6, 'yaw': 42}
+    under = {'player_x': 10.2, 'player_z': 12.3, 'yaw': 137, 'pitch': -21}
     cases = (
-        ('vine-south', [(8, 5, 10, (106 << 4) | 1)], oblique),
+        ('vine-north', [(8, 5, 10, (106 << 4) | 4)], oblique),
         ('vine-east', [(8, 5, 10, (106 << 4) | 8)], oblique),
-        ('vine-corner', [(8, 5, 10, (106 << 4) | 9)], oblique),
+        ('vine-corner', [(8, 5, 10, (106 << 4) | 12)], oblique),
         ('sign-horizontal', [(8, 5, 10, 63 << 4)], {}),
         ('sign-diagonal', [(8, 5, 10, (63 << 4) | 2)], {}),
         ('sign-side', [(8, 5, 10, (63 << 4) | 4)], {}),
@@ -31,23 +32,25 @@ def capture(output):
         ('piston-up', [(8, 5, 10, (34 << 4) | 1)], oblique),
         ('piston-north', [(8, 5, 10, (34 << 4) | 2)], oblique),
         ('piston-east', [(8, 5, 10, (34 << 4) | 5)], oblique),
-        ('hopper-down', [(8, 5, 10, 154 << 4)], oblique),
-        ('hopper-south', [(8, 5, 10, (154 << 4) | 3)], oblique),
-        ('hopper-east', [(8, 5, 10, (154 << 4) | 5)], oblique),
+        ('hopper-down', [(8, 6, 10, 154 << 4)], under),
+        ('hopper-south', [(8, 6, 10, (154 << 4) | 3)], under),
+        ('hopper-east', [(8, 6, 10, (154 << 4) | 5)], under),
     )
+    times = tuple(range(900, 981, 7))
+    actions = ' '.join(f'{at}:shot' for at in times) + ' 1030:esc'
     for name, cells, view in cases:
         folder = output / name
         folder.mkdir(exist_ok=True)
-        run(folder, scene(cells, **view), '913:shot 924:shot 935:shot 1000:esc', env=env)
-        for at in (913, 924, 935):
+        run(folder, scene(cells, **view), actions, env=env)
+        for at in times:
             # P1 files are the simulated LCD output, not regenerated models.
             data = (folder / f'{at:06}.pbm').read_bytes()
             assert data.startswith(b'P1\n128 64\n'), name
-    return cases
+    return len(cases) * len(times)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
     args = parser.parse_args()
-    print(f'Captured {3 * len(capture(args.output))} LCD frames in {args.output}')
+    print(f'Captured {capture(args.output)} LCD frames in {args.output}')

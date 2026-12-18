@@ -708,13 +708,11 @@ __attribute__((noinline)) static void tick(unsigned held)
 #endif
 }
 
-/* The block under the crosshair, within reach (1); voxmob can also hit its cow (2). */
+/* The block under the crosshair, within reach. Voxmob records actionable
+ * cow focus from this same ray so the HUD agrees with the click. */
 static int aim(struct vw_hit *h
 #ifdef VOX_DETAIL
                , unsigned *cursor
-#endif
-#ifdef VOX_MOB
-               , unsigned attacking
 #endif
 )
 {
@@ -726,9 +724,8 @@ static int aim(struct vw_hit *h
 #ifdef VOX_DETAIL
 #ifdef VOX_MOB
     int block = vw_cast(&world, eye, &r, h);
-    if (attacking && vp.cow_key && vw_cow_frame(vp.cow_pos, eye) &&
-        vw_cow_shade(&r, block && h->t < (3 << 12) ? h->t : (3 << 12)))
-        return 2;
+    if (vr_cow && vw_cow_shade(&r, block && h->t < (3 << 12) ? h->t : (3 << 12)))
+        vr_cow = VR_COW_AIM;
     if (!block) return 0;
 #else
     if (!vw_cast(&world, eye, &r, h)) return 0;
@@ -804,7 +801,15 @@ __attribute__((noinline)) static void use(unsigned pressed, unsigned held, uint3
 {
     struct vw_hit h;
     if (ui.dug && (!(held & DIG) || ui.page || !ui.hp || ui.mode == 1)) dig(1);
+#ifdef VOX_MOB
+    unsigned acting = ((pressed | held) & DIG) | (pressed & PLACE);
+    if (!(acting | vr_cow)) return;
+    unsigned cursor = 0x080808;
+    int target = aim(&h, pressed & PLACE ? &cursor : 0);
+    if (!acting) return;
+#else
     if (!(((pressed | held) & DIG) || (pressed & PLACE))) return;
+#endif
 #ifdef VOX_DETAIL
     if ((pressed & PLACE) && hand()->n && use_in_air(item_id(hand()))) {
 #else
@@ -818,13 +823,12 @@ __attribute__((noinline)) static void use(unsigned pressed, unsigned held, uint3
         return;
     }
 #ifdef VOX_DETAIL
-    unsigned cursor = 0x080808;
 #ifdef VOX_MOB
-    int target = aim(&h, pressed & PLACE ? &cursor : 0, (pressed | held) & DIG);
-    if (target == 2) {
+    if (vr_cow == VR_COW_AIM && ((pressed | held) & DIG)) {
         if (ui.dug) dig(1);
-        if (pressed & DIG) {
+        if ((pressed & DIG) && !me.end) {
             send_move();               /* This click may also turn the camera. */
+            if (me.end) return;         /* Never attack from an unsent pose. */
             begin(0x02);               /* Protocol 47 Use Entity */
             put_varint(vp.cow_key - 1u);
             put(1);                    /* Attack; no hit coordinates */
@@ -834,6 +838,7 @@ __attribute__((noinline)) static void use(unsigned pressed, unsigned held, uint3
     }
     if (!target) { if (ui.dug) dig(1); return; }
 #else
+    unsigned cursor = 0x080808;
     if (!aim(&h, pressed & PLACE ? &cursor : 0)) { if (ui.dug) dig(1); return; }
 #endif
 #else
@@ -1283,7 +1288,7 @@ static void hud(void)
     clear_page();
     nn_snprintf(s, sizeof s, hand()->n ? "%s %u" : "%s", label(hand(), id), (unsigned)hand()->n);
 #ifdef VOX_MOB
-    vox_text(1, vr_cow_focus ? "Cow" : s);
+    vox_text(1, vr_cow == VR_COW_AIM ? "Cow" : s);
 #else
     vox_text(1, s);
 #endif
@@ -1485,20 +1490,21 @@ static void play(void)
             screen();
             continue;
         }
+#ifdef VOX_MOB
+        int32_t eye[3] = { me.pos[0], me.pos[1] + EYE, me.pos[2] };
+        vr_cow = (uint8_t)(!ui.page && ui.hp &&
+            vw_cow_frame(vp.cow_key ? vp.cow_pos : 0, eye));
+        use(pressed, held, now);
+#else
         use(pressed, held, now);
         int32_t eye[3] = { me.pos[0], me.pos[1] + EYE, me.pos[2] };
+#endif
         uint32_t t0 = sys_uptime();
         vr_frame = (uint8_t)(now >> 9);                 /* the water moves two texels a second */
         /* The text pages: pump() draws them, each phase. A menu or the
          * death screen takes them all; playing, the top line and the belt,
          * and pages 5-6 while a chat line is new. */
         unsigned text = ui.page || !ui.hp ? 0xffu : (int32_t)(ui.notice - now) > 0 ? 0xe1u : 0x81u;
-#ifdef VOX_MOB
-        vr_cow_near = (uint8_t)vw_cow_frame(vp.cow_key ? vp.cow_pos : 0, eye);
-        /* Keep the previous frame's center hit until its replacement is drawn:
-         * pump() refreshes HUD phases even between the render columns. */
-        if (!vr_cow_near || text == 0xff) vr_cow_focus = 0;
-#endif
         gray.title = 0;
         gray.ui = (uint8_t)text;
         gray.pages &= (uint8_t)~text;

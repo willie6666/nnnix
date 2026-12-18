@@ -16,12 +16,13 @@ from test_vox_detail_sim import first_target, scene
 
 # Deliberately not a single-byte entity ID.
 COW = 0x40a1
+COW_Z = 11.90625  # just within reach of the default camera
 W, H = 128, 64
 TIMES = tuple(range(940, 1040, 8))
 STEPS = ' '.join(f'{ms}:shot' for ms in TIMES) + ' 1100:esc'
 
 
-def spawn(eid=COW, kind=92, x=8.5, y=5, z=12):
+def spawn(eid=COW, kind=92, x=8.5, y=5, z=COW_Z):
     # Spawn Mob (1.8): 1/32-block absolute coordinates, orientation, velocity,
     # and DataWatcher sentinel. Metadata is not needed for an adult.
     return packet(0x0f, varint(eid) + pack('>BiiiBBBhhhB', kind, int(x * 32),
@@ -35,7 +36,7 @@ def relative(eid, dx, look=False):
 
 
 def teleport(eid, x):
-    return packet(0x18, varint(eid) + pack('>iiiBBB', int(x * 32), 5 * 32, 12 * 32, 0, 0, 1))
+    return packet(0x18, varint(eid) + pack('>iiiBBB', int(x * 32), 5 * 32, int(COW_Z * 32), 0, 0, 1))
 
 
 def destroy(*ids):
@@ -61,6 +62,27 @@ def label_matches(frame, label):
         for y in range(5) for i, c in enumerate(label) for x in range(4))
 
 
+def phase_balanced_gray(frames):
+    # Blank dark-gray HUD columns encode the phase. Sample each phase
+    # equally, rather than letting host timing bias two identical views
+    # differently. A per-phase majority rejects a page caught mid-refresh.
+    header = (harness.ROOT / 'sdk/include/nngray4.h').read_text()
+    section = header.split('nngray4_phase_masks[', 1)[1].split('};', 1)[0]
+    masks = [int(x, 16) for x in re.findall(r'0x[0-9a-f]+', section)]
+    assert len(masks) == 48
+    offsets = [y*W+x for y in range(7) for x in range(32, 40)]
+    groups = {
+        bytes(48 + ((masks[p*16+8+(i % W & 7)] >> (i//W)) & 1) for i in offsets): []
+        for p in range(3)
+    }
+    for frame in frames:
+        groups[bytes(frame[i] for i in offsets)].append(frame)
+    assert all(groups.values()), 'missing grayscale phase'
+    voted = [bytes(sum(v == 49 for v in px) * 2 > len(group) for px in zip(*group))
+             for group in groups.values()]
+    return bytes(255 - 85*sum(px) for px in zip(*voted))
+
+
 def png(path, gray):
     def chunk(tag, data):
         return pack('>I', len(data)) + tag + data + pack('>I', zlib.crc32(tag + data))
@@ -81,28 +103,35 @@ def attack_tests(root):
     front = position_word(8, 5, 10)
     far = position_word(*back[:3])
 
-    def case(name, data, steps, hits=(), dig=None):
+    def case(name, data, steps, hits=(), dig=None, focused=None):
         folder = root / name
         folder.mkdir()
+        if focused is not None: steps = '720:shot ' + steps
         frames = harness.run(folder, data, steps + ' 1600:esc', executable='sim_voxmob',
                              env={**os.environ, 'NNNIX_SIM_ROOT': str(folder)})
         assert [f for f in frames if f[:1] == b'\x02'] == list(hits), (name, frames)
         assert first_target(frames) == dig, (name, frames)
+        if focused is not None:
+            assert label_matches(read_frame(folder / '000720.pbm'), 'Cow' if focused else 'Empty'), name
         for i, frame in enumerate(frames):
             if frame[:1] == b'\x02':
                 assert frames[i-1][:1] == b'\x06', (name, 'attack without current pose')
         return frames
 
-    case('attack_tap', land + close, tap, (attack,))
+    case('attack_tap', land + close, tap, (attack,), focused=True)
+    # The previous LCD sample pointed slightly away from the exact center.
+    # On opposite edges it mislabelled both a miss (dig) and an actual hit.
+    case('attack_edge_miss', land + spawn(x=8.03125, z=11), tap, dig=far, focused=False)
+    case('attack_edge_hit', land + spawn(x=8.9375, z=11), tap, (attack,), focused=True)
     case('attack_hold', land + close, hold, (attack,))
     case('attack_twice', land + close, hold + ' 1300:mouse', (attack, attack))
     case('attack_key', land + close, '760:+equal 1100:-equal', (attack,))
     case('attack_pad', land + close, '760:+pad3 1100:-pad3', (attack,))
     case('attack_miss', land + spawn(x=10.5, z=11), hold, dig=far)
     case('attack_too_far', scene([(8, 5, 13, 16)]) + spawn(z=12), hold,
-         dig=position_word(8, 5, 13))
+         dig=position_word(8, 5, 13), focused=False)
     case('attack_wall', scene([back, (8, 5, 10, 16)]) + close, hold, dig=front)
-    case('attack_glass', scene([back, (8, 5, 10, 20 << 4)]) + close, hold, dig=front)
+    case('attack_glass', scene([back, (8, 5, 10, 20 << 4)]) + close, hold, dig=front, focused=False)
     case('attack_destroyed', (land + close, destroy(COW)), hold, dig=far)
     case('attack_moved', (land + close, relative(COW, 64)), hold, dig=far)
     new_id = COW + 123
@@ -115,7 +144,7 @@ def attack_tests(root):
     case('attack_chat_no_leak', land + close, '600:t ' + tap + ' 1000:esc')
     frames = case('attack_right_click', land + close, '760:mouse2')
     assert any(f.startswith(b'\x08' + far) for f in frames), frames
-    print('voxmob: 16 attack cases verified over protocol-47 loopback')
+    print('voxmob: 18 attack cases verified over protocol-47 loopback')
 
 
 def main(root, gallery=None):
@@ -136,8 +165,7 @@ def main(root, gallery=None):
         label = 'Cow' if expected else 'Empty'
         assert all(label_matches(f, label) for f in phases), (name, 'incorrect HUD', label,
                [ms for ms, f in zip(TIMES, phases) if not label_matches(f, label)])
-        gray = bytes(255 - round(255 * sum(v == 49 for v in px) / len(phases))
-                     for px in zip(*phases))
+        gray = phase_balanced_gray(phases)
         if gallery:
             png(gallery / (name + '.png'), gray)
         return gray
@@ -187,8 +215,8 @@ def main(root, gallery=None):
     # A real mouse move should acquire the same HUD label, with feet at y=4.
     ground_scene = scene([(6, y, 14, 16) for y in (4, 5, 6)] +
                          [(11, 4, 13, 17 << 4), (11, 5, 13, 18 << 4)])
-    take('ground_level', ground_scene + spawn(y=4), False)
-    take('ground_aimed', ground_scene + spawn(y=4), True, '600:dy=24 ')
+    take('ground_level', ground_scene + spawn(y=4, z=11.5), False)
+    take('ground_aimed', ground_scene + spawn(y=4, z=11.5), True, '600:dy=24 ')
     respawn = packet(7, pack('>iBB', 0, 0, 0) + string('flat'))
     # Re-send the server's authoritative player position/chunk after Respawn,
     # but NOT Join Game, so only the respawn handler can clear the stale cow.

@@ -37,7 +37,9 @@ void vr_column(int x);
 /* Moves the water's texture across (a texel each step). */
 extern uint8_t vr_frame;
 #ifdef VOX_MOB
-extern uint8_t vr_cow_focus, vr_cow_near;
+/* 0 = outside the draw window, 1 = nearby, 2 = actionable center hit. */
+enum { VR_COW_AIM = 2 };
+extern uint8_t vr_cow;
 #endif
 #ifdef VOX_DETAIL
 #include "vox_material.h"

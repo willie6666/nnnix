@@ -630,7 +630,21 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
             }
             return c;
         }
-        if (a == FD_SOCK) return send(sock, (const void *)b, (size_t)c, 0) == c ? c : SYS_EIO;
+        if (a == FD_SOCK) {
+#ifdef VOX_MOB
+            /* Fail the selected outgoing position+look write before it reaches
+             * the socket. Later writes can succeed, like a transient failure. */
+            const uint8_t *wire = (const uint8_t *)b;
+            if (c == 35 && wire[0] == 34 && wire[1] == 6) {
+                static unsigned poses;
+                const char *fault = getenv("NNNIX_SIM_VOX_FAIL_POSE_WRITE");
+                ++poses;
+                if (fault && poses == strtoul(fault, NULL, 10))
+                    return SYS_EIO;
+            }
+#endif
+            return send(sock, (const void *)b, (size_t)c, 0) == c ? c : SYS_EIO;
+        }
         if (a == FD_TONE && tone) {
             if (c % 4) return SYS_EINVAL;
             for (intptr_t i = 0; i < c; i += 4) {

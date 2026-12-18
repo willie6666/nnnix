@@ -40,7 +40,8 @@ def join(step=False):
     return stream
 
 
-def run(folder, data, steps, block=3 << 4, ack=False, setup=None, env=None, executable="sim_vox"):
+def run(folder, data, steps, block=3 << 4, ack=False, setup=None, env=None, executable="sim_vox",
+        *, expected_rc=0):
     with socket.socket() as server:
         server.bind(('127.0.0.1', 0))
         server.settimeout(5)
@@ -78,7 +79,7 @@ def run(folder, data, steps, block=3 << 4, ack=False, setup=None, env=None, exec
                         if ack and frame[:1] == b'\x0e':
                             conn.sendall(packet(0x32, frame[1:2] + frame[5:7] + b'\x01'))
             output = proc.communicate(timeout=3)[0]
-            assert proc.returncode == 0, output
+            assert proc.returncode == expected_rc, output
         finally:
             if proc.poll() is None:
                 proc.kill()

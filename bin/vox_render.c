@@ -325,8 +325,7 @@ void vr_look(unsigned yaw, int32_t pitch, int32_t d[3])
  * system call there on top of the renderer's frame would not fit its 1 KB
  * stack. */
 #ifdef VOX_MOB
-uint8_t vr_cow_focus, vr_cow_near;
-static uint8_t center_page;
+uint8_t vr_cow;
 #endif
 static struct {
     const struct vw *w;
@@ -344,9 +343,6 @@ void vr_start(uint8_t lo[64], uint8_t hi[64], int page, const struct vw *w, cons
      * a height c v + s; u is 90 degrees across, v about 53 down. */
     int32_t s = vr_sin((unsigned)pitch), c = vr_sin((unsigned)pitch + 16384u);
     vr_forward(yaw, &pg.fx, &pg.fz);
-#ifdef VOX_MOB
-    center_page = page == 4;
-#endif
     pg.s = s;
     pg.w = w;
     pg.eye = eye;
@@ -389,8 +385,7 @@ void vr_column(int x)
         unsigned glass_mask = VW_RENDER_CUTOUT | 4u | (checker ? 3u : (unsigned)x & 1u);
 #ifdef VOX_MOB
         int terrain = vw_cast_render(pg.w, pg.eye, &r, &h, glass_mask);
-        unsigned cow = vr_cow_near ? vw_cow_shade(&r, terrain ? h.t : r.tmax) : 0;
-        if (center_page && x == 32 && !y) vr_cow_focus = (uint8_t)cow;
+        unsigned cow = vr_cow ? vw_cow_shade(&r, terrain ? h.t : r.tmax) : 0;
         if (!terrain && !cow) continue;
 #else
         if (!vw_cast_render(pg.w, pg.eye, &r, &h, glass_mask)) continue;

@@ -286,15 +286,16 @@ Relative moves, move/look, teleport and batched despawn are streamed from
 the server; a join, respawn or new connection clears the slot.
 
 The box appears only when its center is within 12 blocks of the eye on
-each axis. An opaque wall hides it. When the crosshair pixel can see it,
-the HUD shows `Cow` in place of the hand label, even outside melee reach.
-The box uses the existing terrain ray and its hit distance; there is no
-frame-sized depth buffer or per-ray I/O.
+each axis. An opaque wall hides it. The HUD shows `Cow` in place of the
+hand label only when the exact center ray has a valid melee target.
+The box uses the existing terrain rays and their hit distances; there is
+no frame-sized depth buffer or per-ray I/O.
 
 Aim at the cow and left-click, press board key `3`, or press `=` on a USB
 keyboard. A tap sends one Protocol 47 Use Entity (Attack) request,
 with the current position and look sent first, if the center ray hits the
 cow's box within three blocks and before any selectable terrain.
+If the position and look write fails, the client does not send the attack.
 Transparent glass can show the cow but still blocks the attack. Holding
 the button does not auto-attack or mine a block behind an in-range cow;
 when the cow is not the target, mining and placing work as before.

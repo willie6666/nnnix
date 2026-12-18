@@ -20,8 +20,8 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import nnupdate  # noqa: E402
 
 
-def nxe(payload=b'\0\0\0\0'):
-    head = struct.pack('<IHHIIIIHHII', 0x3145584e, 3, 2, len(payload), 0, 0, 1, 0, 0, 0,
+def nxe(payload=b'\0\0\0\0', *, telnet=False):
+    head = struct.pack('<IHHIIIIHHII', 0x3154584e if telnet else 0x3145584e, 3, 2, len(payload), 0, 0, 1, 0, 0, 0,
                        zlib.crc32(payload))
     return head + struct.pack('<I', zlib.crc32(head)) + payload
 
@@ -291,6 +291,21 @@ class Update(unittest.TestCase):
             self.assertEqual(self.run_cli(self.image, '--bin', self.bins), 1)
             update.assert_not_called()
             self.assertIn('/bin/nsh: readback differs', self.log.getvalue())
+
+    def test_standard_update_checks_telnet_before_reboot(self):
+        self.image.write_bytes(IMAGE + b'/bin/telnetio\0')
+        with self.target(), patch.object(nnupdate, 'update') as update:
+            self.assertEqual(self.run_cli(self.image), 1, self.log.getvalue())
+            self.assertIn('valid telnetio.nxe', self.log.getvalue())
+            update.assert_not_called()
+            self.board.path('/bin/telnetio').write_bytes(nxe())
+            self.assertEqual(self.run_cli(self.image), 1)
+            update.assert_not_called()
+            (self.bins / 'telnetio.nxe').write_bytes(nxe(telnet=True))
+            self.assertEqual(self.run_cli(self.image, '--bin', self.bins), 0, self.log.getvalue())
+            self.assertEqual(self.board.path('/bin/telnetio').read_bytes(), nxe(telnet=True))
+            self.assertIn('/bin/telnetio', self.board.gets)
+            update.assert_called_once()
 
     def test_combined_order_and_no_implicit_help_install(self):
         (self.bins / 'date.nxe').write_bytes(nxe())

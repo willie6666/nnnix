@@ -50,9 +50,9 @@ static int read_at(struct file_at *f, uint32_t pos, void *buf, uint32_t n)
     return e;
 }
 
-static int header_ok(const struct nxe_header *h)
+static int header_ok(const struct nxe_header *h, uint32_t magic)
 {
-    return h->magic == NXE_MAGIC && h->version == NXE_VERSION && h->lib_version <= NN_LIB_VERSION &&
+    return h->magic == magic && (magic == NXE_MAGIC || !(h->data | h->bss | h->stack)) && h->version == NXE_VERSION && h->lib_version <= NN_LIB_VERSION &&
            h->text && !(h->text % 4) && h->text <= TEXT_MAX && !(h->data % 4) && !(h->bss % 4) &&
            h->data <= DATA_MAX && h->bss <= DATA_MAX - h->data && h->entry < h->text && (h->entry & 1u) &&
            h->text_relocs <= h->text / 4u && h->data_relocs <= h->data / 4u &&
@@ -170,16 +170,16 @@ static const uint8_t *text_in_aprom(struct file_at *f, const struct nxe_header *
 
 int exec_is_program_code(uint32_t pc)
 {
-    return (pc >= xip_base() && pc < 0x20000u) || (pc >= 0x20000000u && pc < 0x20004000u);
+    return (pc >= xip_base() && pc < 0x20000u && !xip_kernel_code(pc)) || (pc >= 0x20000000u && pc < 0x20004000u);
 }
 
-int exec_load(const char *path, struct exec_image *out)
+static int load_image(const char *path, struct exec_image *out, uint32_t magic)
 {
     struct file_at f = { vfs_open(path, O_RDONLY), 0 };
     if (f.fd < 0) return f.fd;
     struct nxe_header h;
     int e = read_at(&f, 0, &h, sizeof h);
-    if (!e && !header_ok(&h)) e = SYS_ENOEXEC;
+    if (!e && !header_ok(&h, magic)) e = SYS_ENOEXEC;
     /* Require an exact envelope before allocating or opening a cache slot. */
     if (!e && vfs_lseek(f.fd, 0, SEEK_END) != (int)(sizeof h + h.text + 4u * h.text_relocs + h.data + 4u * h.data_relocs))
         e = SYS_ENOEXEC;
@@ -196,6 +196,8 @@ int exec_load(const char *path, struct exec_image *out)
         return SYS_ENOMEM;
     }
     const uint8_t *text = text_in_aprom(&f, &h, (uint8_t *)(block + 1), &e);
+    if (!e && !text && magic == NXE_TELNET_MAGIC)
+        e = xip_blocked() ? EXEC_XIP_BUSY : SYS_ENOMEM; /* never run a native callback from RAM */
     if (!e && !text && kmem_grow(block, bytes + h.text)) {
         /* Preserve the RAM fallback even if the first allocation sat before
          * an occupied block. Free it before requesting a larger one. */
@@ -205,7 +207,8 @@ int exec_load(const char *path, struct exec_image *out)
     }
     uint8_t *sb = block ? (uint8_t *)(block + 1) : 0;                   /* 8-byte aligned, like the block */
     if (!e) {
-        *block = (struct loaded_image){ .slot = text ? (uint32_t)(uintptr_t)text - XIP_HEADER : 0 };
+        *block = (struct loaded_image){ .slot = text ? (uint32_t)(uintptr_t)text - XIP_HEADER : 0,
+                                        .kernel_text = magic == NXE_TELNET_MAGIC ? h.text : 0 };
         if (!text) {
             text = sb + ram;
             e = load_text(&f, &h, (uint32_t)(uintptr_t)text, sb + ram);
@@ -221,6 +224,9 @@ int exec_load(const char *path, struct exec_image *out)
                                 h.stack ? h.stack : DEFAULT_STACK };
     return 0;
 }
+
+int exec_load(const char *path, struct exec_image *out) { return load_image(path, out, NXE_MAGIC); }
+int exec_load_telnet(const char *path, struct exec_image *out) { return load_image(path, out, NXE_TELNET_MAGIC); }
 
 int exec_start(struct exec_image *image, const struct nn_exec *req, struct task **paused)
 {

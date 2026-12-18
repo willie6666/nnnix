@@ -57,6 +57,7 @@ struct nn_lib {
  * reads data on every run, text only when no APROM slot has it), so the entry,
  * sizes and relocation counts are checked each time. */
 #define NXE_MAGIC   0x3145584eu      /* "NXE1" */
+#define NXE_TELNET_MAGIC 0x3154584eu /* "NXT1": private stateless Telnet transport */
 #define NXE_VERSION 3u
 #define NXE_RELOC_DATA 1u            /* in a data relocation: the word points into data or bss */
 struct nxe_header {

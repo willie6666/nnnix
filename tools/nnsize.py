@@ -30,7 +30,7 @@ def main():
         if path.stem == 'lcd':          # retired; an old build artifact may remain
             continue
         try:
-            text, ram, stack = validate_nxe(path.read_bytes())
+            text, ram, stack = validate_nxe(path.read_bytes(), telnet=path.stem == "telnetio")
         except (ValueError, OSError) as exc:
             parser.error(f'{path}: {exc}')
         metrics[path.stem] = text, ram, stack

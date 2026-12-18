@@ -67,6 +67,9 @@ build/compact/kernel/main.o: build/.version
 # (menu keys and pages, device switches, shell built-ins); not on hot paths.
 NO_JUMP_TABLES = kernel/menu.o fs/devfs.o user/shtest.o user/shprintf.o user/shflow.o
 $(NO_JUMP_TABLES:%=build/%) $(NO_JUMP_TABLES:%=build/compact/%): CFLAGS += -fno-jump-tables
+# Recover aligned APROM pages without dropping Standard features.
+$(addprefix build/compact/,kernel/tty.o kernel/ledit.o lib/fmt.o): CFLAGS += -fno-jump-tables
+$(addprefix build/compact/,fs/usbfs.o lib/fmt.o): CFLAGS += -fno-inline-functions
 build/compact/third_party/littlefs/lfs.o: CFLAGS += -w
 $(COMPACT_LTO): build/compact/%.o: %.c build/.arm-config build/compact/.diag $(BUILD_RULES)
 	@mkdir -p $(@D)
@@ -170,8 +173,21 @@ PROG_CONFIG := $(call nnnix_quote,$(CLANG)) $(call nnnix_quote,$(PROG_CFLAGS)) $
 build/.prog-config: FORCE
 	$(call nnnix_stamp,$(PROG_CONFIG),$(call nnnix_tool,$(CLANG)); $(call nnnix_tool,ld.lld))
 
-programs: $(PROGRAMS:%=build/bin/%.nxe)
+programs: $(PROGRAMS:%=build/bin/%.nxe) build/bin/telnetio.nxe
 	@rm -f build/bin/tail.nxe  # retired generated artifact; never touch the board
+# Private, stateless Telnet transport. Callback code is called from native
+# TTYs without an r9 switch, so this image must have no writable globals.
+build/bin/telnetio.nxe: build/bin/telnetio.elf tools/mknxe.py $(BUILD_RULES)
+	$(PYTHON) tools/mknxe.py --telnet $< $@
+build/bin/telnetio.elf: build/prog/telnet_io.o build/prog/telnet_wire.o sdk/nxe.ld $(BUILD_RULES)
+	@mkdir -p $(@D)
+	$(CLANG) $(PROG_CFLAGS) $(PROG_LDFLAGS) $(filter %.o,$^) -o $@
+build/prog/telnet_io.o: net/telnet_io.c $(BUILD_RULES) build/.prog-config
+	@mkdir -p $(@D)
+	$(CLANG) $(PROG_CFLAGS) -Oz -fno-ropi -DNNNIX_TELNET_NXE -MMD -MP -c $< -o $@
+build/prog/telnet_wire.o: net/telnet.c $(BUILD_RULES) build/.prog-config
+	@mkdir -p $(@D)
+	$(CLANG) $(PROG_CFLAGS) -Oz -fno-ropi -MMD -MP -c $< -o $@
 # Link the same UI helpers with an on-demand framebuffer. Concurrent
 # caller/child programs only need a framebuffer while they own the LCD.
 build/bin/play.elf build/bin/slide.elf build/bin/picker.elf build/bin/edit.elf: build/prog/slide_game.o
@@ -288,7 +304,7 @@ fonts:
 test: build/nnnix.bin programs sdk
 	sudo $(PYTHON) tools/nntest.py --flash build/nnnix.bin
 
-HOST_TESTS = build/host/test_lib build/host/test_aeabi build/host/test_input build/host/test_kmem build/host/test_task build/host/test_launch build/host/test_tty build/host/test_telnetd build/host/test_pipe build/host/test_tty_io build/host/test_console build/host/test_shparse build/host/test_http \
+HOST_TESTS = build/host/test_lib build/host/test_aeabi build/host/test_input build/host/test_kmem build/host/test_task build/host/test_launch build/host/test_tty build/host/test_telnetd build/host/test_telnet_lifecycle build/host/test_pipe build/host/test_tty_io build/host/test_console build/host/test_shparse build/host/test_http \
              build/host/test_time build/host/test_ed build/host/test_rootfs build/host/test_usbfs build/host/test_boot build/host/test_nnv build/host/test_xip build/host/test_scrollback \
              build/host/test_url build/host/test_spi build/host/test_ch376 build/host/test_w5500 build/host/test_inputev build/host/test_audio build/host/test_socket build/host/test_dns build/host/test_dhcp build/host/test_wget build/host/test_remote build/host/test_netcmd build/host/test_shprintf build/host/test_modules
 HOST_TESTS += build/host/test_net build/host/test_vfs_path build/host/test_vfs_mutation build/host/test_stdio
@@ -420,9 +436,12 @@ build/host/test_launch: tests/host/test_launch.c kernel/launch.c
 build/host/test_tty: tests/host/test_tty.c kernel/ledit.c net/telnet.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
-build/host/test_telnetd: tests/host/test_telnetd.c net/telnetd.c net/telnet.c
+build/host/test_telnetd: tests/host/test_telnetd.c net/telnet_io.c net/telnet.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined -fno-sanitize-recover=undefined $< net/telnet.c -o $@
+build/host/test_telnet_lifecycle: tests/host/test_telnet_lifecycle.c net/telnetd.c net/telnet_io.h
+	@mkdir -p $(dir $@)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -DNNNIX_COMPACT -fsanitize=undefined -fno-sanitize-recover=undefined $< -o $@
 build/host/test_pipe: tests/host/test_pipe.c fs/pipe.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined -fno-sanitize-recover=undefined $< -o $@

@@ -98,6 +98,7 @@ int xip_write(uint32_t addr, const uint32_t *p, uint32_t n)
 int xip_commit(uint32_t addr, uint32_t size, uint32_t crc)
 { CHECK(cold_aprom == 1 && addr == 0x1c020 && size == 4 && crc == fixture.h.text_crc); return 0; }
 void xip_register(struct loaded_image *p) { CHECK(locked && allocated && (p->slot == (cold_aprom ? 0x1c000u : 0u))); }
+int xip_kernel_code(uint32_t pc) { (void)pc; return 0; }
 void xip_release(struct loaded_image *p) { kfree(p); }
 int spawn_child(const struct nn_spawn *r, struct loaded_image *p, struct task **paused)
 {
@@ -217,5 +218,23 @@ int main(void)
     off = ~0u;
     rel.text_crc = ~lfs_crc(lfs_crc(~0u, relocation_text, sizeof relocation_text), &off, 4);
     CHECK_EQ_INT(load_text(&file, &rel, 0, 0), SYS_ENOEXEC);
+    relocation_case = 0;
+    blocked = 0;
+    fixture.h.magic = NXE_TELNET_MAGIC;
+    fixture.h.data_crc = ~lfs_crc(~0u, &fixture.h, offsetof(struct nxe_header, data_crc));
+    CHECK_EQ_INT(exec_load(req.path, &image), SYS_ENOEXEC);
+    CHECK_EQ_INT(exec_load_telnet(req.path, &image), SYS_ENOEXEC); /* bss not allowed */
+    fixture.h.bss = 0;
+    fixture.h.stack = 0;
+    fixture.h.data_crc = ~lfs_crc(~0u, &fixture.h, offsetof(struct nxe_header, data_crc));
+    cold_aprom = 0;
+    CHECK_EQ_INT(exec_load_telnet(req.path, &image), SYS_ENOMEM); /* never fall back to RAM */
+    CHECK(!allocated && !locked);
+    cold_aprom = 1;
+    CHECK_EQ_INT(exec_load_telnet(req.path, &image), 0);
+    CHECK_EQ_INT(image.block->kernel_text, fixture.h.text);
+    xip_release(image.block);
+    CHECK(!allocated && !locked);
+
     return check_summary("test_exec");
 }

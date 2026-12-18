@@ -136,9 +136,11 @@ int main(void)
 
     /* In use: never dropped. With c and d running, 12 pages after f (4-15)
      * would cover them: the room goes past them, over e. */
-    struct loaded_image ic = { .slot = c - XIP_HEADER }, id = { .slot = d - XIP_HEADER };
+    struct loaded_image ic = { .slot = c - XIP_HEADER }, id = { .slot = d - XIP_HEADER, .kernel_text = 6000 };
     xip_register(&ic);
     xip_register(&id);
+    CHECK(!xip_kernel_code(c) && !xip_kernel_code(d - 1));
+    CHECK(xip_kernel_code(d) && xip_kernel_code(d + 5999) && !xip_kernel_code(d + 6000));
     uint32_t g = install(6000, 0x9999, 700);
     CHECK_EQ_INT(g, e);
     CHECK(!xip_find(0xeeee, 6000));
@@ -155,6 +157,7 @@ int main(void)
     CHECK_EQ_INT(found, 2);
     xip_release(&ic);
     xip_release(&id);
+    CHECK(!xip_kernel_code(d));
     uint32_t h = install(14000, 0x7777, 800);    /* now it can */
     CHECK_EQ_INT(h, 0x1c000 + XIP_HEADER);
     CHECK(intact(h, 14000, 800));

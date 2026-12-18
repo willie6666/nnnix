@@ -40,7 +40,7 @@ def measure(build, size, nm):
         text, ram, stack = validate_nxe(program.read_bytes(), native=name if name in NATIVE_IMAGES else None)
         result[f'{name} XIP slot'] = (text + 32 + 511) & ~511
         result[f'{name} static SRAM'] = ram
-        result[f'{name} stack reservation'] = stack
+        result[f'{name} NXE stack field' if name in NATIVE_IMAGES else f'{name} stack reservation'] = stack
     return result
 
 

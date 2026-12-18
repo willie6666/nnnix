@@ -55,6 +55,8 @@ def main():
         if group in args.require_group and needed > room:
             parser.error(f'{group} needs {needed - room} more bytes of XIP')
     print('XIP capacity only; runtime RAM and device ownership also limit concurrency.')
+    if NATIVE_IMAGES.keys() & slots.keys():
+        print('Native service images show their NXE stack field, not the firmware worker stack.')
     for entry in args.require_edge:
         name, limit = entry.split(',')
         if name not in slots or slots[name] > int(limit) or slots[name] > room:

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Resident listener; Standard streams the request handler from littlefs. */
+/* Standard schedules a loadable listener; Diagnostic retains a resident one. */
 #include "http_transfer.h"
 #include "net.h"
 #include "../fs/vfs.h"
@@ -73,8 +73,7 @@ static int admission(int action)
 
 static const struct http_daemon_api api = {
     { &jiffies, net_recv, net_send, nn_snprintf, vfs_stat, vfs_open, vfs_lseek,
-      vfs_read, vfs_write, vfs_close, vfs_rename, vfs_fileguard, vfs_mutate,
-      rootfs_http_tag, rootfs_http_owned, rootfs_http_untag },
+      vfs_read, vfs_write, vfs_close, vfs_http_begin, vfs_http_end, vfs_http_reap },
     listener_poll, admission, net_close, close_listener, task_sleep, kmalloc, kfree
 };
 

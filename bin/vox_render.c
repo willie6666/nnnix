@@ -377,7 +377,7 @@ void vr_column(int x)
         /* Spatial stipple, independent of the LCD's grayscale phases.
          * In each 2x2 ray group, keep one ray on clear glass and two on
          * tinted glass. The other rays continue to the background. */
-        unsigned glass_mask = 4u | (checker ? 3u : (unsigned)x & 1u);
+        unsigned glass_mask = VW_RENDER_CUTOUT | 4u | (checker ? 3u : (unsigned)x & 1u);
         if (!vw_cast_render(pg.w, pg.eye, &r, &h, glass_mask)) continue;
 #else
         if (!vw_cast(pg.w, pg.eye, &r, &h)) continue;

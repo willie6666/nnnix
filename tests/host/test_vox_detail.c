@@ -450,6 +450,49 @@ static void test_oriented_models(void)
     }
 }
 
+static void test_cutout(void)
+{
+    struct vw_ray r = { .d = {0, 0, 4096}, .tmax = 5 << 12 };
+    struct vw_hit h;
+    for (unsigned k = 0; k < 3; ++k) r.inv[k] = vw_inv(r.d[k]);
+    /* Every texel samples the model at a different world-space ray. */
+    static const unsigned rows[][8] = {
+        {0x42, 0xff, 0x42, 0x42, 0x42, 0xff, 0x42, 0x42},
+        {0x7c, 0xfe, 0xbf, 0x7d, 0x35, 0x6d, 0x29, 0x18},
+    };
+    for (unsigned b = 0; b < 2; ++b) {
+        reset();
+        blocks(0, 5, 0, b ? (106 << 4) | 4 : (65 << 4) | 2);
+        blocks(0, 5, 1, 16);
+        for (unsigned y = 0; y < 8; ++y)
+            for (unsigned x = 0; x < 8; ++x) {
+                const int32_t eye[] = {(int32_t)x * 512 + 256,
+                    5 * 4096 + (7 - (int32_t)y) * 512 + 256, -2048};
+                assert(vw_cast(&w, eye, &r, &h) && h.b[2] == 0); /* aiming ignores the cutout */
+                assert(vw_cast_render(&w, eye, &r, &h, VW_RENDER_CUTOUT));
+                assert(h.b[2] == !(rows[b][y] & (1u << x)));
+            }
+    }
+    /* A hole on the first face must not hide a farther, solid vine face
+     * in the same voxel. */
+    reset();
+    blocks(0, 5, 0, (106 << 4) | 6);
+    const int32_t eye[] = {2240, 5 * 4096 + 768, -2048};
+    r.d[0] = -2048;
+    r.inv[0] = vw_inv(r.d[0]);
+    assert(vw_cast(&w, eye, &r, &h) && h.axis == 2);
+    assert(vw_cast_render(&w, eye, &r, &h, VW_RENDER_CUTOUT) && h.axis == 0 && h.b[2] == 0);
+
+    /* A wall sign still occludes its background at the same coordinates. */
+    reset();
+    blocks(0, 5, 0, (68 << 4) | 2);
+    blocks(0, 5, 1, 16);
+    const int32_t straight[] = {256, 5 * 4096 + 1792, -2048};
+    r.d[0] = 0;
+    r.inv[0] = vw_inv(0);
+    assert(vw_cast_render(&w, straight, &r, &h, VW_RENDER_CUTOUT) && h.b[2] == 0);
+}
+
 int main(void)
 {
     compact_reciprocals();
@@ -538,6 +581,7 @@ int main(void)
     test_model_override();
     test_extra_models();
     test_oriented_models();
+    test_cutout();
     puts("test_vox_detail: connected models, rail slopes, glass and circuit components passed");
     return 0;
 }

@@ -118,6 +118,31 @@ def orientation_targets(folder):
         assert actual == expected, (block, facing, actual)
 
 
+def cutout_backdrop(folder):
+    """Change only the wall behind the thin model and sample its LCD interior."""
+    asset = folder / 'usr/share/vox/terrain.vxt'
+    asset.parent.mkdir(parents=True, exist_ok=True)
+    env = {**os.environ, 'NNNIX_SIM_ROOT': str(folder)}
+    times = range(910, 1011, 10)
+    shots = ' '.join(f'{at}:shot' for at in times)
+    actions = shots + ' 1060:+equal 1170:-equal 1240:esc'
+    backdrop = [(x, y, 11, 16) for x in range(5, 12) for y in range(4, 9)]
+    for word in ((106 << 4) | 4, (65 << 4) | 2, (68 << 4) | 2):
+        cells = [(8, y, 10, word) for y in (4, 5, 6)]
+        counts = []
+        for shade in (0, 255):
+            atlas = bytearray(b'VXT2' + bytes([255]) * 65536)
+            atlas[4 + 16 * 16:4 + 17 * 16] = bytes([shade]) * 16
+            asset.write_bytes(atlas)
+            assert first_target(run(folder, scene(cells + backdrop), actions, env=env)) == position_word(8, 5, 10)
+            counts.append(sum(row[59:70].count(b'1') for at in times
+                              for row in (folder / f'{at:06}.pbm').read_bytes().splitlines()[2:][29:38]))
+        if word >> 4 == 68:  # an opaque sign cannot reveal the changed wall
+            assert counts[1] - counts[0] < 30, (word, counts)
+        else:
+            assert counts[1] > counts[0] + 32, (word, counts)
+
+
 def hinges_and_panes(folder):
     """Checks door/gate state changes and both pane connection directions."""
     near, far = position_word(8, 5, 10), position_word(8, 5, 12)
@@ -425,6 +450,7 @@ if __name__ == '__main__':
         fence_target_and_collision(folder)
         cobble_wall(folder)
         orientation_targets(folder)
+        cutout_backdrop(folder)
         hinges_and_panes(folder)
         gate_packets_and_walk(folder)
         item_use_packets(folder)

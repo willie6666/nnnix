@@ -116,7 +116,8 @@ unsigned vw_step_word(unsigned word);
 int32_t vw_inv(int32_t d);
 int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h);
 #ifdef VOX_DETAIL
-/* Glass mask: 1 skips clear glass, 2 skips stained glass, 4 skips barriers. Aiming uses vw_cast. */
+/* Render flags: 1 skips clear glass, 2 skips stained glass, 4 skips barriers. Aiming uses vw_cast. */
+#define VW_RENDER_CUTOUT 8u  /* skip empty vine/ladder pixels, not used for aiming */
 int vw_cast_render(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h, unsigned glass_mask);
 #endif
 

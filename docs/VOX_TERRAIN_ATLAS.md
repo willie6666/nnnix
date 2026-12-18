@@ -205,6 +205,21 @@ make build/host/sim_voxdetail
 python3 tests/host/vox_orientation_gallery.py /tmp/vox-gallery
 ```
 
+### Cutout foliage and ladders
+
+Near vine faces and ladders use fixed, native 8×8 binary coverage masks.
+A ray continues through empty texels to another vine face or a background
+block; occupied texels retain the normal texture and lighting. The mask
+does not depend on gray values or on a VXT tile being loaded. Custom packs
+can replace color tiles but cannot replace these two built-in masks.
+Holes do not change aiming, selection or climbing. Signs remain opaque,
+and glass keeps its existing checkerboard transparency. The ordinary Vox
+client and far terrain are unchanged.
+
+Use `tests/host/vox_cutout_gallery.py` with the host simulator to photograph
+a striped wall behind the vine, ladder and sign. `--checkout` can select a
+prebuilt baseline simulator for side-by-side comparison.
+
 The experimental client uses a separate disposable column cache at
 `/home/.vox-detail`. It backfills the detail window in small reads outside
 ray traversal; drawing and turning do not read one tile or block at a

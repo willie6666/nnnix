@@ -862,10 +862,34 @@ static int cast_box(const int32_t eye[3], const struct vw_ray *r, struct vw_hit 
     return 1;
 }
 
+/* These binary stencils don't depend on which grayscale tile is cached.
+ * Ladder rails are columns 1 and 6, with two full rungs. Vines have a
+ * leaf cluster and trailing stems. Low bit is the first texture column. */
+static const uint8_t ladder_cut[8] = { 0x42, 0xff, 0x42, 0x42, 0x42, 0xff, 0x42, 0x42 };
+static const uint8_t vine_cut[8] = { 0x7c, 0xfe, 0xbf, 0x7d, 0x35, 0x6d, 0x29, 0x18 };
+
+static int cutout_solid(const uint8_t *mask, const struct vw_box *box, const int32_t eye[3],
+                        const struct vw_ray *r, int32_t t)
+{
+    /* Project onto the broad face even if the ray hit a thin side edge.
+     * The ceiling strip uses X/Z rather than horizontal/Y coordinates. */
+    unsigned x = box->hi[0] - box->lo[0] <= 2 ? 2 : 0;
+    unsigned y = box->hi[1] - box->lo[1] == 1 ? 2 : 1;
+    unsigned col = ((uint32_t)eye[x] + ((uint32_t)t * r->d[x] >> 12)) >> 9 & 7;
+    unsigned row = (((uint32_t)eye[y] + ((uint32_t)t * r->d[y] >> 12)) >> 9 & 7) ^ (y == 1 ? 7 : 0);
+    return mask[row] >> col & 1;
+}
+
 __attribute__((noinline))
 static int cast_special(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h,
                         unsigned d, uint32_t end)
 {
+    const uint8_t *mask = 0;
+    if (d & 512) {
+        d &= 511;
+        if (vw_is_ladder(d)) mask = ladder_cut;
+        else if (d >= VD_VINE_FACES && d < VD_POST_SIGN) mask = vine_cut;
+    }
     unsigned state = vw_special_state(w, h->b[0], h->b[1], h->b[2], d);
     struct vw_hit trial = *h, best;
     struct vw_box box;
@@ -874,6 +898,7 @@ static int cast_special(const struct vw *w, const int32_t eye[3], const struct v
         if (box.hi[0] <= box.lo[0]) continue;
         trial = *h;
         if (cast_box(eye, r, &trial, box.lo, box.hi, end)) {
+            if (mask && !cutout_solid(mask, &box, eye, r, trial.t)) continue;
             if (trial.t == h->t) { *h = trial; return 1; }
             best = trial;
             end = (uint32_t)trial.t;
@@ -907,8 +932,9 @@ static int cast_slope(const int32_t eye[3], const struct vw_ray *r, struct vw_hi
 static int cast_detail(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h,
                        unsigned d, uint32_t end)
 {
-    if (d >= VD_SLOPE_RAIL && d < VD_DOUBLE_CHEST)
-        return cast_slope(eye, r, h, d - VD_SLOPE_RAIL, end);
+    unsigned code = d & 511;
+    if (code >= VD_SLOPE_RAIL && code < VD_DOUBLE_CHEST)
+        return cast_slope(eye, r, h, code - VD_SLOPE_RAIL, end);
     return cast_special(w, eye, r, h, d, end);
 }
 
@@ -935,6 +961,7 @@ int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, st
     int32_t x = eye[0] >> 12, y = (eye[1] >> 12) - w->yb, z = eye[2] >> 12;
     int sx = r->d[0] > 0 ? 1 : -1, sy = r->d[1] > 0 ? 1 : -1, sz = r->d[2] > 0 ? 1 : -1;
 #ifdef VOX_DETAIL
+    unsigned cutout = (glass_mask & VW_RENDER_CUTOUT) << 6;
     if ((uint32_t)y < VW_H && (uint32_t)(x - w->ox) < VW_W && (uint32_t)(z - w->oz) < VW_W) {
         unsigned detail = vw_detail_at(w, x, y + w->yb, z);
         unsigned cls = vw_get(w, x, y + w->yb, z);
@@ -942,7 +969,7 @@ int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, st
             uint32_t end = tx < ty ? tx : ty;
             if (tz < end) end = tz;
             *h = (struct vw_hit){ { x, y + w->yb, z }, 0, 1, (uint8_t)(cls ? cls : VW_LIGHT), (int8_t)sy };
-            if (cast_detail(w, eye, r, h, detail, end)) return 1;
+            if (cast_detail(w, eye, r, h, detail | cutout, end)) return 1;
         }
     }
 #endif
@@ -986,7 +1013,7 @@ int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, st
         if (vw_is_shape(shape)) {
             uint32_t end = tx < ty ? tx : ty;
             if (tz < end) end = tz;
-            if (!cast_detail(w, eye, r, h, shape, end)) continue;
+            if (!cast_detail(w, eye, r, h, shape | cutout, end)) continue;
         }
 #endif
         return 1;

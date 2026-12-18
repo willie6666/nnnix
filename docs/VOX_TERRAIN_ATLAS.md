@@ -180,22 +180,26 @@ The new mappings were cross-checked with the blockstates and models in
 [Mojang's Java 1.8.9 client archive](https://launcher.mojang.com/v1/objects/3870888a6c3d349d3771a3e9d16c9bf5e076b908/client.jar).
 
 - Vines draw the enabled wall faces together, with a separate ceiling
-  face if the cached block above is known to be opaque. A zero face mask
-  with no known support above is not drawn.
+  face if the cached block above meets the 1.8.9 solid-material, full-cube
+  rule. Glowstone and leaves can support this face; glass cannot. A zero
+  face mask with no known support above is not drawn.
 - Ladder, wall sign and wall banner keep the four mounts. Standing signs
   and banners quantize 16 values to eight facings, using stepped strips
   for the diagonals. Blank front/back share a silhouette: no text or
   banner patterns are decoded.
 - Piston heads face up, down, north, south, west or east with a plate and
-  shaft. Extended piston bases trim the front visually but keep their
-  full collision cube. The moving placeholder and sticky-head face detail
+  shaft. The shaft is visible and collides, but only the plate is used
+  for targeting. Extended piston bases trim the front visually but keep
+  their full collision cube. The moving placeholder and sticky-head face detail
   remain out of scope. Closed pistons still use a representative tile.
 - Cocoa and tripwire hooks rotate onto their intended edge; skulls
   distinguish wall and floor mounts; hoppers rotate the side spout or
   show the bottom outlet. Species, cocoa growth, skull skins and tripwire
   wire connections are not decoded here.
 - Anvil long axis agrees with the legacy facing; diode pins turn around
-  on opposite facings. Tile/geometry still approximate fine details.
+  on opposite facings and the top texture follows them. Cauldrons have a
+  floor and four retaining walls; brewing stands have a low platform
+  with a taller center collision column. Fine details are still simplified.
 
 Still separate work: bed head/foot and chest fronts, flat rail axis and
 curves, end portal frame eye/top orientation, open gate leaves and

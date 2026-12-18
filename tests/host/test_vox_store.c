@@ -4,12 +4,18 @@
 #include "../../bin/vox_store.h"
 #include "../../lib/sys.h"
 
+#ifdef VOX_DETAIL
+#define DIR "/home/.vox-detail/"
+#define TEST_FILE_SIZE (3u + 3u * 16u * 352u)
+#else
 #define DIR "/home/.vox-v2/"
-static struct file { uint8_t bytes[1026]; unsigned size, at; int present; } files[66];
+#define TEST_FILE_SIZE 1026u
+#endif
+static struct file { uint8_t bytes[TEST_FILE_SIZE]; unsigned size, at; int present; } files[66];
 #define IN 64
 #define OUT 65
 static int fail_read, fail_rename, low_space;
-static unsigned rename_calls;
+static unsigned rename_calls, free_blocks = 300;
 
 static int path_id(const char *path)
 {
@@ -27,7 +33,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     switch (n) {
     case SYS_MKDIR: return 0;
     case SYS_STATFS:
-        *(struct nn_statfs *)b = (struct nn_statfs){ 4096, 480, low_space ? 8 : 300 };
+        *(struct nn_statfs *)b = (struct nn_statfs){ 4096, 480, low_space ? 8 : free_blocks };
         return 0;
     case SYS_OPEN: {
         int i = path_id((const char *)a);
@@ -92,6 +98,82 @@ static void receive(struct vw *w, uint8_t *buf, int cx, int cz, unsigned count)
         vs_flush(w, buf);
     }
 }
+
+#ifdef VOX_DETAIL
+static unsigned mixed_word(unsigned i)
+{
+    static const unsigned types[] = {60u << 4, 1u << 4, 8u << 4, 0};
+    unsigned x = i & 15, z = i >> 4 & 15, y = i >> 8 & 15;
+    return types[(x + x / 4 + 3 * z + y) & 3];
+}
+
+static void mixed_column(struct vw *w, uint8_t buf[128], unsigned mask)
+{
+    uint8_t words[128];
+    unsigned cells = (mask == 5 ? 2 : 3) * 4096u;
+    vs_column(0, 0, mask, 1);
+    vs_flush(w, buf);
+    /* Leave a partial group and 58 staged bytes (header + five groups),
+     * then feed the maximum 64 words. Pauses emulate the receive loop. */
+    for (unsigned i = 0; i < cells;) {
+        unsigned count = i == 0 ? 47 : i == 111 ? 1 : 64;
+        if (count > cells - i) count = cells - i;
+        for (unsigned j = 0; j < count; ++j) {
+            unsigned word = mixed_word(i + j);
+            words[2 * j] = (uint8_t)word;
+            words[2 * j + 1] = (uint8_t)(word >> 8);
+        }
+        vs_blocks(0, 0, words, count);
+        vs_flush(w, buf);
+        i += count;
+    }
+}
+
+static void check_detail_format(void)
+{
+    struct vw w;
+    uint8_t buf[128];
+    vw_reset(&w, 8, 38, 8);                 /* section 2, after a gap in the mask */
+    vs_init();
+    mixed_column(&w, buf, 5);
+    CHECK(files[0].present);
+    CHECK_EQ_INT(files[0].size, 3 + 2 * 16 * 352);
+    CHECK_EQ_INT(files[0].bytes[2], 3);
+    CHECK(vs_load(&w, VW_ALL, buf, 0, 0));
+    for (unsigned z = 0; z < 16; ++z)
+        for (unsigned x = 0; x < 16; ++x)
+            CHECK_EQ_INT(vw_get(&w, x, 38, z), vw_class(mixed_word(6 * 256 + 16 * z + x)));
+    unsigned farmland = vw_detail_code(60u << 4);
+    CHECK(farmland > 255);
+    vs_detail_recenter();
+    for (unsigned i = 0; i < 32; ++i) vs_detail_pull(&w, buf);
+    for (int32_t y = w.dy; y < w.dy + 8; ++y)
+        for (int32_t z = w.dz; z < w.dz + 8; ++z)
+            for (int32_t x = w.dx; x < w.dx + 8; ++x)
+                CHECK_EQ_INT(vw_detail_at(&w, x, y, z),
+                             vw_detail_code(mixed_word((unsigned)((y & 15) * 256 + z * 16 + x))));
+
+    /* A retired format or damaged detail read cannot resurrect a tile. */
+    files[0].bytes[2] = 2;
+    CHECK(!vs_load(&w, VW_ALL, buf, 0, 0));
+    vs_detail_recenter();
+    vs_detail_pull(&w, buf);
+    for (int32_t y = w.dy; y < w.dy + 8; ++y)
+        for (int32_t z = w.dz; z < w.dz + 8; ++z)
+            for (int32_t x = w.dx; x < w.dx + 8; ++x)
+                CHECK_EQ_INT(vw_detail_at(&w, x, y, z), 0);
+
+    /* Three enhanced sections need four extra physical blocks, not three.
+     * Below that budget, the same column still feeds the complete coarse cache. */
+    free_blocks = 291;                       /* reserve 288 + three free blocks */
+    vs_init();
+    mixed_column(&w, buf, 7);
+    CHECK(files[0].present);
+    CHECK_EQ_INT(files[0].size, 3 + 3 * 16 * 64);
+    CHECK_EQ_INT(files[0].bytes[2], 0);
+    CHECK(vs_load(&w, VW_ALL, buf, 0, 0));
+}
+#endif
 
 int main(void)
 {
@@ -171,11 +253,18 @@ int main(void)
     stored = 0;
     for (unsigned i = 0; i < IN; ++i) stored += files[i].present;
     CHECK_EQ_INT(stored, 0);
+#ifdef VOX_DETAIL
+    check_detail_format();
+#endif
     low_space = 1;
     vs_init();
     unsigned before = rename_calls;
     receive(&w, buf, 4, 0, 4096);
     CHECK_EQ_INT(rename_calls, before);
     CHECK(!vs_load(&w, VW_ALL, buf, 4, 0));
+#ifdef VOX_DETAIL
+    return check_summary("test_vox_detail_store");
+#else
     return check_summary("test_vox_store");
+#endif
 }

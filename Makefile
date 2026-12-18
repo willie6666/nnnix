@@ -329,7 +329,7 @@ HOST_TESTS += build/host/test_lcd build/host/test_lcdmode build/host/test_rtc
 HOST_TESTS += build/host/test_lcdphase build/host/test_graysync build/host/test_grayshow
 HOST_TESTS += build/host/test_grayfreq build/host/test_menu build/host/test_play
 HOST_TESTS += build/host/test_textinput build/host/test_rescue
-HOST_TESTS += build/host/test_vox_proto build/host/test_vox_world build/host/test_vox_store build/host/test_vox_detail
+HOST_TESTS += build/host/test_vox_proto build/host/test_vox_world build/host/test_vox_store build/host/test_vox_detail_store build/host/test_vox_detail
 HOST_TESTS += build/host/test_sync build/host/test_fwupdate build/host/test_httpd build/host/test_httpd_overlay
 HOST_TESTS += build/host/test_exec build/host/test_console_gray build/host/test_ed_save build/host/test_spiflash
 
@@ -366,6 +366,10 @@ build/host/test_vox_detail: tests/host/test_vox_detail.c bin/vox_world.c bin/vox
 build/host/test_vox_store: tests/host/test_vox_store.c bin/vox_store.c bin/vox_world.c lib/fmt.c
 	@mkdir -p build/host
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined,address -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
+build/host/test_vox_detail_store: tests/host/test_vox_store.c bin/vox_store.c bin/vox_world.c bin/vox_render.c lib/fmt.c bin/vox_models.inc
+	@mkdir -p $(dir $@)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -DVOX_DETAIL -fsanitize=undefined,address -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
+
 build/host/test_vox_proto: tests/host/test_vox_proto.c bin/vox_proto.c bin/vox_proto.h | host-vox-fixtures
 	@mkdir -p build/host
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined,address -fno-sanitize-recover=undefined $< -o $@

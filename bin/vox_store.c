@@ -7,13 +7,19 @@
 #ifdef VOX_DETAIL
 #define DIR "/home/.vox-detail"
 #define HEAD 3
-#define ENH_LAYER 320u                     /* groups: four coarse cells, then four detail bytes */
-#define ENH_FORMAT 2u                      /* distinct from the old 4-bit detail payload */
+/* Each 8-cell group has two packed coarse bytes, eight low detail bytes,
+ * then one byte for bit 8 of each cell. A four-row strip is 88 bytes. */
+#define ENH_GROUP 11u
+#define ENH_STRIP (8u * ENH_GROUP)
+#define ENH_LAYER (4u * ENH_STRIP)
+#define ENH_SCRATCH (128u - ENH_STRIP)
+#define ENH_FORMAT 3u
+_Static_assert(VD_DETAIL_END <= 512, "detail code exceeds its on-flash width");
 #define BAD_DETAIL 128u
 /* 49 full coarse columns need roughly 980 KiB with 4 KiB blocks.
  * This leaves room for staging and metadata, but isn't a reservation. */
 #define DETAIL_RESERVE (1152u * 1024u)
-#define DETAIL_LIMIT 120u                  /* 4 KiB additional per enhanced section: <= 480 KiB */
+#define DETAIL_LIMIT 120u                  /* additional 4 KiB blocks: <= 480 KiB */
 #else
 #define DIR "/home/.vox-v2"
 #define HEAD 2
@@ -33,13 +39,19 @@ static struct {
     int fd;                              /* the column being written, or -1 */
     int32_t cx, cz;                      /* the column coming (active) */
     uint32_t left;                       /* its blocks still to come */
-    uint8_t active, pending, lost, moved, off, n, acc, nacc;
+    uint8_t active, pending, lost, moved, off, n;
+#ifdef VOX_DETAIL
+    uint16_t acc;
+    uint8_t nacc;
+#else
+    uint8_t acc, nacc;
+#endif
     uint16_t dirty;                      /* the window's columns changed since loaded (its column mask) */
     uint16_t key[SLOTS];                 /* KEPT | coordinates, GONE set, or 0; this connection and dimension */
 #ifdef VOX_DETAIL
-    uint8_t out[144];                     /* 64-byte flush threshold + 80-byte max feed */
-    uint8_t de_sections[SLOTS], de_plan, de_stale, de_cursor, de_limit;
-    uint8_t de_acc[4];
+    uint8_t out[LAYER + ENH_STRIP];        /* 64-byte flush threshold + 8 groups in a 128-byte receive */
+    uint8_t de_blocks[SLOTS], de_plan, de_stale, de_cursor, de_limit;
+    uint8_t de_acc[8], de_hi;
     uint16_t de_used;
 #else
     uint8_t out[LAYER + 16];
@@ -121,8 +133,12 @@ void vs_column(int32_t cx, int32_t cz, unsigned mask, int ground)
     st.acc = st.nacc = 0;
 #ifdef VOX_DETAIL
     unsigned n = stored_sections(mask);
-    st.de_plan = st.de_used + n <= st.de_limit ? (uint8_t)n : 0;
-    st.de_stale = 0;
+    /* Charge whole additional flash blocks, not only the byte difference.
+     * For 1–16 sections this bounds ceil((5632*n+3)/4064) -
+     * ceil((1024*n+3)/4096), allowing 32 bytes/block for littlefs pointers. */
+    unsigned blocks = n + (n + 1u) / 4u;
+    st.de_plan = st.de_used + blocks <= st.de_limit ? (uint8_t)blocks : 0;
+    st.de_stale = st.de_hi = 0;
     st.out[2] = st.de_plan ? ENH_FORMAT : 0;
 #endif
 }
@@ -132,20 +148,27 @@ void vs_blocks(int32_t cx, int32_t cz, const uint8_t *le, unsigned count)
     if (!st.active || cx != st.cx || cz != st.cz) return;
     for (; count && st.left; --count, le += 2, --st.left) {
         unsigned word = (unsigned)le[0] | (unsigned)le[1] << 8;
-        st.acc = (uint8_t)(st.acc | vw_class(word) << st.nacc * 2);
 #ifdef VOX_DETAIL
-        if (st.de_plan) st.de_acc[st.nacc] = (uint8_t)vw_detail_code(word);
-#endif
-        if (++st.nacc < 4) continue;
-#ifdef VOX_DETAIL
-        if ((unsigned)st.n + (st.de_plan ? 5u : 1u) > sizeof st.out) st.lost = 1;
+        st.acc = (uint16_t)(st.acc | vw_class(word) << st.nacc * 2);
+        if (st.de_plan) {
+            unsigned code = vw_detail_code(word);
+            st.de_acc[st.nacc] = (uint8_t)code;
+            st.de_hi |= (uint8_t)((code >> 8) << st.nacc);
+        }
+        if (++st.nacc < (st.de_plan ? 8u : 4u)) continue;
+        if ((unsigned)st.n + (st.de_plan ? ENH_GROUP : 1u) > sizeof st.out) st.lost = 1;
         else {
-            st.out[st.n++] = st.acc;
+            st.out[st.n++] = (uint8_t)st.acc;
             if (st.de_plan) {
-                for (unsigned i = 0; i < 4; ++i) st.out[st.n++] = st.de_acc[i];
+                st.out[st.n++] = (uint8_t)(st.acc >> 8);
+                for (unsigned i = 0; i < 8; ++i) st.out[st.n++] = st.de_acc[i];
+                st.out[st.n++] = st.de_hi;
             }
         }
+        st.de_hi = 0;
 #else
+        st.acc = (uint8_t)(st.acc | vw_class(word) << st.nacc * 2);
+        if (++st.nacc < 4) continue;
         if (st.n < sizeof st.out) st.out[st.n++] = st.acc;
         else st.lost = 1;
 #endif
@@ -175,25 +198,32 @@ __attribute__((noinline)) static unsigned read_column(int fd, uint8_t *buf)
 static int read_layer(int fd, uint8_t *buf, unsigned enhanced)
 {
     if (!enhanced) return sys_read(fd, buf, LAYER) == LAYER;
+    uint8_t tail[8];
     for (unsigned j = 0; j < LAYER; j += 16) {
-        /* After three batches buf[0:48] is live. In the last batch,
-         * forward compaction reads each source before it is overwritten. */
-        if (sys_read(fd, buf + 48, 80) != 80) return 0;
-        for (unsigned i = 0; i < 16; ++i) buf[j + i] = buf[48 + 5 * i];
+        if (j == 48) memcpy(tail, buf + ENH_SCRATCH, sizeof tail);
+        if (sys_read(fd, buf + ENH_SCRATCH, ENH_STRIP) != ENH_STRIP) return 0;
+        /* For the last strip only, [40,48) held live coarse bytes.
+         * Within a strip forward compaction consumes sources before overlap. */
+        for (unsigned i = 0; i < 8; ++i) {
+            unsigned src = ENH_SCRATCH + ENH_GROUP * i;
+            buf[j + 2 * i] = buf[src];
+            buf[j + 2 * i + 1] = buf[src + 1];
+        }
     }
+    memcpy(buf + ENH_SCRATCH, tail, sizeof tail);
     return 1;
 }
 
 static void drop_detail(unsigned i)
 {
-    st.de_used -= st.de_sections[i] & 31u;
-    st.de_sections[i] = 0;
+    st.de_used -= st.de_blocks[i] & 31u;
+    st.de_blocks[i] = 0;
 }
 
 void vs_detail_drop(int32_t cx, int32_t cz)
 {
     int i = cached_slot(cx, cz);
-    if (i >= 0 && st.de_sections[i]) st.de_sections[i] |= BAD_DETAIL;
+    if (i >= 0 && st.de_blocks[i]) st.de_blocks[i] |= BAD_DETAIL;
     if (st.active && st.cx == cx && st.cz == cz) st.de_stale = 1;
 }
 
@@ -211,7 +241,7 @@ void vs_detail_pull(struct vw *w, uint8_t *buf)
         int32_t y = w->dy + (int32_t)(((q >> 2) + 1) & 7u);
         if ((uint32_t)y >= 256 || cx * 16 >= w->dx + 8 || cz * 16 >= w->dz + 8) continue;
         int i = cached_slot(cx, cz);
-        if (i < 0 || !st.de_sections[i] || (st.de_sections[i] & BAD_DETAIL)) continue;
+        if (i < 0 || !st.de_blocks[i] || (st.de_blocks[i] & BAD_DETAIL)) continue;
         int fd = sys_open(name((unsigned)i), O_RDONLY);
         if (fd < 0) {
             if (fd != SYS_EMFILE && fd != SYS_ENOMEM) {
@@ -230,13 +260,15 @@ void vs_detail_pull(struct vw *w, uint8_t *buf)
             for (unsigned b = 0; b < 16 && ok; b += 4) {
                 int32_t z = cz * 16 + (int32_t)b;
                 if (z + 4 <= w->dz || z >= w->dz + 8) continue;
-                int pos = off + (int)b * 20;
-                ok = sys_lseek(fd, pos, SEEK_SET) == pos && sys_read(fd, buf, 80) == 80;
+                int pos = off + (int)(b * (ENH_STRIP / 4u));
+                ok = sys_lseek(fd, pos, SEEK_SET) == pos && sys_read(fd, buf, ENH_STRIP) == ENH_STRIP;
                 if (!ok) break;
-                for (unsigned j = 0; j < 16; ++j)
-                    for (unsigned k = 0; k < 4; ++k)
-                        vw_detail_store(w, cx * 16 + (int32_t)((j & 3) * 4 + k), y,
-                                        z + (int32_t)(j >> 2), buf[5 * j + 1 + k]);
+                for (unsigned j = 0; j < 8; ++j) {
+                    const uint8_t *p = buf + ENH_GROUP * j;
+                    for (unsigned k = 0; k < 8; ++k)
+                        vw_detail_store(w, cx * 16 + (int32_t)((j & 1) * 8 + k), y,
+                                        z + (int32_t)(j >> 1), p[2 + k] | (p[10] >> k & 1u) << 8);
+                }
             }
         }
         if (sys_close(fd)) ok = 0;
@@ -305,7 +337,7 @@ static int publish(void)
     st.key[i] = (uint16_t)key(st.cx, st.cz);
 #ifdef VOX_DETAIL
     drop_detail(i);
-    st.de_sections[i] = st.de_plan ? st.de_plan | (st.de_stale ? BAD_DETAIL : 0) : 0;
+    st.de_blocks[i] = st.de_plan ? st.de_plan | (st.de_stale ? BAD_DETAIL : 0) : 0;
     st.de_used += st.de_plan;
 #endif
     return 0;

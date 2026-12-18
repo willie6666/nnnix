@@ -77,10 +77,10 @@ def main(root, gallery=None):
     if gallery:
         gallery.mkdir(parents=True, exist_ok=True)
 
-    def take(name, data, expected):
+    def take(name, data, expected, before_shots=''):
         folder = root / name
         folder.mkdir()
-        frames = harness.run(folder, data, STEPS, executable='sim_voxmob',
+        frames = harness.run(folder, data, before_shots + STEPS, executable='sim_voxmob',
                              env={**os.environ, 'NNNIX_SIM_ROOT': str(folder)})
         assert any(f and f[0] in (4, 6) for f in frames), (name, 'not in world')
         phases = [read_frame(folder / f'{ms:06}.pbm') for ms in TIMES]
@@ -134,6 +134,12 @@ def main(root, gallery=None):
     far = late('outside_range', teleport(COW, 32), False)
     assert different(far, empty, center_roi) <= 8
     take('slot_reused', land + spawn() + destroy(COW) + spawn(COW+1), True)
+    # In an ordinary flat world, the player's eyes sit above an adult cow.
+    # A real mouse move should acquire the same HUD label, with feet at y=4.
+    ground_scene = scene([(6, y, 14, 16) for y in (4, 5, 6)] +
+                         [(11, 4, 13, 17 << 4), (11, 5, 13, 18 << 4)])
+    take('ground_level', ground_scene + spawn(y=4), False)
+    take('ground_aimed', ground_scene + spawn(y=4), True, '600:dy=24 ')
     respawn = packet(7, pack('>iBB', 0, 0, 0) + string('flat'))
     # Re-send the server's authoritative player position/chunk after Respawn,
     # but NOT Join Game, so only the respawn handler can clear the stale cow.

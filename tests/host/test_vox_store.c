@@ -183,6 +183,15 @@ static void check_detail_format(void)
     CHECK_EQ_INT(files[1].size, 3 + 16 * 64);
     CHECK_EQ_INT(files[1].bytes[2], 0);
 
+    /* A successful dirty save downgrades the enhanced entry to coarse.
+     * Its old charge must be available even if it was marked stale. */
+    vs_detail_drop(0, 0);
+    vs_dirty(&w, 8, 8);
+    vs_save(&w, buf);
+    CHECK_EQ_INT(files[0].bytes[2], 0);
+    receive(&w, buf, 0, 1, 4096);
+    CHECK_EQ_INT(files[1].bytes[2], 3);
+
     /* Three enhanced sections need four extra physical blocks, not three.
      * Below that budget, the same column still feeds the complete coarse cache. */
     free_blocks = 291;                       /* reserve 288 + three free blocks */
@@ -265,6 +274,23 @@ int main(void)
     CHECK(!vs_load(&w, VW_ALL, buf, far, 0));
     vs_flush(&w, buf);
     CHECK(!files[0].present);
+
+    /* These signed 16-bit extremes have the same two low triplets.
+     * A late unload for *either* coordinate must not remove the other. */
+    const int edge[][2] = { { -32768, 32767 }, { 32760, -1 }, { -8, -32761 }, { 0, 7 } };
+    for (unsigned k = 0; k < sizeof edge / sizeof *edge; ++k) {
+        int x = edge[k][0], z = edge[k][1];
+        vw_reset(&w, x * 16 + 8, 6, z * 16 + 8);
+        receive(&w, buf, x, z, 4096);
+        for (unsigned j = 0; j < sizeof edge / sizeof *edge; ++j) {
+            if (j == k) continue;
+            vw_reset(&w, edge[j][0] * 16 + 8, 6, edge[j][1] * 16 + 8);
+            CHECK(!vs_load(&w, VW_ALL, buf, edge[j][0], edge[j][1]));
+            vs_unload(edge[j][0], edge[j][1]);
+        }
+        vw_reset(&w, x * 16 + 8, 6, z * 16 + 8);
+        CHECK(vs_load(&w, VW_ALL, buf, x, z));
+    }
 
     /* The server's 7 by 7 view, nearest first or not: every column stays. */
     vs_reset();

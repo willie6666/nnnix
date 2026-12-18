@@ -258,3 +258,13 @@ python3 tests/host/test_vox_detail_sim.py
 The test drives the simulator with a protocol-47 world over loopback and
 checks LCD pixels, selected block coordinates, fence collision, and Flash
 backfill when moving between sections or running low on storage.
+
+### Updating the block classifier
+
+The readable protocol-47 rules are in `tools/vox_classify_rules.inc`.
+After changing those rules, shared material/shape definitions or detail codes,
+run `python3 tools/mkvoxclass.py` and commit `bin/vox_classify_table.inc`.
+The generator needs a host C compiler (`--cc`), not a Minecraft JAR. Its
+`--check` mode reproduces the table and compares all 65,536 wire words
+against the compiled board lookup on the host. Only the lookup is linked into
+`voxdetail`. There is no lookup file to install and no per-block flash I/O.

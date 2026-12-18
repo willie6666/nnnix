@@ -249,9 +249,8 @@ powered_tone:
 /* Reciprocal curvature falls as k rises. Double the knot spacing at each
  * power of two, keeping the same accuracy bound with 256 fewer table bytes.
  * q represents normalized k in Q6; all three interpolants use Q8 weights. */
-/* Keep the losslessly initialized table in NXE .data, not XIP.
- * The loader copies it from the installed file once; lookup stays O(1). */
-uint16_t vr_detail_recip[97] = {
+/* Read-only XIP lookup; no copy of the knots in scarce SRAM. */
+static const uint16_t vr_detail_recip[97] = {
     32768, 31775, 30840, 29959, 29127, 28340, 27594, 26887, 26214, 25575, 24966,
     24385, 23831, 23302, 22795, 22310, 21845, 21400, 20972, 20560, 20165, 19784,
     19418, 19065, 18725, 18396, 18079, 17772, 17476, 17190, 16913, 16644, 16384,

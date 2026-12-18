@@ -292,6 +292,16 @@ int main(void)
         CHECK(vs_load(&w, VW_ALL, buf, x, z));
     }
 
+    /* Last published (0,7) remains live. Toggle each of the thirteen
+     * stored coordinate bits on one axis at a time, preserving the slot.
+     * A missing bit would make that late unload discard our column. */
+    for (unsigned b = 3; b < 16; ++b) {
+        int delta = b == 15 ? -32768 : 1 << b;
+        vs_unload(delta, 7);
+        vs_unload(0, 7 + delta);
+        CHECK(vs_load(&w, VW_ALL, buf, 0, 7));
+    }
+
     /* The server's 7 by 7 view, nearest first or not: every column stays. */
     vs_reset();
     vs_flush(&w, buf);

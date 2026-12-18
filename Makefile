@@ -173,12 +173,12 @@ PROG_CONFIG := $(call nnnix_quote,$(CLANG)) $(call nnnix_quote,$(PROG_CFLAGS)) $
 build/.prog-config: FORCE
 	$(call nnnix_stamp,$(PROG_CONFIG),$(call nnnix_tool,$(CLANG)); $(call nnnix_tool,ld.lld))
 
-programs: $(PROGRAMS:%=build/bin/%.nxe) build/bin/telnetio.nxe
+programs: $(PROGRAMS:%=build/bin/%.nxe) build/bin/telnetio.nxe build/bin/httpio.nxe
 	@rm -f build/bin/tail.nxe  # retired generated artifact; never touch the board
 # Private, stateless Telnet transport. Callback code is called from native
 # TTYs without an r9 switch, so this image must have no writable globals.
 build/bin/telnetio.nxe: build/bin/telnetio.elf tools/mknxe.py $(BUILD_RULES)
-	$(PYTHON) tools/mknxe.py --telnet $< $@
+	$(PYTHON) tools/mknxe.py --native telnetio $< $@
 build/bin/telnetio.elf: build/prog/telnet_io.o build/prog/telnet_wire.o sdk/nxe.ld $(BUILD_RULES)
 	@mkdir -p $(@D)
 	$(CLANG) $(PROG_CFLAGS) $(PROG_LDFLAGS) $(filter %.o,$^) -o $@
@@ -188,6 +188,16 @@ build/prog/telnet_io.o: net/telnet_io.c $(BUILD_RULES) build/.prog-config
 build/prog/telnet_wire.o: net/telnet.c $(BUILD_RULES) build/.prog-config
 	@mkdir -p $(@D)
 	$(CLANG) $(PROG_CFLAGS) -Oz -fno-ropi -MMD -MP -c $< -o $@
+# The HTTP module shares the native request code with Diagnostic.
+HTTP_NXE_OBJ = $(addprefix build/prog/httpio/,net/http.o net/http_transfer.o lib/string.o lib/aeabi.o)
+build/bin/httpio.nxe: build/bin/httpio.elf tools/mknxe.py $(BUILD_RULES)
+	$(PYTHON) tools/mknxe.py --native httpio $< $@
+build/bin/httpio.elf: $(HTTP_NXE_OBJ) sdk/nxe.ld $(BUILD_RULES)
+	@mkdir -p $(@D)
+	$(CLANG) $(PROG_CFLAGS) $(PROG_LDFLAGS) $(filter %.o,$^) -o $@
+$(HTTP_NXE_OBJ): build/prog/httpio/%.o: %.c $(BUILD_RULES) build/.prog-config
+	@mkdir -p $(@D)
+	$(CLANG) $(PROG_CFLAGS) -Oz -fno-ropi -DNNNIX_HTTP_NXE -MMD -MP -c $< -o $@
 # Link the same UI helpers with an on-demand framebuffer. Concurrent
 # caller/child programs only need a framebuffer while they own the LCD.
 build/bin/play.elf build/bin/slide.elf build/bin/picker.elf build/bin/edit.elf: build/prog/slide_game.o
@@ -303,7 +313,7 @@ HOST_TESTS += build/host/test_lcdphase build/host/test_graysync build/host/test_
 HOST_TESTS += build/host/test_grayfreq build/host/test_menu build/host/test_play
 HOST_TESTS += build/host/test_textinput build/host/test_rescue
 HOST_TESTS += build/host/test_vox_proto build/host/test_vox_world build/host/test_vox_store
-HOST_TESTS += build/host/test_sync build/host/test_fwupdate build/host/test_httpd
+HOST_TESTS += build/host/test_sync build/host/test_fwupdate build/host/test_httpd build/host/test_httpd_overlay
 HOST_TESTS += build/host/test_exec build/host/test_console_gray build/host/test_ed_save build/host/test_spiflash
 
 # A real replay is opt-in: make host-test VOX_CAPTURE_DIR=build/mc.
@@ -448,9 +458,13 @@ build/host/sim_textutil: tests/host/textutil_sim.c bin/textutil.c lib/fmt.c lib/
 build/host/test_http: tests/host/test_http.c net/http.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
-build/host/test_httpd: tests/host/test_httpd.c net/http.c net/httpd.c
+build/host/test_httpd: tests/host/test_httpd.c net/http.c net/httpd.c net/http_transfer.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
+
+build/host/test_httpd_overlay: tests/host/test_httpd.c net/http.c net/httpd.c net/http_transfer.c
+	@mkdir -p $(@D)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -DNNNIX_COMPACT -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 
 build/host/test_time: tests/host/test_time.c lib/time.c
 	@mkdir -p $(dir $@)
@@ -629,3 +643,5 @@ clean:
 GENERATED_DEPS = $(OBJS:.o=.d) $(wildcard build/prog/*.d build/prog/user/*.d build/prog/lib/*.d build/boot/*.d)
 $(GENERATED_DEPS): ;
 -include $(GENERATED_DEPS)
+
+-include $(HTTP_NXE_OBJ:.o=.d)

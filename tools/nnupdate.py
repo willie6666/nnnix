@@ -27,7 +27,7 @@ import zlib
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from flash import check_image  # noqa: E402
-from mknxe import validate_nxe  # noqa: E402
+from mknxe import NATIVE_IMAGES, validate_nxe  # noqa: E402
 from nntest import Namespace, Telnet  # noqa: E402
 
 SHELL_PROMPTS = (Telnet.PROMPT, Telnet.RESCUE)
@@ -88,7 +88,7 @@ def read_programs(folder):
             raise RuntimeError(f'invalid program filename: {f.name!r}')
         data = f.read_bytes()
         try:
-            validate_nxe(data, telnet=f.stem == "telnetio")
+            validate_nxe(data, native=f.stem if f.stem in NATIVE_IMAGES else None)
         except ValueError as exc:
             raise RuntimeError(f'{f}: {exc}') from exc
         programs.append((f.stem, data))
@@ -106,10 +106,13 @@ def install_programs(ns, host, programs):
         t.close()
     for name, data in programs:
         path = f'/bin/{name}'
+        if name in NATIVE_IMAGES:
+            install_native(ns, host, path, data)
+            continue
         status = ns.call(put, host, path, data)
         if status not in (201, 204):
             raise RuntimeError(f'{path}: HTTP {status}')
-        if name in ('nsh', 'telnetio') and ns.call(get, host, path) != data:
+        if name == 'nsh' and ns.call(get, host, path) != data:
             raise RuntimeError(f'{path}: readback differs from local NXE')
     print(f'installed in /bin: {" ".join(name for name, _ in programs)}')
 
@@ -142,6 +145,33 @@ def checked(t, command):
     status, output = shell_status(t, command, timeout)
     if status:
         raise RuntimeError(f'{command}: {output or "exit " + str(status)}')
+
+
+def install_native(ns, host, path, data):
+    # Do not expose a PUT endpoint for native service code. Upload to an
+    # ordinary file, verify it, and atomically replace from a system shell.
+    stage = '/home/.service-' + secrets.token_hex(6)
+    status = ns.call(put, host, stage, data)
+    if status not in (201, 204):
+        raise RuntimeError(f'{path}: HTTP {status}')
+    t = open_shell(ns, host)
+    moved = False
+    try:
+        if ns.call(get, host, stage) != data:
+            raise RuntimeError(f'{path}: staged readback differs from local image')
+        checked(t, f'mv {stage} {path}')
+        moved = True
+        t.send('exit\r\n')
+        t.wait_closed()
+    finally:
+        if not moved:
+            try:
+                t.cmd(f'rm {stage}', timeout=FS_WRITE_TIMEOUT)
+            except TRANSFER_ERRORS:
+                pass
+        t.close()
+    if ns.call(get, host, path) != data:
+        raise RuntimeError(f'{path}: installed readback differs from local image')
 
 
 def install_topic(ns, host, t, path, data):
@@ -277,7 +307,7 @@ def update(ns, host, data):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('image', type=Path, nargs='?')
-    parser.add_argument('--bin', type=Path, metavar='DIR', help='install DIR/*.nxe in /bin (before reboot if it contains nsh.nxe or telnetio.nxe)')
+    parser.add_argument('--bin', type=Path, metavar='DIR', help='install DIR/*.nxe in /bin (before reboot if it contains boot-critical service images or nsh.nxe)')
     parser.add_argument('--help-dir', type=Path, metavar='DIR',
                         help='install DIR/*.txt in /usr/share/help (after the update)')
     parser.add_argument('--host', default='198.18.0.2')
@@ -298,19 +328,22 @@ def main():
             except SystemExit as exc:
                 raise RuntimeError(str(exc)) from None
         programs = read_programs(args.bin) if args.bin else None
-        before_update = data is not None and programs and any(name in ('nsh', 'telnetio') for name, _ in programs)
+        before_update = data is not None and programs and any(name in ('nsh', *NATIVE_IMAGES) for name, _ in programs)
 
         def run(ns):
             if before_update:
                 install_programs(ns, args.host, programs)
             if data is not None:
-                # Never reboot to Standard without its matching Telnet ABI on
-                # SPI Flash; the old firmware can still upload it right now.
-                if b'/bin/telnetio\0' in data:
+                # Read back every service required by the incoming Standard
+                # image before risking loss of the remote update connection.
+                for service in NATIVE_IMAGES:
+                    path = '/bin/' + service
+                    if path.encode() + b'\0' not in data:
+                        continue
                     try:
-                        validate_nxe(ns.call(get, args.host, '/bin/telnetio'), telnet=True)
+                        validate_nxe(ns.call(get, args.host, path), native=service)
                     except (ValueError, RuntimeError, OSError) as exc:
-                        raise RuntimeError('install a valid telnetio.nxe with --bin before this firmware update') from exc
+                        raise RuntimeError(f'install a valid {service}.nxe with --bin before this firmware update') from exc
                 update(ns, args.host, data)
             if args.bin and not before_update:
                 install_programs(ns, args.host, programs)

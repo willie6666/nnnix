@@ -32,6 +32,10 @@ int main(void)
     }
     reset(); CHECK_EQ_INT(line("PUT /home/.usbedit HTTP/1.0"), -403);
     reset(); CHECK_EQ_INT(line("GET /home/.usbedit-notes HTTP/1.0"), 0);
+    reset(); CHECK_EQ_INT(line("PUT /bin/httpio HTTP/1.0"), -403);
+    reset(); CHECK_EQ_INT(line("PUT /bin/telnetio HTTP/1.0"), -403);
+    reset(); CHECK_EQ_INT(line("GET /bin/httpio HTTP/1.0"), 0);
+    reset(); CHECK_EQ_INT(line("GET /bin/telnetio HTTP/1.0"), 0);
     reset(); CHECK_EQ_INT(line("PUT /bin/hello HTTP/1.0"), 0); CHECK(!strcmp(r.path, "/bin/hello"));
     reset(); CHECK_EQ_INT(line("POST /home/a HTTP/1.0"), -405);
     reset(); CHECK_EQ_INT(line("GET /home/a HTTP/2.0"), -400);

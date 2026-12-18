@@ -4,7 +4,7 @@
 import argparse
 from pathlib import Path
 
-from mknxe import validate_nxe
+from mknxe import NATIVE_IMAGES, validate_nxe
 
 
 def main():
@@ -30,7 +30,7 @@ def main():
         if path.stem == 'lcd':          # retired; an old build artifact may remain
             continue
         try:
-            text, ram, stack = validate_nxe(path.read_bytes(), telnet=path.stem == "telnetio")
+            text, ram, stack = validate_nxe(path.read_bytes(), native=path.stem if path.stem in NATIVE_IMAGES else None)
         except (ValueError, OSError) as exc:
             parser.error(f'{path}: {exc}')
         metrics[path.stem] = text, ram, stack

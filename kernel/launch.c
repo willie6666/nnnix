@@ -8,6 +8,7 @@
 #include "../lib/string.h"
 #include "../user/nsh.h"
 #include "../net/telnetd.h"
+#include "../net/http.h"
 #include "../arch/nuc140/arch.h"
 
 static struct task *program;
@@ -40,7 +41,7 @@ int launch_active(void) { return launcher || program || started || pending.block
 static int reserve(void)
 {
     uint32_t s = irq_save();
-    if (launch_active() || telnetd_busy()) { irq_restore(s); return SYS_EBUSY; }
+    if (launch_active() || telnetd_busy() || httpd_busy()) { irq_restore(s); return SYS_EBUSY; }
     launcher = task_self()->pid;           /* reserve before loading can block */
     irq_restore(s);
     return 0;

@@ -2,6 +2,10 @@
 /* HTTP PUT worker against a stale temp file from an earlier session. */
 #include "../../fs/vfs.h"
 #include "../../kernel/task.h"
+#include "../../kernel/modules.h"
+#include "../../kernel/exec.h"
+#include "../../kernel/xip.h"
+#include "../../net/http_transfer.h"
 #include "../../net/http.h"
 #include "../../net/net.h"
 #include "../../lib/fs_private.h"
@@ -11,14 +15,38 @@
 #include <string.h>
 
 volatile uint32_t jiffies;
+struct modules_state modules = { .w5500 = 1 };
+static int launching, race_launch;
+int launch_active(void) { return launching; }
 volatile uint8_t net_services = NN_SVC_HTTPD;
 static struct task worker;
 static void (*entry)(void *);
 static void *arg;
 static const char request[] = "PUT /home/result HTTP/1.0\r\nContent-Length: 2\r\n\r\nOK";
 static char reserved[32];
-static int fail_spawn, fast_close;
 static int attempts, do_close, renamed, responded, reaped, tagged, untagged;
+static int fail_spawn, fast_close;
+#ifdef NNNIX_COMPACT
+static struct loaded_image image;
+static int load_error, load_count, releases;
+int exec_load_http(const char *path, struct exec_image *out)
+{
+    CHECK(!strcmp(path, HTTP_TRANSFER_PATH));
+    CHECK(httpd_busy());
+    ++load_count;
+    if (load_error) return load_error;
+    *out = (struct exec_image){ &image, (int (*)(int, char **))(void *)http_request_run, 1152 };
+    return 0;
+}
+void xip_release(struct loaded_image *p)
+{
+    CHECK(p == &image && httpd_busy());
+    CHECK_EQ_INT(responded, 1);
+    ++releases;
+}
+void kprintf(const char *fmt, ...) { (void)fmt; }
+#endif
+
 static const char foreign[] = NN_HTTP_STAGE_PREFIX "0.tmp";
 static const char orphan[] = NN_HTTP_STAGE_PREFIX "1.tmp";
 void *kmalloc(size_t n) { return malloc(n); }
@@ -33,14 +61,16 @@ int nn_snprintf(char *p, size_t n, const char *fmt, ...)
 }
 int listener_poll(struct listener *l, int enabled)
 {
-    CHECK_EQ_INT(l->sn, NET_SOCK_HTTP); return enabled;
+    CHECK_EQ_INT(l->sn, NET_SOCK_HTTP);
+    if (race_launch) launching = 1;
+    return enabled;
 }
 struct task *task_spawn(const char *name, void (*fn)(void *), void *a,
                         uint32_t stack, uint8_t prio, int flags)
 {
     (void)name; (void)stack; (void)prio; (void)flags;
     if (fail_spawn) return 0;
-    entry = fn; arg = a; return &worker;
+    entry = fn; arg = a; worker.state = TASK_READY; return &worker;
 }
 int task_join(struct task *t, uint32_t *ms) { (void)t; (void)ms; return 0; }
 int net_recv(int sn, void *p, uint16_t n, uint32_t timeout)
@@ -116,12 +146,33 @@ int vfs_rename(const char *from, const char *to)
 }
 int main(void)
 {
+    launching = 1;
+    httpd_poll();
+    CHECK(!entry && !httpd_busy());
+    launching = 0;
+    race_launch = 1;
+    httpd_poll();
+    CHECK(!entry && !httpd_busy());
+    CHECK_EQ_INT(fast_close, 1);
+    race_launch = launching = 0;
     fail_spawn = 1;
     httpd_poll();
-    CHECK_EQ_INT(fast_close, 1);
+    CHECK_EQ_INT(fast_close, 2);
     fail_spawn = 0;
+#ifdef NNNIX_COMPACT
+    load_error = SYS_ENOENT;
     httpd_poll();
-    CHECK(entry != 0);
+    CHECK(entry && httpd_busy());
+    entry(arg);
+    CHECK_EQ_INT(fast_close, 3);
+    CHECK_EQ_INT(load_count, 1);
+    CHECK_EQ_INT(releases, 0);
+    CHECK_EQ_INT(responded, 0);
+    worker.state = TASK_ZOMBIE;
+    load_error = 0;
+#endif
+    httpd_poll();
+    CHECK(entry != 0 && httpd_busy());
     if (entry) entry(arg);
     CHECK_EQ_INT(attempts, 2);
     CHECK_EQ_INT(renamed, 1);
@@ -129,5 +180,17 @@ int main(void)
     CHECK_EQ_INT(reaped, 1);
     CHECK_EQ_INT(tagged, 1);
     CHECK_EQ_INT(untagged, 1);
+#ifdef NNNIX_COMPACT
+    CHECK_EQ_INT(load_count, 2);
+    CHECK_EQ_INT(releases, 1);
+#endif
+    worker.state = TASK_ZOMBIE;
+    modules.w5500 = 0;
+    httpd_poll();
+    CHECK(!httpd_busy());
+    #ifdef NNNIX_COMPACT
+    return check_summary("test_httpd_overlay");
+#else
     return check_summary("test_httpd");
+#endif
 }

@@ -41,7 +41,11 @@ jobs:
           # Older revisions need not have this workflow or the budget tool.
           if [[ "$BASE" =~ ^[a-f0-9]{40}$ ]] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             git worktree add --detach "$work" "$BASE"
-            if make -C "$work" -j2 build/compact/nnnix.bin build/nnnix.bin programs boot &&
+            targets=(build/compact/nnnix.bin build/nnnix.bin programs boot)
+            if grep -Eq '^voxdetail[[:blank:]]*:' "$work/Makefile"; then
+              targets+=(voxdetail)
+            fi
+            if make -C "$work" -j2 "${targets[@]}" &&
               python3 tools/nnbudget.py --build "$work/build" --write "$RUNNER_TEMP/nnnix-base.json"; then
               opts=(--base "$RUNNER_TEMP/nnnix-base.json")
             else

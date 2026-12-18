@@ -14,6 +14,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
 import mknxe                                                  # noqa: E402
+import nnbudget                                               # noqa: E402
 
 checks = failures = 0
 
@@ -91,6 +92,28 @@ with tempfile.TemporaryDirectory() as tmp:
     r = subprocess.run(args + ['--require-group', 'slide,picker'], capture_output=True)
     check(r.returncode != 0 and b'more bytes of XIP' in r.stderr,
           'a required group that only fits individually fails')
+
+# A legacy build has only installed programs; the optional detail image gets
+# its own resource rows, including byte-level text growth within the same page.
+with tempfile.TemporaryDirectory() as tmp:
+    build = Path(tmp)
+    (build / 'bin').mkdir()
+    (build / 'bin' / 'vox.nxe').write_bytes(nxe)
+    base = nnbudget.program_budgets(build)
+    (build / 'experimental').mkdir()
+    detail, _ = mknxe.convert(elf, 1280)
+    (build / 'experimental' / 'voxdetail.nxe').write_bytes(detail)
+    current = nnbudget.program_budgets(build)
+    check(current == {**base, 'experimental/voxdetail text': f[3],
+                      'experimental/voxdetail XIP slot': slot,
+                      'experimental/voxdetail static SRAM': f[4] + f[5],
+                      'experimental/voxdetail stack reservation': 1280}, 'experimental NXE resources')
+    check('experimental/voxdetail text' not in base, 'optional image absent in old baseline')
+    check('| experimental/voxdetail stack reservation | 1,280 | new |' in nnbudget.report(current, base),
+          'legacy baseline comparison')
+    (build / 'experimental' / 'voxdetail.nxe').write_bytes(nxe)
+    check('| experimental/voxdetail stack reservation | 1,024 | -256 |'
+          in nnbudget.report(nnbudget.program_budgets(build), current), 'existing baseline comparison')
 
 print(f'test_mknxe: {checks} checks, {failures} failed')
 sys.exit(1 if failures else 0)

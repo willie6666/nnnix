@@ -33,11 +33,24 @@ def measure(build, size, nm):
             f'{profile} XIP free': 131072 - ((flash + 511) & ~511),
         })
     result['LDROM image'] = (build / 'boot.bin').stat().st_size
-    for program in sorted((build / 'bin').glob('*.nxe')):
+    result.update(program_budgets(build))
+    return result
+
+
+def program_budgets(build):
+    result = {}
+    programs = sorted((build / 'bin').glob('*.nxe'))
+    detail = build / 'experimental' / 'voxdetail.nxe'
+    if detail.is_file():  # Optional build; older baselines do not have this target.
+        programs.append(detail)
+    for program in programs:
         name = program.stem
         if name == 'lcd':  # retired; see nnsize.py
             continue
         text, ram, stack = validate_nxe(program.read_bytes(), native=name if name in NATIVE_IMAGES else None)
+        if program == detail:
+            name = 'experimental/voxdetail'
+            result[f'{name} text'] = text  # Page rounding can hide a near-full slot.
         result[f'{name} XIP slot'] = (text + 32 + 511) & ~511
         result[f'{name} static SRAM'] = ram
         result[f'{name} NXE stack field' if name in NATIVE_IMAGES else f'{name} stack reservation'] = stack

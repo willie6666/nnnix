@@ -20,8 +20,8 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import nnupdate  # noqa: E402
 
 
-def nxe(payload=b'\0\0\0\0', *, telnet=False):
-    head = struct.pack('<IHHIIIIHHII', 0x3154584e if telnet else 0x3145584e, 3, 2, len(payload), 0, 0, 1, 0, 0, 0,
+def nxe(payload=b'\0\0\0\0', *, native=None):
+    head = struct.pack('<IHHIIIIHHII', nnupdate.NATIVE_IMAGES.get(native, 0x3145584e), 3, 2, len(payload), 0, 0, 1, 0, 0, 0,
                        zlib.crc32(payload))
     return head + struct.pack('<I', zlib.crc32(head)) + payload
 
@@ -94,7 +94,8 @@ class Board:
 
     def put(self, _host, name, data):
         self.puts.append((name, data))
-        if not name.startswith(('/home/', '/bin/')):
+        if (not name.startswith(('/home/', '/bin/')) or
+                name in ('/bin/httpio', '/bin/telnetio')):
             return 403
         if self.put_error:
             return self.put_error
@@ -301,10 +302,23 @@ class Update(unittest.TestCase):
             self.board.path('/bin/telnetio').write_bytes(nxe())
             self.assertEqual(self.run_cli(self.image), 1)
             update.assert_not_called()
-            (self.bins / 'telnetio.nxe').write_bytes(nxe(telnet=True))
+            (self.bins / 'telnetio.nxe').write_bytes(nxe(native="telnetio"))
             self.assertEqual(self.run_cli(self.image, '--bin', self.bins), 0, self.log.getvalue())
-            self.assertEqual(self.board.path('/bin/telnetio').read_bytes(), nxe(telnet=True))
+            self.assertEqual(self.board.path('/bin/telnetio').read_bytes(), nxe(native="telnetio"))
             self.assertIn('/bin/telnetio', self.board.gets)
+            update.assert_called_once()
+
+    def test_upgrade_requires_both_native_services_before_update(self):
+        self.image.write_bytes(IMAGE + b'/bin/telnetio\0/bin/httpio\0')
+        with self.target(), patch.object(nnupdate, 'update') as update:
+            self.board.path('/bin/telnetio').write_bytes(nxe(native='telnetio'))
+            self.board.path('/bin/httpio').write_bytes(nxe(native='telnetio'))
+            self.assertEqual(self.run_cli(self.image), 1)
+            self.assertIn('valid httpio.nxe', self.log.getvalue())
+            update.assert_not_called()
+            (self.bins / 'httpio.nxe').write_bytes(nxe(native='httpio'))
+            self.assertEqual(self.run_cli(self.image, '--bin', self.bins), 0, self.log.getvalue())
+            self.assertIn('/bin/httpio', self.board.gets)
             update.assert_called_once()
 
     def test_combined_order_and_no_implicit_help_install(self):

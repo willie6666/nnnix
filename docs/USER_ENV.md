@@ -125,11 +125,12 @@ device (or use dup2 to connect it to stdin). Stdout and stderr go to the UART ke
 pipelines, background `&`, and use as an `if`/`while` condition are rejected.
 The ordinary command and `sys_exec()` behavior is unchanged.
 
-Use the LCD or local serial console for `launch`. If a Telnet session
-(or one of its terminal jobs) is still open, `launch` returns `busy` rather
-than disconnecting it. Log out of the remote sessions and retry locally.
-While the program runs, new Telnet logins and automatic LCD shell creation
-are suspended. The calling
+Use the LCD or local serial console for `launch`. If a Telnet session or its
+terminal jobs are still open, or while an HTTP transfer is running, `launch`
+returns `busy` rather than interrupting that work. Log out of the remote
+sessions or finish the transfer, then retry locally. While the program runs,
+new Telnet logins, HTTP transfers and automatic LCD shell creation are
+suspended. The calling
 shell's other background jobs are cancelled when it exits, as with logout.
 After the standalone program and its cancelled children have been reaped,
 logins resume according to the original
@@ -734,10 +735,20 @@ jobs exit, the slot can be reused without an immediate flash erase.
 `sysctl telnetd=off` stops new logins; it does not kill existing shells.
 `sysctl telnetd=on` allows new logins again. Neither the on/off setting nor a
 local `launch` disables DHCP or outgoing connections. Diagnostic retains
-a built-in Telnet transport. Before upgrading Standard, install the matching
-`telnetio.nxe` alongside `nsh.nxe` using `nnupdate.py --bin build/bin`.
-If the transport is missing or invalid, restore it via a local console or
-use Diagnostic; the listener may open port 23 but cannot start a shell.
+built-in Telnet and HTTP handlers.
+
+The same pattern applies to HTTP on Standard. Port 8080 can listen without
+pinning the handler, and `/bin/httpio` is loaded for the duration of each
+request. The existing HTTP allowlist and owner-checked PUT staging still apply;
+Standard HTTP additionally refuses to replace either native service image. Use `sysctl httpd=off` to stop new requests without
+interrupting a transfer already in progress. HTTP and Telnet on this board
+are for a trusted LAN only.
+
+Before upgrading Standard, install `httpio.nxe`, `telnetio.nxe` and
+`nsh.nxe` using `nnupdate.py --bin build/bin`. The updater reads back
+staged bytes before the system shell moves the native image into place,
+then checks required service images on SPI Flash before rebooting. To recover missing or damaged service images without network
+access, use a local console and USB storage, or boot Diagnostic.
 
 
 Other memory is fixed: the kernel daemon, the file system task and the idle

@@ -196,7 +196,7 @@ static int load_image(const char *path, struct exec_image *out, uint32_t magic)
         return SYS_ENOMEM;
     }
     const uint8_t *text = text_in_aprom(&f, &h, (uint8_t *)(block + 1), &e);
-    if (!e && !text && magic == NXE_TELNET_MAGIC)
+    if (!e && !text && magic != NXE_MAGIC)
         e = xip_blocked() ? EXEC_XIP_BUSY : SYS_ENOMEM; /* never run a native callback from RAM */
     if (!e && !text && kmem_grow(block, bytes + h.text)) {
         /* Preserve the RAM fallback even if the first allocation sat before
@@ -208,7 +208,7 @@ static int load_image(const char *path, struct exec_image *out, uint32_t magic)
     uint8_t *sb = block ? (uint8_t *)(block + 1) : 0;                   /* 8-byte aligned, like the block */
     if (!e) {
         *block = (struct loaded_image){ .slot = text ? (uint32_t)(uintptr_t)text - XIP_HEADER : 0,
-                                        .kernel_text = magic == NXE_TELNET_MAGIC ? h.text : 0 };
+                                        .kernel_text = magic != NXE_MAGIC ? h.text : 0 };
         if (!text) {
             text = sb + ram;
             e = load_text(&f, &h, (uint32_t)(uintptr_t)text, sb + ram);
@@ -227,6 +227,8 @@ static int load_image(const char *path, struct exec_image *out, uint32_t magic)
 
 int exec_load(const char *path, struct exec_image *out) { return load_image(path, out, NXE_MAGIC); }
 int exec_load_telnet(const char *path, struct exec_image *out) { return load_image(path, out, NXE_TELNET_MAGIC); }
+
+int exec_load_http(const char *path, struct exec_image *out) { return load_image(path, out, NXE_HTTP_MAGIC); }
 
 int exec_start(struct exec_image *image, const struct nn_exec *req, struct task **paused)
 {

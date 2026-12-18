@@ -57,6 +57,11 @@ int http_parse_line(struct http_request *r, char *line)
         *version++ = 0;
         if (strcmp(version, "HTTP/1.0") && strcmp(version, "HTTP/1.1")) return -400;
         if (!path_ok(path)) return -403;
+#if defined(NNNIX_HTTP_NXE) || defined(NNNIX_HOST)
+        /* A file request must never replace native code the next request
+         * will load. Install service images through the system shell. */
+        if (r->put && (!strcmp(path, "/bin/httpio") || !strcmp(path, "/bin/telnetio"))) return -403;
+#endif
         strcpy(r->path, path);
         r->http11 = !strcmp(version, "HTTP/1.1");
         r->started = 1;

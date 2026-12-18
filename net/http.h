@@ -16,6 +16,7 @@ struct http_request {
 /* One CRLF-stripped line at a time; 0 = more headers, 1 = complete,
  * negative = HTTP error status. The line is scratch storage. */
 int http_parse_line(struct http_request *r, char *line);
+int httpd_busy(void);             /* caller holds IRQ lock */
 void httpd_poll(void);              /* socket 4, on-demand worker, port 8080 */
 
 #endif

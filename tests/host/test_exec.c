@@ -236,5 +236,15 @@ int main(void)
     xip_release(image.block);
     CHECK(!allocated && !locked);
 
+    CHECK_EQ_INT(exec_load_http(req.path, &image), SYS_ENOEXEC);
+    fixture.h.magic = NXE_HTTP_MAGIC;
+    fixture.h.data_crc = ~lfs_crc(~0u, &fixture.h, offsetof(struct nxe_header, data_crc));
+    CHECK_EQ_INT(exec_load_telnet(req.path, &image), SYS_ENOEXEC);
+    CHECK_EQ_INT(exec_load(req.path, &image), SYS_ENOEXEC);
+    CHECK_EQ_INT(exec_load_http(req.path, &image), 0);
+    CHECK_EQ_INT(image.block->kernel_text, fixture.h.text);
+    xip_release(image.block);
+    CHECK(!allocated && !locked);
+
     return check_summary("test_exec");
 }

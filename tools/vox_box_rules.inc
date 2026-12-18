@@ -204,4 +204,3 @@ static int extra_box(unsigned d, unsigned links, unsigned i, int collision, stru
     }
     return 1;
 }
-

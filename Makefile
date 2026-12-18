@@ -248,6 +248,10 @@ VOX_MOB_OBJS = $(VOX_SMALL:build/prog/%.o=build/prog/mob_%.o)
 VOX_EXPERIMENTS := voxdetail voxmob
 .PHONY: $(VOX_EXPERIMENTS) $(VOX_EXPERIMENTS:%=test-%-stack)
 $(VOX_EXPERIMENTS): %: build/experimental/%.nxe
+voxmob: build/experimental/mobs.vmb
+build/experimental/mobs.vmb: tools/mkvoxmob.py
+	@mkdir -p $(@D)
+	$(PYTHON) $< $@
 $(VOX_EXPERIMENTS:%=test-%-stack): test-%-stack: build/experimental/%.nxe build/experimental/%.elf
 	$(PYTHON) tests/host/test_voxdetail_stack.py "$(READELF)" $(word 2,$^) $<
 build/experimental/voxdetail.elf: $(VOX_DETAIL_OBJS)
@@ -357,7 +361,7 @@ HOST_TESTS += build/host/test_lcd build/host/test_lcdmode build/host/test_rtc
 HOST_TESTS += build/host/test_lcdphase build/host/test_graysync build/host/test_grayshow
 HOST_TESTS += build/host/test_grayfreq build/host/test_menu build/host/test_play
 HOST_TESTS += build/host/test_textinput build/host/test_rescue
-HOST_TESTS += build/host/test_vox_mob_proto build/host/test_vox_proto build/host/test_vox_world build/host/test_vox_store build/host/test_vox_detail_store build/host/test_vox_detail
+HOST_TESTS += build/host/test_vox_mob_bounds build/host/test_vox_mob_proto build/host/test_vox_proto build/host/test_vox_world build/host/test_vox_store build/host/test_vox_detail_store build/host/test_vox_detail
 HOST_TESTS += build/host/test_sync build/host/test_fwupdate build/host/test_httpd build/host/test_httpd_overlay
 HOST_TESTS += build/host/test_exec build/host/test_console_gray build/host/test_ed_save build/host/test_spiflash
 
@@ -397,6 +401,10 @@ build/host/test_vox_store: tests/host/test_vox_store.c bin/vox_store.c bin/vox_w
 build/host/test_vox_detail_store: tests/host/test_vox_store.c bin/vox_store.c bin/vox_world.c bin/vox_render.c lib/fmt.c bin/vox_models.inc
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -DVOX_DETAIL -fsanitize=undefined,address -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
+
+build/host/test_vox_mob_bounds: tests/host/test_vox_mob_bounds.c bin/vox_world.c bin/vox_models.inc bin/vox_classify_table.inc bin/vox_extra_boxes.inc
+	@mkdir -p $(@D)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -DNNNIX_HOST -DVOX_MOB -DVOX_DETAIL -iquote sdk/include -iquote lib -ffunction-sections -fdata-sections -fsanitize=undefined -fno-sanitize-recover=undefined -Wl,--gc-sections $(filter %.c,$^) -o $@
 
 build/host/test_vox_mob_proto: tests/host/test_vox_mob_proto.c bin/vox_proto.c bin/vox_proto.h
 	@mkdir -p $(@D)
@@ -688,6 +696,8 @@ host-test: $(HOST_TESTS) build/bin/wget.elf $(MOVED:%=build/bin/%.nxe) $(GAMES:%
 	@echo "== tests/host/test_voxresource.py"; $(PYTHON) tests/host/test_voxresource.py
 	@echo "== tests/host/test_vox_detail_sim.py"; $(PYTHON) tests/host/test_vox_detail_sim.py
 	@echo "== tests/host/test_vox_mob_sim.py"; $(PYTHON) tests/host/test_vox_mob_sim.py
+	@echo "== tests/host/test_mkvoxmob.py"; $(PYTHON) tests/host/test_mkvoxmob.py
+	@echo "== tests/host/test_vox_mobs_sim.py"; $(PYTHON) tests/host/test_vox_mobs_sim.py
 	@echo "== tests/host/test_vox_mob_transport.py"; $(PYTHON) tests/host/test_vox_mob_transport.py
 	@echo "== tests/host/test_games.py"; CLANG="$(CLANG)" $(PYTHON) tests/host/test_games.py
 	@echo "== tests/host/test_video_browser.py"; $(PYTHON) tests/host/test_video_browser.py

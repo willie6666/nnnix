@@ -7,7 +7,7 @@ With --bin, also (or only) install the programs for /bin (build/bin/*.nxe:
 If DIR contains nsh.nxe, install /bin before rebooting so the Standard
 firmware can start its shell; the old firmware must still be reachable.
 With --help-dir, also (or only) install text topics in /usr/share/help.
-With --vox-atlas or --vox-models, install optional Vox resources in /usr/share/vox.
+With --vox-atlas, --vox-models or --vox-mobs, install optional Vox resources in /usr/share/vox.
 
   sudo python3 tools/nnupdate.py --iface eth1 build/nnnix.bin --bin build/bin
   python3 tools/nnupdate.py --host BOARD_IP --help-dir help
@@ -449,6 +449,22 @@ def read_vox_models(path):
     return data
 
 
+def read_vox_mobs(path):
+    """Accept a complete VMB1 table with bounded dimensions and HUD labels."""
+    with path.open('rb') as stream:
+        data = stream.read(645)
+    if len(data) != 644 or data[:4] != b'VMB1':
+        raise RuntimeError(f'{path}: expected a complete VMB1 mob catalogue')
+    for offset in range(4, len(data), 20):
+        width = int.from_bytes(data[offset:offset+2], 'little')
+        height = int.from_bytes(data[offset+2:offset+4], 'little')
+        name, sep, tail = data[offset+4:offset+20].partition(b'\0')
+        if not (1 <= width <= 4096 and 1 <= height <= 4096 and sep and
+                1 <= len(name) <= 11 and all(32 <= c <= 126 for c in name) and not any(tail)):
+            raise RuntimeError(f'{path}: invalid VMB1 dimensions or HUD label')
+    return data
+
+
 def firmware_identity(data):
     # Firmware pads the last word with the erased flash value, then records
     # the rounded size and CRC (kernel/fwupdate.c:image_pass).
@@ -535,11 +551,13 @@ def main():
                         help='install FILE as /usr/share/vox/terrain.vxt')
     parser.add_argument('--vox-models', type=Path, metavar='FILE',
                         help='install FILE as /usr/share/vox/models.vxm')
+    parser.add_argument('--vox-mobs', type=Path, metavar='FILE',
+                        help='install FILE as /usr/share/vox/mobs.vmb')
     parser.add_argument('--host', default='198.18.0.2')
     parser.add_argument('--iface', help='temporarily use this unused adapter (requires root)')
     args = parser.parse_args()
-    if not (args.image or args.bin or args.help_dir or args.vox_atlas or args.vox_models):
-        parser.error('nothing to do: give an image, --bin DIR, --help-dir DIR, --vox-atlas FILE, or --vox-models FILE')
+    if not (args.image or args.bin or args.help_dir or args.vox_atlas or args.vox_models or args.vox_mobs):
+        parser.error('nothing to do: give an image, --bin DIR, --help-dir DIR, --vox-atlas FILE, --vox-models FILE, or --vox-mobs FILE')
     if args.iface and args.host != '198.18.0.2':
         parser.error('--iface uses the isolated 198.18.0.0/30 test network')
     if args.iface and os.geteuid() != 0:
@@ -552,6 +570,8 @@ def main():
             vox_files.append(('terrain.vxt', read_vox_atlas(args.vox_atlas)))
         if args.vox_models:
             vox_files.append(('models.vxm', read_vox_models(args.vox_models)))
+        if args.vox_mobs:
+            vox_files.append(('mobs.vmb', read_vox_mobs(args.vox_mobs)))
         if data is not None:
             try:
                 firmware_identity(data)

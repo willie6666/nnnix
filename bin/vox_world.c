@@ -638,19 +638,25 @@ static int32_t plane_t(int32_t delta, int32_t d, int32_t inv)
 }
 
 #ifdef VOX_MOB
-/* One camera-relative AABB per frame, no entity array or depth buffer. */
-static int32_t cow_lo[3];
-int vw_cow_frame(const int32_t *pos, const int32_t eye[3])
+/* Camera-relative AABBs are prepared once, not per pixel. */
+static int32_t mob_bounds[VW_MOB_MAX][5];
+unsigned vw_mob_active;
+
+void vw_mob_frame(unsigned slot, const int32_t pos[3], const int32_t eye[3],
+                  unsigned width, unsigned height)
 {
-    if (!pos) return 0;
-    /* Half-width .45 and height 1.3, rounded once to Q12; a 12-block
-     * center cutoff also keeps every face within plane_t's 16-block range. */
+    int32_t *box = mob_bounds[slot];
+    box[3] = (int32_t)width * 16;
+    box[4] = (int32_t)height * 16;
     for (unsigned a = 0; a < 3; ++a) {
-        int32_t delta = pos[a] - (eye[a] >> 7);       /* bounded signed Q5 */
-        if ((unsigned)(delta + 384) > 768) return 0;
-        cow_lo[a] = delta * 128 - (eye[a] & 127) - (a == 1 ? 0 : 1843);
+        int32_t delta = pos[a] - (eye[a] >> 7);
+        unsigned above = a == 1 ? 0 : width >> 4;
+        unsigned below = a == 1 ? height >> 3 : above;
+        if ((unsigned)delta + 384u + below > 768u + below + above)
+            return;                     /* bound Q5 before converting to Q12 */
+        box[a] = delta * 128 - (eye[a] & 127) - (int32_t)(a == 1 ? 0 : width * 8);
     }
-    return 1;
+    vw_mob_active |= 1u << slot;
 }
 
 #endif
@@ -682,7 +688,7 @@ static int cast_box(const int32_t eye[3], const struct vw_ray *r, struct vw_hit 
 #ifdef VOX_MOB
         int32_t p, q, d = r->d[a];
         if (!lo) {
-            p = cow_lo[a]; q = p + (a == 1 ? 5325 : 3686);
+            p = eye[a]; q = p + eye[a == 1 ? 4 : 3];
         } else {
             int32_t local = eye[a] - h->b[a] * 4096;
             p = lo[a] * 256 - local; q = hi[a] * 256 - local;
@@ -708,14 +714,19 @@ static int cast_box(const int32_t eye[3], const struct vw_ray *r, struct vw_hit 
 }
 
 #ifdef VOX_MOB
-/* A null block model asks cast_box for the precomputed adult cow AABB.
- * Use the same plane/depth arithmetic for both objects. */
-unsigned vw_cow_shade(const struct vw_ray *r, int32_t limit)
+/* A null block model makes cast_box use a camera-relative mob box.
+ * Keep the closest visible intersection across every tracked slot. */
+unsigned vw_mob_cast(const struct vw_ray *r, int32_t limit)
 {
-    struct vw_hit h;
-    h.t = 0; h.axis = 2; h.step = 1;
-    if (!cast_box(0, r, &h, 0, 0, (unsigned)limit)) return 0;
-    return h.axis ? h.axis : 3u;
+    unsigned hit = 0, mask = vw_mob_active;
+    for (unsigned i = 0; mask; ++i, mask >>= 1) if (mask & 1u) {
+        struct vw_hit h;
+        h.t = 0; h.axis = 2; h.step = 1;
+        if (!cast_box(mob_bounds[i], r, &h, 0, 0, (unsigned)limit)) continue;
+        limit = h.t;
+        hit = ((i + 1u) << 2) | (h.axis ? h.axis : 3u);
+    }
+    return hit;
 }
 #endif
 

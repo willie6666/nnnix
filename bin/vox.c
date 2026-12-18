@@ -61,9 +61,14 @@ static struct {
     int16_t knob;                        /* VR1 where it last took effect */
     uint32_t keepalive;
     const char *end;                     /* why it ended */
-    uint32_t bytes, columns, frames, auto_ms;
+    uint32_t bytes, columns, frames;
+#ifndef VOX_MOB
+    uint32_t auto_ms;
+#endif
+#ifndef VOX_MOB
     uint32_t draw_ms, net_ms, keep_ms, moves, move_ms;    /* where the time went (keep: the column files) */
     uint32_t gray_late;                  /* gray phases that came too late, so the cycle started again */
+#endif
 } me;
 
 /* Out of line: inlined, each of the many calls loads tx's and txn's -frwpi
@@ -349,15 +354,19 @@ __attribute__((noinline)) static void follow(int teleported)
 #endif
     int m = vw_moves(&world, x, y, z);
     if (!m) return;
+#ifndef VOX_MOB
     uint32_t t = sys_uptime();
+#endif
     vs_save(&world, rx);
     unsigned columns = VW_ALL;
     if (m == 2) vw_reset(&world, x, y, z);
     else columns = vw_follow(&world, x, z);
     int known = vs_load(&world, columns, rx, x >> 4, z >> 4);
     if (teleported && m == 2) me.ground = (uint8_t)known;
+#ifndef VOX_MOB
     me.move_ms += sys_uptime() - t;
     me.moves++;
+#endif
 }
 
 static const char outside_range[] = "Position outside Vox range";
@@ -708,8 +717,67 @@ __attribute__((noinline)) static void tick(unsigned held)
 #endif
 }
 
+#ifdef VOX_MOB
+_Static_assert(VP_MOB_MAX == VW_MOB_MAX, "mob slot count");
+static uint8_t mob_target;                          /* slot + 1, 0 is none */
+static uint8_t mob_type[VP_MOB_MAX];
+/* VMB1 is little-endian, as is the Cortex-M0/host target. Only the 11
+ * visible glyphs fit before the heart, so skip the final 4 bytes per row. */
+struct mob_preset { uint16_t width, height; char label[12]; };
+static struct mob_preset mob_spec[VP_MOB_MAX];
+_Static_assert(sizeof(struct mob_preset) == 16, "VMB1 prefix layout");
+static const char mob_path[] = "/usr/share/vox/mobs.vmb";
+static uint8_t mob_catalog;
+
+__attribute__((noinline)) static void load_mob(unsigned slot, unsigned type)
+{
+    struct mob_preset *spec = &mob_spec[slot];
+    if (mob_catalog) {
+        int fd = sys_open(mob_path, O_RDONLY);
+        if (fd >= 0) {
+            int index = type <= 68 ? (int)type - 50 : type <= 101 ? (int)type - 71 : 31;
+            int offset = 4 + index * 20;
+            int got = sys_lseek(fd, offset, SEEK_SET) == offset && sys_read(fd, spec, sizeof *spec) == sizeof *spec;
+            if (!sys_close(fd) && got && ((spec->width - 1u) | (spec->height - 1u)) < 4096) {
+                spec->label[11] = 0;
+                if (spec->label[0]) goto ready;
+            }
+        }
+    }
+    /* A missing/incompatible optional catalogue keeps animals playable. */
+    spec->width = type == 92 ? 230 : 154;
+    spec->height = type == 92 ? 333 : 461;
+    memcpy(spec->label, type == 92 ? "Cow" : "Mob", 4);
+ready:
+    mob_type[slot] = (uint8_t)type;
+}
+
+__attribute__((noinline)) static void mobs_frame(const int32_t eye[3])
+{
+    vw_mob_active = 0;
+    mob_target = 0;
+    if (ui.page || !ui.hp) return;
+    for (unsigned i = 0; i < VP_MOB_MAX; ++i) {
+        const struct vp_mob *m = &vp.mob[i];
+        if (!m->key) continue;
+        if (mob_type[i] != m->type) load_mob(i, m->type);
+        vw_mob_frame(i, m->pos, eye, mob_spec[i].width, mob_spec[i].height);
+    }
+}
+
+__attribute__((noinline)) static void read_mob_catalog(void)
+{
+    int fd = sys_open(mob_path, O_RDONLY);
+    if (fd < 0) return;
+    uint32_t magic;
+    int ok = sys_read(fd, &magic, 4) == 4 && magic == 0x31424d56u /* VMB1 LE */ &&
+        sys_lseek(fd, 0, SEEK_END) == 644;
+    if (!sys_close(fd)) mob_catalog = (uint8_t)ok;
+}
+#endif
+
 /* The block under the crosshair, within reach. Voxmob records actionable
- * cow focus from this same ray so the HUD agrees with the click. */
+ * mob focus from this same ray so the HUD agrees with the click. */
 static int aim(struct vw_hit *h
 #ifdef VOX_DETAIL
                , unsigned *cursor
@@ -724,8 +792,8 @@ static int aim(struct vw_hit *h
 #ifdef VOX_DETAIL
 #ifdef VOX_MOB
     int block = vw_cast(&world, eye, &r, h);
-    if (vr_cow && vw_cow_shade(&r, block && h->t < (3 << 12) ? h->t : (3 << 12)))
-        vr_cow = VR_COW_AIM;
+    if (vw_mob_active)
+        mob_target = (uint8_t)(vw_mob_cast(&r, block && h->t < (3 << 12) ? h->t : (3 << 12)) >> 2);
     if (!block) return 0;
 #else
     if (!vw_cast(&world, eye, &r, h)) return 0;
@@ -803,7 +871,7 @@ __attribute__((noinline)) static void use(unsigned pressed, unsigned held, uint3
     if (ui.dug && (!(held & DIG) || ui.page || !ui.hp || ui.mode == 1)) dig(1);
 #ifdef VOX_MOB
     unsigned acting = ((pressed | held) & DIG) | (pressed & PLACE);
-    if (!(acting | vr_cow)) return;
+    if (!(acting | vw_mob_active)) return;
     unsigned cursor = 0x080808;
     int target = aim(&h, pressed & PLACE ? &cursor : 0);
     if (!acting) return;
@@ -824,17 +892,17 @@ __attribute__((noinline)) static void use(unsigned pressed, unsigned held, uint3
     }
 #ifdef VOX_DETAIL
 #ifdef VOX_MOB
-    if (vr_cow == VR_COW_AIM && ((pressed | held) & DIG)) {
+    if (mob_target && ((pressed | held) & DIG)) {
         if (ui.dug) dig(1);
         if ((pressed & DIG) && !me.end) {
             send_move();               /* This click may also turn the camera. */
             if (me.end) return;         /* Never attack from an unsent pose. */
             begin(0x02);               /* Protocol 47 Use Entity */
-            put_varint(vp.cow_key - 1u);
+            put_varint(vp.mob[mob_target - 1u].key - 1u);
             put(1);                    /* Attack; no hit coordinates */
             send();
         }
-        return;                        /* Do not mine behind the cow while held. */
+        return;                        /* Do not mine behind the mob while held. */
     }
     if (!target) { if (ui.dug) dig(1); return; }
 #else
@@ -1288,7 +1356,7 @@ static void hud(void)
     clear_page();
     nn_snprintf(s, sizeof s, hand()->n ? "%s %u" : "%s", label(hand(), id), (unsigned)hand()->n);
 #ifdef VOX_MOB
-    vox_text(1, vr_cow == VR_COW_AIM ? "Cow" : s);
+    vox_text(1, mob_target ? mob_spec[mob_target - 1u].label : s);
 #else
     vox_text(1, s);
 #endif
@@ -1328,7 +1396,12 @@ __attribute__((noinline)) static void pump(void)
     uint32_t now = nngray4_micros();
     int32_t early = (int32_t)(gray.next - now);
     if (early > 1000) return;                          /* the last millisecond is waited for */
-    if (early < -(int32_t)NNGRAY4_LATE_US) { gray.next = now; if (gray.pages) ++me.gray_late; }
+    if (early < -(int32_t)NNGRAY4_LATE_US) {
+        gray.next = now;
+#ifndef VOX_MOB
+        if (gray.pages) ++me.gray_late;
+#endif
+    }
     tone = nngray4_phase_masks[gray.phase];
     for (unsigned i = 0; i < 8; ++i) {
         if (gray.ui >> i & 1) ui_page((int)i);
@@ -1390,9 +1463,13 @@ static int receive(uint32_t ms)
         if (n <= 0) return 0;
         me.bytes += (uint32_t)n;
         vp_feed(&vp, rx, (uint32_t)n);
+#ifndef VOX_MOB
         uint32_t t = sys_uptime();
+#endif
         vs_flush(&world, rx);
+#ifndef VOX_MOB
         me.keep_ms += sys_uptime() - t;
+#endif
         answer();
         pump();
     } while (!me.end && sys_uptime() - start < ms);
@@ -1421,7 +1498,9 @@ static void look(unsigned *pressed, unsigned *held)
         me.knob = (int16_t)k;
     }
     if (b & NN_MOUSE_LEFT) *held |= DIG;
+#ifndef VOX_MOB
     if (me.auto_ms) me.pitch = -5461;                   /* 30 degrees down */
+#endif
     if (me.pitch > LOOK_MAX) me.pitch = LOOK_MAX;
     if (me.pitch < -LOOK_MAX) me.pitch = -LOOK_MAX;
 }
@@ -1433,13 +1512,18 @@ static void update_atlas(void);
 static void play(void)
 {
 #ifdef VOX_DETAIL
+#ifdef VOX_MOB
+    uint32_t last = sys_uptime(), shown = last, idle = 0;
+#else
     uint32_t start = sys_uptime(), last = start, shown = last, idle = 0, beat = 0;
+#endif
 #else
     uint32_t start = sys_uptime(), last = start, shown = last, frames = 0, idle = 0, beat = 0;
 #endif
     for (;;) {
         unsigned pressed = game_pressed(), held = game_held();
         if (controls(&pressed, &held)) break;
+#ifndef VOX_MOB
         if (me.auto_ms && me.ground) {                  /* autopilot: a square walk, a jump, a block */
             uint32_t t = sys_uptime() - start;
             if (t > me.auto_ms) { me.end = "autopilot done"; break; }
@@ -1452,9 +1536,14 @@ static void play(void)
             if (t / 2500 != beat) { beat = t / 2500; pressed |= beat & 1 ? DIG : PLACE; }
 #endif
         }
+#endif
+#ifndef VOX_MOB
         uint32_t t1 = sys_uptime();
+#endif
         int got = receive(me.ground ? 150 : 400);      /* a frame takes about 200 ms; joining, more for the columns */
+#ifndef VOX_MOB
         me.net_ms += sys_uptime() - t1;
+#endif
         if (!got) { if (!me.end) me.end = "the server closed the connection"; }
         if (me.end) break;
         if (me.owe & OWE_FOLLOW) {                      /* teleported */
@@ -1466,7 +1555,9 @@ static void play(void)
             uint32_t started = sys_uptime();
             vs_detail_pull(&world, rx);
             if (sys_uptime() - started < 4) vs_detail_pull(&world, rx);
+#ifndef VOX_MOB
             me.keep_ms += sys_uptime() - started;
+#endif
         }
 #endif
         if (!ui.page && ui.hp) look(&pressed, &held);
@@ -1492,14 +1583,15 @@ static void play(void)
         }
 #ifdef VOX_MOB
         int32_t eye[3] = { me.pos[0], me.pos[1] + EYE, me.pos[2] };
-        vr_cow = (uint8_t)(!ui.page && ui.hp &&
-            vw_cow_frame(vp.cow_key ? vp.cow_pos : 0, eye));
+        mobs_frame(eye);
         use(pressed, held, now);
 #else
         use(pressed, held, now);
         int32_t eye[3] = { me.pos[0], me.pos[1] + EYE, me.pos[2] };
 #endif
+#ifndef VOX_MOB
         uint32_t t0 = sys_uptime();
+#endif
         vr_frame = (uint8_t)(now >> 9);                 /* the water moves two texels a second */
         /* The text pages: pump() draws them, each phase. A menu or the
          * death screen takes them all; playing, the top line and the belt,
@@ -1517,12 +1609,18 @@ static void play(void)
             for (int x = 0; x < 64; ++x) { vr_column(x); pump(); }
             gray.pages |= (uint8_t)(1u << i);
         }
+#ifndef VOX_MOB
         me.draw_ms += sys_uptime() - t0;
+#endif
 #ifdef VOX_DETAIL
         if (text != 0xff) {
+#ifndef VOX_MOB
             uint32_t atlas_start = sys_uptime();
+#endif
             update_atlas();
+#ifndef VOX_MOB
             me.keep_ms += sys_uptime() - atlas_start;
+#endif
         }
 #endif
         if (text == 0xff) pump_for(30);
@@ -1831,6 +1929,9 @@ __attribute__((noinline)) static const char *dial(const struct nn_sockaddr *addr
 #ifdef VOX_DETAIL
             read_models();
 #endif
+#ifdef VOX_MOB
+            read_mob_catalog();
+#endif
             return 0;
         }
         error = no_ram;
@@ -1863,6 +1964,9 @@ static int finish_session(char *host, const char *name, const struct nn_sockaddr
         /* Closed chests and each new render page initialize their own data
          * before a display phase can use the shared workspace. */
         vp_init(&vp, &sink);
+#ifdef VOX_MOB
+        vp.mob_view = me.pos;
+#endif
         begin(0x00);                                    /* Handshake: protocol 47, then login */
         put_varint(47);
         put_string(host);
@@ -1882,9 +1986,18 @@ static int finish_session(char *host, const char *name, const struct nn_sockaddr
     sys_lcdmode(NN_LCD_NORMAL);
     if (me.end == outside_range) { server_page(3, outside_range, 0); sys_sleep(1500); }
     game_close();
+#ifndef VOX_MOB
     uint32_t took = sys_uptime() - began;
+#endif
     char *line = (char *)rx;
     int fd = sys_open("/home/vox.log", O_WRONLY | O_CREAT | O_APPEND);
+#ifdef VOX_MOB
+    (void)began;
+    int len = nn_snprintf(line, sizeof rx, "vox: %s; %u frames\n",
+                          me.end ? me.end : "ended", (unsigned)me.frames);
+    printf("%s", line);
+    if (fd >= 0) sys_write(fd, line, (size_t)len);
+#else
     for (int i = 0; i < 2; ++i) {                       /* the run, then where its time went */
         int len = i ? nn_snprintf(line, sizeof rx, "vox: ms drawing %u, network %u, files %u, %u window moves %u, %u gray restarts\n",
                                   (unsigned)me.draw_ms, (unsigned)me.net_ms, (unsigned)me.keep_ms, (unsigned)me.moves,
@@ -1896,13 +2009,19 @@ static int finish_session(char *host, const char *name, const struct nn_sockaddr
         printf("%s", line);
         if (fd >= 0) sys_write(fd, line, (size_t)len);
     }
+#endif
     if (fd >= 0) sys_close(fd);
+#ifdef VOX_MOB
+    return me.end != 0;
+#else
     return me.end && strcmp(me.end, "autopilot done") ? 1 : 0;
+#endif
 }
 
 int cmd_vox(int argc, char **argv)
 {
     char *word[3] = { 0, "25565", "nnnix" }, host[17], name[VP_NAME_MAX + 1];
+#ifndef VOX_MOB
     int automatic = argc > 2 && !strcmp(argv[1], "-a");
     if (automatic) {
         for (const char *s = argv[2]; (unsigned)(*s - '0') <= 9 && me.auto_ms < 3600000u; ++s)
@@ -1910,6 +2029,7 @@ int cmd_vox(int argc, char **argv)
         argc -= 2;
         argv += 2;
     }
+#endif
 #ifdef VOX_DETAIL
     int edit = 0;    /* experimental executable uses arguments or /etc/vox */
 #else
@@ -1934,7 +2054,7 @@ int cmd_vox(int argc, char **argv)
 #endif
     if (!edit && (!ip_ok || !addr.port || !name_ok || n > 3)) {
 #ifdef VOX_MOB
-        printf("voxmob [-a SEC] [IP [PORT [NAME]]]\n");
+        printf("voxmob [IP [PORT [NAME]]]\n");
 #elif defined(VOX_DETAIL)
         printf("voxdetail [-a SEC] [IP [PORT [NAME]]]\n");
 #else

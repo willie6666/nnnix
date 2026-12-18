@@ -244,6 +244,26 @@ class Update(unittest.TestCase):
             self.assertEqual(target.read_bytes(), good)
         self.assertEqual(list(self.board.path('/home').iterdir()), [])
 
+    def test_vox_mobs_stages_verified_catalogue_and_rejects_bad_records(self):
+        from mkvoxmob import compile_mobs
+
+        path = self.here / 'mobs.vmb'
+        good = compile_mobs()
+        installed = self.board.path('/usr/share/vox/mobs.vmb')
+        with self.target():
+            for bad in (good[:-1], b'VMB2' + good[4:], good[:4] + b'\0\0' + good[6:],
+                        good[:8] + b'\x1b' + good[9:], good[:8] + b'A'*16 + good[24:]):
+                path.write_bytes(bad)
+                self.assertEqual(self.run_cli('--vox-mobs', path), 1)
+                self.assertEqual(self.board.commands, [])
+            path.write_bytes(good)
+            self.assertEqual(self.run_cli('--vox-mobs', path), 0, self.log.getvalue())
+            self.assertEqual(installed.read_bytes(), good)
+            self.board.corrupt_at = len(self.board.gets) + 2
+            self.assertEqual(self.run_cli('--vox-mobs', path), 1)
+            self.assertEqual(installed.read_bytes(), good)
+        self.assertEqual(list(self.board.path('/home').iterdir()), [])
+
     def test_preflight_never_connects_for_invalid_local_inputs(self):
         with patch.object(nnupdate, 'Telnet') as telnet, patch.object(nnupdate, 'put') as put:
             self.assertEqual(self.run_cli(self.image, '--help-dir', self.help_dir), 1)

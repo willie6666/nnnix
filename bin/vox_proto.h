@@ -56,6 +56,15 @@ struct vp_sink {
     void *ctx;
 };
 
+#ifdef VOX_MOB
+#define VP_MOB_MAX 4
+struct vp_mob {
+    uint32_t key;                   /* non-negative wire entity ID + 1; 0 is empty */
+    int32_t pos[3];                 /* signed wire coordinates in 1/32 blocks */
+    uint8_t type;                   /* Java 1.8 Spawn Mob type */
+};
+#endif
+
 struct vp {
     const struct vp_sink *sink;
     uint32_t left;                   /* bytes of the packet still to come */
@@ -70,9 +79,8 @@ struct vp {
     /* Bulk headers are contiguous and no RD_FIELD occurs while their
      * blocks go by. Keep the wire representation in the field buffer. */
 #ifdef VOX_MOB
-    /* Protocol 47, one tracked Cow; wire positions in signed 1/32 blocks. */
-    uint32_t cow_key;                /* non-negative entity id + 1; zero is empty */
-    int32_t cow_pos[3];
+    const int32_t *mob_view;        /* optional live position (three Q12 coordinates) */
+    struct vp_mob mob[VP_MOB_MAX];
 #endif
     uint8_t field[320];              /* chat prefix or inventory scratch */
 };

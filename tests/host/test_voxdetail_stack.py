@@ -44,14 +44,16 @@ def main(readelf, elf, nxe):
         # The same stair can be selected from use(), whose own stack
         # and vw_cast wrapper differ from the rendering path.
         paths['attack obstruction ray'] = (*STAIR_RAY[:4], 'use', 'vw_cast', *STAIR_RAY[5:])
-        paths['attack cow ray'] = (*STAIR_RAY[:4], 'use', 'vw_cow_shade', 'cast_box', 'plane_t')
+        paths['attack mob ray'] = (*STAIR_RAY[:4], 'use', 'vw_mob_cast', 'cast_box', 'plane_t')
         paths['attack pose encoding'] = (*STAIR_RAY[:4], 'use', 'send_move', 'put_real', 'put_be', 'put')
         paths['attack send (user frames)'] = (*STAIR_RAY[:4], 'use', 'send_move', 'send')
-        paths['cow ray'] = (*STAIR_RAY[:5], 'vw_cow_shade', 'cast_box', 'plane_t')
+        paths['mob ray'] = (*STAIR_RAY[:5], 'vw_mob_cast', 'cast_box', 'plane_t')
         # A valid entity packet performs bounded fixed reads, no event callback.
         # be32 / want are parallel leaves, not nested frames.
-        paths['cow packet (position)'] = (*STAIR_RAY[:4], 'vp_feed', 'step', 'be32')
-        paths['cow packet (read)'] = (*STAIR_RAY[:4], 'vp_feed', 'step', 'want')
+        paths['mob packet (position)'] = (*STAIR_RAY[:4], 'vp_feed', 'step', 'be32')
+        paths['mob packet (eviction)'] = (*STAIR_RAY[:4], 'vp_feed', 'step', 'mob_distance')
+        paths['mob asset (user frames)'] = (*STAIR_RAY[:4], 'mobs_frame', 'load_mob')
+        paths['mob packet (read)'] = (*STAIR_RAY[:4], 'vp_feed', 'step', 'want')
     missing = set.union(*(set(path) for path in paths.values())) - frames.keys()
     if missing:
         raise SystemExit('Recheck the compiled stack paths; missing: ' + ', '.join(sorted(missing)))

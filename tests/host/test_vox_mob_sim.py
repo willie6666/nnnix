@@ -206,7 +206,7 @@ def main(root, gallery=None):
     late('unrelated_updates', teleport(COW+1, 10.5) + destroy(1, COW+1))
     removed = late('destroyed', destroy(99, 300, COW, 1234), False)
     assert different(removed, empty, center_roi) <= 5
-    take('non_cow', land + spawn(kind=90), False)  # pig
+    take('unknown_type', land + spawn(kind=254), False)
     late('slot_full', spawn(COW+1, x=10.5))
     far = late('outside_range', teleport(COW, 32), False)
     assert different(far, empty, center_roi) <= 8

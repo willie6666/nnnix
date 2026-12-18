@@ -324,9 +324,6 @@ void vr_look(unsigned yaw, int32_t pitch, int32_t d[3])
  * Kept here, not on the stack: vox writes the LCD between columns, and a
  * system call there on top of the renderer's frame would not fit its 1 KB
  * stack. */
-#ifdef VOX_MOB
-uint8_t vr_cow;
-#endif
 static struct {
     const struct vw *w;
     const int32_t *eye;
@@ -385,8 +382,8 @@ void vr_column(int x)
         unsigned glass_mask = VW_RENDER_CUTOUT | 4u | (checker ? 3u : (unsigned)x & 1u);
 #ifdef VOX_MOB
         int terrain = vw_cast_render(pg.w, pg.eye, &r, &h, glass_mask);
-        unsigned cow = vr_cow ? vw_cow_shade(&r, terrain ? h.t : r.tmax) : 0;
-        if (!terrain && !cow) continue;
+        unsigned mob = vw_mob_active ? vw_mob_cast(&r, terrain ? h.t : r.tmax) & 3u : 0;
+        if (!terrain && !mob) continue;
 #else
         if (!vw_cast_render(pg.w, pg.eye, &r, &h, glass_mask)) continue;
 #endif
@@ -397,7 +394,7 @@ void vr_column(int x)
          * checkerboard of both. */
         unsigned v =
 #ifdef VOX_MOB
-            cow ? cow :
+            mob ? mob :
 #endif
             (shade(pg.w, pg.eye, &r, &h) + ((x ^ y) & 1)) >> 1;
         if (v > 3) v = 3;                               /* tone 7: a black texel on a z side, or past 6 by fog */

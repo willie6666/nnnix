@@ -122,8 +122,11 @@ int vw_cast_render(const struct vw *w, const int32_t eye[3], const struct vw_ray
 #endif
 
 #ifdef VOX_MOB
-int vw_cow_frame(const int32_t *pos, const int32_t eye[3]);
-unsigned vw_cow_shade(const struct vw_ray *r, int32_t limit);
+#define VW_MOB_MAX 4u
+extern unsigned vw_mob_active;
+/* Size is Q8, body coordinates Q5. Front-most hit is (slot+1)<<2 | shade. */
+void vw_mob_frame(unsigned slot, const int32_t pos[3], const int32_t eye[3], unsigned width, unsigned height);
+unsigned vw_mob_cast(const struct vw_ray *r, int32_t limit);
 #endif
 
 #endif

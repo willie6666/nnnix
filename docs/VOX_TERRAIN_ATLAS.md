@@ -269,42 +269,54 @@ The generator needs a host C compiler (`--cc`), not a Minecraft JAR. Its
 against the compiled board lookup on the host. Only the lookup is linked into
 `voxdetail`. There is no lookup file to install and no per-block flash I/O.
 
-### Optional single-Cow client
+### Optional multi-mob client
 
-`make voxmob build/host/sim_voxmob test-voxmob-stack` builds a separate
-experiment, not an upgrade or replacement for `vox` or `voxdetail`. It uses
-the same server settings, terrain, controls and optional atlas as the detailed
-client. The server must speak Minecraft Java 1.8.x protocol 47 without
-compression or encryption.
+`make voxmob` builds `build/experimental/voxmob.nxe` plus the separate
+644-byte `build/experimental/mobs.vmb` catalogue. The experiment does not
+replace `vox` or `voxdetail`. Its terrain, inventory, controls and optional
+atlas are the same as the detailed client. The profiling autopilot (`-a`)
+and detailed exit timing report remain in `voxdetail`, not `voxmob`.
 
-The client keeps one entity ID and its three wire coordinates. The first
-Cow it accepts (mob type 92) has a single gray box, 0.9 blocks wide/deep
-and 1.3 high, anchored at its feet. All Cows, including calves, use adult
-dimensions; age, names and other metadata are not interpreted. Other cows
-already in the world are not retained or promoted after it disappears.
-Relative moves, move/look, teleport and batched despawn are streamed from
-the server; a join, respawn or new connection clears the slot.
+Install the NXE as `/bin/voxmob` and the catalogue as
+`/usr/share/vox/mobs.vmb`. For example, to install both on an already
+matching Standard firmware:
 
-The box appears only when its center is within 12 blocks of the eye on
-each axis. An opaque wall hides it. The HUD shows `Cow` in place of the
-hand label only when the exact center ray has a valid melee target.
-The box uses the existing terrain rays and their hit distances; there is
-no frame-sized depth buffer or per-ray I/O.
+```sh
+make voxmob
+python3 tools/nnsize.py --programs build/experimental --require voxmob build/compact/nnnix.bin
+python3 tools/nnupdate.py --host BOARD_IP --bin build/experimental --vox-mobs build/experimental/mobs.vmb
+```
 
-Aim at the cow and left-click, press board key `3`, or press `=` on a USB
-keyboard. A tap sends one Protocol 47 Use Entity (Attack) request,
-with the current position and look sent first, if the center ray hits the
-cow's box within three blocks and before any selectable terrain.
-If the position and look write fails, the client does not send the attack.
-Transparent glass can show the cow but still blocks the attack. Holding
-the button does not auto-attack or mine a block behind an in-range cow;
-when the cow is not the target, mining and placing work as before.
-The server decides damage and removal. There is no local AI, collision,
-attack animation, or right-click entity interaction.
+Launch from the local console with `launch voxmob [IP [PORT [NAME]]]` so
+the launcher can release the shell and pause the idle network services. The
+server must speak Minecraft Java 1.8.x protocol 47 in offline mode, with
+compression disabled. Diagnostic firmware does not have enough XIP.
 
-For a simulator-only check run `python3 tests/host/test_vox_mob_sim.py`
-after building `build/host/sim_voxmob`. For a board build, first check the
-**actual** experimental NXE against its matching firmware with
-`python3 tools/nnsize.py --programs build/experimental --require voxmob build/compact/nnnix.bin`.
-An ELF/NXE build and a static stack-path check alone do not establish
-board fit, stack high-water or frame rate.
+The catalogue covers all 32 vanilla `Spawn Mob` type IDs (50–68, 90–101,
+and 120), with their base dimensions from the [official Java 1.8.9 client
+archive](https://launcher.mojang.com/v1/objects/3870888a6c3d349d3771a3e9d16c9bf5e076b908/client.jar).
+Every mob uses the same gray box style; the dimensions and name differ.
+The client keeps at most four live slots; once full, a closer new spawn
+can replace the farthest slot, and ties keep the existing slot. Already
+discarded mobs need a fresh spawn packet to be tracked again. Relative move,
+move/look, teleport, batched despawn and dimension/session resets update
+those slots. Only the four selected catalogue records are cached in SRAM;
+the ray loop never reads from Flash. Missing or rejected data uses safe
+generic dimensions and a `Mob` label (or the legacy `Cow` fallback).
+
+The camera uses the nearest visible box and the terrain hit distance.
+The HUD names only the exact center ray's actionable melee target, up to
+three blocks. Left-click, press board key `3`, or press USB keyboard `=`
+to attack it; holding does not auto-attack or mine behind that target.
+Glass can show a mob without making it attackable. A failed pose write
+suppresses the attack, and the server decides damage and disappearance.
+There is no local AI, player collision, right-click entity interaction,
+or monster-specific behavior. Metadata variants (babies, horse variants,
+slime size, wither skeleton and elder guardian), the Dragon's moving parts,
+and non-mob packets such as players, armor stands, projectiles and items
+are not separately represented.
+
+For simulator-only checks, build `build/host/sim_voxmob` and run
+`python3 tests/host/test_vox_mobs_sim.py` and
+`python3 tests/host/test_vox_mob_transport.py`. The ARM XIP and stack checks
+do not establish real-board stack high-water or LCD frame rates.

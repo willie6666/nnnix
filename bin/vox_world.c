@@ -303,7 +303,13 @@ unsigned vw_special_state(const struct vw *w, int32_t x, int32_t y, int32_t z, u
     if (vw_is_wall(d)) return d | vw_fence_links(w, x, y, z, d) << 9;
     if (d >= VD_VINE_FACES && d < VD_POST_SIGN) {
         unsigned up = vw_detail_at(w, x, y + 1, z);
-        return d | (unsigned)vr_material_fence_solid(up) << 9;
+        /* Java 1.8 tests the block above for a solid material and full
+         * cube, not whether fences connect to it. This includes leaves
+         * and luminous cubes, but excludes either full glass tile. */
+        unsigned roof = (up && up < VR_LIQUID_WATER && up != vr_material_code(20) &&
+                         up != vr_material_code(95)) ||
+                        up == VD_ID_52 || up == VD_ID_88 || up == VD_ID_120 || up == VD_ID_166;
+        return d | roof << 9;
     }
     if (d >= VD_EXTRA) return d;
     if (d >= VD_WIRE) {
@@ -367,7 +373,7 @@ int vw_models_validate(const uint8_t *p)
     X(DIODE,      0xf0, 0x10, 0xf0, 1) \
     X(VINE,       0xf0, 0xf0, 0x00, 0) \
     X(TABLE,      0xf0, 0xb0, 0xf0, 1) \
-    X(BREW,       0xd2, 0x10, 0xd2, 0) \
+    X(BREW,       0xd2, 0x10, 0xd2, 1) \
     X(CAULDRON,   0xf0, 0x40, 0xf0, 1) \
     X(FLAT,       0xf0, 0xb8, 0xf0, 0) \
     X(EGG,        0xc3, 0xf0, 0xc3, 1) \
@@ -436,7 +442,20 @@ static int extra_box(unsigned d, unsigned links, unsigned i, int collision, stru
     unsigned m = model[index];
     if (collision && !(solid >> m & 1) && m != XM_POD) return 0;
     decode_box(box[m], b);
-    if (collision && m == XM_FARM) b->hi[1] = 16; /* Java 1.8 collision, unlike its model */
+    if (collision) {
+        if (m == XM_FARM) b->hi[1] = 16; /* Java 1.8 collision, unlike its model */
+        if (m == XM_BREW) {
+            /* The 2/16 platform collides across the whole cell. The
+             * centered 14/16 column is the second box. */
+            b->lo[0] = b->lo[2] = 0; b->hi[0] = b->hi[2] = 16;
+        }
+    }
+    if (m == XM_CAULDRON && i) {
+        if (i > 4) return 0;
+        b->hi[1] = 16;
+        thin_wall(b, i - 1, 2);
+        return 1;
+    }
     if (m == XM_WALL) {
         if (i > 2) return 0;
         if (collision) b->hi[1] = 24;
@@ -498,8 +517,11 @@ static int extra_box(unsigned d, unsigned links, unsigned i, int collision, stru
             static const uint8_t sides[] = {3, 0, 1, 2, 1, 2, 3, 0, 3, 1, 2, 0};
             unsigned side = sides[facing];
             b->lo[0] = b->lo[2] = 4; b->hi[0] = b->hi[2] = 12;
-            thin_wall(b, side, 6);
-            if (d < VD_HOOK_FACE) { b->lo[1] = 6; b->hi[1] = 13; }
+            unsigned width = 6;
+            if (d >= VD_SKULL_FACE) {
+                width = 8; b->lo[1] = 4; b->hi[1] = 12;
+            } else if (d < VD_HOOK_FACE) { b->lo[1] = 6; b->hi[1] = 13; }
+            thin_wall(b, side, width);
             return 1;
         }
         if (i == 2) {
@@ -543,7 +565,7 @@ static int extra_box(unsigned d, unsigned links, unsigned i, int collision, stru
     if (d == VD_PORTAL_TURN || d == VD_ANVIL_TURN) swap_axis(b);
     else if (d >= VD_SIGN_TURN && d < VD_ANVIL_TURN) {
         unsigned dir = d - (d >= VD_BANNER_TURN ? VD_BANNER_TURN : VD_SIGN_TURN);
-        b->lo[2] = 0; b->hi[2] = 16;
+        if (dir) swap_axis(b);
         thin_wall(b, wall_side[dir + 1], 2);
     }
     return 1;
@@ -866,6 +888,9 @@ static int cast_box(const int32_t eye[3], const struct vw_ray *r, struct vw_hit 
  * Ladder rails are columns 1 and 6, with two full rungs. Vines have a
  * leaf cluster and trailing stems. Low bit is the first texture column. */
 #define VD_RAY_CUTOUT 512u
+#define VD_RAY_SELECT 1024u /* only targeting skips a piston head's shaft */
+#define VD_SELECT_FLAG (VD_RAY_SELECT >> 6)
+_Static_assert((VW_RENDER_CUTOUT << 6) == VD_RAY_CUTOUT, "render flag layout");
 static const uint8_t ladder_cut[8] = { 0x42, 0xff, 0x42, 0x42, 0x42, 0xff, 0x42, 0x42 };
 static const uint8_t vine_cut[8] = { 0x7c, 0xfe, 0xbf, 0x7d, 0x35, 0x6d, 0x29, 0x18 };
 
@@ -886,15 +911,18 @@ static int cast_special(const struct vw *w, const int32_t eye[3], const struct v
                         unsigned d, uint32_t end)
 {
     const uint8_t *mask = 0;
-    if (d & VD_RAY_CUTOUT) {
-        d &= VD_RAY_CUTOUT - 1;
+    unsigned flags = d;
+    d &= VD_RAY_CUTOUT - 1;
+    if (flags & VD_RAY_CUTOUT) {
         mask = vw_is_ladder(d) ? ladder_cut : d - VD_VINE_FACES < VD_POST_SIGN - VD_VINE_FACES ? vine_cut : 0;
     }
     unsigned state = vw_special_state(w, h->b[0], h->b[1], h->b[2], d);
     struct vw_hit trial = *h, best;
     struct vw_box box;
     int found = 0;
-    for (unsigned i = 0; vw_special_box(state, i, 0, &box); ++i) {
+    unsigned box_limit = (flags & VD_RAY_SELECT) && d - VD_PISTON_HEAD < VD_PISTON_OUT - VD_PISTON_HEAD
+                             ? 1u : UINT32_MAX;
+    for (unsigned i = 0; i < box_limit && vw_special_box(state, i, 0, &box); ++i) {
         if (box.hi[0] <= box.lo[0]) continue;
         trial = *h;
         if (cast_box(eye, r, &trial, box.lo, box.hi, end)) {
@@ -961,7 +989,7 @@ int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, st
     int32_t x = eye[0] >> 12, y = (eye[1] >> 12) - w->yb, z = eye[2] >> 12;
     int sx = r->d[0] > 0 ? 1 : -1, sy = r->d[1] > 0 ? 1 : -1, sz = r->d[2] > 0 ? 1 : -1;
 #ifdef VOX_DETAIL
-    unsigned cutout = glass_mask & VW_RENDER_CUTOUT ? VD_RAY_CUTOUT : 0;
+    unsigned flags = (glass_mask & (VD_SELECT_FLAG | VW_RENDER_CUTOUT)) << 6;
     if ((uint32_t)y < VW_H && (uint32_t)(x - w->ox) < VW_W && (uint32_t)(z - w->oz) < VW_W) {
         unsigned detail = vw_detail_at(w, x, y + w->yb, z);
         unsigned cls = vw_get(w, x, y + w->yb, z);
@@ -969,7 +997,7 @@ int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, st
             uint32_t end = tx < ty ? tx : ty;
             if (tz < end) end = tz;
             *h = (struct vw_hit){ { x, y + w->yb, z }, 0, 1, (uint8_t)(cls ? cls : VW_LIGHT), (int8_t)sy };
-            if (cast_detail(w, eye, r, h, detail | cutout, end)) return 1;
+            if (cast_detail(w, eye, r, h, detail | flags, end)) return 1;
         }
     }
 #endif
@@ -1013,7 +1041,7 @@ int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, st
         if (vw_is_shape(shape)) {
             uint32_t end = tx < ty ? tx : ty;
             if (tz < end) end = tz;
-            if (!cast_detail(w, eye, r, h, shape | cutout, end)) continue;
+            if (!cast_detail(w, eye, r, h, shape | flags, end)) continue;
         }
 #endif
         return 1;
@@ -1023,6 +1051,6 @@ int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, st
 #ifdef VOX_DETAIL
 int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h)
 {
-    return vw_cast_render(w, eye, r, h, 0);
+    return vw_cast_render(w, eye, r, h, VD_SELECT_FLAG);
 }
 #endif

@@ -378,6 +378,25 @@ static void test_extra_models(void)
     assert(wet == 1 && moss_tile == 1 && powered == 1);
 }
 
+static void test_container_collision(void)
+{
+    struct vw_box b;
+    assert(vw_special_box(VD_ID_117, 0, 1, &b) && b.hi[1] == 2);
+    assert(b.lo[0] == 0 && b.hi[0] == 16 && b.lo[2] == 0 && b.hi[2] == 16);
+    assert(vw_special_box(VD_ID_117, 1, 1, &b) && b.hi[1] == 14);
+    assert(b.lo[0] == 7 && b.hi[0] == 9 && b.lo[2] == 7 && b.hi[2] == 9);
+    assert(!vw_special_box(VD_ID_117, 2, 1, &b));
+
+    assert(vw_special_box(VD_ID_118, 0, 1, &b) && b.hi[1] == 5);
+    for (unsigned i = 0; i < 4; ++i) {
+        unsigned a = (i & 1) * 2;
+        assert(vw_special_box(VD_ID_118, i + 1, 1, &b) && b.hi[1] == 16);
+        assert(b.lo[a] == (i & 2 ? 14 : 0) && b.hi[a] == (i & 2 ? 16 : 2));
+        assert(b.lo[2 - a] == 0 && b.hi[2 - a] == 16);
+    }
+    assert(!vw_special_box(VD_ID_118, 5, 1, &b));
+}
+
 static void test_oriented_models(void)
 {
     struct vw_box b;
@@ -403,9 +422,19 @@ static void test_oriented_models(void)
     assert(cast(eye, 2, 1, &h) && h.t == 2048);
     blocks(0, 5, 0, 106 << 4);
     assert(!cast(eye, 2, 1, &h));
-    blocks(0, 6, 0, 16);
-    unsigned hanging = vw_special_state(&w, 0, 5, 0, VD_VINE_FACES);
-    assert(vw_special_box(hanging, 4, 0, &b) && b.lo[1] == 15 && b.hi[1] == 16);
+    const int32_t ceiling_eye[] = {2048, 5 * 4096 + 3968, -2048};
+    static const unsigned roofs[] = {1, 18, 46, 52, 86, 88, 89, 103, 120, 166, 169};
+    for (unsigned i = 0; i < sizeof roofs / sizeof *roofs; ++i) {
+        blocks(0, 6, 0, roofs[i] << 4);
+        unsigned hanging = vw_special_state(&w, 0, 5, 0, VD_VINE_FACES);
+        assert(vw_special_box(hanging, 4, 0, &b) && b.hi[0] == 16 && b.lo[1] == 15);
+        assert(cast(ceiling_eye, 2, 1, &h) && h.b[2] == 0);
+    }
+    static const unsigned not_roofs[] = {0, 20, 44, 95};
+    for (unsigned i = 0; i < sizeof not_roofs / sizeof *not_roofs; ++i) {
+        blocks(0, 6, 0, not_roofs[i] << 4);
+        assert(!cast(ceiling_eye, 2, 1, &h));
+    }
 
     for (unsigned facing = 2; facing <= 5; ++facing) {
         unsigned a = facing < 4 ? 2 : 0;
@@ -414,7 +443,13 @@ static void test_oriented_models(void)
             unsigned code = vw_detail_code(ids[j] << 4 | facing);
             assert(vw_special_box(code, 0, 0, &b));
             assert((facing & 1) ? b.lo[a] == 0 : b.hi[a] == 16);
-            assert(b.hi[a] - b.lo[a] == (j == 2 ? 6 : 2));
+            assert(b.hi[a] - b.lo[a] == (j == 2 ? 8 : 2));
+            if (j == 2) {
+                assert(vw_special_box(code, 0, 1, &b));
+                assert(b.lo[1] == 4 && b.hi[1] == 12);
+                assert(b.lo[2 - a] == 4 && b.hi[2 - a] == 12);
+            }
+            if (j == 3) assert(b.lo[2 - a] == 2 && b.hi[2 - a] == 14);
         }
         unsigned hopper = vw_detail_code(154 << 4 | facing);
         assert(vw_special_box(hopper, 1, 0, &b) && b.lo[1] == 4);
@@ -436,6 +471,9 @@ static void test_oriented_models(void)
             assert(vw_special_box(sign, 2, 0, &b) && b.lo[0] > near_x);
         }
     }
+    assert(vw_special_box(vw_detail_code(144 << 4 | 1), 0, 1, &b));
+    assert(b.lo[1] == 0 && b.hi[1] == 8); /* floor skull stays lower than wall skull */
+
     static const unsigned piston_axis[] = {1, 2, 0};
     for (unsigned f = 0; f < 6; ++f) {
         unsigned a = piston_axis[f / 2], head = vw_detail_code(34 << 4 | f);
@@ -448,6 +486,18 @@ static void test_oriented_models(void)
         assert(b.lo[a] == (f & 1 ? 0u : 4u) && b.hi[a] - b.lo[a] == 12);
         assert(vw_special_box(base, 0, 1, &b) && b.hi[a] == 16 && b.lo[a] == 0);
     }
+    reset();
+    blocks(0, 5, 0, 34 << 4 | 1); /* plate at top, shaft below */
+    blocks(1, 5, 0, 1 << 4);
+    const int32_t shaft_eye[] = {-2048, 5 * 4096 + 1536, 2048};
+    const int32_t inside_eye[] = {512, 5 * 4096 + 1536, 2048};
+    const int32_t plate_eye[] = {-2048, 5 * 4096 + 3584, 2048};
+    struct vw_ray r = {.d = {4096, 0, 0}, .inv = {4096, vw_inv(0), vw_inv(0)}, .tmax = 5 << 12};
+    assert(cast(shaft_eye, 0, 1, &h) && h.b[0] == 1);
+    assert(cast(inside_eye, 0, 1, &h) && h.b[0] == 1);
+    assert(cast(plate_eye, 0, 1, &h) && h.b[0] == 0);
+    assert(vw_cast_render(&w, shaft_eye, &r, &h, 0) && h.b[0] == 0);
+    assert(vw_cast_render(&w, inside_eye, &r, &h, VW_RENDER_CUTOUT) && h.b[0] == 0);
 }
 
 static void test_cutout(void)
@@ -592,6 +642,7 @@ int main(void)
     test_powered_tile_miss();
     test_model_override();
     test_extra_models();
+    test_container_collision();
     test_oriented_models();
     test_cutout();
     puts("test_vox_detail: connected models, rail slopes, glass and circuit components passed");

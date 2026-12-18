@@ -368,6 +368,8 @@ def shaped_steps(folder):
     walk([(8, 4, 10, 171 << 4)], 1)                # no overshoot on a carpet
     walk([(7, 4, 10, 44 << 4), bed], 9, x=8)       # slab and bed across the same footprint
     walk([bed, (8, 6, 9, 16)], 0)                  # ceiling over the approach
+    walk([(8, 4, 10, 117 << 4)], 0)                # brewing stand's center column
+    walk([(8, 4, 10, 118 << 4)], 0)                # cauldron rim isn't a step
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         model = Path(tmp) / 'usr/share/vox/models.vxm'
         model.parent.mkdir(parents=True)

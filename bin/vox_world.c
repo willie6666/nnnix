@@ -346,7 +346,11 @@ static int extra_box(unsigned d, unsigned links, unsigned i, int collision, stru
         return 1;
     }
     if (d >= VD_DETAIL_END) return 0;
-    unsigned code = (collision ? xb_collision : xb_render)[d - VD_EXTRA];
+    unsigned index = d - VD_EXTRA, code = xb_render[index];
+    if (collision) {
+        unsigned sel = xb_collision[index >> 2] >> ((index & 3) * 2) & 3;
+        if (sel) code = xb_palette[3 * (index >> 4) + sel - 1];
+    }
     if (code > XB_COUNT) {
         const uint8_t *s = xb_seq + xb_offset[code - XB_COUNT - 1];
         if (i >= s[0]) return 0;

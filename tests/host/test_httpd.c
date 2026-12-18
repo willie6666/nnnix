@@ -118,13 +118,15 @@ int w5500_tcp_listen(int sn, uint16_t port)
     return 0;
 }
 int vfs_stat(const char *path, struct nn_stat *st) { (void)path; (void)st; return SYS_ENOENT; }
-int vfs_open(const char *path, int flags)
+int vfs_open(const char *path, int flags) { (void)path; (void)flags; CHECK(0); return SYS_EIO; }
+int vfs_http_begin(const char *path)
 {
-    CHECK_EQ_INT(flags, O_WRONLY | O_CREAT | O_EXCL);
+
     CHECK(!strcmp(path, attempts ? orphan : foreign));
     if (++attempts == 1) { strcpy(reserved, path); return SYS_EEXIST; }
     CHECK(strcmp(reserved, path));
     strcpy(reserved, path);
+    ++tagged;
     return 4;
 }
 int vfs_lseek(int fd, int32_t off, int whence) { (void)fd; (void)off; (void)whence; CHECK(0); return SYS_EIO; }
@@ -137,34 +139,17 @@ int vfs_write(int fd, const void *p, uint32_t n)
     return (int)n;
 }
 int vfs_close(int fd) { CHECK_EQ_INT(fd, 4); ++do_close; return 0; }
-int vfs_fileguard(const char *path, struct nn_fileguard *g)
+int vfs_http_reap(const char *path)
 {
-    if (strcmp(path, foreign) && strcmp(path, orphan)) return SYS_ENOENT;
-    *g = (struct nn_fileguard){.size = 2, .revision = 7, .path_tag = 3};
+    if (!strcmp(path, orphan)) ++reaped;
     return 0;
 }
-int vfs_mutate(const char *path, const char *to, const struct nn_mutation *req)
+int vfs_http_end(int fd, const char *to)
 {
-    CHECK(!strcmp(path, orphan));
-    CHECK(!to && !req->flags);
-    CHECK_EQ_INT(req->guard->revision, 7);
-    ++reaped;
-    return 0;
-}
-int rootfs_http_owned(const char *stage) { return !strcmp(stage, orphan); }
-int rootfs_http_tag(int fd) { CHECK_EQ_INT(fd, 4); ++tagged; return 0; }
-void rootfs_http_untag(const char *path, const char *stage)
-{
-    CHECK(!strcmp(path, "/home/result") && !strcmp(stage, orphan));
-    CHECK_EQ_INT(renamed, 1);
-    ++untagged;
-}
-int vfs_rename(const char *from, const char *to)
-{
-    CHECK(!strcmp(from, reserved));
-    CHECK(!strcmp(to, "/home/result"));
-    CHECK_EQ_INT(do_close, 1);
-    ++renamed;
+    CHECK_EQ_INT(fd, 4);
+    CHECK(!strcmp(reserved, orphan));
+    CHECK(to && !strcmp(to, "/home/result"));
+    ++do_close; ++renamed; ++untagged;
     return 0;
 }
 int main(void)

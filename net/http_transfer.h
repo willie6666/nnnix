@@ -6,7 +6,7 @@
 #include "http.h"
 #include "../lib/sys.h"
 
-#define HTTP_TRANSFER_PATH "/bin/httpd"
+#define HTTP_TRANSFER_PATH "/bin/httpd2"
 #define HTTP_SOCKET 4
 
 struct http_api {
@@ -20,12 +20,9 @@ struct http_api {
     int (*read)(int, void *, uint32_t);
     int (*write)(int, const void *, uint32_t);
     int (*close)(int);
-    int (*rename)(const char *, const char *);
-    int (*guard)(const char *, struct nn_fileguard *);
-    int (*mutate)(const char *, const char *, const struct nn_mutation *);
-    int (*tag)(int);
-    int (*owned)(const char *);
-    void (*untag)(const char *, const char *);
+    int (*begin)(const char *);
+    int (*end)(int, const char *);
+    int (*reap)(const char *);
 };
 
 struct http_transfer {

@@ -31,7 +31,7 @@ static struct lfs_config cfg = {
 /* An open file or directory; the per-file cache follows the littlefs state.
  * A directory's block ends after `d` (rfs_open): only dir and d are used. */
 struct lfile {
-    uint8_t dir, writers;
+    uint8_t dir, writers, http_stage;
     union { lfs_file_t file; lfs_dir_t d; };
     struct lfs_file_config fcfg;
     uint8_t cache[CACHE];
@@ -147,7 +147,7 @@ static int rfs_open(struct mount *m, const char *path, int flags, struct file *f
             for (struct lfile *w = writers; w; w = w->next) {
                 if (strcmp(w->path, path)) continue;
                 if (flags & O_EXCL) return SYS_EEXIST;
-                if (flags & O_TRUNC) return SYS_EBUSY;
+                if (w->http_stage || (flags & O_TRUNC)) return SYS_EBUSY;
                 ++w->writers;
                 f->priv = w;
                 f->flags = (uint16_t)flags;
@@ -301,51 +301,67 @@ static uint32_t stage_proof(const char *stage)
     return 0x31505448u + ((uint32_t)(stage[n] - '0') << 24);
 }
 
-static int tag_stage(void *arg)
+/* All three entry points run as one fsd request apiece. Ordinary writers
+ * cannot share a live HTTP writer; rename/unlink already refuse its path
+ * and ancestor directories while it is open. */
+int rootfs_stage_begin(struct file *f, const char *stage)
 {
-    struct file *f = arg;
-    struct lfile *lf = f->priv;
-    if (!mounted || !lf || lf->dir || lf->writers != 1) return SYS_EBUSY;
-    uint32_t proof = stage_proof(lf->path);
-    return proof ? lfs_setattr(&lfs, lf->path, HTTP_ATTR, &proof, sizeof proof) : SYS_EINVAL;
+    uint32_t proof = stage_proof(stage);
+    if (!proof) return SYS_EINVAL;
+    int e = rfs_open(f->mnt, stage, O_WRONLY | O_CREAT | O_EXCL, f);
+    if (e) return e;
+    ((struct lfile *)f->priv)->http_stage = 1;
+    e = lfs_setattr(&lfs, stage, HTTP_ATTR, &proof, sizeof proof);
+    if (e) {
+        /* Still in the exclusive create request. This is our empty file
+         * even when the tag write failed. Never reclaim an untagged name
+         * later, when ownership is no longer certain. */
+        rfs_close(f);
+        int cleanup = lfs_remove(&lfs, stage);
+        if (cleanup < 0 && cleanup != LFS_ERR_NOENT) return cleanup;
+    }
+    return e;
 }
 
-int rootfs_http_tag(int fd)
+static int owner_matches(const char *path, uint32_t proof)
 {
-    struct file *f = vfs_get(fd);
-    if (!f || f->mnt->ops != &lfs_ops || (f->flags & (O_ACCMODE | O_CREAT | O_EXCL)) !=
-        (O_WRONLY | O_CREAT | O_EXCL)) return SYS_EINVAL;
-    return vfs_in_fsd(tag_stage, f);
-}
-
-struct stage_query { const char *path; uint32_t proof; };
-static int owner_matches(void *arg)
-{
-    struct stage_query *q = arg;
     uint32_t stored;
     if (!mounted) return SYS_ENODEV;
-    int e = lfs_getattr(&lfs, q->path, HTTP_ATTR, &stored, sizeof stored);
+    int e = lfs_getattr(&lfs, path, HTTP_ATTR, &stored, sizeof stored);
     if (e == LFS_ERR_NOATTR || e == LFS_ERR_NOENT) return 0;
-    return e < 0 ? e : e == (int)sizeof stored && stored == q->proof;
+    return e < 0 ? e : e == (int)sizeof stored && stored == proof;
 }
 
-int rootfs_http_owned(const char *stage)
+int rootfs_stage_end(struct file *f, const char *dest)
 {
-    struct stage_query q = { stage, stage_proof(stage) };
-    return q.proof ? vfs_in_fsd(owner_matches, &q) : 0;
+    struct lfile *lf = f->priv;
+    if (!lf->http_stage || lf->writers != 1) { rfs_close(f); return SYS_EINVAL; }
+    char stage[sizeof NN_HTTP_STAGE_PREFIX "0.tmp"];
+    strcpy(stage, lf->path);     /* begin accepts only a literal slot */
+    uint32_t proof = stage_proof(stage);
+    int owned = owner_matches(stage, proof);
+    int e = rfs_close(f);       /* commit data and release pin, still in fsd */
+    if (owned != 1) return owned < 0 ? owned : SYS_EBUSY;
+    if (!e && dest) {
+        /* Published user files must never carry a reaper credential. A
+         * reset between untag and rename can leave a closed, unowned slot;
+         * preserve it rather than risk deleting a user's file after reboot. */
+        e = lfs_removeattr(&lfs, stage, HTTP_ATTR);
+        if (!e) e = rfs_rename(f->mnt, stage, dest);
+        if (!e) return 0;
+    }
+    int cleanup = lfs_remove(&lfs, stage);
+    return e ? e : cleanup;
 }
 
-static int clear_stage(void *arg)
+int rootfs_stage_reap(const char *stage)
 {
-    struct stage_query *q = arg;
-    if (owner_matches(q) != 1 || writing_under(q->path)) return 0;
-    return lfs_removeattr(&lfs, q->path, HTTP_ATTR);
-}
-
-void rootfs_http_untag(const char *path, const char *stage)
-{
-    struct stage_query q = { path, stage_proof(stage) };
-    if (q.proof) vfs_in_fsd(clear_stage, &q);
+    uint32_t proof = stage_proof(stage);
+    if (!proof) return SYS_EINVAL;
+    int owned = owner_matches(stage, proof);
+    if (owned != 1) return owned;
+    int e = rfs_remove(0, stage);
+    return e ? e : 1;
 }
 
 static int rfs_statfs(struct mount *m, struct nn_statfs *s)

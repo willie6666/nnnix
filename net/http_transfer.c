@@ -76,7 +76,7 @@ __attribute__((noinline)) static int file_error(int e)
 {
     if (e == SYS_ENOENT) return 404;
     if (e == SYS_ENOSPC || e == SYS_ENOMEM) return 507;
-    if (e == SYS_EEXIST || e == SYS_EISDIR || e == SYS_ENOTDIR) return 409;
+    if (e == SYS_EBUSY || e == SYS_EEXIST || e == SYS_EISDIR || e == SYS_ENOTDIR) return 409;
     return 500;
 }
 
@@ -107,19 +107,6 @@ static void stage_name(char *out, unsigned slot)
     out[sizeof NN_HTTP_STAGE_PREFIX - 1u] = (char)('0' + slot);
 }
 
-static int drop_owned_stage(struct http_transfer *t, const char *path)
-{
-    (void)t;
-    struct nn_fileguard g;
-    int e = HTTP_CALL(guard, vfs_fileguard)(path, &g);
-    if (e == SYS_ENOENT) return 0;
-    if (e < 0) return e;
-    e = HTTP_CALL(owned, rootfs_http_owned)(path);
-    if (e <= 0) return e;
-    const struct nn_mutation req = { &g, 0 };
-    return HTTP_CALL(mutate, vfs_mutate)(path, 0, &req);
-}
-
 static void reap_stages(struct http_transfer *t)
 {
     /* At most one worker, before this request starts any upload. Do not
@@ -127,7 +114,7 @@ static void reap_stages(struct http_transfer *t)
     int retry = 0;
     for (unsigned slot = 0; slot < NN_HTTP_STAGE_SLOTS; ++slot) {
         stage_name(t->temp, slot);
-        if (drop_owned_stage(t, t->temp) < 0) retry = 1;
+        if (HTTP_CALL(reap, vfs_http_reap)(t->temp) < 0) retry = 1;
     }
     *t->temp_scanned = !retry;
 }
@@ -139,16 +126,15 @@ static void upload(struct http_transfer *t)
     if ((e && e != SYS_ENOENT) || (existed && st.type != NN_TYPE_FILE)) {
         response(t, e ? file_error(e) : 409, 0); return;
     }
-    /* Claim only a vacant slot, and persist ownership before receiving
-     * anything. A cut before the marker may leave a small unknown file. */
+    /* The fsd job claims a vacant slot and tags it before returning a writer. */
     int fd = SYS_EEXIST;
     for (unsigned slot = 0; slot < NN_HTTP_STAGE_SLOTS && fd == SYS_EEXIST; ++slot) {
         stage_name(t->temp, slot);
-        fd = HTTP_CALL(open, vfs_open)(t->temp, O_WRONLY | O_CREAT | O_EXCL);
+        fd = HTTP_CALL(begin, vfs_http_begin)(t->temp);
     }
     if (fd < 0) { response(t, file_error(fd == SYS_EEXIST ? SYS_ENOSPC : fd), 0); return; }
-    e = HTTP_CALL(tag, rootfs_http_tag)(fd);
-    if (!e && t->req.expect) {
+    e = 0;
+    if (t->req.expect) {
         static const char cont[] = "HTTP/1.1 100 Continue\r\n\r\n";
         if (HTTP_CALL(send, net_send)(HTTP_SOCKET, cont, sizeof cont - 1) < 0) e = SYS_EIO;
     }
@@ -162,11 +148,9 @@ static void upload(struct http_transfer *t)
         if (w != (int)n) { e = w < 0 ? w : SYS_EIO; break; }
         t->pos += w; left -= n;
     }
-    int closed = HTTP_CALL(close, vfs_close)(fd);
-    if (!e) e = closed;
-    if (!e) e = HTTP_CALL(rename, vfs_rename)(t->temp, t->req.path);
-    if (e) { if (drop_owned_stage(t, t->temp) < 0) *t->temp_scanned = 0; }
-    else HTTP_CALL(untag, rootfs_http_untag)(t->req.path, t->temp);
+    int finished = HTTP_CALL(end, vfs_http_end)(fd, e ? 0 : t->req.path);
+    if (finished) *t->temp_scanned = 0;  /* retry owned debris after storage errors */
+    if (!e) e = finished;
     response(t, e ? (e == SYS_EINTR ? 408 : file_error(e)) : (existed ? 204 : 201), 0);
 }
 

@@ -98,6 +98,10 @@ int devfs_audiogain(int fd, unsigned gain);
 extern const struct fs_ops lfs_ops, usbfs_ops, devfs_ops, procfs_ops;
 int  rootfs_mount(struct mount *m);  /* in fsd: mount; format only a blank flash */
 int  rootfs_format(struct mount *m); /* in fsd: format and mount, only while not mounted (or legacy, unused) */
+/* Internal littlefs HTTP operations, invoked only by fsd. */
+int rootfs_stage_begin(struct file *f, const char *stage);
+int rootfs_stage_end(struct file *f, const char *dest);
+int rootfs_stage_reap(const char *stage);
 int  rootfs_legacy(void);            /* "/" still covers the firmware update area */
 int  usbfs_release(void);            /* before using the CH376S directly: write back, unmount (fsd, CH376S lock) */
 int usbfs_epoch(uint32_t *epoch);      /* only from fsd */

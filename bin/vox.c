@@ -1852,14 +1852,12 @@ int cmd_vox(int argc, char **argv)
 #ifdef VOX_DETAIL
     strcpy(name, name_ok ? word[2] : "nnnix");
     if (argc == 1) {
-        if (ip_ok) strcpy(host, word[0]);
         char *last[3];
         struct nn_sockaddr saved;
         if (config("/home/.vox-server", last) == 2 && !parse_ip(last[0], saved.ip) &&
             (saved.port = (uint16_t)parse_port(last[1]))) {
             ip_ok = 1;
             addr = saved;
-            strcpy(host, last[0]);
         }
     }
 #endif
@@ -1871,9 +1869,7 @@ int cmd_vox(int argc, char **argv)
 #endif
         return 2;
     }
-#ifdef VOX_DETAIL
-    if (argc > 1 && ip_ok) strcpy(host, word[0]);
-#else
+#ifndef VOX_DETAIL
     strcpy(name, name_ok ? word[2] : "nnnix");            /* out of rx, where the packets are made */
     host[0] = 0;
     if (ip_ok) strcpy(host, word[0]);

@@ -24,7 +24,11 @@ enum {
 };
 
 /* State codes normalize to their base family for the atlas. */
-static inline unsigned vx_base(unsigned d)
+extern const uint8_t vx_ids[VD_EXTRA_STATE - VD_EXTRA - 1];
+unsigned vx_base(unsigned d);
+
+#ifdef VOX_EXTRA_IMPL
+unsigned vx_base(unsigned d)
 {
     unsigned n = d - VD_EXTRA_STATE;
     if (n < 16) {
@@ -43,4 +47,5 @@ static inline unsigned vx_base(unsigned d)
     return d;
 }
 
+#endif /* VOX_EXTRA_IMPL */
 #endif

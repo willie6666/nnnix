@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* vox's world window and ray caster (vox_world.h). */
+#define VOX_EXTRA_IMPL
 #include "vox_world.h"
 
 /* Block ids 0-255 of 1.8, 2 bits each. Air: air, plants, torches, rails,
@@ -79,6 +80,12 @@ unsigned vw_detail_at(const struct vw *w, int32_t x, int32_t y, int32_t z)
     return w->detail[i] | ((w->detail_high[i >> 3] >> (i & 7)) & 1u) << 8;
 }
 
+const uint8_t vx_ids[] = {
+#define EXTRA_ID(id, model) id,
+    VOX_EXTRA(EXTRA_ID)
+#undef EXTRA_ID
+};
+
 unsigned vw_detail_code(unsigned word)
 {
     unsigned id = word >> 4, shape = block_shape(word);
@@ -122,26 +129,31 @@ unsigned vw_detail_code(unsigned word)
     case 111: return VD_LILY;
     case 151: case 178: return VD_SENSOR;
     }
-    static const uint8_t extra[] = {
-#define EXTRA_ID(id, model) [id] = VD_ID_##id - VD_EXTRA,
-        VOX_EXTRA(EXTRA_ID)
-#undef EXTRA_ID
-    };
-    if (id < sizeof extra && extra[id] && id != 36) {
-        unsigned d = VD_EXTRA + extra[id];
-        if (d == VD_ID_90 && (meta & 3) == 2) return VD_EXTRA_STATE + 16;
-        if ((d == VD_ID_68 || d == VD_ID_177) && meta >= 3 && meta <= 5)
-            return VD_EXTRA_STATE + meta + (d == VD_ID_68 ? 14 : 17);
-        if (d == VD_ID_145 && (meta & 1)) return VD_EXTRA_STATE + 23;
-        if (d == VD_ID_60 && meta) return VD_EXTRA_STATE + 24;
-        if (d == VD_ID_139 && (meta & 1)) return VD_EXTRA_STATE + 25;
-        if ((d >= VD_ID_93 && d <= VD_ID_94) || (d >= VD_ID_149 && d <= VD_ID_150)) {
-            unsigned a = meta & 3;
-            if (a) return VD_EXTRA_STATE + 4 * (d >= VD_ID_149 ? d - VD_ID_149 + 2 : d - VD_ID_93) + a;
+    /* Full-cube variants use the original O(1) base lookup. Only
+     * unmatched IDs consult the new sorted catalogue. */
+    unsigned material = vr_material_state(word);
+    if (material || id < 6 || id > 177 || id == 36) return material;
+    unsigned lo = 0, hi = sizeof vx_ids;
+    while (lo < hi) {
+        unsigned mid = (lo + hi) >> 1;
+        if (id > vx_ids[mid]) lo = mid + 1;
+        else if (id < vx_ids[mid]) hi = mid;
+        else {
+            unsigned d = VD_EXTRA + 1 + mid;
+            if (d == VD_ID_90 && (meta & 3) == 2) return VD_EXTRA_STATE + 16;
+            if ((d == VD_ID_68 || d == VD_ID_177) && meta >= 3 && meta <= 5)
+                return VD_EXTRA_STATE + meta + (d == VD_ID_68 ? 14 : 17);
+            if (d == VD_ID_145 && (meta & 1)) return VD_EXTRA_STATE + 23;
+            if (d == VD_ID_60 && meta) return VD_EXTRA_STATE + 24;
+            if (d == VD_ID_139 && (meta & 1)) return VD_EXTRA_STATE + 25;
+            if ((d >= VD_ID_93 && d <= VD_ID_94) || (d >= VD_ID_149 && d <= VD_ID_150)) {
+                unsigned a = meta & 3;
+                if (a) return VD_EXTRA_STATE + 4 * (d >= VD_ID_149 ? d - VD_ID_149 + 2 : d - VD_ID_93) + a;
+            }
+            return d;
         }
-        return d;
     }
-    return vr_material_state(word);
+    return 0;
 }
 
 void vw_detail_store(struct vw *w, int32_t x, int32_t y, int32_t z, unsigned code)
@@ -291,16 +303,6 @@ int vw_models_validate(const uint8_t *p)
     return 1;
 }
 
-__attribute__((noinline))
-static void model_box(unsigned n, struct vw_box *b)
-{
-    const uint8_t *p = vw_models + n * 3;
-    for (unsigned a = 0; a < 3; ++a) {
-        b->lo[a] = p[a] & 15;
-        b->hi[a] = 1 + (p[a] >> 4);
-    }
-}
-
 /* Each fallback cuboid fits in three axis bytes. Flags keep decorative
  * geometry out of movement prediction. The VXT supplies surface detail. */
 #define EXTRA_MODELS(X) \
@@ -338,6 +340,7 @@ enum {
 #undef MODEL_ENUM
 };
 
+__attribute__((noinline))
 static void decode_box(const uint8_t *p, struct vw_box *b)
 {
     for (unsigned a = 0; a < 3; ++a) {
@@ -374,6 +377,7 @@ static int extra_box(unsigned d, unsigned links, unsigned i, int collision, stru
     unsigned m = model[base - VD_EXTRA - 1];
     if (collision && !(solid >> m & 1)) return 0;
     decode_box(box[m], b);
+    if (collision && m == XM_FARM) b->hi[1] = 16; /* Java 1.8 collision, unlike its model */
     if (m == XM_WALL) {
         if (i > 2) return 0;
         if (collision) b->hi[1] = 24;
@@ -422,7 +426,7 @@ int vw_special_box(unsigned state, unsigned i, int collision, struct vw_box *b)
     if (d >= VD_EXTRA) return extra_box(d, aux, i, collision, b);
     if (d >= VD_CARPET && d < VD_CAKE) {
         if (i || (collision && (d == VD_RAIL || d == VD_PLATE || d == VD_CROP))) return 0;
-        model_box(d - VD_CARPET, b);
+        decode_box(vw_models + 3 * (d - VD_CARPET), b);
         if (collision && d == VD_CACTUS && --b->hi[1] <= b->lo[1]) return 0;
         return 1;
     }
@@ -431,7 +435,7 @@ int vw_special_box(unsigned state, unsigned i, int collision, struct vw_box *b)
         unsigned n = d >= VD_SWITCH ? 14 + d - VD_SWITCH :
                      9 + d - (d >= VD_TORCH_OFF ? VD_TORCH_OFF :
                               d >= VD_TORCH_RED ? VD_TORCH_RED : VD_TORCH);
-        model_box(n, b);
+        decode_box(vw_models + 3 * n, b);
         return 1;
     }
     *b = (struct vw_box){ { 0, 0, 0 }, { 16, 16, 16 } };

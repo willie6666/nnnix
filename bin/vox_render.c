@@ -135,14 +135,9 @@ unsigned vr_atlas_shape_word(unsigned key)
 #undef G_ID
     };
     if (key >= G_END) {
-        static const uint8_t extra[] = {
-#define EXTRA_ID(id, model) id,
-            VOX_EXTRA(EXTRA_ID)
-#undef EXTRA_ID
-        };
         if (key == G_WET) return 60*16+7;
         if (key == G_MOSS) return 139*16+1;
-        return key < G_WET ? 16u * extra[key - G_END] : 0;
+        return key < G_WET ? 16u * vx_ids[key - G_END] : 0;
     }
     if (key - VR_ATLAS_SHAPES >= sizeof ids) return 0;
     unsigned meta = key == G_VD_WIRE_ON ? 15u : key == G_VD_SWITCH_ON ? 8u : 0;

@@ -36,12 +36,44 @@ int launch_take_error(int consume)
 }
 
 
-int launch_active(void) { return launcher || program || started || pending.block || deferred; }
+#if defined(NNNIX_HOST) || (defined(NNNIX_COMPACT) && !defined(NNNIX_COMPACT_DIAG))
+static uint8_t menu_wait;
+#else
+#define menu_wait 0
+#endif
 
-static int reserve(void)
+int launch_active(void) { return menu_wait || launcher || program || started || pending.block || deferred; }
+
+static int occupied(void)
+{
+    return launch_active() || telnetd_busy() || httpd_busy();
+}
+
+#if defined(NNNIX_HOST) || (defined(NNNIX_COMPACT) && !defined(NNNIX_COMPACT_DIAG))
+/* kd reserves without ever waiting for kd. Once HTTP has been reaped the
+ * menu can afford its load worker; that task then inherits the reservation. */
+int launch_menu_request(void)
 {
     uint32_t s = irq_save();
-    if (launch_active() || telnetd_busy() || httpd_busy()) { irq_restore(s); return SYS_EBUSY; }
+    int e = occupied() ? SYS_EBUSY : 0;
+    if (!e) menu_wait = 1;
+    irq_restore(s);
+    return e;
+}
+
+void launch_menu_cancel(void) { menu_wait = 0; }
+#endif
+
+static int reserve(int menu)
+{
+    uint32_t s = irq_save();
+#if defined(NNNIX_HOST) || (defined(NNNIX_COMPACT) && !defined(NNNIX_COMPACT_DIAG))
+    if (menu && menu_wait) menu_wait = 0;
+    else
+#else
+    (void)menu;
+#endif
+    if (occupied()) { irq_restore(s); return SYS_EBUSY; }
     launcher = task_self()->pid;           /* reserve before loading can block */
     irq_restore(s);
     int e = httpd_quiesce();
@@ -89,7 +121,7 @@ int launch_program(const struct nn_exec *req)
     /* Only shell tasks may hand off. No terminal/file references are kept:
      * stdout/stderr use the kernel log; input comes from /dev/input. */
     if (!req || req->fd_in != -1 || req->fd_out != -1 || task_self()->user) return SYS_EINVAL;
-    int e = reserve();
+    int e = reserve(0);
     if (e) return e;
     struct task *self = task_self();
     int pid = self->image ? defer(req, self) : exec_prepare(req, &program);
@@ -99,7 +131,7 @@ int launch_program(const struct nn_exec *req)
 
 int launch_load(const char *path)
 {
-    int e = reserve();
+    int e = reserve(1);
     if (e) return e;
     e = exec_load(path, &pending);
     if (e) launcher = 0;

@@ -16,6 +16,7 @@
 #include "../drivers/kbd.h"
 #include "../drivers/lcd.h"
 #include "../lib/sys.h"
+#include "../net/http.h"
 #include "../user/rescue.h"
 
 #define INPUT_QUEUE 64u
@@ -729,6 +730,21 @@ void console_poll(int ready)
         mutex_unlock(&lcd_lock);
         k = enter = 0;
     }
+#if defined(NNNIX_COMPACT) && !defined(NNNIX_COMPACT_DIAG)
+    if (menu && menu->busy == MENU_LOAD && !menu->worker) {
+        if (!graphics && httpd_quiesced()) {
+            menu_start();
+            if (menu->worker) return;
+        } else {
+            if (!graphics && (int32_t)(jiffies - menu->refresh) < 0) return;
+            menu->busy = 0;
+            menu->error = SYS_EBUSY;
+        }
+        launch_menu_cancel();
+        menu->refresh = jiffies;
+        k = enter = 0;
+    }
+#endif
     if (launch_active() || graphics) {
         gray_stop();
         if (menu) menu->refresh = jiffies;
@@ -770,8 +786,20 @@ void console_poll(int ready)
         if (action == MENU_SHELL) { hide_menu(); start_shell(); return; }
         if (action == MENU_FONT) console_text_size(!small);
         if (menu->busy) {
+#if defined(NNNIX_COMPACT) && !defined(NNNIX_COMPACT_DIAG)
+            int e = launch_menu_request();
+            if (!e) {
+                gray_stop();
+                show_menu();
+                menu->refresh = jiffies + 1500u;
+                return;
+            }
+            menu->busy = 0;
+            menu->error = e;
+#else
             menu_start();
             if (menu->worker) return;
+#endif
         }
         menu->refresh = jiffies;
     }

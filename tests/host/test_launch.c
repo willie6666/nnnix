@@ -134,6 +134,17 @@ int main(void)
     CHECK(!launch_active());
     drain_error = 0;
 
+    CHECK_EQ_INT(launch_menu_request(), 0);
+    CHECK(launch_active());
+    CHECK_EQ_INT(launch_menu_request(), SYS_EBUSY);
+    CHECK_EQ_INT(launch_program(&req), SYS_EBUSY);
+    launch_menu_cancel();
+    CHECK(!launch_active());
+    CHECK_EQ_INT(launch_menu_request(), 0);
+    result = SYS_ENOENT;
+    CHECK_EQ_INT(launch_load(req.path), SYS_ENOENT); /* reservation transferred to worker and cleared on failure */
+    CHECK(!launch_active());
+
     int errors[] = { SYS_ENOENT, SYS_ENOEXEC, SYS_ENOMEM, SYS_EMFILE };
     for (unsigned i = 0; i < sizeof errors / sizeof errors[0]; ++i) {
         result = errors[i]; reenter = 1;

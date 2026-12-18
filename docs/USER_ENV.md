@@ -927,8 +927,9 @@ PBM pictures.
 the world in 3D on the LCD. The server must be in offline mode with
 compression off; `tools/mcserver.sh` runs such a server on a computer
 (docs/MINECRAFT_PLAN.md: Paper 1.8.8, the default terrain, survival mode on Easy).
-Use Standard: run `make standard` and `make flash-standard`, then
-[install the Vox NXE](OPERATIONS.md#installing-or-inspecting) separately. Existing worlds
+Use Standard: run `make standard`, then follow the [installation order](OPERATIONS.md#installing-or-inspecting).
+Stage the shell and service images from the working firmware or Diagnostic
+before switching to Standard; install the Vox NXE from the same build. Existing worlds
 retain their settings. Use `gamemode survival nnnix` on the server console
 while the player is online if an existing player is still in creative mode.
 
@@ -1309,7 +1310,7 @@ sudo python3 tools/nnupdate.py --iface eth1 build/compact/nnnix.bin --bin build/
 
 The example installs Standard; use `build/nnnix.bin` to install Diagnostic.
 On a trusted LAN, use `--host BOARD_IP` instead of `--iface eth1`; the LAN
-form does not need root. It uploads the image to `/home/nnnix.bin` and runs
+form does not need root. It uploads the image to a temporary `/home/.fw-*.bin` and runs
 `fwupdate` on the board:
 
 ```

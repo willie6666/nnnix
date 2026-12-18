@@ -252,17 +252,20 @@ def power_circuit_packets(folder):
     assert first_target(frames) == pos, first_target(frames)
 
 
-def wire_power_pixels(folder):
-    """Observes a server-driven wire update in the grayscale LCD capture."""
+def powered_pixels(folder, base, update, resolved):
+    """A server-driven state update selects the powered asset in the LCD."""
     atlas = folder / 'usr/share/vox/terrain.vxt'
     atlas.parent.mkdir(parents=True, exist_ok=True)
     tiles = bytearray(b'VXT2' + bytes(65536))
-    first = 4 + (55 << 4) * 16
-    tiles[first:first + 16] = bytes([255]) * 16  # powered 55:15 stays white
+    first = 4 + base * 16
+    tiles[first:first + 16] = bytes([255]) * 16
+    if resolved != update:
+        wrong = 4 + update * 16
+        tiles[wrong:wrong + 16] = bytes([255]) * 16
     atlas.write_bytes(tiles)
     coords = [(x, 4, z) for z in range(9, 12) for x in range(4, 12)]
-    data = scene([(*xyz, 55 << 4) for xyz in coords])
-    powers = b''.join(packet(0x23, position_word(*xyz) + varint((55 << 4) | 15)) for xyz in coords)
+    data = scene([(*xyz, base) for xyz in coords])
+    powers = b''.join(packet(0x23, position_word(*xyz) + varint(update)) for xyz in coords)
     before = range(355, 476, 12)
     after = range(920, 1041, 12)
     actions = '165:dy=111 ' + ' '.join(f'{at}:shot' for at in (*before, *after)) + ' 1190:esc'
@@ -419,7 +422,8 @@ if __name__ == '__main__':
         glass_shows_background(folder)
         torch_target_and_collision(folder)
         power_circuit_packets(folder)
-        wire_power_pixels(folder)
+        powered_pixels(folder, 55 << 4, (55 << 4) | 15, (55 << 4) | 15)
+        powered_pixels(folder, 149 << 4, (149 << 4) | 8, 150 << 4)
         model_resource(folder)
         slab_walk(folder)
         shaped_steps(folder)

@@ -157,7 +157,9 @@ the built-in palette and VXT1, and can instead have its own tile with VXT2
 The additional compact models include linked cobblestone/mossy wall arms,
 farmland (15/16 visual, full collision in Java 1.8), soul sand (14/16
 collision), and thin oriented repeaters and comparators with separate
-on/off tiles. The atlas uses wet farmland key `60:7` for moisture 1–7 and
+on/off tiles. Comparators accept both the powered ID and the [powered bit
+in metadata](https://mc-packet-reference.netlify.app/1.8.9/source/net/minecraft/block/blockredstonecomparator/).
+The atlas uses wet farmland key `60:7` for moisture 1–7 and
 mossy wall key `139:1`. Dry and wet farmland have identical collision.
 The near window handles barriers as invisible, solid cells. Plants and
 other cutout models use small cuboids rather than the original transparency;

@@ -81,20 +81,15 @@ unsigned vw_detail_at(const struct vw *w, int32_t x, int32_t y, int32_t z)
 
 unsigned vx_base(unsigned d)
 {
+    static const uint8_t offset[] = {
+#define F(id) VD_ID_##id - VD_EXTRA
+        F(93), F(93), F(93), F(93), F(94), F(94), F(94), F(94),
+        F(149), F(149), F(149), F(149), F(150), F(150), F(150), F(150),
+        F(90), F(68), F(68), F(68), F(177), F(177), F(177), F(145), F(60), F(139)
+#undef F
+    };
     unsigned n = d - VD_EXTRA_STATE;
-    if (n < 16) {
-        n >>= 2;
-        return n < 2 ? VD_ID_93 + n : VD_ID_149 + n - 2;
-    }
-    if (d < VD_EXTRA_END && d >= VD_PORTAL_TURN) {
-        /* The family value is a relative code, not a block ID. */
-        static const uint8_t offset[] = {
-            VD_ID_90-VD_EXTRA, VD_ID_68-VD_EXTRA, VD_ID_68-VD_EXTRA, VD_ID_68-VD_EXTRA,
-            VD_ID_177-VD_EXTRA, VD_ID_177-VD_EXTRA, VD_ID_177-VD_EXTRA, VD_ID_145-VD_EXTRA,
-            VD_ID_60-VD_EXTRA, VD_ID_139-VD_EXTRA
-        };
-        return VD_EXTRA + offset[d - VD_PORTAL_TURN];
-    }
+    if (n < sizeof offset) return VD_EXTRA + offset[n];
     return d;
 }
 
@@ -164,6 +159,7 @@ unsigned vw_detail_code(unsigned word)
             if (d == VD_ID_145 && (meta & 1)) return VD_ANVIL_TURN;
             if (d == VD_ID_60 && meta) return VD_WET_FARMLAND;
             if (d == VD_ID_139 && (meta & 1)) return VD_MOSSY_WALL;
+            if (d == VD_ID_149 && (meta & 8)) d = VD_ID_150;
             if ((d >= VD_ID_93 && d <= VD_ID_94) || (d >= VD_ID_149 && d <= VD_ID_150)) {
                 unsigned a = meta & 3;
                 if (a) return VD_EXTRA_STATE + 4 * (d >= VD_ID_149 ? d - VD_ID_149 + 2 : d - VD_ID_93) + a;
@@ -334,7 +330,7 @@ int vw_models_validate(const uint8_t *p)
     X(WALL_SIGN,  0xf0, 0xc4, 0xfe, 0) \
     X(SOUL,       0xf0, 0xd0, 0xf0, 1) \
     X(PORTAL,     0xf0, 0xf0, 0x96, 0) \
-    X(DIODE,      0xf0, 0x10, 0xf0, 0) \
+    X(DIODE,      0xf0, 0x10, 0xf0, 1) \
     X(VINE,       0xf0, 0xf0, 0x00, 0) \
     X(TABLE,      0xf0, 0xb0, 0xf0, 1) \
     X(BREW,       0xd2, 0x10, 0xd2, 0) \
@@ -390,9 +386,9 @@ static int extra_box(unsigned d, unsigned links, unsigned i, int collision, stru
 #define COLLISION_BIT(name, x, y, z, collides) | (uint32_t)collides << XM_##name
     const uint32_t solid = 0 EXTRA_MODELS(COLLISION_BIT);
 #undef COLLISION_BIT
-    unsigned base = vx_base(d);
-    if (base <= VD_EXTRA || base >= VD_EXTRA_STATE) return 0;
-    unsigned m = model[base - VD_EXTRA - 1];
+    unsigned index = vx_base(d) - (VD_EXTRA + 1);
+    if (index >= sizeof model) return 0;
+    unsigned m = model[index];
     if (collision && !(solid >> m & 1)) return 0;
     decode_box(box[m], b);
     if (collision && m == XM_FARM) b->hi[1] = 16; /* Java 1.8 collision, unlike its model */
@@ -418,8 +414,12 @@ static int extra_box(unsigned d, unsigned links, unsigned i, int collision, stru
             {0x87, 0x70, 0x87}, {0x87, 0xd0, 0x87}, /* sign/brewing stand post */
         };
         if (i == 1 && (m == XM_PLANT || m == XM_CROSS)) { swap_axis(b); return 1; }
-        if (m == XM_DIODE && i <= 2) {
-            decode_box(tail[i - 1], b);
+        if (m == XM_DIODE) {
+            if (collision || i > 3) return 0;
+            int comparator = index == VD_ID_149 - VD_EXTRA - 1 || index == VD_ID_150 - VD_EXTRA - 1;
+            if (i == 3 && !comparator) return 0;
+            decode_box(tail[i == 1 ? 0 : 1], b);
+            if (comparator && i > 1) { b->lo[0] = i == 2 ? 4 : 10; b->hi[0] = b->lo[0] + 2; }
             if (n < 16 && (n & 1)) swap_axis(b);
             return 1;
         }

@@ -310,7 +310,8 @@ static void test_extra_models(void)
             blocks(-1, 5, 0, word);
             assert(vw_detail_at(&w, -1, 5, 0) == d);
             if (id == 36) { assert(!d); continue; }
-            assert(d >= 256 && vw_is_shape(d) && vx_base(d) == VD_EXTRA + 1 + i);
+            unsigned expected = id == 149 && (meta & 8) ? VD_ID_150 : VD_EXTRA + 1 + i;
+            assert(d >= 256 && vw_is_shape(d) && vx_base(d) == expected);
             assert(vw_special_box(d, 0, 0, &b));
             for (unsigned k = 0; k < 3; ++k) assert(b.lo[k] < b.hi[k] && b.hi[k] <= 16);
         }
@@ -328,6 +329,10 @@ static void test_extra_models(void)
     assert(vw_special_box(VD_ID_60, 0, 0, &b) && b.hi[1] == 15);
     assert(vw_special_box(vw_detail_code((60 << 4) | 7), 0, 1, &b) && b.hi[1] == 16);
     assert(vw_special_box(VD_ID_88, 0, 1, &b) && b.hi[1] == 14);
+    assert(vw_special_box(VD_ID_93, 0, 1, &b) && b.hi[1] == 2);
+    assert(!vw_special_box(VD_ID_93, 1, 1, &b));
+    assert(!vw_special_box(VD_ID_93, 3, 0, &b));
+    assert(vw_special_box(VD_ID_150, 3, 0, &b) && b.lo[0] == 10);
     assert(vw_special_box(VD_ID_93, 1, 0, &b) && b.lo[0] == 7 && b.lo[2] == 3);
     assert(vw_special_box(vw_detail_code((93 << 4) | 1), 1, 0, &b) && b.lo[0] == 3 && b.lo[2] == 7);
     assert(vw_special_box(vw_detail_code((68 << 4) | 2), 0, 0, &b) && b.lo[2] == 14);

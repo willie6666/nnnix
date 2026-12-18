@@ -153,16 +153,16 @@ PROG_SRCS_wc = bin/textutil.c
 PROG_SRCS_head = bin/textutil.c
 PROG_SRCS_grep = bin/textutil.c
 PROG_SRCS_hexdump = bin/textutil.c
-PROG_SRCS_wget = bin/wget.c lib/dns.c bin/url.c
+PROG_SRCS_wget = bin/wget.c bin/url.c
 PROG_SRCS_host = bin/host.c lib/dns.c
-PROG_SRCS_ping = bin/ping.c lib/dns.c
+PROG_SRCS_ping = bin/ping.c
 PROG_SRCS_mkfile = user/fileutil.c
 PROG_SRCS_sum = user/fileutil.c
 PROG_SRCS_sysctl = user/sysctl.c
 PROG_SRCS_netstat = user/netutil.c lib/dns.c
 PROG_SRCS_nc = user/netutil.c lib/dns.c
 PROG_SRCS_ntpdate = user/netutil.c lib/dns.c
-PROG_SRCS_date = user/netutil.c lib/time.c
+PROG_SRCS_date = lib/time.c
 PROG_SRCS_snake = bin/snake.c bin/game.c
 PROG_SRCS_tetris = bin/tetris.c bin/game.c
 PROG_SRCS_flappy = bin/flappy.c bin/game.c
@@ -214,6 +214,11 @@ build/bin/textinput.elf: build/prog/textinput_game.o
 build/prog/textinput_game.o: bin/game.c $(BUILD_RULES) build/.prog-config
 	@mkdir -p $(@D)
 	$(CLANG) $(PROG_CFLAGS) -Oz -DSLIDE_FRAME_HEAP -DTEXTINPUT_EVENTS_ONLY -MMD -MP -c $< -o $@
+# With LLVM 21 these commands each release a 512-byte XIP page. Limit -Oz to
+# their objects: e.g. sum is smaller with the normal -Os. game.o is shared
+# by Flappy, Snake and Tetris; Tetris also shrinks, but stays in the same slot.
+SMALL_PROG_OBJS = ed edcore flappy snake game wget url ping lib/time
+$(addsuffix .o,$(addprefix build/prog/,$(SMALL_PROG_OBJS))): PROG_CFLAGS += -Oz
 # Keep LCD apps within the XIP budgets. In particular, Diagnostic still has
 # to fit each standalone file app after growing the resident firmware.
 LCD_SMALL = build/prog/edit.o build/prog/usbedit.o build/prog/play.o build/prog/video_browser.o build/prog/picker.o
@@ -282,13 +287,15 @@ prog_objs = $(patsubst %.c,build/prog/%.o,$(patsubst bin/%,%,$(PROG_SRCS_$1)))
 build/bin/%.elf: build/prog/crt0.o build/prog/main_%.o $$(call prog_objs,$$*) sdk/nxe.ld $(BUILD_RULES)
 	@mkdir -p $(dir $@)
 	$(CLANG) $(PROG_CFLAGS) $(PROG_LDFLAGS) $(filter %.o,$^) -o $@
-# Smaller copies for the long-lived shell; other modules retain their
-# normal build flags.
-build/bin/nsh.elf: build/prog/user/nsh_fileutil.o build/prog/user/nsh_netutil.o build/prog/lib/nsh_dns.o
-build/prog/user/nsh_%.o: user/%.c $(BUILD_RULES) build/.prog-config
+# Link targets to explicit size-optimized objects, not inherited target flags:
+# shared prerequisites must build identically regardless of make goal order.
+build/bin/nsh.elf: build/prog/user/small_fileutil.o build/prog/user/small_netutil.o build/prog/lib/small_dns.o
+build/bin/date.elf: build/prog/user/small_netutil.o
+build/bin/ping.elf build/bin/wget.elf: build/prog/lib/small_dns.o
+build/prog/user/small_%.o: user/%.c $(BUILD_RULES) build/.prog-config
 	@mkdir -p $(@D)
 	$(CLANG) $(PROG_CFLAGS) -Oz -DNNNIX_PROGRAM -MMD -MP -c $< -o $@
-build/prog/lib/nsh_dns.o: lib/dns.c $(BUILD_RULES) build/.prog-config
+build/prog/lib/small_dns.o: lib/dns.c $(BUILD_RULES) build/.prog-config
 	@mkdir -p $(@D)
 	$(CLANG) $(PROG_CFLAGS) -Oz -MMD -MP -c $< -o $@
 # Use the same stack budget as the firmware task that hosts the external shell.

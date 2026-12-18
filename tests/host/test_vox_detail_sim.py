@@ -357,18 +357,23 @@ def slab_walk(folder):
 
 def shaped_steps(folder):
     """Stand exactly on the highest intersecting top, not a fixed half step."""
-    def walk(cells, height, x=8.5, env=None):
+    def walk(cells, height, x=8.5, env=None, stop_before=None):
         frames = run(folder, scene(cells, player_x=x), '600:+w 1090:-w 1400:esc', env=env)
         path = [unpack_from('>ddd', f, 1) for f in frames if f[0] == 6]
         assert max(y for _, y, _ in path) == 4 + height / 16, path
-        assert (max(z for _, _, z in path) > 10) == (height != 0), path
+        furthest = max(z for _, _, z in path)
+        if stop_before is None:
+            assert (furthest > 10) == (height != 0), path
+        else:
+            assert 10 < furthest < stop_before, path
 
     bed = (8, 4, 10, 26 << 4)
     walk([bed], 9)
     walk([(8, 4, 10, 171 << 4)], 1)                # no overshoot on a carpet
     walk([(7, 4, 10, 44 << 4), bed], 9, x=8)       # slab and bed across the same footprint
     walk([bed, (8, 6, 9, 16)], 0)                  # ceiling over the approach
-    walk([(8, 4, 10, 117 << 4)], 0)                # brewing stand's center column
+    # Step onto its 2/16 platform, then stop before the central column.
+    walk([(8, 4, 10, 117 << 4)], 2, stop_before=10.2)
     walk([(8, 4, 10, 118 << 4)], 0)                # cauldron rim isn't a step
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         model = Path(tmp) / 'usr/share/vox/models.vxm'

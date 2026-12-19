@@ -178,6 +178,13 @@ def main(root, gallery=None):
     land, blocked = scene(base), scene(base + wall)
     empty = take('empty', land, False)
     cow = take('aimed', land + spawn(), True)
+    low = packet(6, pack('>fBf', 5, 3, 0))
+    low_vitals = take('low_vitals', land + spawn() + low, True)
+    # The former meters leave only the same dark gray as the blank HUD,
+    # even after a real health packet updates the four seven-segment digits.
+    for y in range(7):
+        assert low_vitals[y*W+47:y*W+101] == bytes([low_vitals[y*W+40]]) * 54
+    assert (root / 'low_vitals' / 'seg.txt').read_bytes().endswith(b'0503')
     side = take('off_axis', land + spawn(x=10.5), False)
     # Verify the rendered body, not just the top line. Ignore HUD, reticle
     # and noisy grass/horizon: use the projected sides of the same body.

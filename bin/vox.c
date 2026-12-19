@@ -1348,10 +1348,9 @@ static void title(int i)
     }
 }
 
-/* The top line: what is in hand, health and food as bars, frames a second. */
+/* Held item or focused mob, FPS and mode. Health and food use /dev/seg. */
 static void hud(void)
 {
-    static const uint8_t icon[2][5] = { {12, 30, 60, 30, 12}, {32, 28, 30, 14, 12} };   /* a heart, a drumstick */
     char s[16], id[6];
     clear_page();
     nn_snprintf(s, sizeof s, hand()->n ? "%s %u" : "%s", label(hand(), id), (unsigned)hand()->n);
@@ -1363,16 +1362,7 @@ static void hud(void)
     nn_snprintf(s, sizeof s, "%u.%u", gray.fps10 / 10u, gray.fps10 % 10u);
     vox_text(104, s);
     if (ui.mode == 1) vox_text(124, "C");
-    for (unsigned k = 0; k < 2; ++k) {
-        unsigned x = 47 + 28 * k;
-        memcpy(rx + x, icon[k], 5);
-        memset(rx + x + 6, 0x3c, k ? ui.food : ui.hp > 20 ? 20 : ui.hp);
-    }
     shade_page(0x7f, 2, 1);                          /* white on dark gray */
-    for (unsigned k = 0; k < 2; ++k) {                  /* what is missing, light gray */
-        unsigned x = 53 + 28 * k, v = k ? ui.food : ui.hp > 20 ? 20 : ui.hp;
-        shade(x + v, x + 20, 0x3c, 1, 2);
-    }
     shade_page(0x80, 3, 2);                          /* a line under it */
 }
 

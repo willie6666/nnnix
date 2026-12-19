@@ -51,3 +51,26 @@ files, not saves. Keep a slot unpublished until its writer closes. Reserve
 the entire companion file allocation and keep the existing atomic
 writeback path for dirty coarse data. The on-board baseline was restored
 after the trials.
+
+
+## Single-open terrain arena
+
+The single-section replay stores each 1,027-byte coarse record in an
+append-only session file, so a window update opens one file and seeks to
+its records instead of opening three files. Larger sections and a full
+arena fall back to per-column files. Dirty writeback still publishes an
+authoritative replacement only after it succeeds.
+
+With the fast-LCD test firmware and app timestamps, two successive
+physical runs measured **6.89 / 6.75 FPS walking**, p95 **164 / 169 ms**,
+and maxima **166 / 177 ms**. Turning was **7.34 / 7.37 FPS**. Preset ray
+sampling and gray phases remained unchanged. Each run verified the
+entire 15,405-byte coarse arena against the replay, checked all 15
+detail lengths, and compared three physical detail payloads byte for
+byte. The dense host fixture additionally compares all 49 companions.
+
+The full-interface candidate has 37,660 B of ARM text and needs a
+37,888 B XIP allocation (including header and page rounding). The
+compact test firmware yields 36,352 B, so this release candidate is
+1,536 B too large. The diagnostic NXE used for the measurements does
+not contain the full inventory panel. Do not install it as a release.

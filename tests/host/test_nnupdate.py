@@ -107,7 +107,7 @@ class Board:
             raise ConnectionRefusedError("HTTP is off")
         self.puts.append((name, data))
         if (not name.startswith(('/home/', '/bin/')) or
-                name in ('/bin/httpd', '/bin/httpio', '/bin/telnetio')):
+                name in ('/bin/httpd', '/bin/httpio', '/bin/telnetio', '/bin/menuui')):
             return 403
         if self.put_error:
             return self.put_error
@@ -378,6 +378,21 @@ class Update(unittest.TestCase):
             (self.bins / 'httpd.nxe').write_bytes(nxe(native='httpd'))
             self.assertEqual(self.run_cli(self.image, '--bin', self.bins), 0, self.log.getvalue())
             self.assertIn('/bin/httpd', self.board.gets)
+            update.assert_called_once()
+
+    def test_native_menu_is_validated_and_published_before_update(self):
+        self.image.write_bytes(IMAGE + b'/bin/menuui\0/bin/nsh\0')
+        self.board.path('/bin/nsh').write_bytes(nxe())
+        self.board.path('/bin/menuui').write_bytes(nxe())
+        with self.target(), patch.object(nnupdate, 'update') as update:
+            self.assertEqual(self.run_cli(self.image), 1, self.log.getvalue())
+            self.assertIn('valid menuui.nxe', self.log.getvalue())
+            update.assert_not_called()
+            candidate = nxe(native='menuui')
+            (self.bins / 'menuui.nxe').write_bytes(candidate)
+            self.assertEqual(self.run_cli(self.image, '--bin', self.bins), 0, self.log.getvalue())
+            self.assertEqual(self.board.path('/bin/menuui').read_bytes(), candidate)
+            self.assertFalse(any(path == '/bin/menuui' for path, _ in self.board.puts))
             update.assert_called_once()
 
     def test_combined_order_and_no_implicit_help_install(self):

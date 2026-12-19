@@ -73,8 +73,33 @@ def array(name, rows, ctype='uint8_t', cols=None):
     return '\n'.join([*lines, '};', ''])
 
 
+def merge_patterns(patterns):
+    """Overlap byte sequences without changing direct metadata lookup."""
+    parts = list(patterns)
+    def prune():
+        for j in reversed(range(len(parts))):
+            row = bytes(parts[j])
+            if any(row in bytes(part) for i, part in enumerate(parts) if i != j):
+                del parts[j]
+    prune()
+    while len(parts) > 1:
+        n, i, j = max((n, i, j)
+                      for i, a in enumerate(parts) for j, b in enumerate(parts) if i != j
+                      for n in range(min(len(a), len(b)) + 1)
+                      if a[len(a) - n:] == b[:n])
+        parts[i] += parts[j][n:]
+        del parts[j]
+        prune()
+    blob = bytes(parts[0])
+    offsets = [blob.index(bytes(row)) for row in patterns]
+    if max(offsets) > 255:
+        raise ValueError('metadata pattern offsets exceed one byte')
+    return blob, offsets
+
+
 def generate(words, limit):
     tags, high, recipes, patterns, first_dense, dense = pack(words, limit)
+    blob, offsets = merge_patterns(patterns)
     def chunks(values):
         return [values[i:i+16] for i in range(0, len(values), 16)]
     return '\n'.join([
@@ -83,7 +108,8 @@ def generate(words, limit):
         f'_Static_assert(VD_DETAIL_END == {limit}, "regenerate Vox classifier");',
         f'#define CLASS_DENSE {first_dense}u', '',
         array('class_low', chunks([t & 255 for t in tags])), array('class_high', chunks(high)),
-        array('class_recipe', recipes, cols=3), array('class_meta', patterns, cols=8),
+        array('class_recipe', recipes, cols=3), array('class_meta', chunks(blob)),
+        array('class_meta_offset', chunks(offsets)),
         array('class_dense', dense or [(0,)], ctype='uint16_t')])
 
 

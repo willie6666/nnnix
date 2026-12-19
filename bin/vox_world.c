@@ -8,20 +8,22 @@
  * stained), sandstone, wool, gold, iron, diamond, oak/spruce/birch/jungle/
  * acacia/dark oak stairs, ice, snow, clay, glowstone, panes, end stone,
  * quartz, slime, sea lantern, packed ice, red sandstone. Dark: the rest. */
-static const uint8_t classes[64] = {
+static const uint8_t classes[] = {
     0x64, 0x49, 0xff, 0x56, 0x95, 0x56, 0x16, 0x04, 0x94, 0x00, 0x68, 0x55, 0x05, 0x19, 0x19, 0x15,
     0x41, 0x40, 0x14, 0x80, 0x26, 0x55, 0x49, 0x81, 0x55, 0x65, 0x40, 0x15, 0x15, 0x15, 0x59, 0x55,
-    0x15, 0xa4, 0x56, 0x00, 0x15, 0x40, 0x95, 0x52, 0x96, 0x5a, 0x19, 0x25, 0x90, 0x56, 0x55, 0x55,
-    0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+    0x15, 0xa4, 0x56, 0x00, 0x15, 0x40, 0x95, 0x52, 0x96,
+#ifdef VOX_DETAIL
+    0x4a, /* ID 166 is invisible, with near-window collision. */
+#else
+    0x5a,
+#endif
+    0x19, 0x25, 0x90, 0x56,
 };
 
 unsigned vw_class(unsigned word)
 {
     unsigned id = word >> 4;
-#ifdef VOX_DETAIL
-    if (id == 166) return VW_AIR;       /* invisible, with near-window collision */
-#endif
-    return id > 255 ? VW_DARK : classes[id >> 2] >> ((id & 3) * 2) & 3u;
+    return id >= sizeof classes * 4u ? VW_DARK : classes[id >> 2] >> ((id & 3) * 2) & 3u;
 }
 
 #ifdef VOX_DETAIL
@@ -31,6 +33,7 @@ _Static_assert(VR_MATERIAL_COUNT < VD_SLAB && VD_LEGACY_END == 255 && VD_DETAIL_
 
 /* Candidate stairs have a rise on the side encoded in the low two
  * bits and are upside down when bit 2 is set (Java 1.8). */
+#ifdef VOX_CLASSIFIER_REFERENCE
 static unsigned block_shape(unsigned word)
 {
     unsigned id = word >> 4;
@@ -48,10 +51,12 @@ static unsigned block_shape(unsigned word)
     return 0;
 }
 
+#endif
+
 unsigned vw_step_word(unsigned word)
 {
-    unsigned shape = block_shape(word), id = word >> 4;
-    return shape == VD_SLAB || (shape >= VD_STAIR && shape < VD_STAIR + 4) ||
+    unsigned shape = vw_detail_code(word), id = word >> 4;
+    return shape == VD_SLAB || shape - VD_STAIR < 4u ||
            id == 26 || id == 92 || id == 151 || id == 178;
 }
 
@@ -141,7 +146,7 @@ unsigned vw_detail_code(unsigned word)
      * the default code; all other nibbles are offsets from the alternate. */
     const uint8_t *r = class_recipe[tag - VD_DETAIL_END];
     unsigned pattern = r[2] & 31u;
-    unsigned delta = (class_meta[pattern][meta >> 1] >> ((meta & 1) * 4)) & 15u;
+    unsigned delta = (class_meta[class_meta_offset[pattern] + (meta >> 1)] >> ((meta & 1) * 4)) & 15u;
     return delta == 15 ? r[1] + ((r[2] & 64u) << 2) : r[0] + ((r[2] & 32u) << 3) + delta;
 }
 #endif
@@ -257,8 +262,7 @@ __attribute__((noinline)) static int wire_neighbor(unsigned d, unsigned side)
 unsigned vw_special_state(const struct vw *w, int32_t x, int32_t y, int32_t z, unsigned d)
 {
     if (d < VD_FENCE_WOOD) return d | vw_stair_shape_at(w, x, y, z, d) << 9;
-    if (d < VD_GATE) return d | vw_fence_links(w, x, y, z, d) << 9;
-    if (vw_is_wall(d)) return d | vw_fence_links(w, x, y, z, d) << 9;
+    if (d < VD_GATE || vw_is_wall(d)) return d | vw_fence_links(w, x, y, z, d) << 9;
     if (d >= VD_VINE_FACES && d < VD_POST_SIGN) {
         unsigned up = vw_detail_at(w, x, y + 1, z);
         /* Java 1.8 tests the block above for a solid material and full
@@ -369,7 +373,7 @@ static int extra_box(unsigned d, unsigned links, unsigned i, int collision, stru
         if (sel) code = xb_palette[3 * (index >> 4) + sel - 1];
     }
     if (code > XB_COUNT) {
-        const uint8_t *s = xb_seq + xb_offset[code - XB_COUNT - 1];
+        const uint8_t *s = xb_seq + (code - XB_COUNT - 1);
         if (i >= s[0]) return 0;
         code = 1 + s[i + 1];
     } else if (!code || i) return 0;
@@ -552,10 +556,10 @@ unsigned vw_follow(struct vw *w, int32_t x, int32_t z)
     w->oz = nz;
     /* The strips the window moved onto (their old cells held the far side). */
     unsigned mask = 0;
-    if (dx > 0) mask = clear(w, ox + VW_W, nx + VW_W, nz, nz + VW_W, mask);
-    if (dx < 0) mask = clear(w, nx, ox, nz, nz + VW_W, mask);
-    if (dz > 0) mask = clear(w, nx, nx + VW_W, oz + VW_W, nz + VW_W, mask);
-    if (dz < 0) mask = clear(w, nx, nx + VW_W, nz, oz, mask);
+    if (dx) mask = clear(w, dx > 0 ? ox + VW_W : nx, dx > 0 ? nx + VW_W : ox,
+                         nz, nz + VW_W, mask);
+    if (dz) mask = clear(w, nx, nx + VW_W, dz > 0 ? oz + VW_W : nz,
+                         dz > 0 ? nz + VW_W : oz, mask);
     return mask;
 }
 

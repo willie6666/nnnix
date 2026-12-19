@@ -139,6 +139,14 @@ uint32_t xip_shell_slot(uint32_t size)
     return base + span(size) <= AP_END - XIP_TELNET_SPAN - XIP_HTTP_SPAN ? base : 0;
 }
 
+uint32_t xip_menu_slot(uint32_t size)
+{
+    /* Keep the menu below the two native services and above the login
+     * shell. Just a placement choice: no reservation survives release. */
+    uint32_t n = span(size), end = AP_END - XIP_TELNET_SPAN - XIP_HTTP_SPAN;
+    return n <= end && end - n >= base ? end - n : 0;
+}
+
 int xip_matches(uint32_t addr, const void *bytes, uint32_t n) { return !memcmp(AP(addr), bytes, n); }
 
 /* The end of a slot in use that overlaps [from, to), or 0 when none does. */

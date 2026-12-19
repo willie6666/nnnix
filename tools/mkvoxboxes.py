@@ -41,13 +41,12 @@ def generate(catalogue):
         seq = tuple(shape)
         records.append(lists.setdefault(seq, len(lists)))
     # Zero means no geometry; singleton boxes have no sequence header at all.
-    offsets, flat, tags = [], [], []
+    flat, tags = [], []
     for seq in lists:
         if len(seq) < 2:
             tags.append(seq[0]+1 if seq else 0)
         else:
-            tags.append(len(boxes) + 1 + len(offsets))
-            offsets.append(len(flat))
+            tags.append(len(boxes) + 1 + len(flat))
             flat.extend([len(seq), *seq])
     half = len(records) // 2
     draws = [tags[i] for i in records[:half]]
@@ -72,7 +71,7 @@ def generate(catalogue):
                     array('xb_axis', [axis for box in boxes for axis in box]),
                     array('xb_render', draws),
                     array('xb_collision', masks), array('xb_palette', palette),
-                    array('xb_offset', offsets), array('xb_seq', flat),
+                    array('xb_seq', flat),
                     f'#define XB_COUNT {len(boxes)}u\n'])
 
 

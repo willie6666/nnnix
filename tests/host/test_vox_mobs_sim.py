@@ -26,7 +26,7 @@ def hud_matches(frame, label):
     """Read the left 11 glyphs without a blank-column phase assumption."""
     font = (harness.ROOT / 'drivers/font3x5.c').read_text()
     glyphs = [int(x, 16) for x in re.findall(r'0x[0-9a-f]+', font.split('{', 1)[1])]
-    header = (harness.ROOT / 'sdk/include/nngray4.h').read_text()
+    header = (harness.ROOT / 'lib/gray4_masks.h').read_text()
     section = header.split('nngray4_phase_masks[', 1)[1].split('};', 1)[0]
     phase = [int(x, 16) for x in re.findall(r'0x[0-9a-f]+', section)]
     assert len(glyphs) == 96 and len(phase) == 48

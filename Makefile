@@ -110,7 +110,7 @@ size-diagnostic: size
 
 .PHONY: compact flash-compact status-compact
 compact: build/compact/nnnix.bin programs
-	$(PYTHON) tools/nnsize.py --require vox --require textinput --require-group slide,picker --require-group play,picker --require-group picker,textinput --require-group picker,edit,textinput --require-group slide,textinput --require-group remote,textinput --require-group nsh,textinput --require-group vox,textinput --require-group telnetio,nsh,httpd2 --require-edge telnetio,1024 --require-edge httpd2,4096 --require-edge nsh,shell $<
+	$(PYTHON) tools/nnsize.py --require vox --require textinput --require-group slide,picker --require-group play,picker --require-group picker,textinput --require-group picker,edit,textinput --require-group slide,textinput --require-group remote,textinput --require-group nsh,textinput --require-group vox,textinput --require-group telnetio,nsh,httpd2 --require-group menuui,nsh,telnetio,httpd2 --require-edge telnetio,1024 --require-edge httpd2,4096 --require-edge nsh,shell $<
 flash-compact: build/compact/nnnix.bin compact
 	$(PYTHON) tools/flash.py $<
 status-compact: build/compact/nnnix.bin
@@ -183,7 +183,7 @@ PROG_CONFIG := $(call nnnix_quote,$(CLANG)) $(call nnnix_quote,$(PROG_CFLAGS)) $
 build/.prog-config: FORCE
 	$(call nnnix_stamp,$(PROG_CONFIG),$(call nnnix_tool,$(CLANG)); $(call nnnix_tool,ld.lld))
 
-programs: $(PROGRAMS:%=build/bin/%.nxe) build/bin/telnetio.nxe build/bin/httpd2.nxe
+programs: $(PROGRAMS:%=build/bin/%.nxe) build/bin/telnetio.nxe build/bin/httpd2.nxe build/bin/menuui.nxe
 	@rm -f build/bin/tail.nxe build/bin/httpio.nxe build/bin/httpd.nxe  # retired generated artifact; never touch the board
 # Private, stateless Telnet transport. Callback code is called from native
 # TTYs without an r9 switch, so this image must have no writable globals.
@@ -209,6 +209,17 @@ build/bin/httpd2.elf: $(HTTP_NXE_OBJ) sdk/nxe.ld $(BUILD_RULES)
 $(HTTP_NXE_OBJ): build/prog/httpd/%.o: %.c $(BUILD_RULES) build/.prog-config
 	@mkdir -p $(@D)
 	$(CLANG) $(PROG_CFLAGS) -Oz -fno-ropi -DNNNIX_HTTP_NXE -MMD -MP -c $< -o $@
+# Private, stateless launcher renderer. Standard unpins it before a game.
+build/bin/menuui.nxe: build/bin/menuui.elf tools/mknxe.py $(BUILD_RULES)
+	$(PYTHON) tools/mknxe.py --native menuui $< $@
+MENU_NXE_OBJ = $(addprefix build/prog/menuui/,kernel/menu.o lib/string.o lib/aeabi.o)
+build/bin/menuui.elf: PROG_LDFLAGS += -Wl,-e,menu_render_overlay
+build/bin/menuui.elf: $(MENU_NXE_OBJ) sdk/nxe.ld $(BUILD_RULES)
+	@mkdir -p $(@D)
+	$(CLANG) $(PROG_CFLAGS) $(PROG_LDFLAGS) $(filter %.o,$^) -o $@
+$(MENU_NXE_OBJ): build/prog/menuui/%.o: %.c $(BUILD_RULES) build/.prog-config
+	@mkdir -p $(@D)
+	$(CLANG) $(PROG_CFLAGS) -Oz -fno-ropi -DNNNIX_MENU_NXE -MMD -MP -c $< -o $@
 # Link the same UI helpers with an on-demand framebuffer. Concurrent
 # caller/child programs only need a framebuffer while they own the LCD.
 build/bin/play.elf build/bin/slide.elf build/bin/picker.elf build/bin/edit.elf build/bin/voxsetup.elf: build/prog/slide_game.o
@@ -262,7 +273,12 @@ $(VOX_EXPERIMENTS:%=test-%-stack): test-%-stack: build/experimental/%.nxe build/
 	$(PYTHON) tests/host/test_voxdetail_stack.py "$(READELF)" $(word 2,$^) $<
 build/experimental/voxdetail.elf: $(VOX_DETAIL_OBJS)
 build/experimental/voxmob.elf: $(VOX_MOB_OBJS)
-VOX_RUNTIME_OBJS := build/prog/vox_game.o build/prog/main_voxdetail.o build/prog/detail_crt0.o
+# Only the ordinary legacy Vox image edits its endpoint inside the game.
+# Detailed images use the shared external setup program.
+build/prog/vox_detail_game.o: bin/game.c $(BUILD_RULES) build/.prog-config
+	@mkdir -p $(@D)
+	$(CLANG) $(PROG_CFLAGS) -DVOX_INPUT -DVOX_DETAIL_INPUT -Oz -MMD -MP -c $< -o $@
+VOX_RUNTIME_OBJS := build/prog/vox_detail_game.o build/prog/main_voxdetail.o build/prog/detail_crt0.o
 $(VOX_EXPERIMENTS:%=build/experimental/%.elf): $(VOX_RUNTIME_OBJS) sdk/nxe.ld $(BUILD_RULES)
 	@mkdir -p $(dir $@)
 	$(CLANG) $(PROG_CFLAGS) $(PROG_LDFLAGS) -Wl,--icf=safe $(filter $(VOX_DETAIL_OBJS) $(VOX_MOB_OBJS),$^) $(VOX_RUNTIME_OBJS) -o $@
@@ -366,7 +382,7 @@ HOST_TESTS += build/host/test_audio_driver
 HOST_TESTS += build/host/test_nngray
 HOST_TESTS += build/host/test_lcd build/host/test_lcdmode build/host/test_rtc
 HOST_TESTS += build/host/test_lcdphase build/host/test_graysync build/host/test_grayshow
-HOST_TESTS += build/host/test_grayfreq build/host/test_menu build/host/test_play
+HOST_TESTS += build/host/test_grayfreq build/host/test_menu build/host/test_menu_lifecycle build/host/test_play
 HOST_TESTS += build/host/test_textinput build/host/test_rescue
 HOST_TESTS += build/host/test_vox_mob_bounds build/host/test_vox_mob_proto build/host/test_vox_proto build/host/test_vox_world build/host/test_vox_store build/host/test_vox_detail_store build/host/test_vox_detail
 HOST_TESTS += build/host/test_sync build/host/test_fwupdate build/host/test_httpd build/host/test_httpd_overlay
@@ -411,7 +427,7 @@ build/host/test_vox_detail_store: tests/host/test_vox_store.c bin/vox_store.c bi
 
 build/host/test_vox_mob_bounds: tests/host/test_vox_mob_bounds.c bin/vox_world.c bin/vox_models.inc bin/vox_classify_table.inc bin/vox_extra_boxes.inc
 	@mkdir -p $(@D)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -DNNNIX_HOST -DVOX_MOB -DVOX_DETAIL -iquote sdk/include -iquote lib -ffunction-sections -fdata-sections -fsanitize=undefined -fno-sanitize-recover=undefined -Wl,--gc-sections $(filter %.c,$^) -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -DNNNIX_HOST -DVOX_MOB -DVOX_DETAIL -iquote sdk/include -iquote lib -ffunction-sections -fdata-sections -fsanitize=undefined -fno-sanitize-recover=undefined $(HOST_GC) $(filter %.c,$^) -o $@
 
 build/host/test_vox_mob_proto: tests/host/test_vox_mob_proto.c bin/vox_proto.c bin/vox_proto.h
 	@mkdir -p $(@D)
@@ -425,9 +441,17 @@ build/host/test_play: tests/host/test_play.c bin/play.c lib/nnv.h sdk/include/nn
 	@mkdir -p $(@D)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -iquote sdk/include -iquote lib -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 
-build/host/test_menu: tests/host/test_menu.c kernel/menu.c kernel/menu.h net/netcfg.c lib/fmt.c drivers/font5x7.c drivers/font3x5.c
+build/host/test_menu_overlay.o: kernel/menu.c kernel/menu.h kernel/menu_api.h
+	@mkdir -p $(@D)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -DNNNIX_MENU_NXE -Dmenu_cursor=menu_overlay_cursor -fsanitize=undefined -fno-sanitize-recover=undefined -c $< -o $@
+
+build/host/test_menu: tests/host/test_menu.c kernel/menu.c kernel/menu.h kernel/menu_api.h net/netcfg.c lib/fmt.c drivers/font5x7.c drivers/font3x5.c build/host/test_menu_overlay.o
 	@mkdir -p build/host
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined -fno-sanitize-recover=undefined $< net/netcfg.c lib/fmt.c drivers/font5x7.c drivers/font3x5.c -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined -fno-sanitize-recover=undefined $< net/netcfg.c lib/fmt.c drivers/font5x7.c drivers/font3x5.c build/host/test_menu_overlay.o -o $@
+
+build/host/test_menu_lifecycle: tests/host/test_menu_lifecycle.c kernel/menu.c kernel/menu.h kernel/menu_api.h
+	@mkdir -p $(@D)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined -fno-sanitize-recover=undefined $< -o $@
 
 build/host/test_grayfreq: tests/host/test_grayfreq.c sdk/examples/grayfreq.c sdk/include/nngray.h drivers/font3x5.c
 	@mkdir -p build/host
@@ -560,7 +584,7 @@ VOX_SIM_SRCS := tests/host/game_sim.c bin/vox.c bin/vox_proto.c bin/vox_world.c 
 # Explicit test entry point for the argument-driven detailed Vox build.
 build/host/sim_voxdetail build/host/sim_voxmob: $(VOX_SIM_SRCS) $(BUILD_RULES) build/.host-config
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -D_DEFAULT_SOURCE -DNNNIX_HOST -DVOX_INPUT -DVOX_DETAIL $(if $(filter %/sim_voxmob,$@),-DVOX_MOB) -DGAME=cmd_vox -iquote sdk/include -iquote lib -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -D_DEFAULT_SOURCE -DNNNIX_HOST -DVOX_INPUT -DVOX_DETAIL_INPUT -DVOX_DETAIL $(if $(filter %/sim_voxmob,$@),-DVOX_MOB) -DGAME=cmd_vox -iquote sdk/include -iquote lib -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 
 build/host/sim_voxsetup: tests/host/game_sim.c bin/game.c bin/voxsetup.c bin/textinput.c bin/textedit.c lib/fmt.c drivers/font3x5.c drivers/font5x7.c $(HOST_HEADERS) build/.host-config
 	@mkdir -p $(@D)
@@ -742,4 +766,4 @@ GENERATED_DEPS = $(OBJS:.o=.d) $(wildcard build/prog/*.d build/prog/user/*.d bui
 $(GENERATED_DEPS): ;
 -include $(GENERATED_DEPS)
 
--include $(HTTP_NXE_OBJ:.o=.d)
+-include $(HTTP_NXE_OBJ:.o=.d) $(MENU_NXE_OBJ:.o=.d)

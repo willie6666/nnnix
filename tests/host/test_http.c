@@ -32,6 +32,8 @@ int main(void)
     }
     reset(); CHECK_EQ_INT(line("PUT /home/.usbedit HTTP/1.0"), -403);
     reset(); CHECK_EQ_INT(line("GET /home/.usbedit-notes HTTP/1.0"), 0);
+    reset(); CHECK_EQ_INT(line("PUT /bin/menuui HTTP/1.0"), -403);
+    reset(); CHECK_EQ_INT(line("GET /bin/menuui HTTP/1.0"), 0);
     reset(); CHECK_EQ_INT(line("PUT /bin/httpd2 HTTP/1.0"), -403);
     reset(); CHECK_EQ_INT(line("GET /bin/httpd2 HTTP/1.0"), 0);
     reset(); CHECK_EQ_INT(line("PUT /bin/httpd HTTP/1.0"), -403);

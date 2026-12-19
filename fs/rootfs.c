@@ -341,6 +341,9 @@ int rootfs_stage_end(struct file *f, const char *dest)
     int owned = owner_matches(stage, proof);
     int e = rfs_close(f);       /* commit data and release pin, still in fsd */
     if (owned != 1) return owned < 0 ? owned : SYS_EBUSY;
+    /* An older httpd2 can still invoke this callback. Protect native menu
+     * code here as well as in the current daemon's early parser check. */
+    if (!e && dest && !strcmp(dest, "/bin/menuui")) e = SYS_EROFS;
     if (!e && dest) {
         /* Published user files must never carry a reaper credential. A
          * reset between untag and rename can leave a closed, unowned slot;

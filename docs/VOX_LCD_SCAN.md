@@ -33,12 +33,23 @@ The scan uses TIMER1 HCLK, separate from the audio timer, per the
   integer-millisecond timestamps. The legacy path is separately tested.
 - Cortex-M0 build checks the 1,280 B application stack budget. This isn't
   a measurement of physical scan, interrupt jitter, or LCD appearance.
-- The full build measured 95,588 B of firmware and 37,892 B of NXE text
-  on Mac LLVM. It requires a 38,400 B XIP slot (512 B rounding including
-  the slot header), but this firmware offers 35,328 B. The full software
-  cannot be released to the board as-is; saving six XIP pages is still
-  necessary. A test-only UI-light image fits, but must not replace the
-  actual game. Hardware testing is separate from the simulator tests.
+- The initial full build needed a 38,400 B XIP slot and the firmware
+  offered only 35,328 B. The subsequent Standard integration moves the
+  complete launcher renderer into a native overlay and frees its live
+  XIP slot before launching a program. On Mac LLVM the integrated build
+  measures 39,424 B of XIP; VoxMob occupies 37,888 B (37,392 B of text
+  plus header and page alignment), leaving 512 B alongside Telnet's
+  1,024 B slot. The HTTP worker must have quiesced before launch.
+- The full menu overlay and Vox cannot both stay cached in APROM at
+  these sizes. Returning to the menu and reopening Vox may rewrite
+  overlapping pages. Check launch time and erase counts on hardware.
+  The launcher never joins a live render-load worker; device and
+  network polling continue while it stages the overlay. Missing
+  overlays fall back to the built-in recovery menu.
+- Hardware acceptance for the integrated image is still separate:
+  test Games → Vox setup → 49/49 chunks → walk → exit → relaunch,
+  check Telnet recovery, and measure frame time, LCD phase timing, and
+  visible flicker separately. The run below is the older diagnostic.
 
 ## Board replay (2026-12-19)
 

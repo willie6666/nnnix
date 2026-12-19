@@ -18,8 +18,10 @@ from test_vox_detail_sim import first_target, neighbours, ORIGIN, scene
 COW = 0x40a1
 COW_Z = 11.90625  # just within reach of the default camera
 W, H = 128, 64
-TIMES = tuple(range(940, 1040, 8))
-STEPS = ' '.join(f'{ms}:shot' for ms in TIMES) + ' 1100:esc'
+# Avoid sampling in lockstep with the host's irregular clock advances, and
+# leave time to see each phase even on a busy test runner.
+TIMES = tuple(range(940, 1430, 13))
+STEPS = ' '.join(f'{ms}:shot' for ms in TIMES) + ' 1500:esc'
 
 
 def spawn(eid=COW, kind=92, x=8.5, y=5, z=COW_Z):
@@ -66,7 +68,7 @@ def phase_balanced_gray(frames):
     # Blank dark-gray HUD columns encode the phase. Sample each phase
     # equally, rather than letting host timing bias two identical views
     # differently. A per-phase majority rejects a page caught mid-refresh.
-    header = (harness.ROOT / 'sdk/include/nngray4.h').read_text()
+    header = (harness.ROOT / 'lib/gray4_masks.h').read_text()
     section = header.split('nngray4_phase_masks[', 1)[1].split('};', 1)[0]
     masks = [int(x, 16) for x in re.findall(r'0x[0-9a-f]+', section)]
     assert len(masks) == 48

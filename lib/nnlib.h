@@ -61,6 +61,7 @@ struct nn_lib {
 #define NXE_HTTP_MAGIC 0x3158484eu   /* "NHX1": private stateless HTTP transfer handler */
 #define NXE_HTTPD_MAGIC 0x3144484eu  /* "NHD1": private HTTP listener/transfer daemon */
 #define NXE_HTTPD2_MAGIC 0x3244484eu /* "NHD2": atomic filesystem API */
+#define NXE_MENUUI_MAGIC 0x31554d4eu /* "NMU1": private launcher rendering */
 #define NXE_VERSION 3u
 #define NXE_RELOC_DATA 1u            /* in a data relocation: the word points into data or bss */
 struct nxe_header {

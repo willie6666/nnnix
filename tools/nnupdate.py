@@ -544,7 +544,7 @@ def update(ns, host, data):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('image', type=Path, nargs='?')
-    parser.add_argument('--bin', type=Path, metavar='DIR', help='install DIR/*.nxe in /bin (before reboot if it contains boot-critical service images or nsh.nxe)')
+    parser.add_argument('--bin', type=Path, metavar='DIR', help='install DIR/*.nxe in /bin (before reboot if it contains native images or nsh.nxe)')
     parser.add_argument('--help-dir', type=Path, metavar='DIR',
                         help='install DIR/*.txt in /usr/share/help (after the update)')
     parser.add_argument('--vox-atlas', type=Path, metavar='FILE',

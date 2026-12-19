@@ -30,8 +30,9 @@ NXE_TELNET_MAGIC = 0x3154584e
 NXE_HTTP_MAGIC = 0x3158484e
 NXE_HTTPD_MAGIC = 0x3144484e
 NXE_HTTPD2_MAGIC = 0x3244484e
+NXE_MENUUI_MAGIC = 0x31554d4e
 NATIVE_IMAGES = {'telnetio': NXE_TELNET_MAGIC, 'httpio': NXE_HTTP_MAGIC,
-                 'httpd': NXE_HTTPD_MAGIC, 'httpd2': NXE_HTTPD2_MAGIC}
+                 'httpd': NXE_HTTPD_MAGIC, 'httpd2': NXE_HTTPD2_MAGIC, 'menuui': NXE_MENUUI_MAGIC}
 NXE_VERSION = 3
 LIB_VERSION = 2                                           # lib/nnlib.h NN_LIB_VERSION
 DATA_BASE = 0x10000000                                    # sdk/nxe.ld

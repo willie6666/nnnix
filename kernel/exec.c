@@ -162,7 +162,7 @@ static const uint8_t *text_in_aprom(struct file_at *f, const struct nxe_header *
     }
     if (EXEC_NATIVE && h->magic != NXE_MAGIC) {
         kind = h->magic;
-        slot = xip_service_slot(h->text, kind == NXE_TELNET_MAGIC);
+        slot = kind == NXE_MENUUI_MAGIC ? xip_menu_slot(h->text) : xip_service_slot(h->text, kind == NXE_TELNET_MAGIC);
         if (!slot) { *e = SYS_ENOEXEC; return 0; }
     }
     const uint8_t *text = xip_find_at(h->text_crc, h->text, slot, kind);
@@ -247,6 +247,8 @@ static int load_image(const char *path, struct exec_image *out, uint32_t magic, 
 int exec_load(const char *path, struct exec_image *out) { return load_image(path, out, NXE_MAGIC, 0); }
 #if EXEC_NATIVE
 int exec_load_telnet(const char *path, struct exec_image *out) { return load_image(path, out, NXE_TELNET_MAGIC, 0); }
+
+int exec_load_menu(const char *path, struct exec_image *out) { return load_image(path, out, NXE_MENUUI_MAGIC, 0); }
 
 int exec_load_http(const char *path, struct exec_image *out) { return load_image(path, out, NXE_HTTPD2_MAGIC, 0); }
 #endif

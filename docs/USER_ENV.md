@@ -750,8 +750,11 @@ program and restores enabled services afterward. The HTTP allowlist and
 owner-checked PUT staging still apply; Standard refuses to replace native
 service images through PUT. Use HTTP and Telnet only on a trusted LAN.
 
-Before upgrading Standard, install `httpd2.nxe`, `telnetio.nxe` and
-`nsh.nxe` using `nnupdate.py --bin build/bin`. The updater reads back
+Before upgrading Standard, supply the matching `httpd2.nxe`, `telnetio.nxe`,
+`menuui.nxe` and `nsh.nxe` using `nnupdate.py --bin build/bin`. The normal
+launcher uses `/bin/menuui` when no local application owns the LCD; its
+XIP pages are released before a game loads. If it is missing or broken,
+the firmware still shows a minimal recovery screen and allows Console access. The updater reads back
 staged bytes before the system shell moves the native image into place,
 then checks required service images on SPI Flash before rebooting.
 `nnupdate.py` uses Telnet to open HTTP only for transfers, restoring

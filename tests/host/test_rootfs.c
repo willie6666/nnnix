@@ -134,7 +134,7 @@ static int normal_boot(void)
 static int damaged_boot(void)
 {
     CHECK(rootfs_mount(&root) != 0);
-    CHECK(strstr(log_text, "left alone") != NULL);
+    CHECK(strstr(log_text, "left intact") != NULL);
     CHECK(!memcmp(flash, before, flash_size));       /* nothing written */
     struct file f = { .mnt = &root };
     CHECK_EQ_INT(lfs_ops.open(&root, "/home/keep", O_RDONLY, &f), SYS_ENODEV);
@@ -193,7 +193,7 @@ static int legacy_boot(void)
     struct nn_statfs st;
     CHECK_EQ_INT(rootfs_mount(&root), 0);
     CHECK_EQ_INT(rootfs_legacy(), 1);
-    CHECK(strstr(log_text, "covers the firmware update area") != NULL);
+    CHECK(strstr(log_text, "OTA area in use") != NULL);
     CHECK_EQ_INT(read_file("/home/old", buf, sizeof buf), 4);   /* files can still be copied off */
     CHECK_EQ_INT(lfs_ops.statfs(&root, &st), 0);
     CHECK_EQ_INT(st.blocks, flash_size / SPIFLASH_SECTOR);
@@ -283,6 +283,10 @@ static int stage_after_power_cut(void)
     CHECK_EQ_INT(lfs_ops.rename(&root, stranger, earlier), SYS_EBUSY);
     CHECK_EQ_INT(lfs_ops.remove(&root, earlier), SYS_EBUSY);
     CHECK_EQ_INT(rootfs_stage_end(&f, "/home/published"), 0);
+    CHECK_EQ_INT(rootfs_stage_begin(&f, earlier), 0);
+    CHECK_EQ_INT(rootfs_stage_end(&f, "/bin/menuui"), SYS_EROFS);
+    struct nn_stat blocked;
+    CHECK_EQ_INT(lfs_ops.stat(&root, earlier, &blocked), SYS_ENOENT);
     CHECK_EQ_INT(read_file("/home/published", buf, sizeof buf), 5);
     CHECK(!strcmp(buf, "first"));
     CHECK_EQ_INT(rootfs_stage_begin(&f, earlier), 0);

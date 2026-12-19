@@ -38,6 +38,7 @@ static inline const uint8_t *xip_find(uint32_t crc, uint32_t size)
 #define XIP_HTTP_SPAN 4096u
 uint32_t xip_service_slot(uint32_t size, int telnet);
 uint32_t xip_shell_slot(uint32_t size);
+uint32_t xip_menu_slot(uint32_t size);
 int xip_matches(uint32_t addr, const void *bytes, uint32_t n);
 /* Room for size bytes of text: erases the pages and returns where the text
  * goes, or 0 when no room can be made (every slot in the way is in use, or the

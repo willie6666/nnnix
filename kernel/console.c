@@ -8,6 +8,9 @@
 #include "kmem.h"
 #include "launch.h"
 #include "menu.h"
+#ifdef MENU_EXTERNAL
+#include "xip.h"
+#endif
 #include "scrollback.h"
 #include "../arch/nuc140/arch.h"
 #include "../arch/nuc140/regs.h"
@@ -653,9 +656,24 @@ void console_mouse(int buttons, int dx, int dy, int wheel)
     if (k) tap = (uint8_t)k;
 }
 
+#ifdef MENU_EXTERNAL
+static void release_menu_ui(void)
+{
+    struct loaded_image *block = menu_ui_drop();
+    if (!block) return;
+    mutex_lock(&lcd_lock);
+    menu_ui_hide();
+    mutex_unlock(&lcd_lock);
+    xip_release(block);
+}
+#else
+#define release_menu_ui() ((void)0)
+#endif
+
 static void hide_menu(void)
 {
     gray_stop();
+    release_menu_ui();
     mutex_lock(&lcd_lock);
     kfree(menu);
     menu = 0;
@@ -710,6 +728,7 @@ static void menu_start(void)
 {
     gray_stop();
     show_menu();
+    release_menu_ui();
     menu->worker = task_spawn("open", menu_worker, menu, 1152u, 5, 0);
     if (!menu->worker) { menu->busy = 0; menu->error = SYS_ENOMEM; }
 }
@@ -734,6 +753,11 @@ void console_poll(int ready)
         mutex_unlock(&lcd_lock);
     }
     if (shell_task) return;
+#ifdef MENU_EXTERNAL
+    int menu_ready = menu_ui_reap();
+    if (menu_ready < 0) return;
+    if (menu_ready && menu) { menu->refresh = jiffies; gray_dirty = 1; }
+#endif
     int k = button, enter = 0, mouse = tap;
     button = tap = 0;
     uint32_t s = irq_save();
@@ -786,6 +810,7 @@ void console_poll(int ready)
 #endif
     if (launch_active() || graphics) {
         gray_stop();
+        release_menu_ui();
         if (menu) menu->refresh = jiffies;
         notice_shown = 0;
         return;
@@ -838,6 +863,9 @@ void console_poll(int ready)
         menu->refresh = jiffies;
     }
     if (menu_redraw_due()) show_menu();
+#ifdef MENU_EXTERNAL
+    if (!menu->busy) menu_ui_request();
+#endif
 }
 
 int console_mode(int m)

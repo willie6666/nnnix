@@ -166,7 +166,7 @@ static void check_detail_format(void)
 
     /* Refreshing the same column at the limit can reuse its allocation.
      * Repeat the refresh while not looking at the column, then move back. */
-    free_blocks = 290;                       /* reserve 288 + two extra blocks */
+    free_blocks = 282;                       /* reserve 280 + two extra blocks */
     vs_init();
     mixed_column(&w, buf, 5);
     CHECK_EQ_INT(files[0].bytes[2], 3);
@@ -195,7 +195,7 @@ static void check_detail_format(void)
 
     /* Three enhanced sections need four extra physical blocks, not three.
      * Below that budget, the same column still feeds the complete coarse cache. */
-    free_blocks = 291;                       /* reserve 288 + three free blocks */
+    free_blocks = 283;                       /* reserve 280 + three free blocks */
     vs_init();
     mixed_column(&w, buf, 7);
     CHECK(files[0].present);

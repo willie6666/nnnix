@@ -221,10 +221,7 @@ __attribute__((noinline)) static uint32_t dig_time(unsigned word)
 static void put_item(const struct item *s)
 {
     if (!s->n) { put_be(0xffff, 2); return; }
-    put_be(item_id(s), 2);
-    put(s->n);
-    put(s->damage_hi);
-    put(s->damage_lo);
+    for (unsigned i = 0; i < sizeof *s; ++i) put(((const uint8_t *)s)[i]);
     put(0);
 }
 
@@ -1057,7 +1054,7 @@ static void click(unsigned button, unsigned mode)
     memcpy(b, &tmp, sizeof tmp);
 }
 
-static void pack_key(unsigned p)
+__attribute__((noinline)) static void pack_key(unsigned p)
 {
     /* Spatial neighbours for result, 2x2 inputs and armour. */
     static const uint8_t nav[9][4] = {
@@ -1065,30 +1062,50 @@ static void pack_key(unsigned p)
         {2,6,7,7}, {5,1,8,8}, {0,8,5,9}, {7,3,6,10}
     };
     static const uint8_t top[9] = {7,8,8,3,3,4,4,0,0};
+    /* A 3x3 workbench's own slots, then its result. The pack shares
+     * the usual cursor grid except when crossing its top border. */
+    static const uint8_t bench[10][4] = {
+        {0,47,52,49}, {46,48,53,50}, {47,0,54,51},
+        {48,50,46,52}, {49,51,47,53}, {50,0,48,54},
+        {51,53,49,9}, {52,54,50,9}, {53,0,51,9},
+        {51,51,51,17}
+    };
+    static const uint8_t oven[3][4] = { {46,48,46,47}, {47,48,46,11}, {46,48,46,15} };
+    static const int8_t travel[4] = {-1, 1, -9, 9};
     unsigned k = ui.cursor;
-    for (int d = 0; d < 4; ++d) if (p & (1u << d)) {
-        if (ui.window && ui.kind == TABLE && (k == 0 || k >= 46 || (d == 2 && k < 18))) {
-            if (!k) k = d == 3 ? 17 : 51;
-            else if (k < 18) k = 52;
-            else if (d == 0) k = k == 46 ? 0 : k-1;
-            else if (d == 1) k = (k-46)%3 == 2 ? 0 : k+1;
-            else if (d == 2) k = k < 49 ? k+6 : k-3;
-            else k = k >= 52 ? 9 : k+3;
-        } else if (ui.window && ui.kind == FURNACE && (k >= 46 || (d == 2 && k < 18))) {
-            /* Input over fuel on the left, the result on the right. */
-            static const uint8_t oven[3][4] = { {46,48,46,47}, {47,48,46,11}, {46,48,46,15} };
-            k = k >= 46 ? oven[k - 46][d] : k < 14 ? 47 : 48;
-        } else if (ui.window && ui.kind == BOX) {
+    for (unsigned d = 0; d < 4; ++d) if (p & (1u << d)) {
+        switch (ui.window ? ui.kind : 0) {
+        case TABLE:
+            if (!k || k >= 46) { k = bench[k ? k - 46 : 9][d]; continue; }
+            if (d == 2 && k < 18) { k = 52; continue; }
+            break;
+        case FURNACE:
+            if (k >= 46) { k = oven[k - 46][d]; continue; }
+            if (d == 2 && k < 18) { k = k < 14 ? 47 : 48; continue; }
+            break;
+        case BOX: {
             /* Rows of 9: the box's, then the pack's three and the belt. */
-            unsigned n = (ui.size + 8u) / 9u, rows = n + 4, i = k >= 64 ? k - 64 : 9 * n + k - 9;
-            unsigned r = i / 9, c = i % 9;
-            if (d < 2) c = (c + (d ? 1 : 8)) % 9;
-            else r = (r + (d == 2 ? rows - 1 : 1)) % rows;
-            i = r * 9 + c;
-            k = i < 9 * n ? 64 + (i < ui.size ? i : ui.size - 1u) : i - 9 * n + 9;
-        } else if (k < 9) k = nav[k][d];
-        else if (d == 2 && k < 18) k = top[k-9];
-        else k = 9 + (k - 9 + (d == 0 ? 35 : d == 1 ? 1 : d == 2 ? 27 : 9)) % 36;
+            unsigned n = (ui.size + 8u) / 9u, end = 9 * n;
+            int i = k >= 64 ? k - 64 : end + k - 9;
+            if (d < 2) {
+                unsigned c = i % 9;
+                i += d ? (c == 8 ? -8 : 1) : (c == 0 ? 8 : -1);
+            } else {
+                i += travel[d];
+                if (i < 0) i += end + 36;
+                else if ((unsigned)i >= end + 36) i -= end + 36;
+            }
+            k = (unsigned)i < end ? 64 + ((unsigned)i < ui.size ? (unsigned)i : ui.size - 1u) : (unsigned)i - end + 9;
+            continue;
+        }
+        default: break;
+        }
+        if (k < 9) k = nav[k][d];
+        else if (d == 2 && k < 18) k = top[k - 9];
+        else {
+            int i = (int)k + travel[d];
+            k = (unsigned)(i < 9 ? i + 36 : i >= 45 ? i - 36 : i);
+        }
     }
     ui.cursor = k;
     if (p) ui.blocked = 0;
@@ -2101,7 +2118,7 @@ static void read_models(void)
 }
 
 /* Service a ray's request after drawing, never from the ray itself. */
-static void update_atlas(void)
+__attribute__((noinline)) static void update_atlas(void)
 {
     unsigned slot, code = vr_atlas_choose(&slot);
     if (!code || !vr_atlas_ok) return;

@@ -2,6 +2,10 @@
 /* On-board launcher. The daemon handles button edges and painting. All file
  * operations run in a throwaway task, so a slow drive cannot stall kd. */
 #include "menu.h"
+#include "menu_api.h"
+#ifdef MENU_EXTERNAL
+#include "xip.h"
+#endif
 #include "console.h"
 #include "exec.h"
 #include "input.h"
@@ -22,15 +26,13 @@
 
 enum { HOME, GAMES, APPS, SHELL, NETWORK, DEVICES, SYSTEM,
        TIMER, KEYS, DETAILS, STATIC_IP, CONFIRM, PINS, ABOUT, SERVICES };
+#ifndef NNNIX_MENU_NXE
 /* Slide from the launcher: audible (slide itself starts silent) and, with
  * no mouse or keyboard attached, VR1 setting the pitch (keypad 6 toggles).
  * Slide opens its own menu of folders and songs, kept in /etc/slide. */
 static uint8_t slide_knob = 1;
-static const char *const tiles[] = { "Games", "Apps", "Console", "Network", "Devices", "System" };
 /* Games: five rows, four shown at a time. Vox opens its own server screen. */
 static const char *const games[] = { "/bin/slide", "/bin/snake", "/bin/tetris", "/bin/flappy", "/bin/vox" };
-static const char *const devices[] = { "W5500", "CH376S", "CH9350", "Onboard" };
-static const char *const dhcp[] = { "Static", "Seeking", "Request", "Bound", "Renew", "Failed" };
 
 static const char *menu_program(const struct menu *m)
 {
@@ -201,8 +203,16 @@ int menu_mouse(struct menu *m, int b, int dx, int dy, int wheel)
  * transcript. Shapes and type are painted in a shade (ink): 0 white, 1 light
  * gray, 2 dark gray, 3 black; INVERT flips what is under them. The selected
  * item is a black shape with white type on it. */
+#endif /* !NNNIX_MENU_NXE */
+
 enum { WHITE, LIGHT, DARK, BLACK, INVERT };
-struct canvas { uint8_t *plane[2]; char *text; size_t left; uint8_t ink; };
+
+struct canvas {
+#ifdef NNNIX_MENU_NXE
+    const struct menu_api *api;
+#endif
+    uint8_t *plane[2]; char *text; size_t left; uint8_t ink;
+};
 
 static void dot(struct canvas *c, unsigned x, unsigned y)
 {
@@ -257,6 +267,24 @@ static void box(struct canvas *c, int x, int y, int w, int h, int radius)
 
 /* Narrow the home captions by omitting blank side bearings and a
  * repeated column on rounded letters. Each cell is just 42 pixels. */
+#ifdef NNNIX_MENU_NXE
+#define font3x5 (c->api->font3)
+#define font5x7 (c->api->font5)
+#define jiffies (*c->api->clock)
+#define modules (*c->api->modules)
+#define slide_knob (*c->api->knob)
+#define nn_snprintf c->api->format
+#define net_config c->api->netcfg
+#define uart1_stats(...) c->api->stats(__VA_ARGS__)
+#define kmem_stats(...) c->api->mem(__VA_ARGS__)
+#define spiflash_size c->api->flash_size
+#define board_module_int c->api->module_int
+#define console_text_size c->api->font
+#define console_history c->api->history
+#define input_hid_seen c->api->hid_seen
+#define input_bad_bytes c->api->bad_bytes
+#endif
+
 static int skip_column(char ch, int i)
 {
     if (ch == 'i' || ch == 'l') return !i || i == 4;
@@ -302,6 +330,8 @@ static void clear(struct canvas *c)
     for (int k = 0; k < 2; k++) if (c->plane[k]) memset(c->plane[k], 0, LCD_FRAME);
 }
 
+
+#ifndef NNNIX_MENU_NXE
 void menu_boot(uint8_t *p, uint8_t *hi, unsigned ms)
 {
     struct canvas c = { { p, hi }, 0, 0, BLACK };
@@ -324,6 +354,12 @@ void menu_boot(uint8_t *p, uint8_t *hi, unsigned ms)
 }
 
 /* 15 x 9 pixel glyphs, one bit per column in each row. */
+#endif /* !NNNIX_MENU_NXE */
+
+#ifndef MENU_EXTERNAL
+static const char *const tiles[] = { "Games", "Apps", "Console", "Network", "Devices", "System" };
+static const char *const devices[] = { "W5500", "CH376S", "CH9350", "Onboard" };
+static const char *const dhcp[] = { "Static", "Seeking", "Request", "Bound", "Renew", "Failed" };
 static const uint16_t icons[][9] = {
     {0x1ffc,0x2002,0x280a,0x5c21,0x4801,0x4001,0x23e2,0x2412,0x180c},
     {0x1e78,0x1248,0x1248,0x1e78,0,0x1e78,0x1248,0x1248,0x1e78},
@@ -346,6 +382,8 @@ __attribute__((noinline)) static void home(struct canvas *c, const struct menu *
         label(c, x, y+12, 2, tiles[i]);
     }
 }
+
+#endif /* !MENU_EXTERNAL */
 
 /* White type on a dark gray bar. */
 static void header(struct canvas *c, const char *title, const char *right)
@@ -374,6 +412,7 @@ static void row(struct canvas *c, int i, int selected, const char *name, const c
 
 /* Read-only pages store four successive name/value pairs, without a
  * pointer table. Empty values omit the value label. */
+#ifndef MENU_EXTERNAL
 static void fixed_rows(struct canvas *c, const char *p, unsigned count)
 {
     for (unsigned i = 0; i < count; ++i) {
@@ -382,6 +421,8 @@ static void fixed_rows(struct canvas *c, const char *p, unsigned count)
         p = v + strlen(v) + 1;
     }
 }
+
+#endif /* !MENU_EXTERNAL */
 
 /* Black hints on a light gray band. */
 static void footer(struct canvas *c, const char *s)
@@ -407,13 +448,16 @@ void menu_cursor(uint8_t *page, unsigned p, unsigned pos)
     }
 }
 
-static void addr(char *s, const uint8_t *a, int padded)
+#ifndef MENU_EXTERNAL
+static void addr(struct canvas *c, char *s, const uint8_t *a, int padded)
 {
+    (void)c;
     nn_snprintf(s, 16, padded ? "%03u.%03u.%03u.%03u" : "%u.%u.%u.%u", a[0], a[1], a[2], a[3]);
 }
 
-static const char *device(unsigned i)
+static const char *device(struct canvas *c, unsigned i)
 {
+    (void)c;
     if (i == 2) return input_hid_seen() ? "RX seen" : "Unknown";
     if (i == 3) return spiflash_size() ? "Flash OK" : "Check";
     if (!modules.powered) return "No rail?";
@@ -424,9 +468,9 @@ __attribute__((noinline)) static void pinout(struct canvas *c, unsigned r)
 {
     char status[24];
     if (r < 2) {
-        nn_snprintf(status, sizeof status, "%s  INT %c", device(r), board_module_int(r) ? 'H' : 'L');
+        nn_snprintf(status, sizeof status, "%s  INT %c", device(c, r), board_module_int(r) ? 'H' : 'L');
         header(c, devices[r], status);
-    } else header(c, devices[r], device(r));
+    } else header(c, devices[r], device(c, r));
     if (r != 2) {
         const char *p = r == 0 ? "SCK\0PC9\0MISO / MOSI\0PC10/11\0CS / INT\0PB10/PB2\0RESET\0PB8" :
                         r == 1 ? "SCK / D5\0PC9\0MISO / MOSI\0PC10/11\0D3 / INT\0PC8/PB14\0D7 / D6\0MISO/MOSI" :
@@ -453,7 +497,7 @@ __attribute__((noinline)) static void network(struct canvas *c, const struct men
         header(c, "Apply?", "UNTIL REBOOT");
         row(c, 0, 0, r == 1 ? "Request DHCP" : "Use static IP", 0);
         if (r != 1) {
-            addr(s, m->edit.ip, 0);
+            addr(c, s, m->edit.ip, 0);
             row(c, 1, 0, s, 0);
         }
         row(c, 2, 0, "May disconnect", 0);
@@ -468,7 +512,7 @@ __attribute__((noinline)) static void network(struct canvas *c, const struct men
         footer(c, "2/8 MOVE   5 TOGGLE   1 BACK");
     } else if (m->page == NETWORK) {
         header(c, "Network", n->link & 1 ? (n->link & 2 ? "100M LINK" : "10M LINK") : "LINK DOWN");
-        addr(s, n->ip, 0);
+        addr(c, s, n->ip, 0);
         row(c, 0, r == 0, "IP", s);
         row(c, 1, r == 1, "DHCP", dhcp[n->dhcp]);
         row(c, 2, r == 2, "Set static IP", ">");
@@ -481,7 +525,7 @@ __attribute__((noinline)) static void network(struct canvas *c, const struct men
         row(c, 0, 0, s, 0);
         row(c, 1, 0, "DHCP", dhcp[n->dhcp]);
         if (n->dhcp == NN_DHCP_BOUND || n->dhcp == NN_DHCP_RENEWING) {
-            addr(s, n->server, 0);
+            addr(c, s, n->server, 0);
             row(c, 2, 0, "Srv", s);
             nn_snprintf(s, sizeof s, "%u s", (unsigned)n->lease);
             row(c, 3, 0, "Lease", s);
@@ -494,7 +538,7 @@ __attribute__((noinline)) static void network(struct canvas *c, const struct men
         const uint8_t *a[] = { n->ip, n->mask, n->gw, n->dns };
         header(c, edit ? "Static IP" : "IPv4", edit ? "3/9 +/-10" : "1/2");
         for (int i = 0; i < 4; i++) {
-            addr(s, a[i], edit);
+            addr(c, s, a[i], edit);
             row(c, i, 0, names[i], s);
         }
         c->ink = INVERT;
@@ -503,9 +547,18 @@ __attribute__((noinline)) static void network(struct canvas *c, const struct men
     }
 }
 
+#ifdef NNNIX_MENU_NXE
+void menu_cursor(uint8_t *page, unsigned p, unsigned pos);
+size_t menu_render_overlay(const struct menu_api *api, const struct menu *m,
+                           uint8_t *pixels, uint8_t *hi, char *text, size_t size)
+#else
 size_t menu_render(const struct menu *m, uint8_t *pixels, uint8_t *hi, char *text, size_t size)
+#endif
 {
-    struct canvas canvas = { { pixels, hi }, text, size, BLACK }, *c = &canvas;
+    struct canvas canvas = { .plane = { pixels, hi }, .text = text, .left = size, .ink = BLACK }, *c = &canvas;
+#ifdef NNNIX_MENU_NXE
+    c->api = api;
+#endif
     clear(c);
     struct nn_netcfg n;
     net_config(&n, NN_NET_GET);
@@ -527,7 +580,7 @@ size_t menu_render(const struct menu *m, uint8_t *pixels, uint8_t *hi, char *tex
         hint = m->busy ? "LOADING" : "ANY KEY TO RETURN";
     } else switch (m->page) {
     case HOME:
-        addr(s, n.ip, 0);
+        addr(c, s, n.ip, 0);
         if (!(n.link & 1)) strcpy(s, "OFFLINE");
         else if (n.dhcp == NN_DHCP_SELECTING || n.dhcp == NN_DHCP_REQUESTING) strcpy(s, "DHCP...");
         else if (n.dhcp == NN_DHCP_FAILED) strcpy(s, "DHCP FAILED");
@@ -582,7 +635,7 @@ size_t menu_render(const struct menu *m, uint8_t *pixels, uint8_t *hi, char *tex
         break;
     case DEVICES:
         header(c, "Devices", "LIVE");
-        for (int i = 0; i < 4; ++i) row(c, i, r == i, devices[i], device(i));
+        for (int i = 0; i < 4; ++i) row(c, i, r == i, devices[i], device(c, i));
         hint = "2/8 MOVE    5 PINS    1 BACK";
         break;
     case PINS: pinout(c, r); goto done;
@@ -617,3 +670,80 @@ done:
         for (unsigned p = 0; p < 8; ++p) menu_cursor(hi + p * 128u, p, menu_cursor_pos(m));
     return size-c->left;
 }
+
+#endif /* !MENU_EXTERNAL */
+
+#ifdef MENU_EXTERNAL
+static const struct menu_api menu_api = {
+    &jiffies, &modules, font3x5, font5x7, &slide_knob, nn_snprintf,
+    net_config, uart1_stats, kmem_stats, spiflash_size, board_module_int,
+    console_text_size, console_history, input_hid_seen, input_bad_bytes
+};
+static struct exec_image menu_image;
+static struct task *ui_loader;
+static uint32_t retry_at;
+
+static void ui_load(void *arg)
+{
+    (void)arg;
+    task_exit(exec_load_menu(MENU_UI_PATH, &menu_image));
+}
+
+/* kd must keep servicing input and network while the worker reads Flash.
+ * Join only completed workers; INPUT events remain queued during the load. */
+int menu_ui_reap(void)
+{
+    if (!ui_loader) return 0;
+    if (ui_loader->state != TASK_ZOMBIE) return -1;
+    if (task_join(ui_loader, 0) != 0) retry_at = jiffies + 5000u;
+    ui_loader = 0;
+    return menu_image.block != 0;
+}
+
+void menu_ui_request(void)
+{
+    if (!ui_loader && !menu_image.block && (int32_t)(jiffies - retry_at) >= 0) {
+        ui_loader = task_spawn("menuui", ui_load, 0, 1152, 5, 0);
+        retry_at = jiffies + 5000u;
+    }
+}
+
+struct loaded_image *menu_ui_drop(void)
+{
+    return ui_loader ? 0 : menu_image.block;
+}
+
+void menu_ui_hide(void)
+{
+    menu_image.block = 0;
+    retry_at = jiffies;
+}
+
+/* If /bin/menuui is missing or damaged, the resident menu still opens the
+ * recovery console, games, or apps. This is deliberately small; normal
+ * installations use the byte-identical complete renderer above. */
+size_t menu_render(const struct menu *m, uint8_t *pixels, uint8_t *hi, char *text, size_t size)
+{
+    if (menu_image.block && !ui_loader)
+        return ((menu_overlay_entry)(void *)menu_image.entry)(&menu_api, m, pixels, hi, text, size);
+    struct canvas c = { { pixels, hi }, text, size, BLACK };
+    static const char *const quick[] = { "Video Player", "Stopwatch", "Key tester", "File Manager" };
+    static const char *const roots[] = { "Games", "Apps", "Console", "Network", "Devices", "System" };
+    clear(&c);
+    header(&c, "nnnix", m->busy ? "PLEASE WAIT" : "RECOVERY");
+    if (m->error) {
+        char s[16];
+        nn_snprintf(s, sizeof s, "Error %d", m->error);
+        row(&c, 1, 0, s, 0);
+    } else if (m->page == GAMES || m->page == APPS) {
+        for (unsigned i = 0, r = m->page == GAMES ? m->first : 0; i < 4; ++i, ++r)
+            row(&c, i, r == m->row, m->page == GAMES ? games[r] + 5 : quick[r], 0);
+    } else {
+        row(&c, 0, 1, roots[m->tile], 0);
+        row(&c, 1, 0, "Install /bin/menuui", 0);
+        row(&c, 2, 0, "Enter for console", 0);
+    }
+    footer(&c, "2/8 MOVE  5 OPEN  1 BACK");
+    return size - c.left;
+}
+#endif

@@ -129,7 +129,7 @@ def main(root, workers=2):
 
     # Off-center boxes should BOTH render, independent of action/selection.
     # Neither is in the crosshair, so phase reference columns remain blank.
-    shots = f'{FOCUS_MS}:shot ' + ' '.join(f'{t}:shot' for t in TIMES) + ' 1120:esc'
+    shots = f'{FOCUS_MS}:shot ' + ' '.join(f'{t}:shot' for t in TIMES) + f' {max(TIMES) + 20}:esc'
     empty = case('no_visible_mobs', terrain, steps=shots)
     pair = case('both_visible', terrain + spawn(0x8441, 90, x=6.5) +
                 spawn(0x8442, 91, x=10.5), steps=shots)

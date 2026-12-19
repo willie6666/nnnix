@@ -233,13 +233,11 @@ prebuilt baseline simulator for side-by-side comparison.
 The experimental client uses a separate disposable column cache at
 `/home/.vox-detail`. It backfills the detail window in small reads outside
 ray traversal; drawing and turning do not read one tile or block at a
-time. Coarse and enhanced files share the header check and layer replay.
-An enhanced format 4 layer is still 352 bytes: 288 bytes of 9-bit detail,
-followed by 64 contiguous coarse bytes. On a walking-window shift, the
-coarse reload can seek past the detail and read the coarse layer once,
-without unpacking its detail. The detail backfill still reads the nearby
-strips separately. Old experimental cache records are not reused: the cache
-is rebuilt from the server each session, not migrated. The experimental
+time. Coarse and enhanced files share the header check and layer replay,
+without dropping the paired reads of coarse data. Enhanced layers are now
+352 bytes (eight packed 9-bit model codes and two coarse bytes per group);
+old experimental cache records are not reused. The cache is rebuilt from
+the server each session, not migrated. The experimental
 renderer uses 97 reciprocal knots instead of 225 and retains the same
 0.03% plus one-unit error test across all ray directions. The estimated extra flash cost of supplemental terrain data is capped at 480 KiB, and only admits supplemental sections with more than 1,152 KiB
 initially free. This conservative threshold leaves room for coarse data
@@ -247,8 +245,8 @@ and littlefs overhead; it is an estimate, not a storage reservation.
 Block changes invalidate stale supplemental data. Cache slots check full chunk
 coordinates, including after a long teleport. Replacing the same chunk can
 reuse its old detail budget. Ordinary Vox uses its own
-`/home/.vox-v2` cache with the same coordinate identity check and unchanged
-on-disk format.
+`/home/.vox-v2` cache with the same coordinate identity check; neither
+on-disk format has changed for this fix.
 
 Run the host integration test without a board:
 

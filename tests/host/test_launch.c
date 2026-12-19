@@ -47,7 +47,8 @@ static int worker_spawns, worker_joins, queued;
 static void (*worker_entry)(void *);
 static void *worker_arg;
 
-void *kmalloc(size_t n) { return malloc(n); }
+static int high_allocs;
+void *kmalloc_high(size_t n) { ++high_allocs; return malloc(n); }
 void kfree(void *p) { free(p); }
 int vfs_abspath(const char *cwd, const char *path, char *out, uint32_t n)
 {
@@ -269,7 +270,9 @@ int main(void)
     shell.user = 0;
     int before = worker_spawns;
     current = &child;
+    int high_before = high_allocs;
     CHECK_EQ_INT(launch_program(&req), 0);
+    CHECK_EQ_INT(high_allocs, high_before + 2);
     CHECK_EQ_INT(launch_program(&req), SYS_EBUSY);
     launch_poll();
     CHECK_EQ_INT(worker_spawns, before);

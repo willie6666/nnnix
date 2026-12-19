@@ -91,7 +91,10 @@ static int defer(const struct nn_exec *req, const struct task *self)
         if (n > 512u - bytes) return SYS_EINVAL;
         bytes += n;
     }
-    struct deferred_launch *d = kmalloc(sizeof *d + bytes);
+    /* Arguments outlive the old task but not the new load. Keep them at
+     * the high edge: a low first-fit can pin the middle of the region
+     * reclaimed when a small foreground launcher exits. */
+    struct deferred_launch *d = kmalloc_high(sizeof *d + bytes);
     if (!d) return SYS_ENOMEM;
     d->tty = self->tty;
     d->prio = self->prio;
@@ -99,7 +102,7 @@ static int defer(const struct nn_exec *req, const struct task *self)
     int e = vfs_abspath(self->cwd ? self->cwd : "/", req->path, d->path, sizeof d->path);
     if (e > 0) e = 0;
     if (!e && self->cwd) {
-        d->cwd = kmalloc(strlen(self->cwd) + 1);
+        d->cwd = kmalloc_high(strlen(self->cwd) + 1);
         if (!d->cwd) e = SYS_ENOMEM;
         else strcpy(d->cwd, self->cwd);
     }

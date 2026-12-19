@@ -23,6 +23,7 @@
 
 static struct task *shell_task;
 static struct menu *menu;
+static uint32_t menu_return;   /* page, tile, row, first; not a heap pin */
 static uint8_t button, tap;           /* a key from the keypad; one a mouse click stands for */
 static uint8_t booting = 1;
 
@@ -650,6 +651,31 @@ static void hide_menu(void)
     mutex_unlock(&lcd_lock);
 }
 
+/* Preserve navigation, not a heap allocation: a foreground app may hand
+ * off to an image that needs the whole contiguous high block. */
+static void release_launch_menu(void)
+{
+    menu_return = menu->page | (uint32_t)menu->tile << 8 |
+                  (uint32_t)menu->row << 16 | (uint32_t)menu->first << 24;
+    hide_menu();
+}
+
+static int restore_menu(void)
+{
+    struct menu *m = kmalloc_high(sizeof *m);
+    if (!m) return 0;
+    *m = (struct menu){ .refresh = jiffies, .px = 256, .py = 128 };
+    /* Cortex-M0 cannot use a combined unaligned store for these fields. */
+    volatile struct menu *fields = m;
+    fields->page = (uint8_t)menu_return;
+    fields->tile = (uint8_t)(menu_return >> 8);
+    fields->row = (uint8_t)(menu_return >> 16);
+    fields->first = (uint8_t)(menu_return >> 24);
+    menu_return = 0;
+    menu = m;
+    return 1;
+}
+
 /* A temporary frame costs no RAM while a game or shell is running. */
 static void show_menu(void)
 {
@@ -719,8 +745,10 @@ void console_poll(int ready)
         if (menu->worker->state != TASK_ZOMBIE) return;
         int result = task_join(menu->worker, 0);
         if (menu->busy == MENU_LOAD) {
-            if (!result) result = menu_finish_load(menu);
-            else launch_finish(0);
+            if (!result) {
+                result = menu_finish_load(menu);
+                if (!result) { release_launch_menu(); return; }
+            } else launch_finish(0);
         }
         mutex_lock(&lcd_lock);
         menu->worker = 0;
@@ -763,12 +791,7 @@ void console_poll(int ready)
         }
         return;
     }
-    if (!menu) {
-        struct menu *m = kmalloc_high(sizeof *m);
-        if (!m) return;
-        *m = (struct menu){ .refresh = jiffies, .px = 256, .py = 128 };
-        menu = m;
-    }
+    if (!menu && !restore_menu()) return;
     if (launch_error) {
         (void)launch_take_error(1);  /* keep it pending if menu allocation failed */
         mutex_lock(&lcd_lock);

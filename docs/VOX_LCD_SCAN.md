@@ -72,3 +72,21 @@ optical verification of the physical panel. The initial two diagnostic
 attempts failed before gameplay with the deferred loader's -12; the
 slimmer diagnostic and the scrollback change were both in effect in the
 successful runs, so this does not isolate which condition triggered -12.
+
+## Full Standard integration on NUC140 (2026-12-20, UTC+8)
+
+The `a577c23` Standard firmware (91,504 B read back) and full VoxMob
+were tested through Games → Vox on the same NUC140VE3CN. Two consecutive
+launches and returns within one SWD session avoided an unrelated board
+reset on debugger reconnect. Each launch loaded all 49 columns from the
+isolated replay, and kept the target's default quality mode (no F3 switch).
+
+| Run | Standing FPS | Walking FPS (6.5 s) | Turning FPS | Walking phases | IRQs over 0.5 ms late | Longest phase gap |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 7.97 | 7.51 | 8.25 | 619 | 0 | 11 ms |
+| 2 | 7.96 | 7.67 | 7.96 | 618 | 0 | 11 ms |
+
+Both walking runs moved more than 27 blocks. The XIP slot-write counter
+rose by three across each launch/return cycle. Rates are frame-counter
+averages, not per-frame percentile measurements. LCD appearance was
+not optically observed.

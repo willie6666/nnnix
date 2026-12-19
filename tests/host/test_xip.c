@@ -270,12 +270,12 @@ int main(void)
 
     /* A menu can boot before remote nsh and both native listeners. */
     memset(host_aprom, 0xff, sizeof host_aprom);
-    host_flash_end = 91404;
+    host_flash_end = 91504;
     xip_init();
-    uint32_t menu = xip_menu_slot(7040), sh = xip_shell_slot(22592);
+    uint32_t menu = xip_menu_slot(6412), sh = xip_shell_slot(22592);
     CHECK(menu && sh);
-    CHECK(sh + 23040u <= menu && menu + 7168u <= web);
-    uint32_t menu_text = install_at(7040, 16, 123, menu, 31);
+    CHECK(sh + 23040u <= menu && menu + 6656u <= web);
+    uint32_t menu_text = install_at(6412, 16, 123, menu, 31);
     CHECK_EQ_INT(menu_text, menu + XIP_HEADER);
     struct loaded_image menu_ref = { .slot = menu }, shell_ref = { .slot = sh };
     xip_register(&menu_ref);
@@ -283,12 +283,27 @@ int main(void)
     xip_register(&shell_ref);
     CHECK_EQ_INT(install_at(520, 18, 789, tel, 22), tel + XIP_HEADER);
     CHECK_EQ_INT(install_at(3316, 19, 123, web, 23), web + XIP_HEADER);
-    CHECK(intact(menu_text, 7040, 123) && intact(sh + XIP_HEADER, 22592, 456));
+    CHECK(intact(menu_text, 6412, 123) && intact(sh + XIP_HEADER, 22592, 456));
     xip_release(&shell_ref);
     /* A full Vox region overlaps the installed menu until handoff drops it. */
-    CHECK(!install(37892, 20, 789));
+    CHECK(!install(37392, 20, 789));
     xip_release(&menu_ref);
-    CHECK_EQ_INT(install(37892, 20, 789), sh + XIP_HEADER);
+    xip_register(&it);  /* even if Telnet still owns its edge slot */
+    uint32_t vox = install(37392, 20, 789);
+    CHECK_EQ_INT(vox, sh + XIP_HEADER);
+    CHECK_EQ_INT(off(xip_find(20, 37392)), vox);
+    CHECK(!xip_find_at(16, 6412, menu, 31));
+
+    /* Returning and launching again is functional, but this overlap has
+     * a real cost: the warm slots invalidate each other. Quantify it. */
+    int before_cycle = erases;
+    CHECK_EQ_INT(install_at(6412, 16, 123, menu, 31), menu_text);
+    CHECK_EQ_INT(erases - before_cycle, 13);
+    CHECK(!xip_find(20, 37392));
+    CHECK_EQ_INT(install(37392, 20, 789), vox);
+    CHECK_EQ_INT(erases - before_cycle, 13 + 74);
+    CHECK(intact(tel + XIP_HEADER, 520, 789));
+    xip_release(&it);
 
     return check_summary("test_xip");
 }

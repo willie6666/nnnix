@@ -41,8 +41,9 @@ The scan uses TIMER1 HCLK, separate from the audio timer, per the
   plus header and page alignment), leaving 512 B alongside Telnet's
   1,024 B slot. The HTTP worker must have quiesced before launch.
 - The full menu overlay and Vox cannot both stay cached in APROM at
-  these sizes. Returning to the menu and reopening Vox may rewrite
-  overlapping pages. Check launch time and erase counts on hardware.
+  these sizes. The host XIP test confirms 13 page erases returning to
+  the menu and another 74 relaunching Vox. Check launch time and erase
+  counts on hardware before daily deployment.
   The launcher never joins a live render-load worker; device and
   network polling continue while it stages the overlay. Missing
   overlays fall back to the built-in recovery menu.

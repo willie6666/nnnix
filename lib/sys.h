@@ -382,8 +382,8 @@ static inline int sys_netcfg(struct nn_netcfg *c, int op) { return NN_SYSCALL2(S
 static inline int sys_sysctl(int key, int value) { return NN_SYSCALL2(SYS_SYSCTL, key, value); }
 static inline int sys_mkfs(const char *path) { return NN_SYSCALL1(SYS_MKFS, (uintptr_t)path); }
 static inline int sys_exec(const struct nn_exec *e) { return NN_SYSCALL1(SYS_EXEC, (uintptr_t)e); }
-/* Shell handoff: no redirected fds; success requires the caller to exit.
- * Ordinary loaded programs use sys_exec and cannot call sys_launch. */
+/* Shell or foreground-root handoff: no redirects, and the caller must
+ * exit on success. The next image loads after the old one is reaped. */
 static inline int sys_launch(const struct nn_exec *e) { return NN_SYSCALL1(SYS_LAUNCH, (uintptr_t)e); }
 static inline int sys_audiogain(int fd, unsigned gain) { return NN_SYSCALL2(SYS_AUDIOGAIN, fd, gain); }
 static inline int sys_lcdmode(unsigned mode) { return NN_SYSCALL1(SYS_LCDMODE, mode); }

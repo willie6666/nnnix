@@ -57,7 +57,8 @@ static struct {
     uint16_t yaw;
     uint8_t placed, ground, on_ground, owe, half, buttons;
 #ifdef VOX_DETAIL
-    uint16_t near_ready, near_need;
+    uint8_t ready[7], count, loading;
+    int16_t cx, cz;
 #endif
     int32_t dimension;
     int32_t step[3];                     /* the last block walked into that vox asked about; half: it is a half one */
@@ -385,15 +386,21 @@ __attribute__((noinline)) static void teleport(const struct vp_event *e)
     memcpy(me.pos, pos, sizeof pos);
     me.yaw = (uint16_t)((e->v[5] & 8 ? me.yaw : 0) + e->v[3]);
     me.vy = 0;
-    if (!me.placed) {                                   /* nothing kept yet: the columns follow */
+    if (!me.placed
+#ifdef VOX_DETAIL
+        || (me.loading && (me.cx != me.pos[0] >> 16 || me.cz != me.pos[2] >> 16))
+#endif
+       ) {                                             /* columns follow the initial position */
 #ifdef VOX_DETAIL
         vw_detail_move(&world, me.pos[0] >> 12, me.pos[1] >> 12, me.pos[2] >> 12, 1);
 #endif
         vw_reset(&world, me.pos[0] >> 12, me.pos[1] >> 12, me.pos[2] >> 12);
 #ifdef VOX_DETAIL
-        unsigned x = world.ox & 8, z = world.oz & 8;
-        me.near_ready = 0;
-        me.near_need = 0x1b | (x ? 0xc0 : 0) | (z ? 0x24 : 0) | (x && z ? 0x100 : 0);
+        memset(me.ready, 0, sizeof me.ready);
+        me.cx = (int16_t)(me.pos[0] >> 16);
+        me.cz = (int16_t)(me.pos[2] >> 16);
+        me.count = 0;
+        me.loading = 1;
 #endif
         me.ground = 0;
     }
@@ -465,6 +472,23 @@ __attribute__((noinline)) static int in_current_column(const int32_t *v)
 #define in_current_column(v) ((v)[0] == me.pos[0] >> 16 && (v)[1] == me.pos[2] >> 16)
 #endif
 
+#ifdef VOX_DETAIL
+static void initial_column(const int32_t *v, int ready)
+{
+    if (!me.loading) return;
+    unsigned x = v[0] - me.cx + 3, z = v[1] - me.cz + 3;
+    if (x >= 7 || z >= 7) return;
+    unsigned bit = 1u << z;
+    if (!ready) {
+        if (me.ready[x] & bit) { me.ready[x] ^= bit; --me.count; }
+    } else if (!(me.ready[x] & bit)) {
+        if (v[2] && !vs_cached(v[0], v[1])) { me.end = "World cache write failed"; return; }
+        me.ready[x] |= (uint8_t)bit;
+        ++me.count;
+    }
+}
+#endif
+
 static void on_event(void *ctx, const struct vp_event *e)
 {
     (void)ctx;
@@ -508,7 +532,10 @@ static void on_event(void *ctx, const struct vp_event *e)
         me.columns++;
         vw_column(&world, v[0], v[1], v[3]);
 #ifdef VOX_DETAIL
-        if (v[3]) vw_detail_clear(&world, v[0], v[1]);
+        if (v[3]) {
+            initial_column(v, 0);
+            vw_detail_clear(&world, v[0], v[1]);
+        }
         else vs_detail_drop(v[0], v[1]);
 #endif
         vs_column(v[0], v[1], (unsigned)v[2], v[3]);
@@ -522,14 +549,12 @@ static void on_event(void *ctx, const struct vp_event *e)
     case VP_READY:
         if (me.placed && in_current_column(v)) me.ground = 1;
 #ifdef VOX_DETAIL
-        if (me.placed && me.near_need) {
-            unsigned x = v[0] - (world.ox >> 4), z = v[1] - (world.oz >> 4);
-            if (x < 3 && z < 3) me.near_ready |= 1u << (3 * x + z);
-        }
+        initial_column(v, 1);
 #endif
         break;
     case VP_UNLOAD:
 #ifdef VOX_DETAIL
+        initial_column(v, 0);
         vw_detail_clear(&world, v[0], v[1]);
         vw_column(&world, v[0], v[1], 1);
         if (in_current_column(v)) me.ground = 0;
@@ -1462,15 +1487,14 @@ static void screen(void)
         server_page(i, i == 2 ? "LOADING WORLD" : "", 0);
 }
 
-static void load_bar(unsigned need, unsigned ready)
+static void load_bar(unsigned done)
 {
+    char label[12];
+    nn_snprintf(label, sizeof label, "%u / 49", done);
+    server_page(3, label, 0);
     clear_page();
-    unsigned x = 19;
-    for (unsigned k = 0; k < 9; ++k)
-        if (need >> k & 1) {
-            memset(rx + x, (ready >> k & 1) ? 0x3c : 0x24, 9);
-            x += 10;
-        }
+    for (unsigned x = 14; x < 114; ++x)
+        rx[x] = x == 14 || x == 113 || x - 15 < done * 2u ? 0x3c : 0x24;
     game_write_page(4, rx);
 }
 #else
@@ -1555,8 +1579,8 @@ static void play(void)
     uint32_t start = sys_uptime(), last = start, shown = last, frames = 0, idle = 0, beat = 0;
 #endif
 #ifdef VOX_DETAIL
-    uint32_t center = last;
-    unsigned bar = ~0u, loading = 1;
+    uint32_t last_chunk = last, columns = 0;
+    unsigned bar = ~0u, waiting = 1;
 #endif
     for (;;) {
         unsigned pressed = game_pressed(), held = game_held();
@@ -1589,23 +1613,16 @@ static void play(void)
             follow(1);
         }
 #ifdef VOX_DETAIL
-        if (ui.hp && (loading || !me.ground)) {
+        if (ui.hp && (!me.ground || me.loading || waiting)) {
             uint32_t now = sys_uptime();
-            if (!loading) {
-                loading = 1;
-                bar = ~0u;
-                screen();
-            }
-            unsigned ready = me.near_ready & me.near_need;
-            if (!me.ground) center = now;
-            /* Real servers fill the whole near view. A restricted server
-             * can omit neighbour chunks; never wait on those forever. */
-            else if (ready == me.near_need || now - center >= 1200) {
-                loading = me.near_need = 0;
+            if (columns != me.columns) { last_chunk = now; columns = me.columns; }
+            if (me.ground && (!me.loading || me.count == 49)) {
+                me.loading = waiting = 0;
                 last = shown = now;
-            }
-            if (loading) {
-                if (ready != bar) { bar = ready; load_bar(me.near_need ? me.near_need : VW_ALL, bar); }
+            } else {
+                if (!waiting) { waiting = 1; bar = ~0u; last_chunk = now; screen(); }
+                if (bar != me.count) { bar = me.count; load_bar(bar); }
+                if (now - last_chunk >= 30000u) { me.end = "World load incomplete"; break; }
                 last = now;
                 game_mouse_dx(); game_mouse_dy();
                 sys_sleep(5);
@@ -1740,60 +1757,7 @@ static void server_page(int i, const char *left, const char *right)
     game_write_page(i, rx);
 }
 
-#ifdef VOX_DETAIL
-static int name_char(int c)
-{
-    return (unsigned)((c | 32) - 'a') <= 25 || (unsigned)(c - '0') <= 9 || c == '_';
-}
-
-static int valid_name(const char *s)
-{
-    unsigned n = 0;
-    for (; *s; ++s)
-        if (++n > VP_NAME_MAX || !name_char(*s)) return 0;
-    return n != 0;
-}
-
-/* This image fills XIP: an external editor cannot coexist. Direct USB
- * typing and a small keypad character wheel cover the offline username. */
-__attribute__((noinline))
-static int detail_form(const char *host, const char *port, char *name, const char *error)
-{
-    static const char chars[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_";
-    unsigned i = 0, n = strlen(name);
-    game_typing(GAME_TYPE_VOX_FORM);
-    server_page(0, "VOX SERVER", 0);
-    server_page(1, host, 0);
-    server_page(7, "PORT", port);
-    server_page(3, "ENTER TO CONNECT", 0);
-    server_page(5, "4/6 CHAR 5 ADD 7 DEL", 0);
-    server_page(6, "8 CONNECT 9 BACK", 0);
-    if (error) server_page(7, error, 0);
-    char glyph[2] = { 0, 0 };
-    for (;;) {
-        glyph[0] = chars[i];
-        server_page(2, "NAME", name);
-        server_page(4, "CHAR", glyph);
-        char input[16];
-        int count;
-        do {
-            sys_sleep(20);
-            game_pressed();
-            count = game_typed(input, sizeof input);
-        } while (!count);
-        for (int k = 0; k < count; ++k) {
-            int c = input[k];
-            if (c == 27) { game_typing(0); return 1; }
-            if ((c == '\r' || c == '\n' || c == '\t') && n) { game_typing(0); return 0; }
-            if (c == 1) i = i ? i - 1 : sizeof chars - 2;
-            if (c == 2 && ++i == sizeof chars - 1) i = 0;
-            if ((c == '\b' || c == 127) && n) name[--n] = 0;
-            if (c == 3) c = chars[i];
-            if (n < VP_NAME_MAX && name_char(c)) { name[n++] = c; name[n] = 0; }
-        }
-    }
-}
-#else
+#ifndef VOX_DETAIL
 static void server_form(const char *ip, const char *port, int field, const char *error)
 {
     server_page(0, "VOX SERVER", 0);
@@ -1930,20 +1894,8 @@ static int config(const char *path, char **word)
 /* The validated tokens "IP PORT [NAME]" on one line. Keep saved form state
  * separate from /etc/vox and the disposable /home/.vox-v2 column files.
  * The exclusive LCD owner is the only writer to the staging file. */
+#ifndef VOX_DETAIL
 static const char last_server[] = "/home/.vox-server";
-#ifdef VOX_DETAIL
-static const char player_file[] = "/home/.vox-name";
-static void save_name(const char *name)
-{
-    static const char stage[] = "/home/.vox-name-tmp";
-    int fd = sys_open(stage, O_WRONLY | O_CREAT | O_TRUNC);
-    if (fd < 0) return;
-    unsigned len = strlen(name);
-    int n = sys_write(fd, name, len);
-    if (sys_close(fd) || n != (int)len || sys_rename(stage, player_file))
-        sys_unlink(stage);
-}
-#else
 static const char next_server[] = "/home/.vox-tmp";
 static void save_endpoint(const struct nn_sockaddr *a, struct nn_sockaddr *last, const char *host, const char *port)
 {
@@ -2112,7 +2064,11 @@ static int finish_session(char *host, const char *name, const struct nn_sockaddr
     if (big) sys_free(big);
     nngray4_divider(NNGRAY4_KERNEL_DIV);
     sys_lcdmode(NN_LCD_NORMAL);
+#ifdef VOX_DETAIL
+    if (me.end) { server_page(3, me.end, 0); sys_sleep(1500); }
+#else
     if (me.end == outside_range) { server_page(3, outside_range, 0); sys_sleep(1500); }
+#endif
     game_close();
 #ifndef VOX_MOB
     uint32_t took = sys_uptime() - began;
@@ -2121,8 +2077,8 @@ static int finish_session(char *host, const char *name, const struct nn_sockaddr
     int fd = sys_open("/home/vox.log", O_WRONLY | O_CREAT | O_APPEND);
 #ifdef VOX_MOB
     (void)began;
-    int len = nn_snprintf(line, sizeof rx, "vox: %s; %u frames\n",
-                          me.end ? me.end : "ended", (unsigned)me.frames);
+    int len = nn_snprintf(line, sizeof rx, "vox: %s; %u/49 chunks; %u frames\n",
+                          me.end ? me.end : "ended", (unsigned)me.count, (unsigned)me.frames);
     printf("%s", line);
     if (fd >= 0) sys_write(fd, line, (size_t)len);
 #else
@@ -2159,10 +2115,7 @@ int cmd_vox(int argc, char **argv)
     }
 #endif
 #ifdef VOX_DETAIL
-    int edit = argc == 1;
-#ifndef VOX_MOB
-    if (automatic) edit = 0;
-#endif
+    int edit = 0;   /* The connection form is a separate XIP image. */
 #else
     int edit = argc == 1 && !automatic;
 #endif
@@ -2171,28 +2124,11 @@ int cmd_vox(int argc, char **argv)
         for (int i = 0; i < n && i < 3; ++i) word[i] = argv[i + 1];
     struct nn_sockaddr addr = { .port = (uint16_t)parse_port(word[1]) };
     int ip_ok = n && !parse_ip(word[0], addr.ip), name_ok = strlen(word[2]) <= VP_NAME_MAX;
-#ifdef VOX_DETAIL
-    name_ok = valid_name(word[2]);
-    strcpy(name, name_ok ? word[2] : "nnnix");
-    host[0] = 0;
-    if (ip_ok) strcpy(host, word[0]);
-    struct nn_sockaddr saved = { .port = 0 };
-    if (edit) {
-        int got = config(last_server, word);
-        if ((got == 2 || got == 3) && !parse_ip(word[0], saved.ip) &&
-            (saved.port = (uint16_t)parse_port(word[1]))) {
-            addr = saved;
-            strcpy(host, word[0]);
-            if (got == 3 && valid_name(word[2])) strcpy(name, word[2]);
-        }
-        if (config(player_file, word) == 1 && valid_name(word[0])) strcpy(name, word[0]);
-    }
-#endif
-    #ifdef VOX_DETAIL
-    if (!ip_ok || !addr.port || (!edit && (!name_ok || n > 3))) {
-#else
+    for (const char *p = word[2]; *p; ++p)
+        if ((unsigned)((*p | 32) - 'a') > 25 && (unsigned)(*p - '0') > 9 && *p != '_')
+            name_ok = 0;
+    name_ok &= word[2][0] != 0;
     if (!edit && (!ip_ok || !addr.port || !name_ok || n > 3)) {
-#endif
 #ifdef VOX_MOB
         printf("voxmob [IP [PORT [NAME]]]\n");
 #elif defined(VOX_DETAIL)
@@ -2202,23 +2138,15 @@ int cmd_vox(int argc, char **argv)
 #endif
         return 2;
     }
+    strcpy(name, name_ok ? word[2] : "nnnix");  /* out of shared RX scratch */
 #ifndef VOX_DETAIL
-    strcpy(name, name_ok ? word[2] : "nnnix");            /* out of rx, where the packets are made */
     host[0] = 0;
     if (ip_ok) strcpy(host, word[0]);
 #endif
     if (game_open("vox")) return 1;
 #ifdef VOX_DETAIL
-    uint32_t began;
-    char port[7];
-    nn_snprintf(port, sizeof port, "%u", addr.port ? addr.port : 25565u);
-    for (;;) {
-        if (edit && detail_form(host, port, name, me.end)) { game_close(); return 0; }
-        if (edit && (config(player_file, word) != 1 || strcmp(word[0], name))) save_name(name);
-        began = sys_uptime();
-        me.end = dial(&addr);
-        if (!me.end || !edit) break;
-    }
+    uint32_t began = sys_uptime();
+    me.end = dial(&addr);
 #else
     struct nn_sockaddr saved = { .port = 0 };
     if (edit && config(last_server, word) == 2 && !parse_ip(word[0], saved.ip) &&

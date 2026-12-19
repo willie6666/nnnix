@@ -180,8 +180,8 @@ void game_poll(void)
 #ifdef VOX_INPUT
                 if (e->value && typed_n < sizeof typed) {
                     char c = e->ch;
-                    if (typing >= GAME_TYPE_SERVER && e->code == NN_KEY_UP) c = '\v';
-                    if (typing >= GAME_TYPE_SERVER && e->code == NN_KEY_DOWN) c = '\t';
+                    if (typing == GAME_TYPE_SERVER && e->code == NN_KEY_UP) c = '\v';
+                    if (typing == GAME_TYPE_SERVER && e->code == NN_KEY_DOWN) c = '\t';
                     if (c) typed[typed_n++] = c;
                 }
 #else
@@ -195,14 +195,12 @@ void game_poll(void)
                 else keys_down[e->code >> 3] &= (uint8_t)~(1u << (e->code & 7));
             } else if (e->type == NN_INPUT_PAD && e->code <= 9) {
 #ifdef VOX_INPUT
-                if (typing >= GAME_TYPE_SERVER && e->code) {
+                if (typing == GAME_TYPE_SERVER && e->code) {
                     unsigned k = e->code;
                     /* A pad release in the form navigates or opens the
                      * editor; it is never passed as a digit to the editor. */
                     if (!e->value && edit_pad == k && typed_n < sizeof typed) {
-                        if (typing == GAME_TYPE_VOX_FORM && (k == 4 || k == 5 || k == 6 || k == 7))
-                            typed[typed_n++] = k == 4 ? 1 : k == 5 ? 3 : k == 6 ? 2 : '\b';
-                        else typed[typed_n++] = k == 1 || k == 9 ? 27 : k == 2 ? '\v' :
+                        typed[typed_n++] = k == 1 || k == 9 ? 27 : k == 2 ? '\v' :
                                            k == 8 ? '\t' : k == 5 ? '\r' : '0';
                         edit_pad = 0;
                     } else if (e->value) edit_pad = (uint8_t)k;

@@ -118,12 +118,15 @@ static int defer(const struct nn_exec *req, const struct task *self)
 
 int launch_program(const struct nn_exec *req)
 {
-    /* Only shell tasks may hand off. No terminal/file references are kept:
-     * stdout/stderr use the kernel log; input comes from /dev/input. */
-    if (!req || req->fd_in != -1 || req->fd_out != -1 || task_self()->user) return SYS_EINVAL;
+    /* A shell or the active foreground root can hand off. Its descendants
+     * cannot. No file references survive the handoff. */
+    if (!req || req->fd_in != -1 || req->fd_out != -1) return SYS_EINVAL;
+    struct task *self = task_self();
+    if (self == program && started == 2)
+        return deferred ? SYS_EBUSY : defer(req, self);
+    if (self->user) return SYS_EINVAL;
     int e = reserve(0);
     if (e) return e;
-    struct task *self = task_self();
     int pid = self->image ? defer(req, self) : exec_prepare(req, &program);
     if (pid < 0) launcher = 0;             /* caller retains its shell on failure */
     return pid;
@@ -193,7 +196,7 @@ static void poll_deferred(void)
 
 void launch_poll(void)
 {
-    if (deferred) { poll_deferred(); return; }
+    if (deferred && !program) { poll_deferred(); return; }
     /* The root may exit before its cancelled descendants have released their
      * shared image and heap. Keep logins closed until kd has reaped them. */
     if (started == 3) {
@@ -217,7 +220,7 @@ void launch_poll(void)
     } else if (program->state == TASK_ZOMBIE) {
         int code = task_join(program, 0);
         program = 0;
-        started = 3;
+        started = deferred ? 0 : 3;
         kprintf("launch: exit %d\n", code);
     }
 }

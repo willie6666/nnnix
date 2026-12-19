@@ -923,6 +923,17 @@ PBM pictures.
 
 ### vox: a Minecraft 1.8 client
 
+For the experimental mob build, install the Vox setup image (voxsetup.nxe)
+as /bin/vox, the game as /bin/voxmob, and the shared editor as /bin/textinput.
+Games → Vox opens setup: select IPv4, port or name to open the common editor,
+then choose Connect. Setup exits before starting Vox, so the two images do
+not occupy XIP together. This requires firmware with foreground handoff.
+
+With the test server's view-distance=3, Vox holds the startup screen until
+all 49 chunks in the initial 7×7 view arrive. A stalled or missing chunk
+fails the load instead of revealing an incomplete view. The persistent
+Minecraft world remains on the server and is streamed as the player moves.
+
 `vox` joins a Minecraft Java Edition 1.8.x server (protocol 47) and shows
 the world in 3D on the LCD. The server must be in offline mode with
 compression off; `tools/mcserver.sh` runs such a server on a computer

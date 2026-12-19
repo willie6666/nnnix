@@ -23,7 +23,8 @@ int httpd_quiesce(void)
 int httpd_busy(void) { return http_busy; }
 int telnetd_busy(void) { return telnet_busy; }
 
-struct task *task_self(void) { return &shell; }
+static struct task *current = &shell;
+struct task *task_self(void) { return current; }
 int task_tty_users(const struct tty *tty) { (void)tty; return tty_refs; }
 void kprintf(const char *fmt, ...) { (void)fmt; }
 int exec_prepare(const struct nn_exec *r, struct task **out)
@@ -252,5 +253,40 @@ int main(void)
     CHECK_EQ_INT(launch_take_error(0), EXEC_XIP_BUSY);
     CHECK_EQ_INT(launch_take_error(1), EXEC_XIP_BUSY);
     CHECK_EQ_INT(launch_take_error(1), 0);
+    /* A foreground root can replace itself, but its children cannot.
+     * The worker must not load the second image until the first root and
+     * all of its detached user tasks have released their resources. */
+    result = 31;
+    CHECK_EQ_INT(launch_load(req.path), 0);
+    launch_task_reaped(shell.pid);
+    strcpy(name, "game");
+    CHECK_EQ_INT(launch_finish(&req), 31);
+    child.user = 1; child.cwd = "/work"; tty_refs = 1;
+    launch_poll(); launch_poll();
+    CHECK_EQ_INT(starts, 6);
+    shell.user = 1;
+    CHECK_EQ_INT(launch_program(&req), SYS_EINVAL);
+    shell.user = 0;
+    int before = worker_spawns;
+    current = &child;
+    CHECK_EQ_INT(launch_program(&req), 0);
+    CHECK_EQ_INT(launch_program(&req), SYS_EBUSY);
+    launch_poll();
+    CHECK_EQ_INT(worker_spawns, before);
+    current = &shell;
+    child.state = TASK_ZOMBIE;
+    launch_poll(); launch_poll();
+    CHECK_EQ_INT(worker_spawns, before);  /* detached editor not reaped yet */
+    tty_refs = 0;
+    launch_poll();
+    CHECK_EQ_INT(worker_spawns, before + 1);
+    if (!setjmp(worker_exit)) worker_entry(worker_arg);
+    launch_poll(); launch_poll(); launch_poll();
+    CHECK_EQ_INT(starts, 7);
+    free(child.cwd);
+    child.cwd = 0;
+    child.state = TASK_ZOMBIE;
+    launch_poll(); launch_poll();
+    CHECK(!launch_active());
     return check_summary("test_launch");
 }

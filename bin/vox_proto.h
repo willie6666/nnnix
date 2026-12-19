@@ -27,7 +27,7 @@ enum {
                           v[5] flags: bits 0-4 make x y z yaw pitch relative  */
     VP_COLUMN,         /* v[0] cx, v[1] cz, v[2] section mask, v[3] ground-up:
                           the blocks of its sections follow (vp_blocks)        */
-    VP_READY,          /* cx, cz after all blocks of a full column arrived     */
+    VP_READY,          /* cx, cz, section mask after the entire full column */
     VP_UNLOAD,         /* v[0] cx, v[1] cz                                      */
     VP_BULK_SKIPPED,   /* v[0] columns in a 0x26 too large to follow           */
     VP_BLOCK,          /* v[0..2] x y z, v[3] id << 4 | meta                   */

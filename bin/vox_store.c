@@ -104,6 +104,10 @@ static int cached_slot(int32_t cx, int32_t cz)
 #endif
 }
 
+#ifdef VOX_DETAIL
+int vs_cached(int32_t cx, int32_t cz) { return cached_slot(cx, cz) >= 0; }
+#endif
+
 void vs_reset(void)
 {
     /* Called from a parser callback: do not use file syscalls on its stack. */

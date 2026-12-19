@@ -451,7 +451,8 @@ __attribute__((noinline)) static void step(struct vp *p)
             goto next_column;
         }
         case 10: goto next_section;                     /* a section's blocks went by */
-        case 11:                                        /* the column's light and biomes skipped */
+        case 11:                                      /* the whole column is now received */
+            if (p->ground) event(p, VP_READY, p->cx, p->cz, p->mask, 0);
             if (p->pid == 0x21) goto done;
             goto next_column;
         }
@@ -469,7 +470,6 @@ __attribute__((noinline)) static void step(struct vp *p)
             unsigned sy = p->sy == 0xff ? 0 : p->sy + 1u;
             while (sy < 16 && !(p->mask >> sy & 1u)) ++sy;
             if (sy < 16) { p->sy = (uint8_t)sy; p->step = 10; want(p, RD_BLOCKS, SECTION_BYTES); return; }
-            if (p->ground) event2(p, VP_READY, p->cx, p->cz);
             p->step = 11;
             want(p, RD_SKIP, tail_bytes(p));
             return;

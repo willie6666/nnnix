@@ -186,7 +186,7 @@ static uint32_t real_ms(void) { return real_base + (uint32_t)((real_us() - real_
  * the real clock instead, so a busy wait (vox's gray) does not run the
  * simulated time ahead of the server's. */
 static uint32_t sub_us;
-#ifdef VOX_INPUT
+#if defined(VOX_INPUT) || defined(SIM_VOX_SETUP)
 int nn_interrupted(void) { return 0; }
 #endif
 volatile uint32_t *host_reg(uint32_t addr);
@@ -286,6 +286,15 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     }
     if (n == SYS_WAIT && a == 43 && getenv("NNNIX_SIM_MEDIA")) { *(int *)b = 0; return 43; }
     switch (n) {
+#ifdef SIM_VOX_SETUP
+    case SYS_LAUNCH: {
+        const struct nn_exec *r = (const struct nn_exec *)a;
+        if (lcd_open || input_open || tone || strcmp(r->path, "/bin/voxmob") ||
+            r->argc != 4 || r->fd_in != -1 || r->fd_out != -1) return SYS_EINVAL;
+        fprintf(stderr, "launch %s %s %s %s\n", r->path, r->argv[1], r->argv[2], r->argv[3]);
+        return 0;
+    }
+#endif
     case SYS_UPTIME:
         if (sock >= 0) {                     /* real time: the server does not wait */
             uint32_t real = real_ms();
@@ -534,9 +543,16 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         video_status = -1;
 #endif
 #ifdef SIM_VOX_EXTERNAL
+#ifdef SIM_VOX_SETUP
+        if (!search_child || ex->argc != 8 || strcmp(ex->argv[0], "textinput") ||
+            strcmp(ex->argv[2], "-l") || strcmp(ex->argv[4], "-m") || strcmp(ex->argv[6], "--"))
+            return SYS_EINVAL;
+        fprintf(stderr, "editor %s %s %s\n", ex->argv[1], ex->argv[3], ex->argv[5]);
+#else
         if (!search_child || ex->argc != 6 || strcmp(ex->argv[0],"textinput") ||
             (strcmp(ex->argv[1], "-p") && strcmp(ex->argv[1], "-i")) ||
             strcmp(ex->argv[2], "-l") || strcmp(ex->argv[4], "--")) return SYS_EINVAL;
+#endif
         editor_status = -1;
 #endif
         picker_argc = ex->argc;

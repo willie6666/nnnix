@@ -15,10 +15,17 @@ from mkvoxmodel import compile_models
 run = partial(run, executable="sim_voxdetail")
 
 
-def neighbours():
-    cores = [(x, z) for x in (-1, 0, 1) for z in (-1, 0, 1) if (x, z) != (0, 0)]
-    return packet(0x26, b'\1' + varint(len(cores))
-                  + b''.join(pack('>iiH', x, z, 0) for x, z in cores) + bytes(256 * len(cores)))
+ORIGIN = [(x, z) for x in range(-3, 4) for z in range(-3, 4) if (x, z) != (0, 0)]
+
+
+def neighbours(cores=ORIGIN):
+    wire = b''
+    for at in range(0, len(cores), 10):
+        packset = cores[at:at + 10]
+        wire += packet(0x26, b'\1' + varint(len(packset))
+                       + b''.join(pack('>iiH', x, z, 0) for x, z in packset)
+                       + bytes(256 * len(packset)))
+    return wire
 
 
 def scene(cells, player_x=8.5, player_z=8.5, yaw=0, near=True):
@@ -42,12 +49,10 @@ def first_target(frames):
     return next((f[2:10] for f in frames if f[:2] == b'\x07\x01'), None)
 
 
-def saved_endpoint(folder):
+def configured_endpoint(folder):
     def setup(port):
-        (folder / 'home').mkdir(exist_ok=True)
-        (folder / 'home/.vox-server').write_text(f'127.0.0.1 {port}\n')
-        (folder / 'vox.conf').write_text('192.0.2.1 1234 willow\n')
-        return '120:enter 650:esc', [], 'willow'
+        (folder / 'vox.conf').write_text(f'127.0.0.1 {port} willow\n')
+        return '650:esc', [], 'willow'
 
     run(folder, scene([]), '', setup=setup)
 
@@ -483,7 +488,7 @@ def atlas_pixels(folder, block_id=3, meta=None):
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory(prefix='vox-detail-') as tmp:
         folder = Path(tmp)
-        saved_endpoint(folder)
+        configured_endpoint(folder)
         slab_targets(folder)
         stairs_targets(folder)
         outer_corner_target(folder)

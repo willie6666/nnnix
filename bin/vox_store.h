@@ -25,6 +25,9 @@ void vs_detail_drop(int32_t cx, int32_t cz);
 void vs_detail_recenter(void);
 void vs_detail_pull(struct vw *w, uint8_t *buf);
 #endif
+#ifdef VOX_DETAIL
+int vs_cached(int32_t cx, int32_t cz);   /* complete, published column */
+#endif
 void vs_reset(void);                    /* new dimension, no file syscalls */
 void vs_column(int32_t cx, int32_t cz, unsigned mask, int ground);
 void vs_blocks(int32_t cx, int32_t cz, const uint8_t *le, unsigned count);

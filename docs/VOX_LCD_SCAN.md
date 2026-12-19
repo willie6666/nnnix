@@ -39,3 +39,24 @@ The scan uses TIMER1 HCLK, separate from the audio timer, per the
   cannot be released to the board as-is; saving six XIP pages is still
   necessary. A test-only UI-light image fits, but must not replace the
   actual game. Hardware testing is separate from the simulator tests.
+
+## Board replay (2026-12-19)
+
+On NUC140VE3CN, an isolated protocol-47 replay loaded the same 49-column
+fixture as the earlier FPS experiment. The hardware diagnostic omitted
+inventory interactions and the legacy synchronous scan fallback, but
+used the same world sampling, textures, cache, and timer as this branch.
+The console scrollback was disabled for the trial only. This diagnostic
+fit in XIP; it is not a candidate to replace Games → Vox.
+
+| 6.5-second walk | FPS | p95 frame time | World phases sent | Timer IRQs over 0.5 ms late | Largest phase gap |
+|---|---:|---:|---:|---:|---:|
+| 1 | 7.51 | 154 ms | 619 | 0 | 11 ms |
+| 2 | 7.48 | 157 ms | 621 | 0 | 11 ms |
+
+The stationary run and turning run also logged no late IRQs. These are
+counter/timing measurements and per-pixel simulator comparisons, not
+optical verification of the physical panel. The initial two diagnostic
+attempts failed before gameplay with the deferred loader's -12; the
+slimmer diagnostic and the scrollback change were both in effect in the
+successful runs, so this does not isolate which condition triggered -12.

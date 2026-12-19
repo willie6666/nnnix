@@ -64,9 +64,9 @@ int  game_typed(char *out, int max);
 void game_show_until(uint32_t at);
 void game_wait_until(uint32_t at);
 
-/* Streaming alternative: write page i (0..7) without linking the full
- * framebuffer. The synchronous write releases the page on return. */
-void game_write_page(int i, const uint8_t page[GAME_W]);
+/* Streaming alternative: write page i (0..7), or -1 to use the current
+ * LCD offset. Returns bytes written or a negative error. */
+int game_write_page(int i, const uint8_t page[GAME_W]);
 void game_page_text(uint8_t page[GAME_W], int x, const char *s, int big);
 
 /* The picture itself: GAME_W x GAME_H in /dev/lcd's layout (byte x + 128 * (y / 8),

@@ -758,7 +758,8 @@ __attribute__((noinline)) static void tick(unsigned held)
 
 #ifdef VOX_MOB
 _Static_assert(VP_MOB_MAX == VW_MOB_MAX, "mob slot count");
-static uint32_t play_ms, draw_ms, scene_since, gray_late;
+static volatile uint32_t scene_since;
+static uint32_t gray_late;
 static uint8_t full_quality;
 static uint8_t mob_target;                          /* slot + 1, 0 is none */
 static uint8_t mob_type[VP_MOB_MAX];
@@ -1452,6 +1453,9 @@ __attribute__((noinline)) static void pump(void)
 #endif
     }
     tone = nngray4_phase_masks[gray.phase];
+#ifdef VOX_MOB
+    int next_page = -1;
+#endif
     for (unsigned i = 0; i < 8; ++i) {
         if (gray.ui >> i & 1) ui_page((int)i);
         else if (gray.pages >> i & 1) {
@@ -1480,8 +1484,15 @@ __attribute__((noinline)) static void pump(void)
 #undef CROSS
         } else continue;
         /* Page 0 a little before the phase, the others at it (nngray4_show). */
+#ifdef VOX_MOB
+        /* After the first nonzero page, we are already past this deadline. */
+        if (next_page <= 1) nngray4_until(i ? gray.next : gray.next - NNGRAY4_LEAD_US);
+        /* /dev/lcd advances on success. A skip or short/error needs a seek. */
+        next_page = game_write_page(next_page == (int)i ? -1 : (int)i, rx) == GAME_W ? (int)i + 1 : -1;
+#else
         nngray4_until(i ? gray.next : gray.next - NNGRAY4_LEAD_US);
         game_write_page((int)i, rx);
+#endif
     }
     gray.next += NNGRAY4_US;
     gray.phase = gray.phase == NNGRAY4_PHASES - 1 ? 0 : gray.phase + 1;
@@ -1733,7 +1744,6 @@ static void play(void)
 #ifdef VOX_MOB
         vr_sample = !full_quality;
         if (text != 0xff && !scene_since) scene_since = now;
-        uint32_t draw_begin = now;
 #endif
         gray.title = 0;
         gray.ui = (uint8_t)text;
@@ -1750,9 +1760,7 @@ static void play(void)
 #endif
             gray.pages |= (uint8_t)(1u << i);
         }
-#ifdef VOX_MOB
-        if (text != 0xff) draw_ms += sys_uptime() - draw_begin;
-#else
+#ifndef VOX_MOB
         me.draw_ms += sys_uptime() - t0;
 #endif
 #ifdef VOX_DETAIL
@@ -1783,9 +1791,6 @@ static void play(void)
 #endif
         }
     }
-#ifdef VOX_MOB
-    if (scene_since) play_ms = sys_uptime() - scene_since;
-#endif
     vs_save(&world, rx);                                /* the files as the window has them */
 }
 
@@ -2142,9 +2147,9 @@ static int finish_session(char *host, const char *name, const struct nn_sockaddr
     int fd = sys_open("/home/vox.log", O_WRONLY | O_CREAT | O_APPEND);
 #ifdef VOX_MOB
     (void)began;
-    int len = nn_snprintf(line, sizeof rx, "vox: %s; %u/49 chunks; %u frames; draw %u/%u ms; gray late %u\n",
+    int len = nn_snprintf(line, sizeof rx, "vox: %s; %u/49 chunks; %u frames; gray late %u\n",
                           me.end ? me.end : "ended", (unsigned)me.count, (unsigned)me.frames,
-                          (unsigned)draw_ms, (unsigned)play_ms, (unsigned)gray_late);
+                          (unsigned)gray_late);
     printf("%s", line);
     if (fd >= 0) sys_write(fd, line, (size_t)len);
 #else

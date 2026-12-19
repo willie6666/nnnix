@@ -15,7 +15,7 @@ static struct file { uint8_t bytes[TEST_FILE_SIZE]; unsigned size, at; int prese
 #define IN 64
 #define OUT 65
 static int fail_read, fail_rename, low_space;
-static unsigned rename_calls, free_blocks = 300;
+static unsigned rename_calls, reads, read_bytes, free_blocks = 300;
 
 static int path_id(const char *path)
 {
@@ -48,14 +48,16 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         return i + 3;
     }
     case SYS_LSEEK:
-        f->at = c == SEEK_END ? f->size + (unsigned)b : (unsigned)b;
+        f->at = (c == SEEK_END ? f->size : c == SEEK_CUR ? f->at : 0) + (unsigned)b;
         return f->at;
     case SYS_READ: {
-        if (fail_read && f->at > 0) return SYS_EIO;
+        if (fail_read && f->at > 0 && !--fail_read) return SYS_EIO;
         unsigned k = f->size - f->at;
         if (k > (unsigned)c) k = (unsigned)c;
         memcpy((void *)b, f->bytes + f->at, k);
         f->at += k;
+        ++reads;
+        read_bytes += k;
         return k;
     }
     case SYS_WRITE:
@@ -113,10 +115,10 @@ static void mixed_column(struct vw *w, uint8_t buf[128], unsigned mask)
     unsigned cells = (mask == 5 ? 2 : 3) * 4096u;
     vs_column(0, 0, mask, 1);
     vs_flush(w, buf);
-    /* Leave a partial group and 58 staged bytes (header + five groups),
-     * then feed the maximum 64 words. Pauses emulate the receive loop. */
+    /* Split detail groups, then let 63 bytes accumulate before a full
+     * 64-cell feed straddles a layer. It adds 72 detail + 64 coarse bytes. */
     for (unsigned i = 0; i < cells;) {
-        unsigned count = i == 0 ? 47 : i == 111 ? 1 : 64;
+        unsigned count = i == 0 ? 47 : i == 175 ? 56 : 64;
         if (count > cells - i) count = cells - i;
         for (unsigned j = 0; j < count; ++j) {
             unsigned word = mixed_word(i + j);
@@ -131,18 +133,27 @@ static void mixed_column(struct vw *w, uint8_t buf[128], unsigned mask)
 
 static void check_detail_format(void)
 {
-    struct vw w;
+    struct vw w = {0};
     uint8_t buf[128];
     vw_reset(&w, 8, 38, 8);                 /* section 2, after a gap in the mask */
+    vw_detail_move(&w, 8, 38, 8, 1);
     vs_init();
     mixed_column(&w, buf, 5);
     CHECK(files[0].present);
     CHECK_EQ_INT(files[0].size, 3 + 2 * 16 * 352);
-    CHECK_EQ_INT(files[0].bytes[2], 3);
+    CHECK_EQ_INT(files[0].bytes[2], 4);
+    reads = read_bytes = 0;
     CHECK(vs_load(&w, VW_ALL, buf, 0, 0));
+    CHECK_EQ_INT(reads, 1 + VW_H);          /* one header and one coarse slice per layer */
+    CHECK_EQ_INT(read_bytes, 3 + VW_H * 64);
     for (unsigned z = 0; z < 16; ++z)
         for (unsigned x = 0; x < 16; ++x)
             CHECK_EQ_INT(vw_get(&w, x, 38, z), vw_class(mixed_word(6 * 256 + 16 * z + x)));
+    CHECK(vw_get(&w, 8, w.yb, 8) != VW_AIR);
+    fail_read = 2;                         /* second coarse layer read fails */
+    CHECK(!vs_load(&w, VW_ALL, buf, 0, 0));
+    CHECK_EQ_INT(vw_get(&w, 8, w.yb, 8), VW_AIR);
+    CHECK(vs_load(&w, VW_ALL, buf, 0, 0));
     unsigned farmland = vw_detail_code(60u << 4);
     CHECK(farmland > 255);
     vs_detail_recenter();
@@ -154,7 +165,7 @@ static void check_detail_format(void)
                              vw_detail_code(mixed_word((unsigned)((y & 15) * 256 + z * 16 + x))));
 
     /* A retired format or damaged detail read cannot resurrect a tile. */
-    files[0].bytes[2] = 2;
+    files[0].bytes[2] = 3;
     CHECK(!vs_load(&w, VW_ALL, buf, 0, 0));
     vs_detail_recenter();
     vs_detail_pull(&w, buf);
@@ -168,11 +179,11 @@ static void check_detail_format(void)
     free_blocks = 290;                       /* reserve 288 + two extra blocks */
     vs_init();
     mixed_column(&w, buf, 5);
-    CHECK_EQ_INT(files[0].bytes[2], 3);
+    CHECK_EQ_INT(files[0].bytes[2], 4);
     vw_reset(&w, 300, 38, 300);
     mixed_column(&w, buf, 5);
     CHECK_EQ_INT(files[0].size, 3 + 2 * 16 * 352);
-    CHECK_EQ_INT(files[0].bytes[2], 3);
+    CHECK_EQ_INT(files[0].bytes[2], 4);
     vw_reset(&w, 8, 38, 8);
     CHECK(vs_load(&w, VW_ALL, buf, 0, 0));
     vw_detail_move(&w, 8, 38, 8, 1);
@@ -186,11 +197,25 @@ static void check_detail_format(void)
     /* A successful dirty save downgrades the enhanced entry to coarse.
      * Its old charge must be available even if it was marked stale. */
     vs_detail_drop(0, 0);
+    vw_set(&w, 8, 38, 8, VW_LIGHT);
     vs_dirty(&w, 8, 8);
+    reads = read_bytes = 0;
     vs_save(&w, buf);
+    CHECK_EQ_INT(reads, 1 + 2 * 16);
+    CHECK_EQ_INT(read_bytes, 3 + 2 * 16 * 64);
     CHECK_EQ_INT(files[0].bytes[2], 0);
+    CHECK_EQ_INT(files[0].size, 3 + 2 * 16 * 64);
+    vw_reset(&w, 8, 38, 8);
+    CHECK(vs_load(&w, VW_ALL, buf, 0, 0));
+    CHECK_EQ_INT(vw_get(&w, 8, 38, 8), VW_LIGHT);
+    vw_reset(&w, 8, 6, 8);                /* the unmodified section survives writeback */
+    CHECK(vs_load(&w, VW_ALL, buf, 0, 0));
+    for (unsigned z = 0; z < 16; ++z)
+        for (unsigned x = 0; x < 16; ++x)
+            CHECK_EQ_INT(vw_get(&w, x, 6, z), vw_class(mixed_word(6 * 256 + 16 * z + x)));
+    vw_reset(&w, 8, 38, 8);
     receive(&w, buf, 0, 1, 4096);
-    CHECK_EQ_INT(files[1].bytes[2], 3);
+    CHECK_EQ_INT(files[1].bytes[2], 4);
 
     /* Three enhanced sections need four extra physical blocks, not three.
      * Below that budget, the same column still feeds the complete coarse cache. */

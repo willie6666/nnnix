@@ -328,7 +328,13 @@ static struct {
     const struct vw *w;
     const int32_t *eye;
     uint8_t *lo, *hi;
-    int32_t s, fx, fz, hy[8], dy[8], inv_row[8];
+    int32_t s, fx, fz;
+#ifdef VOX_MOB
+    int32_t dy[8], inv_row[8];
+    int16_t row_x[8], row_z[8]; /* projected Q12, bounded by +/-6112 */
+#else
+    int32_t hy[8], dy[8], inv_row[8];
+#endif
 } pg;
 
 #ifdef VOX_MOB
@@ -344,6 +350,12 @@ void vr_start(uint8_t lo[64], uint8_t hi[64], int page, const struct vw *w, cons
      * a height c v + s; u is 90 degrees across, v about 53 down. */
     int32_t s = vr_sin((unsigned)pitch), c = vr_sin((unsigned)pitch + 16384u);
     vr_forward(yaw, &pg.fx, &pg.fz);
+#ifdef VOX_MOB
+    int32_t fx = pg.fx, fz = pg.fz;
+    /* The flat fast path historically uses unit horizontal depth whenever
+     * the pitch sine is zero, irrespective of its cosine. */
+    int32_t base = s ? c : 4096;
+#endif
     pg.s = s;
     pg.w = w;
     pg.eye = eye;
@@ -354,7 +366,13 @@ void vr_start(uint8_t lo[64], uint8_t hi[64], int page, const struct vw *w, cons
 #ifdef VOX_MOB
         if (vr_sample) { if (y & 1) continue; v -= 32; }
 #endif
+#ifdef VOX_MOB
+        int32_t hy = base - (v * s >> 12);
+        pg.row_x[y] = (int16_t)(fx * hy >> 12);
+        pg.row_z[y] = (int16_t)(fz * hy >> 12);
+#else
         pg.hy[y] = c - (v * s >> 12);
+#endif
         pg.dy[y] = s + (v * c >> 12);
         pg.inv_row[y] = vw_inv(pg.dy[y]);               /* a division per pixel is slow */
     }
@@ -374,6 +392,21 @@ void vr_column(int x)
 #else
     for (int y = 0; y < 8; ++y) {
 #endif
+#ifdef VOX_MOB
+        /* Horizontal offsets depend on the column; vr_start prepared the
+         * forward contribution once per row, not once per ray. */
+        if (pg.s || !y) {
+            r.d[0] = pg.row_x[y] - (u * fz >> 12);
+            r.d[2] = pg.row_z[y] + (u * fx >> 12);
+            if (pg.s) {
+                r.inv[0] = vr_inv(r.d[0]);
+                r.inv[2] = vr_inv(r.d[2]);
+            } else {
+                r.inv[0] = vw_inv(r.d[0]);
+                r.inv[2] = vw_inv(r.d[2]);
+            }
+        }
+#else
         if (pg.s) {                                     /* pitched: every pixel */
             r.d[0] = (fx * pg.hy[y] >> 12) - (u * fz >> 12);
             r.d[2] = (fz * pg.hy[y] >> 12) + (u * fx >> 12);
@@ -385,6 +418,7 @@ void vr_column(int x)
             r.inv[0] = vw_inv(r.d[0]);
             r.inv[2] = vw_inv(r.d[2]);
         }
+#endif
         r.d[1] = pg.dy[y];
         r.inv[1] = pg.inv_row[y];
 #ifdef VOX_DETAIL

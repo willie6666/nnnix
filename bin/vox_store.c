@@ -15,13 +15,13 @@ void vox_refresh(void);
 #ifdef VOX_DETAIL
 #define DIR "/home/.vox-detail"
 #define HEAD 3
-/* Each 8-cell group has two packed coarse bytes, eight low detail bytes,
- * then one byte for bit 8 of each cell. A four-row strip is 88 bytes. */
-#define ENH_GROUP 11u
+/* Each layer starts with the 9-bit detail (eight low bytes then a byte
+ * of high bits per group), followed by its contiguous 64 coarse bytes. */
+#define ENH_GROUP 9u
 #define ENH_STRIP (8u * ENH_GROUP)
-#define ENH_LAYER (4u * ENH_STRIP)
-#define ENH_SCRATCH (128u - ENH_STRIP)
-#define ENH_FORMAT 3u
+#define ENH_DETAIL (4u * ENH_STRIP)
+#define ENH_LAYER (ENH_DETAIL + LAYER)
+#define ENH_FORMAT 4u
 _Static_assert(VD_DETAIL_END <= 512, "detail code exceeds its on-flash width");
 /* The two low coordinate triplets are in the 8x8 slot index. Bits 0..4
  * of a live tag hold KEPT + its charged flash blocks; bit 5 marks stale
@@ -65,8 +65,10 @@ static struct {
     uint16_t dirty;                      /* the window's columns changed since loaded (its column mask) */
     uint32_t key[SLOTS];                 /* live identity/tag, GONE, or 0; this connection and dimension */
 #ifdef VOX_DETAIL
-    uint8_t out[LAYER + ENH_STRIP];        /* 64-byte flush threshold + 8 groups in a 128-byte receive */
-    uint8_t de_acc[8];
+    /* Below the 64-byte flush threshold, one 128-byte feed adds at most
+     * eight 9-byte groups and can finish at most one 64-byte coarse tail. */
+    uint8_t out[2 * LAYER + ENH_STRIP];
+    uint8_t coarse[LAYER], de_acc[8];
 #else
     uint8_t out[LAYER + 16];
 #endif             /* batch a layer, plus at most 16 bytes per feed */
@@ -198,16 +200,22 @@ void vs_blocks(int32_t cx, int32_t cz, const uint8_t *le, unsigned count)
             st.de_hi |= (uint8_t)((code >> 8) << st.nacc);
         }
         if (++st.nacc < (st.de_plan ? 8u : 4u)) continue;
-        if ((unsigned)st.n + (st.de_plan ? ENH_GROUP : 1u) > sizeof st.out) st.lost = 1;
+        unsigned j = ((0u - st.left) & 255u) >> 2;
+        unsigned tail = st.de_plan && j == LAYER - 1 ? LAYER : 0u;
+        unsigned size = st.de_plan ? ENH_GROUP + tail : 1u, at = st.n;
+        if (at + size > sizeof st.out) st.lost = 1;
+        else if (!st.de_plan) st.out[at] = (uint8_t)st.acc;
         else {
-            st.out[st.n++] = (uint8_t)st.acc;
-            if (st.de_plan) {
-                st.out[st.n++] = (uint8_t)(st.acc >> 8);
-                for (unsigned i = 0; i < 8; ++i) st.out[st.n++] = st.de_acc[i];
-                st.out[st.n++] = st.de_hi;
-            }
+            /* st.left still counts the current cell; each section is a
+             * multiple of 256 cells, including across gaps in the mask. */
+            st.coarse[j - 1] = (uint8_t)st.acc;
+            st.coarse[j] = (uint8_t)(st.acc >> 8);
+            memcpy(st.out + at, st.de_acc, 8);
+            st.out[at + 8] = st.de_hi;
+            if (tail) memcpy(st.out + at + ENH_GROUP, st.coarse, LAYER);
+            st.de_hi = 0;
         }
-        st.de_hi = 0;
+        if (at + size <= sizeof st.out) st.n = (uint8_t)(at + size);
 #else
         st.acc = (uint8_t)(st.acc | vw_class(word) << st.nacc * 2);
         if (++st.nacc < 4) continue;
@@ -253,23 +261,11 @@ __attribute__((noinline)) static unsigned read_column(int fd, uint8_t *buf)
     return sys_lseek(fd, 0, SEEK_END) == end ? mask | (format << 16) : 0;
 }
 
-static int read_layer(int fd, uint8_t *buf, unsigned enhanced)
+__attribute__((noinline)) static int read_coarse(int fd, uint8_t *buf, unsigned enhanced, int n)
 {
-    if (!enhanced) return sys_read(fd, buf, LAYER) == LAYER;
-    uint8_t tail[8];
-    for (unsigned j = 0; j < LAYER; j += 16) {
-        if (j == 48) memcpy(tail, buf + ENH_SCRATCH, sizeof tail);
-        if (sys_read(fd, buf + ENH_SCRATCH, ENH_STRIP) != ENH_STRIP) return 0;
-        /* For the last strip only, [40,48) held live coarse bytes.
-         * Within a strip forward compaction consumes sources before overlap. */
-        for (unsigned i = 0; i < 8; ++i) {
-            unsigned src = ENH_SCRATCH + ENH_GROUP * i;
-            buf[j + 2 * i] = buf[src];
-            buf[j + 2 * i + 1] = buf[src + 1];
-        }
-    }
-    memcpy(buf + ENH_SCRATCH, tail, sizeof tail);
-    return 1;
+    /* Leave the file positioned at the start of the next layer, so loads
+     * and dirty writebacks need not track two independent offsets. */
+    return (!enhanced || sys_lseek(fd, ENH_DETAIL, SEEK_CUR) >= 0) && sys_read(fd, buf, n) == n;
 }
 
 void vs_detail_drop(int32_t cx, int32_t cz)
@@ -319,7 +315,7 @@ void vs_detail_pull(struct vw *w, uint8_t *buf)
                     const uint8_t *p = buf + ENH_GROUP * j;
                     for (unsigned k = 0; k < 8; ++k)
                         vw_detail_store(w, cx * 16 + (int32_t)((j & 1) * 8 + k), y,
-                                        z + (int32_t)(j >> 1), p[2 + k] | (p[10] >> k & 1u) << 8);
+                                        z + (int32_t)(j >> 1), p[k] | (p[8] >> k & 1u) << 8);
                 }
                 vox_refresh();
             }
@@ -364,7 +360,7 @@ __attribute__((noinline)) static int load(struct vw *w, int32_t cx, int32_t cz, 
             int batch = enhanced ? 1 : 2;
             for (int32_t y = y0; ok && y < y1; y += batch) {
                 int two = batch == 2 && y + 1 < y1, n = two ? 2 * LAYER : LAYER;
-                ok = enhanced ? read_layer(fd, buf, 1) : sys_read(fd, buf, n) == n;
+                ok = read_coarse(fd, buf, enhanced, n);
 #else
             for (int32_t y = y0; ok && y < y1; y += 2) {
                 int two = y + 1 < y1;
@@ -478,7 +474,7 @@ __attribute__((noinline)) static int save(struct vw *w, int32_t cx, int32_t cz, 
 #ifdef VOX_DETAIL
         int batch = enhanced ? 1 : 2, n = batch * LAYER;
         for (int32_t y = (int32_t)sy * 16; ok && y < (int32_t)sy * 16 + 16; y += batch) {
-            if (mask >> sy & 1) ok = enhanced ? read_layer(in, buf, 1) : sys_read(in, buf, n) == n;
+            if (mask >> sy & 1) ok = read_coarse(in, buf, enhanced, n);
             else memset(buf, 0, (unsigned)n);
             vw_layer(w, cx, cz, y, buf, 1);
             if (batch == 2) vw_layer(w, cx, cz, y + 1, buf + LAYER, 1);

@@ -309,10 +309,13 @@ int game_menu_wheel(void) { int n = menu_wheel; menu_wheel = 0; return n; }
 int game_menu_click(void) { int n = menu_click; menu_click = 0; return n; }
 #endif
 
-void game_write_page(int i, const uint8_t page[GAME_W])
+int game_write_page(int i, const uint8_t page[GAME_W])
 {
-    sys_lseek(lcd, i * GAME_W, SEEK_SET);
-    sys_write(lcd, page, GAME_W);
+    if (i >= 0) {
+        int pos = sys_lseek(lcd, i * GAME_W, SEEK_SET);
+        if (pos < 0) return pos;
+    }
+    return sys_write(lcd, page, GAME_W);
 }
 
 /* Both fonts fit one LCD page. Leave the bottom row of a small HUD alone. */

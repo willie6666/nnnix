@@ -1,6 +1,14 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* vox's columns in flash (vox_store.h). */
 #include "vox_store.h"
+#ifdef VOX_MOB
+/* Uses the shared scratch page: only refresh after consuming its contents.
+ * Never call from the protocol parser or midway through a scratch read. */
+void vox_refresh(void);
+#else
+#define vox_refresh() ((void)0)
+#endif
+
 #include "../lib/string.h"
 #include "../lib/sys.h"
 
@@ -313,6 +321,7 @@ void vs_detail_pull(struct vw *w, uint8_t *buf)
                         vw_detail_store(w, cx * 16 + (int32_t)((j & 1) * 8 + k), y,
                                         z + (int32_t)(j >> 1), p[2 + k] | (p[10] >> k & 1u) << 8);
                 }
+                vox_refresh();
             }
         }
         if (sys_close(fd)) ok = 0;
@@ -365,6 +374,7 @@ __attribute__((noinline)) static int load(struct vw *w, int32_t cx, int32_t cz, 
                 touched = 1;
                 vw_layer(w, cx, cz, y, buf, 0);
                 if (two) vw_layer(w, cx, cz, y + 1, buf + LAYER, 0);
+                vox_refresh();
             }
         }
         at += bytes * 16;
@@ -473,6 +483,7 @@ __attribute__((noinline)) static int save(struct vw *w, int32_t cx, int32_t cz, 
             vw_layer(w, cx, cz, y, buf, 1);
             if (batch == 2) vw_layer(w, cx, cz, y + 1, buf + LAYER, 1);
             ok = ok && sys_write(out, buf, n) == n;
+            vox_refresh();
         }
 #else
         for (int32_t y = (int32_t)sy * 16; ok && y < (int32_t)sy * 16 + 16; y += 2) {

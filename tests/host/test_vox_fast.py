@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Real loopback packets and LCD pixels with the fast Vox renderer enabled."""
+import os
 import tempfile
 from pathlib import Path
-from struct import unpack_from
+from struct import pack, unpack_from
 
 import test_vox_client as wire
-from test_vox_detail_sim import scene
+from test_vox_detail_sim import ORIGIN, neighbours, scene
 from test_vox_mob_sim import COW, label_matches, read_frame, spawn
 
 
@@ -33,7 +34,35 @@ def main(root):
     assert positions and max(positions) > 8.5, positions
 
 
+    walk = root / 'walking_flash'
+    walk.mkdir()
+
+    def args(port):
+        return '780:+w 1960:-w 2240:esc', ['-f', '127.0.0.1', str(port), 'vox'], 'vox'
+
+    # The first window shift at Z=12 brings in cached, non-empty column (0,1).
+    blocks = b'\x30\0' * 1024 + bytes(8192 - 2048)
+    column = wire.packet(0x21, pack('>ii?H', 0, 1, True, 1)
+                         + wire.string(blocks + bytes(4096 + 256)))
+    data = scene([], player_z=10.5, near=False) + column + neighbours([c for c in ORIGIN if c != (0, 1)])
+    frames = wire.run(walk, data, '', setup=args, executable='sim_voxmob',
+                      env={**os.environ, 'NNNIX_SIM_VOX_LCD_TRACE': '1'})
+    positions = [unpack_from('>d', f, 17)[0] for f in frames if f[:1] == b'\x06']
+    assert max(positions) > 13, positions
+    events = [(int(t), action) for t, action in
+              (row.split() for row in (walk / 'vox-lcd-trace').read_text().splitlines())]
+    during = [(t, event) for t, event in events if 950 < t < 1900]
+    assert sum(event == 'read' for _, event in during) >= 12, during
+    # A full cached-column reload exceeds a gray phase. Its reads must be
+    # interleaved with LCD output instead of freezing the previous phase.
+    reads = longest = 0
+    for _, event in during:
+        reads = reads + 1 if event == 'read' else 0
+        longest = max(longest, reads)
+    assert longest < 10, f'{longest} successive Flash reads without an LCD refresh'
+
+
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory(prefix='vox-fast-') as d:
         main(Path(d))
-    print('Fast Vox: mob HUD, exact attack/occlusion, click and short movement tap passed')
+    print('Fast Vox: mob HUD, exact attack/occlusion, click, short movement tap and gray output during flash reads passed')

@@ -48,6 +48,11 @@ def main(readelf, elf, nxe):
         paths['attack pose encoding'] = (*STAIR_RAY[:4], 'use', 'send_move', 'put_real', 'put_be', 'put')
         paths['attack send (user frames)'] = (*STAIR_RAY[:4], 'use', 'send_move', 'send')
         paths['mob ray'] = (*STAIR_RAY[:5], 'vw_mob_cast', 'cast_box', 'plane_t')
+        # Cache maintenance may now refresh the display from nested file
+        # loops. Account for the larger menu page rather than only terrain.
+        show = ('vox_refresh', 'ui_page', 'panel')
+        paths['gray during cache reload'] = (*STAIR_RAY[:4], 'follow', 'vs_load', 'load', *show)
+        paths['gray during cache writeback'] = (*STAIR_RAY[:4], 'follow', 'vs_save', 'save', *show)
         # A valid entity packet performs bounded fixed reads, no event callback.
         # be32 / want are parallel leaves, not nested frames.
         paths['mob packet (position)'] = (*STAIR_RAY[:4], 'vp_feed', 'step', 'be32')

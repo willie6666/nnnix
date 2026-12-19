@@ -63,6 +63,10 @@ const char *errstr(int e) { (void)e; return "error"; }
 static struct step { uint32_t at; uint8_t type, code, down, shot; int8_t dy; char ch; uint16_t knob; int8_t dx; } steps[STEPS];
 static DIR *dirp;
 static FILE *files[FILES], *audio, *audio_log, *tone;
+#ifdef VOX_MOB
+static FILE *lcd_trace;
+static uint8_t column_file[FILES];
+#endif
 static int nsteps, next_step;
 static uint32_t now, limit;
 static uint8_t frame[1024];
@@ -391,6 +395,9 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         const char *mode = (b & O_ACCMODE) == O_RDONLY ? "rb" : b & O_APPEND ? "ab"
                          : b & O_TRUNC || !there ? ((b & O_ACCMODE) == O_RDWR ? "w+b" : "wb") : "r+b";
         files[slot] = fopen(hp, mode);
+#ifdef VOX_MOB
+        column_file[slot] = !strncmp((const char *)a, "/home/.vox-detail/", sizeof "/home/.vox-detail/" - 1);
+#endif
 #ifdef VOX_DETAIL
         if (files[slot] && !strcmp((const char *)a, "/usr/share/vox/models.vxm")) {
             model_file = files[slot];
@@ -635,6 +642,9 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
             return c;
         }
         if (a == FD_LCD) {
+#ifdef VOX_MOB
+            if (lcd_trace && !lcd_pos) fprintf(lcd_trace, "%u lcd\n", now);
+#endif
             const uint8_t *src = (const uint8_t *)b;
             for (size_t left = (size_t)c; left;) {
                 size_t n = sizeof frame - lcd_pos;
@@ -714,6 +724,12 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         }
 #endif
         if (file_of(a)) {
+#ifdef VOX_MOB
+            if (lcd_trace && column_file[a - FD_FILE]) {
+                fprintf(lcd_trace, "%u read\n", now);
+                usleep(4000);       /* emulate slow SPI Flash during walking */
+            }
+#endif
 #ifdef VOX_DETAIL
             if (file_of(a) == model_file) ++model_reads;
 #endif
@@ -846,7 +862,13 @@ int main(int argc, char **argv)
     int n = 1;
     for (i = game_args; i < argc && n < 31; ++i) args[n++] = argv[i];
     args[n] = 0;
+#ifdef VOX_MOB
+    if (getenv("NNNIX_SIM_VOX_LCD_TRACE")) lcd_trace = fopen_in_dir("vox-lcd-trace");
+#endif
     int rc = GAME(n, args);
+#ifdef VOX_MOB
+    if (lcd_trace) fclose(lcd_trace);
+#endif
 #ifdef VOX_DETAIL
     if (getenv("NNNIX_SIM_MODEL_IO")) {
         FILE *f = fopen_in_dir("model-io.txt");

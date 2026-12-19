@@ -11,7 +11,7 @@ import zlib
 
 import test_vox_client as harness
 from test_vox_client import Buf, packet, position_word, string, varint
-from test_vox_detail_sim import first_target, scene
+from test_vox_detail_sim import first_target, neighbours, scene
 
 
 # Deliberately not a single-byte entity ID.
@@ -147,6 +147,42 @@ def attack_tests(root):
     print('voxmob: 18 attack cases verified over protocol-47 loopback')
 
 
+def join_ui_tests(root):
+    land = scene([], near=False) + spawn()
+    for name, data, end in (
+        ('lagged_chunks', (land, neighbours()), 950),
+        ('partial_server', land, 1530),
+    ):
+        folder = root / name
+        folder.mkdir()
+        harness.run(folder, data, f'250:shot {end}:shot {end + 100}:esc',
+                    executable='sim_voxmob')
+        waiting = read_frame(folder / '000250.pbm')
+        # During the wait the only content below the title is the progress
+        # bar. The early mob packet must not leak into the frame.
+        assert set(waiting[41*W:]) == {48}, name
+        assert not label_matches(waiting, 'Cow'), name
+        assert label_matches(read_frame(folder / f'{end:06}.pbm'), 'Cow'), name
+
+    folder = root / 'player_name'
+    folder.mkdir()
+    (folder / 'home').mkdir()
+    (folder / 'vox.conf').write_text('192.0.2.1 12345 ab\n')
+    saved = folder / 'home/.vox-server'
+
+    def setup(port):
+        # Old saved endpoints have only two words. Backspace b, then use the
+        # keypad to select b, append it, and type 7 on USB.
+        saved.write_text(f'127.0.0.1 {port}\n')
+        return ('100:bs 150:+pad6 180:-pad6 220:+pad5 250:-pad5 '
+                '290:7 340:enter 850:esc', [], 'ab7')
+
+    harness.run(folder, scene([]), '', setup=setup, executable='sim_voxmob')
+    assert len(saved.read_text().split()) == 2
+    assert (saved.parent / '.vox-name').read_text() == 'ab7'
+    assert not (saved.parent / '.vox-name-tmp').exists()
+
+
 def main(root, gallery=None):
     # A cow one block above the player's feet puts its body in the level
     # crosshair. Identical camera (yaw=0, z+) and pedestal across captures.
@@ -232,6 +268,7 @@ def main(root, gallery=None):
         stream.take(stream.varint())
     late('respawn', respawn + land[stream.i:], False)
     attack_tests(root)
+    join_ui_tests(root)
     print('voxmob: verified HUD glyphs, visible/off-axis/occluded body, movement, '
           'teleport, destroy, respawn and slot reuse over protocol-47 loopback')
 

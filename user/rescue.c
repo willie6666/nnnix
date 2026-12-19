@@ -41,7 +41,7 @@ static void help(void)
     printf("Recovery commands: help exit");
     for (unsigned i = 0; i < sizeof commands / sizeof commands[0]; ++i)
         printf(" %s", commands[i].name);
-    printf("\nRestore /bin/nsh (e.g. cp /usb/NSH.NXE /bin/nsh), then log in again.\n");
+    printf("\ncp /usb/NSH.NXE /bin/nsh, then log in again.\n");
 }
 
 static int space(char c)

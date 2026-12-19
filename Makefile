@@ -80,6 +80,11 @@ $(COMPACT_LTO): build/compact/%.o: %.c build/.arm-config build/compact/.diag $(B
 	$(CLANG) $(CFLAGS) $(COMPACT_DEFS) -flto -MMD -MP -c $< -o $@
 
 build/compact/nnnix.elf build/nnnix.elf: LDFLAGS += -Wl,--icf=safe
+# Standard keeps larger applications in APROM XIP. Promote suitable
+# constants into Thumb literal pools to free pages without removing services.
+ifeq ($(COMPACT_DIAG),0)
+build/compact/nnnix.elf: LDFLAGS += -Wl,-mllvm,-arm-promote-constant,-mllvm,-arm-promote-constant-max-size=128
+endif
 build/compact/nnnix.elf: $(COMPACT_OBJS)
 build/nnnix.elf: $(OBJS)
 build/nnnix.elf build/compact/nnnix.elf: arch/nuc140/link.ld $(BUILD_RULES)

@@ -56,7 +56,7 @@ void game_pad_map(unsigned key, unsigned action);
 /* Typing: while on, letters and digits are text, not actions (so W A S D
  * and q type), and game_typed returns what was typed since the last call:
  * those characters, '\b' for Backspace and '\t' for Tab. */
-enum { GAME_TYPE_SERVER = 3 };  /* Vox server form, not the field editor */
+enum { GAME_TYPE_SERVER = 3, GAME_TYPE_VOX_FORM = 4 };  /* Vox server form, not the field editor */
 void game_typing(int on);
 int  game_typed(char *out, int max);
 /* Show the picture, then wait until `at` (sys_uptime ms) reading the keys;

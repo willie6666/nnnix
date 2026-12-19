@@ -15,7 +15,13 @@ from mkvoxmodel import compile_models
 run = partial(run, executable="sim_voxdetail")
 
 
-def scene(cells, player_x=8.5, player_z=8.5, yaw=0):
+def neighbours():
+    cores = [(x, z) for x in (-1, 0, 1) for z in (-1, 0, 1) if (x, z) != (0, 0)]
+    return packet(0x26, b'\1' + varint(len(cores))
+                  + b''.join(pack('>iiH', x, z, 0) for x, z in cores) + bytes(256 * len(cores)))
+
+
+def scene(cells, player_x=8.5, player_z=8.5, yaw=0, near=True):
     """Encodes full sections and an initial floor for the loopback world."""
     floor = bytearray(8192)
     floor[:2048] = b'\x30\0' * 1024  # Four layers of dirt; feet at y=4.
@@ -28,7 +34,8 @@ def scene(cells, player_x=8.5, player_z=8.5, yaw=0):
     return (packet(2, string('0' * 36) + string('vox'))
             + packet(1, pack('>iBbBB', 1, 0, 0, 1, 4) + string('flat') + b'\0')
             + packet(8, pack('>dddffb', player_x, 4.0, player_z, yaw, 0, 0))
-            + packet(0x21, pack('>ii?H', 0, 0, True, mask) + string(column)))
+            + packet(0x21, pack('>ii?H', 0, 0, True, mask) + string(column))
+            + (neighbours() if near else b''))
 
 
 def first_target(frames):
@@ -40,7 +47,7 @@ def saved_endpoint(folder):
         (folder / 'home').mkdir(exist_ok=True)
         (folder / 'home/.vox-server').write_text(f'127.0.0.1 {port}\n')
         (folder / 'vox.conf').write_text('192.0.2.1 1234 willow\n')
-        return '500:esc', [], 'willow'
+        return '120:enter 650:esc', [], 'willow'
 
     run(folder, scene([]), '', setup=setup)
 

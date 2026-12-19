@@ -184,7 +184,7 @@ static void poll_deferred(void)
         d->cwd = 0;
     }
     if (e) notice = e;
-    if (e == EXEC_XIP_BUSY) kprintf("launch: %s blocked by active XIP; close other sessions\n", d->path);
+    if (e == EXEC_XIP_BUSY) kprintf("launch %s: XIP busy\n", d->path);
     else if (e) kprintf("launch: %s failed (%d)\n", d->path, e);
     kfree(d->cwd);
     kfree(d);

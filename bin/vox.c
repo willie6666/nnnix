@@ -656,6 +656,11 @@ static void move(int a, int32_t d)
     if (!d || !vw_pos_ok(p[a])) return;
     int rise = blocked(p);
     if (!rise || blocked(me.pos)) { me.pos[a] = p[a]; return; }   /* free, or stuck inside: let go */
+#ifdef VOX_MOB
+    /* If the obstacle's top is exactly at the already-clear starting
+     * position, every searched point below it is inside that obstacle. */
+    if (a == 1 && d < 0 && rise == -d) { me.on_ground = 1; me.vy = 0; return; }
+#endif
     if (a != 1 && me.on_ground && !ui.dug) {
 #ifdef VOX_DETAIL
         /* Lift only to an actual collision top. Another part of the
@@ -1435,7 +1440,12 @@ __attribute__((noinline)) void vox_refresh(void)
 __attribute__((noinline)) static void pump(void)
 #endif
 {
+#ifdef VOX_MOB
+    /* A scene only publishes rendered pages after enabling its UI mask. */
+    if (!gray.ui) return;
+#else
     if (!(gray.pages | gray.ui)) return;
+#endif
 #ifdef VOX_MOB
     /* Input and packets can change panels before play rebuilds their mask.
      * In that interval neither the previous page layout nor its view applies. */

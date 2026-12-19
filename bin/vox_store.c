@@ -17,11 +17,16 @@ void vox_refresh(void);
 #define HEAD 3
 /* Each 8-cell group has two packed coarse bytes, eight low detail bytes,
  * then one byte for bit 8 of each cell. A four-row strip is 88 bytes. */
+#ifdef VOX_MOB
+#define ENH_FORMAT 6u
+#define ENH_GROUP 9u
+#else
+#define ENH_FORMAT 3u
 #define ENH_GROUP 11u
+#endif
 #define ENH_STRIP (8u * ENH_GROUP)
 #define ENH_LAYER (4u * ENH_STRIP)
 #define ENH_SCRATCH (128u - ENH_STRIP)
-#define ENH_FORMAT 3u
 _Static_assert(VD_DETAIL_END <= 512, "detail code exceeds its on-flash width");
 /* The two low coordinate triplets are in the 8x8 slot index. Bits 0..4
  * of a live tag hold KEPT + its charged flash blocks; bit 5 marks stale
@@ -46,8 +51,26 @@ _Static_assert(VD_DETAIL_END <= 512, "detail code exceeds its on-flash width");
 #define GONE 1u                          /* key[]: its file, if any, is to be removed */
 #define LAYER 64
 #define SECTION 1024
+#ifdef VOX_MOB
+#define COARSE_PREFIX "/.nnvoxc"
+static const char rewrite[] = COARSE_PREFIX "-q";
+#define REWRITE(i) rewrite
+#else
 static const char incoming[] = DIR "/rx";
 static const char rewrite[] = DIR "/new";
+#define INCOMING(i) incoming
+#define REWRITE(i) rewrite
+#endif
+#ifdef VOX_MOB
+#define DETAIL_DIR "/.nnvoxd"
+static char detail_path[] = DETAIL_DIR "/d00";
+static const char *detail_name(unsigned i)
+{
+    detail_path[sizeof DETAIL_DIR + 1] = (char)('0' + (i >> 3));
+    detail_path[sizeof DETAIL_DIR + 1 + 1u] = (char)('0' + (i & 7u));
+    return detail_path;
+}
+#endif
 
 static struct {
     int fd;                              /* the column being written, or -1 */
@@ -65,12 +88,43 @@ static struct {
     uint16_t dirty;                      /* the window's columns changed since loaded (its column mask) */
     uint32_t key[SLOTS];                 /* live identity/tag, GONE, or 0; this connection and dimension */
 #ifdef VOX_DETAIL
-    uint8_t out[LAYER + ENH_STRIP];        /* 64-byte flush threshold + 8 groups in a 128-byte receive */
+#ifdef VOX_MOB
+    uint8_t out[LAYER + 16u];
+#else
+    uint8_t out[LAYER + ENH_STRIP];
+#endif        /* 64-byte flush threshold + 8 groups in a 128-byte receive */
     uint8_t de_acc[8];
+#ifdef VOX_MOB
+    uint16_t pull_mask;
+    int8_t pull_fd;
+    uint8_t pull_slot;
+#endif
+#ifdef VOX_MOB
+    int detail_fd;
+    uint8_t detail_buf[LAYER + 72u], detail_used, detail_ok, stage_i, stage_live;
+#endif
 #else
     uint8_t out[LAYER + 16];
 #endif             /* batch a layer, plus at most 16 bytes per feed */
 } st;
+
+#ifdef VOX_MOB
+static void suspend_detail_writer(void)
+{
+    if (st.detail_fd >= 0) {
+        if (sys_close(st.detail_fd)) st.detail_ok = 0;
+        st.detail_fd = -1;
+    }
+}
+
+static void pull_close(void)
+{
+    if (st.pull_mask) {
+        sys_close(st.pull_fd);
+        st.pull_mask = 0;
+    }
+}
+#endif
 
 static unsigned slot(int32_t cx, int32_t cz) { return ((unsigned)cx & 7u) * 8u + ((unsigned)cz & 7u); }
 #ifdef VOX_DETAIL
@@ -94,10 +148,19 @@ static uint32_t key(int32_t cx, int32_t cz) { return (uint32_t)cx << 16 | ((uint
 
 /* Slot i's file: one character, '0' to 'o', so the older 16 slots ('0' to
  * 'f') are among them. One buffer, good until the next call. */
+#ifdef VOX_MOB
+static char path[] = COARSE_PREFIX "00";
+#else
 static char path[] = DIR "/0";
+#endif
 __attribute__((noinline)) static const char *name(unsigned i)
 {
+#ifdef VOX_MOB
+    path[sizeof COARSE_PREFIX - 1] = (char)('0' + (i >> 3));
+    path[sizeof COARSE_PREFIX] = (char)('0' + (i & 7u));
+#else
     path[sizeof DIR] = (char)('0' + i);
+#endif
     return path;
 }
 
@@ -131,16 +194,34 @@ void vs_reset(void)
 void vs_init(void)
 {
     struct nn_statfs fs;
+#ifdef VOX_MOB
+    pull_close();
+#endif
     memset(&st, 0, sizeof st);
     st.fd = -1;
+#ifdef VOX_MOB
+    st.detail_fd = -1;
+#endif
+#ifdef VOX_MOB
+    sys_mkdir(DETAIL_DIR);
+    sys_unlink(REWRITE(0));
+#else
     sys_mkdir(DIR);
+#endif
     vs_reset();                          /* marks every slot GONE, stored or not */
     vs_flush(0, 0);                      /* nothing active: it only removes them */
+#ifndef VOX_MOB
     sys_unlink(incoming);
     sys_unlink(rewrite);
+#endif
     /* Columns the server unloads are removed, so at most 7 by 7 are kept.
      * This is a cache admission check, not a space reservation. */
-    st.off = sys_statfs(DIR, &fs) || fs.free_blocks * fs.block_size < 384u * 1024u;
+#ifdef VOX_MOB
+    st.off = sys_statfs("/", &fs) ||
+#else
+    st.off = sys_statfs(DIR, &fs) ||
+#endif
+ fs.free_blocks * fs.block_size < 384u * 1024u;
 #ifdef VOX_DETAIL
     if (!st.off && fs.free_blocks * fs.block_size > DETAIL_RESERVE) {
         uint32_t n = (fs.free_blocks * fs.block_size - DETAIL_RESERVE) >> 12;
@@ -156,11 +237,20 @@ static unsigned stored_sections(unsigned mask)
     return n;
 }
 
+#ifdef VOX_MOB
+static void retire(unsigned i);
+#endif
 void vs_column(int32_t cx, int32_t cz, unsigned mask, int ground)
 {
     if (!ground || !mask) return;
     vs_unload(cx, cz);                    /* old data for this column is superseded */
     if (st.off) return;
+#ifdef VOX_MOB
+    /* A previous, different full coordinate may still use this slot.
+     * Don't permit any reader once its private path will be overwritten. */
+    unsigned i = slot(cx, cz);
+    if (st.key[i] >= KEPT) retire(i);
+#endif
     st.active = st.pending = 1;
     st.cx = cx;
     st.cz = cz;
@@ -173,15 +263,27 @@ void vs_column(int32_t cx, int32_t cz, unsigned mask, int ground)
     st.acc = st.nacc = 0;
 #ifdef VOX_DETAIL
     unsigned n = stored_sections(mask);
+#ifdef VOX_MOB
+    /* Independent companion's 4608*n+3 bytes, 4064 usable bytes per 4 KiB. */
+    unsigned blocks = n + (n >> 3) + 1u + (n == 15u);
+#else
     /* Charge whole additional flash blocks, not only the byte difference.
      * For 1–16 sections this bounds ceil((5632*n+3)/4064) -
      * ceil((1024*n+3)/4096), allowing 32 bytes/block for littlefs pointers. */
     unsigned blocks = COLUMN_CHARGE(n);
+#endif
     /* vs_unload already refunded the old matching slot; vs_flush
      * unlinks it before opening the replacement. */
     st.de_plan = st.de_used + blocks <= st.de_limit ? (uint8_t)blocks : 0;
     st.de_stale = st.de_hi = 0;
     st.out[2] = st.de_plan ? ENH_FORMAT : 0;
+#ifdef VOX_MOB
+    st.detail_used = HEAD;
+    st.detail_buf[0] = st.out[0];
+    st.detail_buf[1] = st.out[1];
+    st.detail_buf[2] = st.out[2];
+    st.out[2] = 0;
+#endif
 #endif
 }
 
@@ -198,13 +300,31 @@ void vs_blocks(int32_t cx, int32_t cz, const uint8_t *le, unsigned count)
             st.de_hi |= (uint8_t)((code >> 8) << st.nacc);
         }
         if (++st.nacc < (st.de_plan ? 8u : 4u)) continue;
-        if ((unsigned)st.n + (st.de_plan ? ENH_GROUP : 1u) > sizeof st.out) st.lost = 1;
+        if ((unsigned)st.n + (st.de_plan ?
+#ifdef VOX_MOB
+             2u
+#else
+             ENH_GROUP
+#endif
+             : 1u) > sizeof st.out) st.lost = 1;
         else {
             st.out[st.n++] = (uint8_t)st.acc;
             if (st.de_plan) {
                 st.out[st.n++] = (uint8_t)(st.acc >> 8);
+#ifdef VOX_MOB
+                /* A join packet can contain blocks before vs_flush opens
+                 * this column's companion. The buffered header is live. */
+                if (st.pending || st.detail_ok) {
+                    if (st.detail_used > sizeof st.detail_buf - ENH_GROUP) st.detail_ok = 0;
+                    else {
+                        for (unsigned i = 0; i < 8; ++i) st.detail_buf[st.detail_used++] = st.de_acc[i];
+                        st.detail_buf[st.detail_used++] = st.de_hi;
+                    }
+                }
+#else
                 for (unsigned i = 0; i < 8; ++i) st.out[st.n++] = st.de_acc[i];
                 st.out[st.n++] = st.de_hi;
+#endif
             }
         }
         st.de_hi = 0;
@@ -221,8 +341,12 @@ void vs_blocks(int32_t cx, int32_t cz, const uint8_t *le, unsigned count)
 #ifdef VOX_DETAIL
 __attribute__((noinline)) static void drop_detail(unsigned i)
 {
-    st.de_used -= charged(i);
+    unsigned n = charged(i);
+    st.de_used -= n;
     st.key[i] = (st.key[i] & ~TAG_MASK) | KEPT;
+#ifdef VOX_MOB
+    if (n) sys_unlink(detail_name(i));
+#endif
 }
 #endif
 
@@ -281,20 +405,83 @@ void vs_detail_drop(int32_t cx, int32_t cz)
 
 void vs_detail_recenter(void) { st.de_cursor = 0; }
 
+#ifdef VOX_MOB
+/* Adjacent strips are contiguous on flash. Batch at most two so the
+ * rootfs read stays bounded and leave the LCD pump outside this frame. */
+__attribute__((noinline)) static int pull_strips(struct vw *w, int fd, int32_t x, int32_t y,
+                                               int32_t z, unsigned strips)
+{
+    uint8_t data[2u * ENH_STRIP];
+    unsigned n = strips * ENH_STRIP;
+    if (sys_read(fd, data, n) != (int)n) return 0;
+    for (unsigned j = 0; j < strips * 8u; ++j) {
+        const uint8_t *p = data + ENH_GROUP * j;
+        int32_t gx = x + (int32_t)((j & 1u) * 8u), gz = z + (int32_t)(j >> 1);
+        for (unsigned k = 0; k < 8; ++k)
+            vw_detail_store(w, gx + (int32_t)k, y, gz,
+                            p[ENH_GROUP - 9u + k] | (p[ENH_GROUP - 1u] >> k & 1u) << 8);
+    }
+    return 1;
+}
+#endif
+
 /* Backfill one vertical layer of one nearby cached column per call. Skip
  * missing columns/layers, and don't ever do this from a ray or parser. */
 __attribute__((noinline))
 void vs_detail_pull(struct vw *w, uint8_t *buf)
 {
+#ifdef VOX_MOB
+    if (!st.de_used) { pull_close(); return; }
+    /* Both spare filesystem descriptors can be owned by incoming writes. */
+    if (st.fd >= 0 && st.detail_fd >= 0) return;
+#else
     if (!st.de_used) return;
+#endif
     while (st.de_cursor < 32) {
         unsigned q = st.de_cursor++;
+#ifdef VOX_MOB
+        unsigned c = q >> 1;
+        int32_t cx = (w->dx >> 4) + (int32_t)(c & 1), cz = (w->dz >> 4) + (int32_t)(c >> 1 & 1);
+        int32_t y = w->dy + (int32_t)(((q >> 3) * 2u + (q & 1u) + 1u) & 7u);
+#else
         int32_t cx = (w->dx >> 4) + (int32_t)(q & 1), cz = (w->dz >> 4) + (int32_t)(q >> 1 & 1);
         int32_t y = w->dy + (int32_t)(((q >> 2) + 1) & 7u);
+#endif
         if ((uint32_t)y >= 256 || cx * 16 >= w->dx + 8 || cz * 16 >= w->dz + 8) continue;
         int i = cached_slot(cx, cz);
         if (i < 0 || !charged(i) || (st.key[i] & BAD_DETAIL)) continue;
-        int fd = sys_open(name((unsigned)i), O_RDONLY);
+#ifdef VOX_MOB
+        if (!st.pull_mask || st.pull_slot != (unsigned)i) {
+            pull_close();
+            int opened = sys_open(detail_name((unsigned)i), O_RDONLY);
+            if (opened < 0) {
+                if (opened != SYS_EMFILE && opened != SYS_ENOMEM) {
+                    vs_detail_drop(cx, cz);
+                    vw_detail_clear(w, cx, cz);
+                }
+                return;
+            }
+            unsigned h = read_column(opened, buf);
+            if ((h >> 16) != ENH_FORMAT) {
+                sys_close(opened);
+                vs_detail_drop(cx, cz);
+                vw_detail_clear(w, cx, cz);
+                return;
+            }
+            st.pull_mask = (uint16_t)h;
+            st.pull_slot = (uint8_t)i;
+            st.pull_fd = (int8_t)opened;
+        }
+        int fd = st.pull_fd;
+        unsigned mask = st.pull_mask, bit = 1u << (y >> 4);
+#else
+        int fd = sys_open(
+#ifdef VOX_MOB
+                          detail_name((unsigned)i),
+#else
+                          name((unsigned)i),
+#endif
+                          O_RDONLY);
         if (fd < 0) {
             if (fd != SYS_EMFILE && fd != SYS_ENOMEM) {
                 vs_detail_drop(cx, cz);
@@ -303,11 +490,29 @@ void vs_detail_pull(struct vw *w, uint8_t *buf)
             return;  /* avoid retrying a transient descriptor failure forever */
         }
         unsigned header = read_column(fd, buf), mask = header & 65535u, bit = 1u << (y >> 4);
+#endif
         /* Invalidate the column's detail before rendering if the read fails. */
+#ifdef VOX_MOB
+        int ok = 1;
+#else
         int ok = (header >> 16) == ENH_FORMAT;
+#endif
         if (ok && (mask & bit)) {
             unsigned layer = 16u * stored_sections(mask & (bit - 1)) + (unsigned)(y & 15);
             int off = (int)(HEAD + layer * ENH_LAYER);
+#ifdef VOX_MOB
+            int32_t x = cx * 16, z = cz * 16, end = z + 16;
+            if (z < w->dz) z = w->dz & ~3;
+            if (end > w->dz + 8) end = w->dz + 8;
+            int pos = off + (int)((z & 15) * (ENH_STRIP / 4u));
+            ok = sys_lseek(fd, pos, SEEK_SET) == pos;
+            while (ok && z < end) {
+                unsigned n = end - z > 4 ? 2u : 1u;
+                ok = pull_strips(w, fd, x, y, z, n);
+                z += (int32_t)(4u * n);
+                vox_refresh();
+            }
+#else
             /* Read only the four-row strips that overlap the active window. */
             for (unsigned b = 0; b < 16 && ok; b += 4) {
                 int32_t z = cz * 16 + (int32_t)b;
@@ -319,18 +524,26 @@ void vs_detail_pull(struct vw *w, uint8_t *buf)
                     const uint8_t *p = buf + ENH_GROUP * j;
                     for (unsigned k = 0; k < 8; ++k)
                         vw_detail_store(w, cx * 16 + (int32_t)((j & 1) * 8 + k), y,
-                                        z + (int32_t)(j >> 1), p[2 + k] | (p[10] >> k & 1u) << 8);
+                                        z + (int32_t)(j >> 1), p[ENH_GROUP - 9u + k] | (p[ENH_GROUP - 1u] >> k & 1u) << 8);
                 }
                 vox_refresh();
             }
+#endif
         }
+#ifdef VOX_MOB
+        if (!ok || st.de_cursor == 32) pull_close();
+#else
         if (sys_close(fd)) ok = 0;
+#endif
         if (!ok) {
             vs_detail_drop(cx, cz);
             vw_detail_clear(w, cx, cz);
         }
         return;
     }
+#ifdef VOX_MOB
+    pull_close();
+#endif
 }
 #endif
 
@@ -343,8 +556,13 @@ __attribute__((noinline)) static int load(struct vw *w, int32_t cx, int32_t cz, 
     if (fd < 0) return 0;
 #ifdef VOX_DETAIL
     unsigned header = read_column(fd, buf), mask = header & 65535u;
+#ifdef VOX_MOB
+    unsigned enhanced = 0, bytes = LAYER;
+    int ok = header != 0 && !(header >> 16);
+#else
     unsigned enhanced = header >> 16, bytes = layer_size(enhanced);
     int ok = header != 0;
+#endif
 #else
     unsigned mask = 0, ok = sys_read(fd, buf, HEAD) == HEAD;
     unsigned bytes = LAYER;
@@ -384,10 +602,94 @@ __attribute__((noinline)) static int load(struct vw *w, int32_t cx, int32_t cz, 
     return ok;
 }
 
+#ifdef VOX_MOB
+/* Private cache only: from initial create until successful close the slot's
+ * exact identity is invisible. Startup always sweeps these names. */
+static void discard_stage(void)
+{
+    if (st.fd >= 0) sys_close(st.fd);
+    if (st.detail_fd >= 0) sys_close(st.detail_fd);
+    st.fd = st.detail_fd = -1;
+    sys_unlink(name(st.stage_i));
+    sys_unlink(detail_name(st.stage_i));
+    st.stage_live = 0;
+}
+
+void vs_flush(struct vw *w, uint8_t *buf)
+{
+    if ((!st.active || st.pending) && st.stage_live) discard_stage();
+    for (unsigned i = 0; i < SLOTS; ++i) {
+        if (st.key[i] != GONE) continue;
+        if (st.pull_slot == i) pull_close();
+        sys_unlink(name(i));
+        sys_unlink(detail_name(i));
+        st.key[i] = 0;
+    }
+    if (!st.active) return;
+    if (st.pending) {
+        pull_close();
+        st.pending = 0;
+        st.stage_i = (uint8_t)slot(st.cx, st.cz);
+        st.stage_live = 1;
+        st.fd = sys_open(name(st.stage_i), O_WRONLY | O_CREAT | O_TRUNC);
+        if (st.fd < 0) st.lost = 1;
+        st.detail_fd = !st.lost && st.de_plan
+            ? sys_open(detail_name(st.stage_i), O_WRONLY | O_CREAT | O_TRUNC) : -1;
+        st.detail_ok = st.detail_fd >= 0;
+    }
+    if (st.n >= LAYER || !st.left) {
+        if (st.n && st.fd < 0 && !st.lost) {
+            pull_close();
+            st.fd = sys_open(name(st.stage_i), O_WRONLY | O_APPEND);
+            if (st.fd < 0) st.lost = 1;
+        }
+        if (st.fd >= 0 && st.n && sys_write(st.fd, st.out, st.n) != st.n) st.lost = 1;
+        st.n = 0;
+    }
+    if (st.detail_ok && (st.detail_used >= LAYER || !st.left)) {
+        if (st.detail_used && st.detail_fd < 0) {
+            pull_close();
+            st.detail_fd = sys_open(detail_name(st.stage_i), O_WRONLY | O_APPEND);
+        }
+        if (st.detail_used && (st.detail_fd < 0 || sys_write(st.detail_fd, st.detail_buf, st.detail_used) != st.detail_used))
+            st.detail_ok = 0;
+        st.detail_used = 0;
+    }
+    if (st.left) return;
+    st.active = 0;
+    if (st.fd >= 0 && sys_close(st.fd)) st.lost = 1;
+    if (st.detail_fd >= 0 && sys_close(st.detail_fd)) st.detail_ok = 0;
+    st.fd = st.detail_fd = -1;
+    if (st.lost) { discard_stage(); return; }
+    st.stage_live = 0;
+    unsigned i = st.stage_i;
+    if (!st.detail_ok && st.de_plan) {
+        st.de_plan = 0;
+        sys_unlink(detail_name(i));
+    }
+    st.key[i] = key(st.cx, st.cz) | (KEPT + st.de_plan) |
+                (st.de_plan && st.de_stale ? BAD_DETAIL : 0);
+    st.de_used += st.de_plan;
+    if (st.moved) load(w, st.cx, st.cz, buf);
+    if (st.de_plan && !st.de_stale && w && st.cx >= (w->dx >> 4) &&
+        st.cx <= ((w->dx + 7) >> 4) && st.cz >= (w->dz >> 4) &&
+        st.cz <= ((w->dz + 7) >> 4)) vs_detail_recenter();
+}
+#else
 static int publish(void)
 {
     unsigned i = slot(st.cx, st.cz);
-    if (sys_rename(incoming, name(i))) return -1;
+#ifdef VOX_MOB
+    if (st.pull_slot == i) pull_close();
+#endif
+    if (sys_rename(INCOMING(i), name(i))) return -1;
+#ifdef VOX_MOB
+    if (!st.detail_ok || sys_rename(detail_tmp, detail_name(i))) {
+        if (charged(i)) sys_unlink(detail_name(i));
+        if (st.de_plan) sys_unlink(detail_tmp);
+        st.de_plan = 0;
+    }
+#endif
 #ifdef VOX_DETAIL
     st.de_used -= charged(i);
     st.key[i] = key(st.cx, st.cz) | (KEPT + st.de_plan) |
@@ -407,28 +709,68 @@ void vs_flush(struct vw *w, uint8_t *buf)
 #else
         if (!(st.key[i] & GONE)) continue;
 #endif
+#ifdef VOX_MOB
+        if (st.pull_slot == i) pull_close();
+#endif
         sys_unlink(name(i));
+#ifdef VOX_MOB
+        sys_unlink(detail_name(i));
+#endif
         st.key[i] = 0;
     }
     if (!st.active || st.pending) {
+#ifdef VOX_MOB
+        if (st.pending) pull_close();
+        if (st.fd >= 0) {
+            if (sys_close(st.fd)) st.lost = 1;
+            sys_unlink(INCOMING(st.stage_i));
+        }
+#else
         if (st.fd >= 0 && sys_close(st.fd)) st.lost = 1;
+#endif
         st.fd = -1;
+#ifdef VOX_MOB
+        if (st.detail_fd >= 0) { sys_close(st.detail_fd); sys_unlink(detail_tmp); }
+        st.detail_fd = -1;
+        st.detail_ok = 0;
+#endif
         st.pending = 0;
         if (st.active) {
-            st.fd = sys_open(incoming, O_WRONLY | O_CREAT | O_TRUNC);
+#ifdef VOX_MOB
+            st.stage_i = (uint8_t)slot(st.cx, st.cz);
+#endif
+            st.fd = sys_open(INCOMING(st.stage_i), O_WRONLY | O_CREAT | O_TRUNC);
             if (st.fd < 0) st.lost = 1;
+#ifdef VOX_MOB
+            if (!st.lost && st.de_plan)
+                st.detail_fd = sys_open(detail_tmp, O_WRONLY | O_CREAT | O_TRUNC);
+            st.detail_ok = st.detail_fd >= 0;
+#endif
         }
     }
     if (st.active && (st.n >= LAYER || !st.left)) {
         if (st.fd >= 0 && st.n && sys_write(st.fd, st.out, st.n) != st.n) st.lost = 1;
         st.n = 0;
     }
+#ifdef VOX_MOB
+    if (st.active && st.detail_ok && (st.detail_used >= LAYER || !st.left)) {
+        if (sys_write(st.detail_fd, st.detail_buf, st.detail_used) != st.detail_used) st.detail_ok = 0;
+        st.detail_used = 0;
+    }
+#endif
     if (st.active && !st.left) {
         st.active = 0;
         if (st.fd >= 0 && sys_close(st.fd)) st.lost = 1;
         st.fd = -1;
+#ifdef VOX_MOB
+        if (st.detail_fd >= 0 && sys_close(st.detail_fd)) st.detail_ok = 0;
+        st.detail_fd = -1;
+#endif
         if (!st.lost && publish()) st.lost = 1;
-        if (st.lost) sys_unlink(incoming);
+#ifdef VOX_MOB
+        if (st.lost && st.de_plan) sys_unlink(detail_tmp);
+#endif
+        if (st.lost) sys_unlink(INCOMING(st.stage_i));
         else {
             if (st.moved) load(w, st.cx, st.cz, buf);     /* window moved onto it meanwhile */
 #ifdef VOX_DETAIL
@@ -439,6 +781,8 @@ void vs_flush(struct vw *w, uint8_t *buf)
         }
     }
 }
+
+#endif
 
 /* The window's column bit of column cx, cz, if it overlaps. */
 static unsigned bit(const struct vw *w, int32_t cx, int32_t cz)
@@ -458,18 +802,26 @@ void vs_dirty(const struct vw *w, int32_t x, int32_t z)
  * anyway). Sections the window overlaps are added if the file lacks them. */
 __attribute__((noinline)) static int save(struct vw *w, int32_t cx, int32_t cz, uint8_t *buf, unsigned i)
 {
+#ifdef VOX_MOB
+    if (st.pull_slot == i) pull_close();
+#endif
     const char *from = name(i);
     int in = sys_open(from, O_RDONLY);
     if (in < 0) return 0;
     int out = -1, ok = sys_read(in, buf, HEAD) == HEAD;
 #ifdef VOX_DETAIL
+#ifdef VOX_MOB
+    unsigned enhanced = 0;
+    ok = ok && !buf[2];
+#else
     unsigned enhanced = ok ? buf[2] : 0;
     ok = ok && (!enhanced || enhanced == ENH_FORMAT);
+#endif
     buf[2] = 0;       /* a dirty column is rewritten as coarse, never stale detail */
 #endif
     unsigned mask = (unsigned)buf[0] | (unsigned)buf[1] << 8, now = mask;
     for (int32_t y = w->yb; y < w->yb + VW_H; y += 16 - (y & 15)) now |= 1u << (y >> 4);
-    if (ok) out = sys_open(rewrite, O_WRONLY | O_CREAT | O_TRUNC);
+    if (ok) out = sys_open(REWRITE(i), O_WRONLY | O_CREAT | O_TRUNC);
     buf[0] = (uint8_t)now;
     buf[1] = (uint8_t)(now >> 8);
     ok = out >= 0 && sys_write(out, buf, HEAD) == HEAD;
@@ -497,16 +849,28 @@ __attribute__((noinline)) static int save(struct vw *w, int32_t cx, int32_t cz, 
     }
     if (sys_close(in)) ok = 0;
     if (out >= 0 && sys_close(out)) ok = 0;
-    if (ok) ok = !sys_rename(rewrite, from);
+    if (ok) ok = !sys_rename(REWRITE(i), from);
 #ifdef VOX_DETAIL
     if (ok) drop_detail(i);
 #endif
-    if (!ok && out >= 0) sys_unlink(rewrite);
+    if (!ok && out >= 0) sys_unlink(REWRITE(i));
     return ok;
 }
 
 void vs_save(struct vw *w, uint8_t *buf)
 {
+#ifdef VOX_MOB
+    if (st.dirty) {
+        /* A private rewrite requires both spare fds. Reopen a suspended
+         * incoming stage only on its next nonempty write, never truncate. */
+        pull_close();
+        suspend_detail_writer();
+        if (st.fd >= 0) {
+            if (sys_close(st.fd)) st.lost = 1;
+            st.fd = -1;
+        }
+    }
+#endif
     for (unsigned b = 0; b < 9; ++b) {
         if (!(st.dirty >> b & 1)) continue;
         int32_t cx = (w->ox >> 4) + (int32_t)(b / 3), cz = (w->oz >> 4) + (int32_t)(b % 3);
@@ -520,7 +884,15 @@ void vs_save(struct vw *w, uint8_t *buf)
 
 int vs_load(struct vw *w, unsigned columns, uint8_t *buf, int32_t want_x, int32_t want_z)
 {
-    if (st.active) st.moved = 1;
+    if (st.active) {
+        st.moved = 1;
+#ifdef VOX_MOB
+        if (st.fd >= 0) {
+            pull_close();
+            suspend_detail_writer();
+        }
+#endif
+    }
     int known = 0;
     for (unsigned b = 0; b < 9; ++b) {
         int32_t cx = (w->ox >> 4) + (int32_t)(b / 3), cz = (w->oz >> 4) + (int32_t)(b % 3);

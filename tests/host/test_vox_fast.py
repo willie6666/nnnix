@@ -52,7 +52,9 @@ def main(root):
     events = [(int(t), action) for t, action in
               (row.split() for row in (walk / 'vox-lcd-trace').read_text().splitlines())]
     during = [(t, event) for t, event in events if 950 < t < 1900]
-    assert sum(event == 'read' for _, event in during) >= 12, during
+    reads_at = [t for t, event in during if event == 'read']
+    assert len(reads_at) >= 7, during
+    assert any(reads_at[0] < t < reads_at[-1] for t, event in during if event == 'lcd'), during
     # A full cached-column reload exceeds a gray phase. Its reads must be
     # interleaved with LCD output instead of freezing the previous phase.
     reads = longest = 0

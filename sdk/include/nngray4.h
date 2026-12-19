@@ -109,10 +109,20 @@ static inline void nngray4_page(uint8_t *out, const uint8_t *planes, unsigned pa
 
 static inline uint32_t nngray4_micros(void)
 {
+#ifdef VOX_MOB
+    uint32_t a, b, ticks;
+    do { a = sys_uptime(); ticks = NNGRAY4_REG(0xe000e018u); b = sys_uptime(); } while (a != b);
+    uint32_t reload = NNGRAY4_REG(0xe000e014u);
+    uint32_t elapsed = reload - ticks;
+    if (reload == 50191u)
+        return a * 1000u + ((elapsed * 83565u + ((elapsed * 3u) >> 4) + 128u) >> 22);
+    return a * 1000u + elapsed * 1000u / (reload + 1u);
+#else
     uint32_t a, b, ticks;
     do { a = sys_uptime(); ticks = NNGRAY4_REG(0xe000e018u); b = sys_uptime(); } while (a != b);
     uint32_t period = NNGRAY4_REG(0xe000e014u) + 1u;
     return a * 1000u + (period - 1u - ticks) * 1000u / period;
+#endif
 }
 
 static inline uint32_t nngray4_until(uint32_t deadline)

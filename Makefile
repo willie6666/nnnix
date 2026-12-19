@@ -271,7 +271,8 @@ $(VOX_EXPERIMENTS:%=build/experimental/%.nxe): build/experimental/%.nxe: build/e
 .SECONDARY: $(VOX_EXPERIMENTS:%=build/experimental/%.elf)
 $(VOX_DETAIL_OBJS): build/prog/detail_%.o: bin/%.c
 $(VOX_MOB_OBJS): build/prog/mob_%.o: bin/%.c
-$(VOX_MOB_OBJS): PROG_CFLAGS += -DVOX_MOB
+# Thumb literal pools keep the faster renderer in the original XIP span.
+$(VOX_MOB_OBJS): PROG_CFLAGS += -DVOX_MOB -mllvm -arm-promote-constant -mllvm -arm-promote-constant-max-size=128
 build/prog/mob_vox_proto.o: PROG_CFLAGS += -fno-jump-tables
 $(VOX_DETAIL_OBJS) $(VOX_MOB_OBJS): Makefile build/.prog-config
 	@mkdir -p $(dir $@)
@@ -710,6 +711,7 @@ host-test: $(HOST_TESTS) build/bin/wget.elf $(MOVED:%=build/bin/%.nxe) $(GAMES:%
 	@echo "== tests/host/test_mkvoxmob.py"; $(PYTHON) tests/host/test_mkvoxmob.py
 	@echo "== tests/host/test_vox_mobs_sim.py"; $(PYTHON) tests/host/test_vox_mobs_sim.py
 	@echo "== tests/host/test_vox_mob_transport.py"; $(PYTHON) tests/host/test_vox_mob_transport.py
+	@echo "== tests/host/test_vox_fast.py"; $(PYTHON) tests/host/test_vox_fast.py
 	@echo "== tests/host/test_games.py"; CLANG="$(CLANG)" $(PYTHON) tests/host/test_games.py
 	@echo "== tests/host/test_video_browser.py"; $(PYTHON) tests/host/test_video_browser.py
 	@echo "== tests/host/test_nsh.py"; $(PYTHON) tests/host/test_nsh.py

@@ -331,6 +331,10 @@ static struct {
     int32_t s, fx, fz, hy[8], dy[8], inv_row[8];
 } pg;
 
+#ifdef VOX_MOB
+uint8_t vr_sample;
+#endif
+
 void vr_start(uint8_t lo[64], uint8_t hi[64], int page, const struct vw *w, const int32_t eye[3], unsigned yaw,
               int32_t pitch)
 {
@@ -347,6 +351,9 @@ void vr_start(uint8_t lo[64], uint8_t hi[64], int page, const struct vw *w, cons
     pg.hi = hi;
     for (int y = 0; y < 8; ++y) {
         int32_t v = (63 - (page * 8 + y) * 2) * 32;
+#ifdef VOX_MOB
+        if (vr_sample) { if (y & 1) continue; v -= 32; }
+#endif
         pg.hy[y] = c - (v * s >> 12);
         pg.dy[y] = s + (v * c >> 12);
         pg.inv_row[y] = vw_inv(pg.dy[y]);               /* a division per pixel is slow */
@@ -360,7 +367,14 @@ void vr_column(int x)
     int32_t u = (4 * x - 126) * 32, fx = pg.fx, fz = pg.fz;   /* the middle of screen columns 2x and 2x + 1 */
     unsigned l = 0, m = 0;
     r.tmax = TMAX;
+#ifdef VOX_MOB
+    unsigned y_step = vr_sample ? 2u : 1u;
+    if (vr_sample == 2) u += 64;
+    /* World/collision casts use their own rays. Here one ray shades a pair. */
+    for (unsigned y = 0; y < 8; y += y_step) {
+#else
     for (int y = 0; y < 8; ++y) {
+#endif
         if (pg.s) {                                     /* pitched: every pixel */
             r.d[0] = (fx * pg.hy[y] >> 12) - (u * fz >> 12);
             r.d[2] = (fz * pg.hy[y] >> 12) + (u * fx >> 12);
@@ -375,11 +389,16 @@ void vr_column(int x)
         r.d[1] = pg.dy[y];
         r.inv[1] = pg.inv_row[y];
 #ifdef VOX_DETAIL
-        unsigned checker = (x ^ y) & 1u;
+#ifdef VOX_MOB
+        unsigned gx = (unsigned)x >> (vr_sample == 2);
+        unsigned checker = (gx ^ (y >> (y_step == 2))) & 1u;
+#else
+        unsigned gx = (unsigned)x, checker = (x ^ y) & 1u;
+#endif
         /* Spatial stipple, independent of the LCD's grayscale phases.
          * In each 2x2 ray group, keep one ray on clear glass and two on
          * tinted glass. The other rays continue to the background. */
-        unsigned glass_mask = VW_RENDER_CUTOUT | 4u | (checker ? 3u : (unsigned)x & 1u);
+        unsigned glass_mask = VW_RENDER_CUTOUT | 4u | (checker ? 3u : gx & 1u);
 #ifdef VOX_MOB
         int terrain = vw_cast_render(pg.w, pg.eye, &r, &h, glass_mask);
         unsigned mob = vw_mob_active ? vw_mob_cast(&r, terrain ? h.t : r.tmax) & 3u : 0;
@@ -396,11 +415,21 @@ void vr_column(int x)
 #ifdef VOX_MOB
             mob ? mob :
 #endif
-            (shade(pg.w, pg.eye, &r, &h) + ((x ^ y) & 1)) >> 1;
+            (shade(pg.w, pg.eye, &r, &h) +
+#ifdef VOX_DETAIL
+             checker
+#else
+             ((x ^ y) & 1)
+#endif
+             ) >> 1;
         if (v > 3) v = 3;                               /* tone 7: a black texel on a z side, or past 6 by fog */
         l |= (v & 1u) << y;
         m |= (v >> 1) << y;
     }
+#ifdef VOX_MOB
+    if (vr_sample) { l |= l << 1; m |= m << 1; }
+    if (vr_sample == 2) { pg.lo[x + 1] = (uint8_t)l; pg.hi[x + 1] = (uint8_t)m; }
+#endif
     pg.lo[x] = (uint8_t)l;
     pg.hi[x] = (uint8_t)m;
 }
@@ -409,5 +438,9 @@ void vr_page(uint8_t lo[64], uint8_t hi[64], int page, const struct vw *w, const
              int32_t pitch)
 {
     vr_start(lo, hi, page, w, eye, yaw, pitch);
+#ifdef VOX_MOB
+    for (int x = 0; x < 64; x += vr_sample == 2 ? 2 : 1) vr_column(x);
+#else
     for (int x = 0; x < 64; ++x) vr_column(x);
+#endif
 }

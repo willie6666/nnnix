@@ -758,6 +758,8 @@ __attribute__((noinline)) static void tick(unsigned held)
 
 #ifdef VOX_MOB
 _Static_assert(VP_MOB_MAX == VW_MOB_MAX, "mob slot count");
+static uint32_t play_ms, draw_ms, scene_since;
+static uint8_t full_quality, camera_moved;
 static uint8_t mob_target;                          /* slot + 1, 0 is none */
 static uint8_t mob_type[VP_MOB_MAX];
 /* VMB1 is little-endian, as is the Cortex-M0/host target. Only the 11
@@ -1541,6 +1543,9 @@ static int receive(uint32_t ms)
 static void look(unsigned *pressed, unsigned *held)
 {
     int k = game_knob(), dx = game_mouse_dx(), dy = game_mouse_dy();
+#ifdef VOX_MOB
+    camera_moved = dx || dy;
+#endif
     unsigned b = game_mouse_buttons(), down = b & ~(unsigned)me.buttons;
     if (b) *held &= ~(unsigned)GAME_A;
 #ifdef VOX_MOB
@@ -1552,7 +1557,12 @@ static void look(unsigned *pressed, unsigned *held)
     me.yaw = (uint16_t)(me.yaw + dx * 96);
     me.pitch -= dy * 64;
     if (k >= 0 && (me.knob < 0 || k - me.knob > 48 || me.knob - k > 48)) {
-        if (me.knob >= 0) me.pitch = (k - 2048) * 8;
+        if (me.knob >= 0) {
+            me.pitch = (k - 2048) * 8;
+#ifdef VOX_MOB
+            camera_moved = 1;
+#endif
+        }
         me.knob = (int16_t)k;
     }
     if (b & NN_MOUSE_LEFT) *held |= DIG;
@@ -1572,6 +1582,7 @@ static void play(void)
 #ifdef VOX_DETAIL
 #ifdef VOX_MOB
     uint32_t last = sys_uptime(), shown = last, idle = 0;
+    unsigned tap = 0;
 #else
     uint32_t start = sys_uptime(), last = start, shown = last, idle = 0, beat = 0;
 #endif
@@ -1602,7 +1613,11 @@ static void play(void)
 #ifndef VOX_MOB
         uint32_t t1 = sys_uptime();
 #endif
-        int got = receive(me.ground ? 150 : 400);      /* a frame takes about 200 ms; joining, more for the columns */
+#ifdef VOX_MOB
+        int got = receive(waiting || !me.ground ? 400 : 24);
+#else
+        int got = receive(me.ground ? 150 : 400);
+#endif      /* a frame takes about 200 ms; joining, more for the columns */
 #ifndef VOX_MOB
         me.net_ms += sys_uptime() - t1;
 #endif
@@ -1646,6 +1661,12 @@ static void play(void)
 #endif
         }
 #endif
+#ifdef VOX_MOB
+        const unsigned move_keys = GAME_UP | GAME_DOWN | GAME_LEFT | GAME_RIGHT | SIDE_L | SIDE_R;
+        tap = ui.page || !ui.hp ? 0 : tap | (pressed & move_keys);
+        unsigned motion = tap | (held & (move_keys | GAME_A));
+        if ((pressed & GAME_QUIETER) && !ui.page) full_quality ^= 1;
+#endif
         if (!ui.page && ui.hp) look(&pressed, &held);
         else { pressed = held = 0; game_mouse_dx(); game_mouse_dy(); }
         uint32_t now = sys_uptime();
@@ -1653,7 +1674,14 @@ static void play(void)
         for (; now - last >= 50; last += 50) {
             int32_t was[4] = { me.pos[0], me.pos[1], me.pos[2], me.yaw + me.pitch * 7 };
             if (!ui.hp) continue;
+#ifdef VOX_MOB
+            /* A complete down/up pair can arrive between frames. Use its
+             * edge for one tick, not for every catch-up tick. */
+            tick(held | tap);
+            tap = 0;
+#else
             tick(held);
+#endif
             if (!me.placed) continue;
             if (me.ground) follow(0);
             if (was[0] != me.pos[0] || was[1] != me.pos[1] || was[2] != me.pos[2] || was[3] != me.yaw + me.pitch * 7 ||
@@ -1685,6 +1713,11 @@ static void play(void)
          * death screen takes them all; playing, the top line and the belt,
          * and pages 5-6 while a chat line is new. */
         unsigned text = ui.page || !ui.hp ? 0xffu : (int32_t)(ui.notice - now) > 0 ? 0xe1u : 0x81u;
+#ifdef VOX_MOB
+        vr_sample = full_quality ? 0 : (motion || camera_moved ? 2 : 1);
+        if (text != 0xff && !scene_since) scene_since = now;
+        uint32_t draw_begin = now;
+#endif
         gray.title = 0;
         gray.ui = (uint8_t)text;
         gray.pages &= (uint8_t)~text;
@@ -1694,10 +1727,17 @@ static void play(void)
              * not from inside the renderer, so the LCD's system call does
              * not sit on the renderer's stack frame. */
             vr_start(view[i - 1][0], view[i - 1][1], i, &world, eye, me.yaw, me.pitch);
+#ifdef VOX_MOB
+            for (int x = 0; x < 64; x += vr_sample == 2 ? 2 : 1) { vr_column(x); pump(); }
+            game_poll();  /* retain quick press/release edges during a frame */
+#else
             for (int x = 0; x < 64; ++x) { vr_column(x); pump(); }
+#endif
             gray.pages |= (uint8_t)(1u << i);
         }
-#ifndef VOX_MOB
+#ifdef VOX_MOB
+        if (text != 0xff) draw_ms += sys_uptime() - draw_begin;
+#else
         me.draw_ms += sys_uptime() - t0;
 #endif
 #ifdef VOX_DETAIL
@@ -1728,6 +1768,9 @@ static void play(void)
 #endif
         }
     }
+#ifdef VOX_MOB
+    if (scene_since) play_ms = sys_uptime() - scene_since;
+#endif
     vs_save(&world, rx);                                /* the files as the window has them */
 }
 
@@ -2084,8 +2127,9 @@ static int finish_session(char *host, const char *name, const struct nn_sockaddr
     int fd = sys_open("/home/vox.log", O_WRONLY | O_CREAT | O_APPEND);
 #ifdef VOX_MOB
     (void)began;
-    int len = nn_snprintf(line, sizeof rx, "vox: %s; %u/49 chunks; %u frames\n",
-                          me.end ? me.end : "ended", (unsigned)me.count, (unsigned)me.frames);
+    int len = nn_snprintf(line, sizeof rx, "vox: %s; %u/49 chunks; %u frames; draw %u/%u ms\n",
+                          me.end ? me.end : "ended", (unsigned)me.count, (unsigned)me.frames,
+                          (unsigned)draw_ms, (unsigned)play_ms);
     printf("%s", line);
     if (fd >= 0) sys_write(fd, line, (size_t)len);
 #else
@@ -2112,6 +2156,13 @@ static int finish_session(char *host, const char *name, const struct nn_sockaddr
 int cmd_vox(int argc, char **argv)
 {
     char *word[3] = { 0, "25565", "nnnix" }, host[17], name[VP_NAME_MAX + 1];
+#ifdef VOX_MOB
+#ifdef NNNIX_HOST
+    full_quality = 1;
+    if (argc > 1 && !strcmp(argv[1], "-f")) { full_quality = 0; --argc; ++argv; }
+#endif
+    if (argc > 1 && !strcmp(argv[1], "-q")) { full_quality = 1; --argc; ++argv; }
+#endif
 #ifndef VOX_MOB
     int automatic = argc > 2 && !strcmp(argv[1], "-a");
     if (automatic) {
@@ -2137,7 +2188,7 @@ int cmd_vox(int argc, char **argv)
     name_ok &= word[2][0] != 0;
     if (!edit && (!ip_ok || !addr.port || !name_ok || n > 3)) {
 #ifdef VOX_MOB
-        printf("voxmob [IP [PORT [NAME]]]\n");
+        printf("voxmob [-q] [IP [PORT [NAME]]]\n");
 #elif defined(VOX_DETAIL)
         printf("voxdetail [-a SEC] [IP [PORT [NAME]]]\n");
 #else

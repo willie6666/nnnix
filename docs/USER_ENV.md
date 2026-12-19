@@ -934,6 +934,12 @@ all 49 chunks in the initial 7×7 view arrive. A stalled or missing chunk
 fails the load instead of revealing an incomplete view. The persistent
 Minecraft world remains on the server and is streamed as the player moves.
 
+The mob build uses two LCD rows per ray by default (four LCD columns during
+motion). This does not change the exact aim, collisions, entities or packet
+handling. F3 switches back to the original 2×1 sampling; switch again for
+the faster mode. For a launch command, use -q before the server address to
+start in the original quality.
+
 `vox` joins a Minecraft Java Edition 1.8.x server (protocol 47) and shows
 the world in 3D on the LCD. The server must be in offline mode with
 compression off; `tools/mcserver.sh` runs such a server on a computer

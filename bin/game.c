@@ -125,6 +125,7 @@ static unsigned key_action(unsigned code)
     case NN_KEY_UP: case NN_KEY_A + 'w' - 'a': return GAME_UP;
     case NN_KEY_DOWN: case NN_KEY_A + 's' - 'a': return GAME_DOWN;
 #ifdef VOX_INPUT
+    case 0x3c: return GAME_QUIETER; /* USB HID F3: Vox quality */
     case NN_KEY_LEFT: return GAME_LEFT;
     case NN_KEY_RIGHT: return GAME_RIGHT;
     case NN_KEY_A: return GAME_SLOWER;              /* vox: A and D step aside, as [ and ] */

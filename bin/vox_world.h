@@ -32,9 +32,15 @@ enum { VW_AIR, VW_DARK, VW_LIGHT, VW_LIQUID };
 
 struct vw {
     int32_t ox, oz, yb;                  /* the window's lowest x, z (multiples of 8) and y */
+#ifdef VOX_DETAIL
+    int32_t dx, dy, dz;                  /* hot bounds, stay in immediate load range */
+#ifdef VOX_MOB
+    uint16_t coarse_nonempty;           /* bit of packed coarse layer, conservative */
+    uint8_t detail_shape_rows[8];        /* Y row -> bits of Z that may hold an air-class shape */
+#endif
+#endif
     uint8_t cell[VW_W * VW_W * VW_H / 4];
 #ifdef VOX_DETAIL
-    int32_t dx, dy, dz;
     uint8_t detail_high[64];             /* one high bit per near cell */
     uint8_t detail[512];                 /* rolling 8³ detail codes, zero = coarse fallback */
 #endif
@@ -122,6 +128,12 @@ int vw_cast_render(const struct vw *w, const int32_t eye[3], const struct vw_ray
 #endif
 
 #ifdef VOX_MOB
+/* Same hit as vw_cast_render; returns 0 for a miss, 1 + material code for a hit. */
+int vw_cast_shaded(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h, unsigned glass_mask);
+struct vw_render_ray { struct vw_ray ray; uint32_t crossings[3]; };
+uint32_t vw_ray_first(const int32_t eye[3], const struct vw_ray *r, int a);
+#define VW_RENDER_PRECAST 64u
+#define VW_RENDER_SKIP_ORIGIN 32u  /* the eye cell is known not to contain a shape */
 #define VW_MOB_MAX 4u
 extern unsigned vw_mob_active;
 /* Size is Q8, body coordinates Q5. Front-most hit is (slot+1)<<2 | shade. */

@@ -41,9 +41,10 @@ def main(readelf, elf, nxe):
 
     paths = {'stair ray': STAIR_RAY}
     if Path(nxe).stem == 'voxmob':
+        paths['stair ray'] = (*STAIR_RAY[:5], 'vw_cast_shaded', *STAIR_RAY[6:])
         # The same stair can be selected from use(), whose own stack
         # and vw_cast wrapper differ from the rendering path.
-        paths['attack obstruction ray'] = (*STAIR_RAY[:4], 'use', 'vw_cast', *STAIR_RAY[5:])
+        paths['attack obstruction ray'] = (*STAIR_RAY[:4], 'use', 'vw_cast', 'vw_cast_shaded', *STAIR_RAY[6:])
         paths['attack mob ray'] = (*STAIR_RAY[:4], 'use', 'vw_mob_cast', 'cast_box', 'plane_t')
         paths['attack pose encoding'] = (*STAIR_RAY[:4], 'use', 'send_move', 'put_real', 'put_be', 'put')
         paths['attack send (user frames)'] = (*STAIR_RAY[:4], 'use', 'send_move', 'send')

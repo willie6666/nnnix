@@ -179,7 +179,11 @@ static const uint8_t *atlas_tile(unsigned code)
 #endif
 
 /* The tone of a face where the ray hits it, 0 (white) to 6 (black). */
-static unsigned shade(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, const struct vw_hit *h)
+static unsigned shade(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, const struct vw_hit *h
+#ifdef VOX_MOB
+                      , unsigned detail
+#endif
+                      )
 {
     unsigned a = h->axis;
     int32_t t = h->t, lv = level[h->cls - 1][a], fr[2];
@@ -205,7 +209,10 @@ static unsigned shade(const struct vw *w, const int32_t eye[3], const struct vw_
             unsigned row = (unsigned)(a == 2 ? fr[1] : fr[0]) >> 9, col = (unsigned)(a == 2 ? fr[0] : fr[1]) >> 9, k;
             if (a != 1) row = 7 - row;
 #ifdef VOX_DETAIL
-            unsigned tone, detail = vw_detail_at(w, h->b[0], h->b[1], h->b[2]);
+            unsigned tone;
+#ifndef VOX_MOB
+            unsigned detail = vw_detail_at(w, h->b[0], h->b[1], h->b[2]);
+#endif
             unsigned n = detail - VD_EXTRA_STATE;
             if (a == 1 && n < 16) {                 /* inverse of the diode geometry rotation */
                 if (n & 1) { unsigned r0 = row; row = 7 - col; col = r0; }
@@ -262,10 +269,18 @@ static const uint16_t vr_detail_recip[97] = {
     4681, 4599, 4520, 4443, 4369, 4297, 4228, 4161, 4096,
 };
 
+#ifdef VOX_MOB
+/* The rare values outside the reciprocal table use exact division. */
+static int32_t inv_edge(uint32_t a) { return a < 5 ? 1 << 22 : (int32_t)((1u << 24) / a); }
+#endif
 int32_t vr_inv(int32_t d)
 {
     uint32_t a = d < 0 ? 0u - (uint32_t)d : (uint32_t)d;
+#ifdef VOX_MOB
+    if (a - 16u >= 8176u) return inv_edge(a);
+#else
     if (a < 16 || a >= 8192) return vw_inv(d);
+#endif
     /* Normalize with one shift, then undo it with the matching scale.
      * The final >> 1 also keeps the former +1 rounding at scale zero. */
     unsigned shift = a < 128 ? 6 : a < 1024 ? 3 : 0;
@@ -277,6 +292,19 @@ int32_t vr_inv(int32_t d)
     v -= ((v - vr_detail_recip[k + 1]) * f + 128) >> 8;
     return (int32_t)((v + (shift == 0)) << shift >> 1);
 }
+#ifdef VOX_MOB
+int32_t vw_inv(int32_t d)
+{
+    uint32_t a = d < 0 ? 0u - (uint32_t)d : (uint32_t)d;
+    int32_t q = vr_inv(d);
+    if (a < 16 || a >= 8192) return q;
+    const int32_t n = 1 << 24;
+    /* One Newton step, followed by the exact floor correction. For all
+     * table indices the error before flooring is <1 and the product fits i32. */
+    q += ((n - (int32_t)a * q) * q) >> 24;
+    return q + ((q + 1) * (int32_t)a <= n);
+}
+#endif
 #else
 /* 2^20 / k for k = 32..256 (tools: round(2**20 / k)). */
 static const uint16_t recip[225] = {
@@ -328,12 +356,13 @@ static struct {
     const struct vw *w;
     const int32_t *eye;
     uint8_t *lo, *hi;
-    int32_t s, fx, fz;
+    int32_t fx, fz;
 #ifdef VOX_MOB
+    uint8_t s, skip_eye;
     int32_t dy[8], inv_row[8];
     int16_t row_x[8], row_z[8]; /* projected Q12, bounded by +/-6112 */
 #else
-    int32_t hy[8], dy[8], inv_row[8];
+    int32_t s, hy[8], dy[8], inv_row[8];
 #endif
 } pg;
 
@@ -352,11 +381,14 @@ void vr_start(uint8_t lo[64], uint8_t hi[64], int page, const struct vw *w, cons
     vr_forward(yaw, &pg.fx, &pg.fz);
 #ifdef VOX_MOB
     int32_t fx = pg.fx, fz = pg.fz;
-    /* The flat fast path historically uses unit horizontal depth whenever
-     * the pitch sine is zero, irrespective of its cosine. */
-    int32_t base = s ? c : 4096;
 #endif
+#ifdef VOX_MOB
+    pg.s = s != 0;
+    pg.skip_eye = vw_is_shape(vw_detail_at(w, eye[0] >> 12, eye[1] >> 12, eye[2] >> 12))
+                    ? 0 : VW_RENDER_SKIP_ORIGIN;
+#else
     pg.s = s;
+#endif
     pg.w = w;
     pg.eye = eye;
     pg.lo = lo;
@@ -367,9 +399,11 @@ void vr_start(uint8_t lo[64], uint8_t hi[64], int page, const struct vw *w, cons
         if (vr_sample) { if (y & 1) continue; v -= 32; }
 #endif
 #ifdef VOX_MOB
-        int32_t hy = base - (v * s >> 12);
-        pg.row_x[y] = (int16_t)(fx * hy >> 12);
-        pg.row_z[y] = (int16_t)(fz * hy >> 12);
+        if (s) {
+            int32_t hy = c - (v * s >> 12);
+            pg.row_x[y] = (int16_t)(fx * hy >> 12);
+            pg.row_z[y] = (int16_t)(fz * hy >> 12);
+        }
 #else
         pg.hy[y] = c - (v * s >> 12);
 #endif
@@ -380,13 +414,26 @@ void vr_start(uint8_t lo[64], uint8_t hi[64], int page, const struct vw *w, cons
 
 void vr_column(int x)
 {
+#ifdef VOX_MOB
+    struct vw_render_ray prepared;
+#define r prepared.ray
+#define CROSS(a) prepared.crossings[a] = vw_ray_first(pg.eye, &r, a)
+#else
     struct vw_ray r;
+#endif
     struct vw_hit h;
     int32_t u = (4 * x - 126) * 32, fx = pg.fx, fz = pg.fz;   /* the middle of screen columns 2x and 2x + 1 */
     unsigned l = 0, m = 0;
     r.tmax = TMAX;
 #ifdef VOX_MOB
     unsigned y_step = vr_sample ? 2u : 1u;
+    if (!pg.s) {
+        r.d[0] = fx - (u * fz >> 12);
+        r.d[2] = fz + (u * fx >> 12);
+        r.inv[0] = vw_inv(r.d[0]);
+        r.inv[2] = vw_inv(r.d[2]);
+        CROSS(0); CROSS(2);
+    }
     /* World/collision casts use their own rays. Here one ray shades a pair. */
     for (unsigned y = 0; y < 8; y += y_step) {
 #else
@@ -395,16 +442,12 @@ void vr_column(int x)
 #ifdef VOX_MOB
         /* Horizontal offsets depend on the column; vr_start prepared the
          * forward contribution once per row, not once per ray. */
-        if (pg.s || !y) {
+        if (pg.s) {
             r.d[0] = pg.row_x[y] - (u * fz >> 12);
             r.d[2] = pg.row_z[y] + (u * fx >> 12);
-            if (pg.s) {
-                r.inv[0] = vr_inv(r.d[0]);
-                r.inv[2] = vr_inv(r.d[2]);
-            } else {
-                r.inv[0] = vw_inv(r.d[0]);
-                r.inv[2] = vw_inv(r.d[2]);
-            }
+            r.inv[0] = vr_inv(r.d[0]);
+            r.inv[2] = vr_inv(r.d[2]);
+            CROSS(0); CROSS(2);
         }
 #else
         if (pg.s) {                                     /* pitched: every pixel */
@@ -433,7 +476,9 @@ void vr_column(int x)
          * tinted glass. The other rays continue to the background. */
         unsigned glass_mask = VW_RENDER_CUTOUT | 4u | (checker ? 3u : gx & 1u);
 #ifdef VOX_MOB
-        int terrain = vw_cast_render(pg.w, pg.eye, &r, &h, glass_mask);
+        CROSS(1);
+        int terrain = vw_cast_shaded(pg.w, pg.eye, &r, &h, glass_mask | pg.skip_eye | VW_RENDER_PRECAST);
+#undef CROSS
         unsigned mob = vw_mob_active ? vw_mob_cast(&r, terrain ? h.t : r.tmax) & 3u : 0;
         if (!terrain && !mob) continue;
 #else
@@ -448,7 +493,11 @@ void vr_column(int x)
 #ifdef VOX_MOB
             mob ? mob :
 #endif
-            (shade(pg.w, pg.eye, &r, &h) +
+            (shade(pg.w, pg.eye, &r, &h
+#ifdef VOX_MOB
+                   , (unsigned)terrain - 1
+#endif
+                   ) +
 #ifdef VOX_DETAIL
              checker
 #else
@@ -466,6 +515,9 @@ void vr_column(int x)
     pg.hi[x] = (uint8_t)m;
 }
 
+#ifdef VOX_MOB
+#undef r
+#endif
 void vr_page(uint8_t lo[64], uint8_t hi[64], int page, const struct vw *w, const int32_t eye[3], unsigned yaw,
              int32_t pitch)
 {

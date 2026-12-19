@@ -27,15 +27,17 @@ static uint8_t setup_pending;
 static uint8_t mode_cache;           /* last successful NN_LCD_*; 0xff after an error */
 uint32_t lcd_timeouts(void) { return timeouts; }
 
-static int send9(uint32_t v)
+static int send(uint32_t v, unsigned bits)
 {
     SPI_TX0(SPI3_BASE) = v;
-    SPI_CNTRL(SPI3_BASE) = BIT(2) | (9u << 3) | 1u;
+    SPI_CNTRL(SPI3_BASE) = BIT(2) | (bits << 3) | 1u;
     uint32_t n = 0;
     while (SPI_CNTRL(SPI3_BASE) & 1u)
         if (++n == 10000u) { ++timeouts; mode_cache = 0xff; cs(0); return -1; }
     return 0;
 }
+
+static inline int send9(uint32_t v) { return send(v, 9); }
 
 static int address(uint8_t page, uint8_t column)
 {
@@ -124,7 +126,19 @@ int lcd_bytes(uint32_t off, const uint8_t *p, uint32_t n)
         /* x..x+run-1 are controller columns 129-x down to 130-x-run: write
          * upwards from the lowest, so the bytes go out in reverse. */
         if (address((uint8_t)(off / 128u), (uint8_t)(130u - x - run))) return -1;
-        for (uint32_t i = run; i--;) if (lcd_run_byte(p[i])) return -1;
+        uint32_t i = run;
+        if (SPI_DIVIDER(SPI3_BASE) == 1u) {
+            /* The panel counts nine clocks per word while CS stays low.
+             * This does not change the bits or their direction, only the
+             * SPI controller's number of GO operations. */
+            while (i >= 3u) {
+                uint32_t triple = 0x04020100u | (uint32_t)p[i - 1u] << 18 |
+                                  (uint32_t)p[i - 2u] << 9 | p[i - 3u];
+                if (send(triple, 27)) return -1;
+                i -= 3u;
+            }
+        }
+        while (i--) if (send9(0x100u | p[i])) return -1;
         off += run;
         p += run;
         n -= run;

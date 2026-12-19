@@ -157,7 +157,7 @@ static const char *host_path(const char *p, char *buf, size_t size)
         snprintf(buf, size, "%s%s", root, p);
         return buf;
     }
-    if (!strncmp(p, "/.nnvoxc", sizeof "/.nnvoxc" - 1) ||
+    if (!strcmp(p, "/.nnvoxa") || !strncmp(p, "/.nnvoxc", sizeof "/.nnvoxc" - 1) ||
         !strncmp(p, "/.nnvoxd", sizeof "/.nnvoxd" - 1)) {
         snprintf(buf, size, "%s%s", dir, p);
         return buf;
@@ -402,7 +402,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         files[slot] = fopen(hp, mode);
 #ifdef VOX_MOB
         column_file[slot] = !strncmp((const char *)a, "/home/.vox-detail/", sizeof "/home/.vox-detail/" - 1) ||
-            !strncmp((const char *)a, "/.nnvoxc", sizeof "/.nnvoxc" - 1);
+            !strncmp((const char *)a, "/.nnvoxc", sizeof "/.nnvoxc" - 1) || !strcmp((const char *)a, "/.nnvoxa");
 #endif
 #ifdef VOX_DETAIL
         if (files[slot] && !strcmp((const char *)a, "/usr/share/vox/models.vxm")) {

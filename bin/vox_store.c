@@ -37,7 +37,7 @@ _Static_assert(VD_DETAIL_END <= 512, "detail code exceeds its on-flash width");
 #define COLUMN_CHARGE(n) ((n) + ((n) + 1u) / 4u)
 /* 49 full coarse columns need roughly 980 KiB with 4 KiB blocks.
  * This leaves room for staging and metadata, but isn't a reservation. */
-#define DETAIL_RESERVE (1152u * 1024u)
+#define DETAIL_RESERVE (1120u * 1024u)
 #define DETAIL_LIMIT 120u                  /* additional 4 KiB blocks: <= 480 KiB */
 #else
 #define DIR "/home/.vox-v2"
@@ -53,6 +53,9 @@ _Static_assert(VD_DETAIL_END <= 512, "detail code exceeds its on-flash width");
 #define SECTION 1024
 #ifdef VOX_MOB
 #define COARSE_PREFIX "/.nnvoxc"
+#define ARENA_MAX 128u
+#define ARENA_RECORD (HEAD + SECTION)
+static const char arena[] = "/.nnvoxa";
 static const char rewrite[] = COARSE_PREFIX "-q";
 #define REWRITE(i) rewrite
 #else
@@ -102,6 +105,7 @@ static struct {
 #ifdef VOX_MOB
     int detail_fd;
     uint8_t detail_buf[LAYER + 72u], detail_used, detail_ok, stage_i, stage_live;
+    uint8_t arena_pos[SLOTS], arena_count, arena_disabled, arena_stage;
 #endif
 #else
     uint8_t out[LAYER + 16];
@@ -109,8 +113,18 @@ static struct {
 } st;
 
 #ifdef VOX_MOB
-static void suspend_detail_writer(void)
+static int arena_seek(int fd, unsigned rec)
 {
+    int off = (int)((rec - 1u) * ARENA_RECORD);
+    return sys_lseek(fd, off, SEEK_SET) == off;
+}
+
+static void arena_pause(void)
+{
+    if (st.fd >= 0) {
+        if (sys_close(st.fd)) st.lost = 1;
+        st.fd = -1;
+    }
     if (st.detail_fd >= 0) {
         if (sys_close(st.detail_fd)) st.detail_ok = 0;
         st.detail_fd = -1;
@@ -204,6 +218,8 @@ void vs_init(void)
 #endif
 #ifdef VOX_MOB
     sys_mkdir(DETAIL_DIR);
+    int removed = sys_unlink(arena);
+    if (removed && removed != SYS_ENOENT) st.arena_disabled = 1;
     sys_unlink(REWRITE(0));
 #else
     sys_mkdir(DIR);
@@ -432,7 +448,6 @@ void vs_detail_pull(struct vw *w, uint8_t *buf)
 {
 #ifdef VOX_MOB
     if (!st.de_used) { pull_close(); return; }
-    /* Both spare filesystem descriptors can be owned by incoming writes. */
     if (st.fd >= 0 && st.detail_fd >= 0) return;
 #else
     if (!st.de_used) return;
@@ -548,21 +563,46 @@ void vs_detail_pull(struct vw *w, uint8_t *buf)
 #endif
 
 /* What the window has of column cx, cz, from its file. */
-__attribute__((noinline)) static int load(struct vw *w, int32_t cx, int32_t cz, uint8_t *buf)
+__attribute__((noinline)) static int load(struct vw *w, int32_t cx, int32_t cz, uint8_t *buf
+#ifdef VOX_MOB
+                                           , int *shared
+#endif
+                                           )
 {
     int i = cached_slot(cx, cz);
     if (i < 0) return 0;
+#ifdef VOX_MOB
+    unsigned rec = st.arena_pos[i], first = HEAD;
+    int fd;
+    if (rec && shared) {
+        if (*shared == -2) {
+            int a = sys_open(arena, O_RDONLY);
+            if (a >= 0 && sys_lseek(a, 0, SEEK_END) < (int)(st.arena_count * ARENA_RECORD)) {
+                sys_close(a);
+                a = -1;
+            }
+            *shared = a >= 0 ? a : -1;
+        }
+        fd = *shared;
+    } else fd = sys_open(rec ? arena : name((unsigned)i), O_RDONLY);
+    if (fd < 0) return 0;
+    unsigned header;
+    if (rec) {
+        first += (rec - 1u) * ARENA_RECORD;
+        header = arena_seek(fd, rec) && sys_read(fd, buf, HEAD) == HEAD
+               ? (unsigned)buf[0] | (unsigned)buf[1] << 8 | (unsigned)buf[2] << 16 : 0;
+        if (header & (header - 1u)) header = 0;
+    } else header = read_column(fd, buf);
+    unsigned mask = header & 65535u, enhanced = 0, bytes = LAYER;
+    int ok = mask && !(header >> 16);
+#else
+    unsigned first = HEAD;
     int fd = sys_open(name((unsigned)i), O_RDONLY);
     if (fd < 0) return 0;
 #ifdef VOX_DETAIL
     unsigned header = read_column(fd, buf), mask = header & 65535u;
-#ifdef VOX_MOB
-    unsigned enhanced = 0, bytes = LAYER;
-    int ok = header != 0 && !(header >> 16);
-#else
     unsigned enhanced = header >> 16, bytes = layer_size(enhanced);
     int ok = header != 0;
-#endif
 #else
     unsigned mask = 0, ok = sys_read(fd, buf, HEAD) == HEAD;
     unsigned bytes = LAYER;
@@ -571,8 +611,9 @@ __attribute__((noinline)) static int load(struct vw *w, int32_t cx, int32_t cz, 
         ok = mask && sys_lseek(fd, 0, SEEK_END) == (int)(HEAD + stored_sections(mask) * bytes * 16);
     }
 #endif
+#endif
     int touched = 0;
-    for (unsigned sy = 0, at = HEAD; ok && sy < 16; ++sy) {
+    for (unsigned sy = 0, at = first; ok && sy < 16; ++sy) {
         if (!(mask >> sy & 1)) continue;
         int32_t lo = (int32_t)sy * 16, y0 = lo > w->yb ? lo : w->yb, y1 = lo + 16 < w->yb + VW_H ? lo + 16 : w->yb + VW_H;
         if (y0 < y1) {
@@ -597,6 +638,9 @@ __attribute__((noinline)) static int load(struct vw *w, int32_t cx, int32_t cz, 
         }
         at += bytes * 16;
     }
+#ifdef VOX_MOB
+    if (!(rec && shared))
+#endif
     if (sys_close(fd)) ok = 0;
     if (!ok && touched) vw_column(w, cx, cz, 1);     /* never leave half a terrain column */
     return ok;
@@ -610,7 +654,9 @@ static void discard_stage(void)
     if (st.fd >= 0) sys_close(st.fd);
     if (st.detail_fd >= 0) sys_close(st.detail_fd);
     st.fd = st.detail_fd = -1;
-    sys_unlink(name(st.stage_i));
+    if (st.arena_stage) st.arena_disabled = 1;
+    else sys_unlink(name(st.stage_i));
+    st.arena_stage = 0;
     sys_unlink(detail_name(st.stage_i));
     st.stage_live = 0;
 }
@@ -621,7 +667,8 @@ void vs_flush(struct vw *w, uint8_t *buf)
     for (unsigned i = 0; i < SLOTS; ++i) {
         if (st.key[i] != GONE) continue;
         if (st.pull_slot == i) pull_close();
-        sys_unlink(name(i));
+        if (!st.arena_pos[i]) sys_unlink(name(i));
+        st.arena_pos[i] = 0;
         sys_unlink(detail_name(i));
         st.key[i] = 0;
     }
@@ -631,7 +678,13 @@ void vs_flush(struct vw *w, uint8_t *buf)
         st.pending = 0;
         st.stage_i = (uint8_t)slot(st.cx, st.cz);
         st.stage_live = 1;
-        st.fd = sys_open(name(st.stage_i), O_WRONLY | O_CREAT | O_TRUNC);
+        st.arena_stage = !st.arena_disabled && st.arena_count < ARENA_MAX &&
+            stored_sections((unsigned)st.out[0] | (unsigned)st.out[1] << 8) == 1;
+        if (st.arena_stage) {
+            st.fd = sys_open(arena, O_WRONLY | O_CREAT | (st.arena_count ? O_APPEND : O_TRUNC));
+            if (st.fd < 0) { st.arena_stage = 0; st.arena_disabled = 1; }
+        }
+        if (!st.arena_stage) st.fd = sys_open(name(st.stage_i), O_WRONLY | O_CREAT | O_TRUNC);
         if (st.fd < 0) st.lost = 1;
         st.detail_fd = !st.lost && st.de_plan
             ? sys_open(detail_name(st.stage_i), O_WRONLY | O_CREAT | O_TRUNC) : -1;
@@ -640,7 +693,7 @@ void vs_flush(struct vw *w, uint8_t *buf)
     if (st.n >= LAYER || !st.left) {
         if (st.n && st.fd < 0 && !st.lost) {
             pull_close();
-            st.fd = sys_open(name(st.stage_i), O_WRONLY | O_APPEND);
+            st.fd = sys_open(st.arena_stage ? arena : name(st.stage_i), O_WRONLY | O_APPEND);
             if (st.fd < 0) st.lost = 1;
         }
         if (st.fd >= 0 && st.n && sys_write(st.fd, st.out, st.n) != st.n) st.lost = 1;
@@ -663,6 +716,8 @@ void vs_flush(struct vw *w, uint8_t *buf)
     if (st.lost) { discard_stage(); return; }
     st.stage_live = 0;
     unsigned i = st.stage_i;
+    st.arena_pos[i] = st.arena_stage ? ++st.arena_count : 0;
+    st.arena_stage = 0;
     if (!st.detail_ok && st.de_plan) {
         st.de_plan = 0;
         sys_unlink(detail_name(i));
@@ -670,7 +725,7 @@ void vs_flush(struct vw *w, uint8_t *buf)
     st.key[i] = key(st.cx, st.cz) | (KEPT + st.de_plan) |
                 (st.de_plan && st.de_stale ? BAD_DETAIL : 0);
     st.de_used += st.de_plan;
-    if (st.moved) load(w, st.cx, st.cz, buf);
+    if (st.moved) load(w, st.cx, st.cz, buf, NULL);
     if (st.de_plan && !st.de_stale && w && st.cx >= (w->dx >> 4) &&
         st.cx <= ((w->dx + 7) >> 4) && st.cz >= (w->dz >> 4) &&
         st.cz <= ((w->dz + 7) >> 4)) vs_detail_recenter();
@@ -806,8 +861,15 @@ __attribute__((noinline)) static int save(struct vw *w, int32_t cx, int32_t cz, 
     if (st.pull_slot == i) pull_close();
 #endif
     const char *from = name(i);
+#ifdef VOX_MOB
+    unsigned rec = st.arena_pos[i];
+    int in = sys_open(rec ? arena : from, O_RDONLY);
+    if (in < 0) return 0;
+    if (rec && !arena_seek(in, rec)) { sys_close(in); return 0; }
+#else
     int in = sys_open(from, O_RDONLY);
     if (in < 0) return 0;
+#endif
     int out = -1, ok = sys_read(in, buf, HEAD) == HEAD;
 #ifdef VOX_DETAIL
 #ifdef VOX_MOB
@@ -820,6 +882,9 @@ __attribute__((noinline)) static int save(struct vw *w, int32_t cx, int32_t cz, 
     buf[2] = 0;       /* a dirty column is rewritten as coarse, never stale detail */
 #endif
     unsigned mask = (unsigned)buf[0] | (unsigned)buf[1] << 8, now = mask;
+#ifdef VOX_MOB
+    if (rec && (!mask || (mask & (mask - 1u)))) ok = 0;
+#endif
     for (int32_t y = w->yb; y < w->yb + VW_H; y += 16 - (y & 15)) now |= 1u << (y >> 4);
     if (ok) out = sys_open(REWRITE(i), O_WRONLY | O_CREAT | O_TRUNC);
     buf[0] = (uint8_t)now;
@@ -850,6 +915,9 @@ __attribute__((noinline)) static int save(struct vw *w, int32_t cx, int32_t cz, 
     if (sys_close(in)) ok = 0;
     if (out >= 0 && sys_close(out)) ok = 0;
     if (ok) ok = !sys_rename(REWRITE(i), from);
+#ifdef VOX_MOB
+    if (ok) st.arena_pos[i] = 0;
+#endif
 #ifdef VOX_DETAIL
     if (ok) drop_detail(i);
 #endif
@@ -860,16 +928,7 @@ __attribute__((noinline)) static int save(struct vw *w, int32_t cx, int32_t cz, 
 void vs_save(struct vw *w, uint8_t *buf)
 {
 #ifdef VOX_MOB
-    if (st.dirty) {
-        /* A private rewrite requires both spare fds. Reopen a suspended
-         * incoming stage only on its next nonempty write, never truncate. */
-        pull_close();
-        suspend_detail_writer();
-        if (st.fd >= 0) {
-            if (sys_close(st.fd)) st.lost = 1;
-            st.fd = -1;
-        }
-    }
+    if (st.dirty) { pull_close(); arena_pause(); }
 #endif
     for (unsigned b = 0; b < 9; ++b) {
         if (!(st.dirty >> b & 1)) continue;
@@ -884,20 +943,30 @@ void vs_save(struct vw *w, uint8_t *buf)
 
 int vs_load(struct vw *w, unsigned columns, uint8_t *buf, int32_t want_x, int32_t want_z)
 {
+#ifdef VOX_MOB
+    pull_close();
+#endif
     if (st.active) {
         st.moved = 1;
 #ifdef VOX_MOB
-        if (st.fd >= 0) {
-            pull_close();
-            suspend_detail_writer();
-        }
+        arena_pause();
 #endif
     }
+#ifdef VOX_MOB
+    int shared = -2;
+#endif
     int known = 0;
     for (unsigned b = 0; b < 9; ++b) {
         int32_t cx = (w->ox >> 4) + (int32_t)(b / 3), cz = (w->oz >> 4) + (int32_t)(b % 3);
-        if (columns >> b & 1 && bit(w, cx, cz) && load(w, cx, cz, buf) && cx == want_x && cz == want_z)
+        if (columns >> b & 1 && bit(w, cx, cz) && load(w, cx, cz, buf
+#ifdef VOX_MOB
+                                                        , &shared
+#endif
+                                                        ) && cx == want_x && cz == want_z)
             known = 1;
     }
+#ifdef VOX_MOB
+    if (shared >= 0) sys_close(shared);
+#endif
     return known;
 }

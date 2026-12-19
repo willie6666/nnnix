@@ -7,7 +7,8 @@
 static struct { uint32_t addr; volatile uint32_t value; } regs[32];
 static uint16_t words[1200];
 static unsigned count;
-static int stuck;
+static int stuck, stuck27;
+static unsigned operations, burst27;
 volatile uint32_t *host_reg(uint32_t addr);
 #undef REG
 #define REG(a) (*host_reg(a))
@@ -17,8 +18,14 @@ volatile uint32_t *host_reg(uint32_t addr)
     while (i < 31 && regs[i].addr && regs[i].addr != addr) ++i;
     if (!regs[i].addr) regs[i].addr = addr;
     if (addr == 0x40134000u && (regs[i].value & 1u) && !stuck) {
+        unsigned width = (regs[i].value >> 3) & 31u;
+        if (stuck27 && width == 27) return &regs[i].value;
         regs[i].value &= ~1u;
-        if (count < 1200) words[count++] = (uint16_t)*host_reg(0x40134020u);
+        uint32_t value = *host_reg(0x40134020u);
+        ++operations;
+        burst27 += width == 27;
+        for (unsigned j = width; j >= 9; j -= 9)
+            if (count < 1200) words[count++] = (uint16_t)((value >> (j - 9)) & 0x1ffu);
     }
     return &regs[i].value;
 }
@@ -69,5 +76,28 @@ int main(void)
     CHECK(count >= 9);
     CHECK_EQ_INT(words[count - 5], 0xaf);
     CHECK_EQ_INT(words[count - 1], 0x100);
+
+    /* The fast-bus path groups data, never addresses, without changing
+     * the LCD's exact MSB-first logical nine-bit words or crossing pages. */
+    for (unsigned i = 0; i < sizeof pixels; ++i) pixels[i] = (uint8_t)(17u * i + 3u);
+    count = operations = burst27 = 0;
+    CHECK_EQ_INT(lcd_bytes(124, pixels, 128), 0);
+    CHECK_EQ_INT(count, 134);
+    CHECK_EQ_INT(operations, 134);
+    uint16_t expected[134];
+    for (unsigned i = 0; i < count; ++i) expected[i] = words[i];
+    lcd_fast_spi();
+    count = operations = burst27 = 0;
+    CHECK_EQ_INT(lcd_bytes(124, pixels, 128), 0);
+    CHECK_EQ_INT(count, 134);
+    CHECK_EQ_INT(burst27, 42);
+    CHECK_EQ_INT(operations, 50);
+    for (unsigned i = 0; i < count; ++i) CHECK_EQ_INT(words[i], expected[i]);
+
+    stuck27 = 1;
+    CHECK_EQ_INT(lcd_bytes(0, pixels, 4), -1);
+    CHECK_EQ_INT(lcd_timeouts(), 5);
+    CHECK(GPIO_BIT(PORTD, 8));
+    stuck27 = 0;
     return check_summary("test_lcd");
 }

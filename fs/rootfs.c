@@ -102,7 +102,7 @@ int rootfs_mount(struct mount *m)
         if (lfs.block_count > fs_bytes(size) / SPIFLASH_SECTOR &&
             lfs.block_count <= size / SPIFLASH_SECTOR) {
             legacy = 1;
-            kprintf("rootfs: this file system covers the firmware update area; back up files, then mkfs /\n");
+            kprintf("rootfs: OTA area in use; back up before mkfs /\n");
             mounted_now(lfs.block_count * SPIFLASH_SECTOR);
             return 0;
         }
@@ -110,7 +110,7 @@ int rootfs_mount(struct mount *m)
     }
     cfg.block_count = fs_bytes(size) / SPIFLASH_SECTOR;
     if (!flash_blank()) {
-        kprintf("rootfs: mount failed (%d); the flash is not blank, so it is left alone (mkfs / formats it)\n", e);
+        kprintf("rootfs: mount %d; nonblank flash left intact\n", e);
         return e;
     }
     kprintf("rootfs: blank flash, formatting %u KiB\n", fs_bytes(size) / 1024u);

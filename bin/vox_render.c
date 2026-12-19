@@ -369,7 +369,6 @@ void vr_column(int x)
     r.tmax = TMAX;
 #ifdef VOX_MOB
     unsigned y_step = vr_sample ? 2u : 1u;
-    if (vr_sample == 2) u += 64;
     /* World/collision casts use their own rays. Here one ray shades a pair. */
     for (unsigned y = 0; y < 8; y += y_step) {
 #else
@@ -390,7 +389,7 @@ void vr_column(int x)
         r.inv[1] = pg.inv_row[y];
 #ifdef VOX_DETAIL
 #ifdef VOX_MOB
-        unsigned gx = (unsigned)x >> (vr_sample == 2);
+        unsigned gx = (unsigned)x;
         unsigned checker = (gx ^ (y >> (y_step == 2))) & 1u;
 #else
         unsigned gx = (unsigned)x, checker = (x ^ y) & 1u;
@@ -428,7 +427,6 @@ void vr_column(int x)
     }
 #ifdef VOX_MOB
     if (vr_sample) { l |= l << 1; m |= m << 1; }
-    if (vr_sample == 2) { pg.lo[x + 1] = (uint8_t)l; pg.hi[x + 1] = (uint8_t)m; }
 #endif
     pg.lo[x] = (uint8_t)l;
     pg.hi[x] = (uint8_t)m;
@@ -438,9 +436,5 @@ void vr_page(uint8_t lo[64], uint8_t hi[64], int page, const struct vw *w, const
              int32_t pitch)
 {
     vr_start(lo, hi, page, w, eye, yaw, pitch);
-#ifdef VOX_MOB
-    for (int x = 0; x < 64; x += vr_sample == 2 ? 2 : 1) vr_column(x);
-#else
     for (int x = 0; x < 64; ++x) vr_column(x);
-#endif
 }

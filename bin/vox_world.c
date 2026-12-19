@@ -847,8 +847,8 @@ int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, st
     unsigned flags = (glass_mask & (VD_SELECT_FLAG | VW_RENDER_CUTOUT)) << 6;
     if ((uint32_t)y < VW_H && (uint32_t)(x - w->ox) < VW_W && (uint32_t)(z - w->oz) < VW_W) {
         unsigned detail = vw_detail_at(w, x, y + w->yb, z);
-        unsigned cls = vw_get(w, x, y + w->yb, z);
         if (vw_is_shape(detail) && !(glass_mask & glass_code(detail))) {
+            unsigned cls = vw_get(w, x, y + w->yb, z);
             uint32_t end = tx < ty ? tx : ty;
             if (tz < end) end = tz;
             *h = (struct vw_hit){ { x, y + w->yb, z }, 0, 1, (uint8_t)(cls ? cls : VW_LIGHT), (int8_t)sy };
@@ -880,7 +880,7 @@ int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, st
 #ifdef VOX_DETAIL
         unsigned shape = t < (7u << 12) && y >= 0 ? vw_detail_at(w, x, y + w->yb, z) : 0;
         if (!cls && !vw_is_shape(shape)) continue;
-        if (glass_mask & glass_code(shape)) continue;
+        if (shape && (glass_mask & glass_code(shape))) continue;
         if (!cls) cls = VW_LIGHT;
 #else
         if (!cls) continue;

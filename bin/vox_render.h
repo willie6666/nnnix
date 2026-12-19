@@ -37,7 +37,7 @@ void vr_column(int x);
 /* Moves the water's texture across (a texel each step). */
 extern uint8_t vr_frame;
 #ifdef VOX_MOB
-/* 0 = original 2x1 rays; 1 = 2x2; 2 = 4x2, caller advances x by two. */
+/* 0 = original 2x1 rays; 1 = 2x2 in both stationary and moving views. */
 extern uint8_t vr_sample;
 #endif
 #ifdef VOX_DETAIL

@@ -759,7 +759,7 @@ __attribute__((noinline)) static void tick(unsigned held)
 #ifdef VOX_MOB
 _Static_assert(VP_MOB_MAX == VW_MOB_MAX, "mob slot count");
 static uint32_t play_ms, draw_ms, scene_since;
-static uint8_t full_quality, camera_moved;
+static uint8_t full_quality;
 static uint8_t mob_target;                          /* slot + 1, 0 is none */
 static uint8_t mob_type[VP_MOB_MAX];
 /* VMB1 is little-endian, as is the Cortex-M0/host target. Only the 11
@@ -1444,10 +1444,18 @@ __attribute__((noinline)) static void pump(void)
         if (gray.ui >> i & 1) ui_page((int)i);
         else if (gray.pages >> i & 1) {
             const uint8_t *l = view[i - 1][0], *h = view[i - 1][1];
+#ifdef VOX_MOB
+            for (unsigned x = 0; x < 128; x += 2) {
+                unsigned a = l[x >> 1], b = h[x >> 1], ab = a & b, k = x & 7;
+                rx[x] = (uint8_t)(ab | (a & tone[0][k]) | (b & tone[1][k]));
+                rx[x + 1] = (uint8_t)(ab | (a & tone[0][k + 1]) | (b & tone[1][k + 1]));
+            }
+#else
             for (unsigned x = 0; x < 128; ++x) {
                 unsigned a = l[x >> 1], b = h[x >> 1];
                 rx[x] = (uint8_t)((a & b) | (a & tone[0][x & 7]) | (b & tone[1][x & 7]));
             }
+#endif
             /* The crosshair, centred on (64,32): black over levels 0-1, white
              * over 2-3, the same in every phase, so it stays sharp on gray. */
 #define CROSS(x, m) (rx[x] = (uint8_t)((rx[x] & ~(m)) | ((m) & ~h[(x) >> 1])))
@@ -1543,9 +1551,6 @@ static int receive(uint32_t ms)
 static void look(unsigned *pressed, unsigned *held)
 {
     int k = game_knob(), dx = game_mouse_dx(), dy = game_mouse_dy();
-#ifdef VOX_MOB
-    camera_moved = dx || dy;
-#endif
     unsigned b = game_mouse_buttons(), down = b & ~(unsigned)me.buttons;
     if (b) *held &= ~(unsigned)GAME_A;
 #ifdef VOX_MOB
@@ -1557,12 +1562,7 @@ static void look(unsigned *pressed, unsigned *held)
     me.yaw = (uint16_t)(me.yaw + dx * 96);
     me.pitch -= dy * 64;
     if (k >= 0 && (me.knob < 0 || k - me.knob > 48 || me.knob - k > 48)) {
-        if (me.knob >= 0) {
-            me.pitch = (k - 2048) * 8;
-#ifdef VOX_MOB
-            camera_moved = 1;
-#endif
-        }
+        if (me.knob >= 0) me.pitch = (k - 2048) * 8;
         me.knob = (int16_t)k;
     }
     if (b & NN_MOUSE_LEFT) *held |= DIG;
@@ -1664,7 +1664,6 @@ static void play(void)
 #ifdef VOX_MOB
         const unsigned move_keys = GAME_UP | GAME_DOWN | GAME_LEFT | GAME_RIGHT | SIDE_L | SIDE_R;
         tap = ui.page || !ui.hp ? 0 : tap | (pressed & move_keys);
-        unsigned motion = tap | (held & (move_keys | GAME_A));
         if ((pressed & GAME_QUIETER) && !ui.page) full_quality ^= 1;
 #endif
         if (!ui.page && ui.hp) look(&pressed, &held);
@@ -1714,7 +1713,7 @@ static void play(void)
          * and pages 5-6 while a chat line is new. */
         unsigned text = ui.page || !ui.hp ? 0xffu : (int32_t)(ui.notice - now) > 0 ? 0xe1u : 0x81u;
 #ifdef VOX_MOB
-        vr_sample = full_quality ? 0 : (motion || camera_moved ? 2 : 1);
+        vr_sample = !full_quality;
         if (text != 0xff && !scene_since) scene_since = now;
         uint32_t draw_begin = now;
 #endif
@@ -1727,11 +1726,9 @@ static void play(void)
              * not from inside the renderer, so the LCD's system call does
              * not sit on the renderer's stack frame. */
             vr_start(view[i - 1][0], view[i - 1][1], i, &world, eye, me.yaw, me.pitch);
-#ifdef VOX_MOB
-            for (int x = 0; x < 64; x += vr_sample == 2 ? 2 : 1) { vr_column(x); pump(); }
-            game_poll();  /* retain quick press/release edges during a frame */
-#else
             for (int x = 0; x < 64; ++x) { vr_column(x); pump(); }
+#ifdef VOX_MOB
+            game_poll();  /* retain quick press/release edges during a frame */
 #endif
             gray.pages |= (uint8_t)(1u << i);
         }

@@ -167,13 +167,29 @@ static struct {
  * 2 bits a pixel (see pump()). A chest's items (cursor 64 on) use the same
  * memory: while a window is open the view is not shown, and it is drawn
  * again before it is. */
-static union { uint8_t view[6][2][64]; struct item box[54]; } *big;
+#ifdef VOX_MOB
+#define VIEW_PAIRS 7
+static struct nn_lcdscan scan;
+static uint8_t scan_ok, spare, ui_phase = 0xff;
+#else
+#define VIEW_PAIRS 6
+#endif
+static union { uint8_t view[VIEW_PAIRS][2][64]; struct item box[54]; } *big;
 #define view (big->view)
 static struct {
     uint32_t next;
-    uint8_t phase, pages, ui, title;     /* pages: bit i, page i shows the view; ui: a text page; title: the loading screen */
+    uint8_t phase,
+#ifndef VOX_MOB
+        pages,
+#endif
+        ui, title;     /* pages: bit i, page i shows the view; ui: a text page; title: the loading screen */
     uint16_t fps10;
 } gray;
+#ifdef VOX_MOB
+#define GRAY_PAGES scan.pages
+#else
+#define GRAY_PAGES gray.pages
+#endif
 
 __attribute__((noinline)) static struct item *hand(void) { return &ui.slot[36 + ui.selected]; }
 /* The item at cursor K: window 0's 0..45, a workbench's or furnace's 46.., a box's 64.. */
@@ -286,7 +302,7 @@ static void update(int id, const uint8_t *b, unsigned n)
         ui.cursor = kind == TABLE ? 9 : kind == FURNACE ? 46 : 64;
         ui.pending = ui.top = 0;
         memset(ui.prop, 0, sizeof ui.prop);
-        if (kind == BOX) { gray.pages = 0; memset(big->box, 0, sizeof big->box); }   /* the view leaves the screen first */
+        if (kind == BOX) { GRAY_PAGES = 0; memset(big->box, 0, sizeof big->box); }   /* the view leaves the screen first */
     } else if (id == 0x31 && n >= 5 && b[0] == ui.window && !b[1] && b[2] < 4) {   /* a furnace's fire and progress */
         ui.prop[b[2]] = (uint16_t)(b[3] * 256u + b[4]);
     } else if (id == 0x2e && n && b[0] == ui.window) {
@@ -1367,14 +1383,11 @@ __attribute__((noinline)) static void panel(int i)
 
 /* The view in four shades (docs/VOX_GRAY_PLAN.md, sdk/include/nngray4.h):
  * screen pages 1-6 as 64 columns of two pixels, 2 bits a pixel (vr_page),
- * shown as three 1-bit pictures in turn, one each scan of the panel. pump()
- * writes the next picture when its time comes; play() calls it between the
- * renderer's columns, and receive() and pump_for() while waiting. Not from
- * inside the renderer: the LCD write's system call runs on vox's 1 KB stack,
- * and on top of the renderer's frame it overflowed (the board rebooted).
- * The text pages (HUD, belt, menus, the title screen) have gray too: pump()
- * draws them again for each phase (ui_page), so they need no memory of
- * their own. The picture goes out in rx, which is free wherever pump() runs. */
+ * shown as three 1-bit pictures in turn, one each scan of the panel.
+ * With LCDSCAN the timer writes the most recent complete plane pairs, even
+ * while the game waits for Flash. pump() writes only the text pages with
+ * the timer's phase. Older firmware uses the cooperative path: play() and
+ * the cache yield to pump(), which then paints both text and view in rx. */
 
 #ifndef VOX_DETAIL
 /* The title screen: a sky with the name, what it is doing, then the ground. */
@@ -1444,12 +1457,25 @@ __attribute__((noinline)) static void pump(void)
     /* A scene only publishes rendered pages after enabling its UI mask. */
     if (!gray.ui) return;
 #else
-    if (!(gray.pages | gray.ui)) return;
+    if (!(GRAY_PAGES | gray.ui)) return;
 #endif
 #ifdef VOX_MOB
     /* Input and packets can change panels before play rebuilds their mask.
      * In that interval neither the previous page layout nor its view applies. */
     if ((gray.ui == 0xff) != (ui.page || !ui.hp)) return;
+#endif
+#ifdef VOX_MOB
+    if (scan_ok) {
+        unsigned phase = scan.phase;
+        if (phase >= NNGRAY4_PHASES || phase == ui_phase) return;
+        ui_phase = (uint8_t)phase;
+        tone = nngray4_phase_masks[phase];
+        for (unsigned p = 0; p < 8; ++p) if (gray.ui >> p & 1) {
+            ui_page((int)p);
+            game_write_page((int)p, rx);
+        }
+        return;
+    }
 #endif
     uint32_t now = nngray4_micros();
     int32_t early = (int32_t)(gray.next - now);
@@ -1457,9 +1483,9 @@ __attribute__((noinline)) static void pump(void)
     if (early < -(int32_t)NNGRAY4_LATE_US) {
         gray.next = now;
 #ifdef VOX_MOB
-        if (gray.pages) ++gray_late;
+        if (GRAY_PAGES) ++gray_late;
 #else
-        if (gray.pages) ++me.gray_late;
+        if (GRAY_PAGES) ++me.gray_late;
 #endif
     }
     tone = nngray4_phase_masks[gray.phase];
@@ -1468,7 +1494,7 @@ __attribute__((noinline)) static void pump(void)
 #endif
     for (unsigned i = 0; i < 8; ++i) {
         if (gray.ui >> i & 1) ui_page((int)i);
-        else if (gray.pages >> i & 1) {
+        else if (GRAY_PAGES >> i & 1) {
             const uint8_t *l = view[i - 1][0], *h = view[i - 1][1];
 #ifdef VOX_MOB
             for (unsigned x = 0; x < 128; x += 2) {
@@ -1515,9 +1541,12 @@ static void pump_for(uint32_t ms)
     do {
         pump();
         game_poll();
-        if (!(gray.pages | gray.ui)) sys_sleep(ms);
+        if (!(GRAY_PAGES | gray.ui)) sys_sleep(ms);
+#ifdef VOX_MOB
+        else if (scan_ok) sys_sleep(1);
+#endif
         else nngray4_until(gray.next - 1000);
-    } while ((gray.pages | gray.ui) && (int32_t)(end - sys_uptime()) > 0);
+    } while ((GRAY_PAGES | gray.ui) && (int32_t)(end - sys_uptime()) > 0);
 }
 
 #ifdef VOX_DETAIL
@@ -1525,7 +1554,7 @@ static void server_page(int i, const char *left, const char *right);
 /* Draw a single static bar, not the temporal gray frame, while chunks arrive. */
 static void screen(void)
 {
-    gray.pages = gray.ui = 0;
+    GRAY_PAGES = gray.ui = 0;
     for (int i = 0; i < 8; ++i)
         server_page(i, i == 2 ? "LOADING WORLD" : "", 0);
 }
@@ -1546,7 +1575,7 @@ static void screen(void)
 {
     gray.title = 1;
     gray.ui = 0xff;
-    gray.pages = 0;
+    GRAY_PAGES = 0;
     pump();
 }
 
@@ -1756,19 +1785,33 @@ static void play(void)
         if (text != 0xff && !scene_since) scene_since = now;
 #endif
         gray.title = 0;
+#ifdef VOX_MOB
+        if (text != gray.ui) ui_phase = 0xff;
+#endif
         gray.ui = (uint8_t)text;
-        gray.pages &= (uint8_t)~text;
+        GRAY_PAGES &= (uint8_t)~text;
         for (int i = 1; i < 7; i++) {
             if (text >> i & 1) continue;
             /* A column at a time, the phases going out between: from here,
              * not from inside the renderer, so the LCD's system call does
              * not sit on the renderer's stack frame. */
-            vr_start(view[i - 1][0], view[i - 1][1], i, &world, eye, me.yaw, me.pitch);
+#ifdef VOX_MOB
+            unsigned pair = scan_ok ? spare : (unsigned)i - 1u;
+#else
+            unsigned pair = (unsigned)i - 1u;
+#endif
+            vr_start(view[pair][0], view[pair][1], i, &world, eye, me.yaw, me.pitch);
             for (int x = 0; x < 64; ++x) { vr_column(x); pump(); }
 #ifdef VOX_MOB
+            if (scan_ok) {
+                unsigned old = scan.slot[i - 1];
+                __asm__ volatile("" ::: "memory"); /* publish both planes together */
+                scan.slot[i - 1] = spare;
+                spare = (uint8_t)old;
+            }
             game_poll();  /* retain quick press/release edges during a frame */
 #endif
-            gray.pages |= (uint8_t)(1u << i);
+            GRAY_PAGES |= (uint8_t)(1u << i);
         }
 #ifndef VOX_MOB
         me.draw_ms += sys_uptime() - t0;
@@ -2121,6 +2164,12 @@ static int finish_session(char *host, const char *name, const struct nn_sockaddr
         sys_lcdmode(NN_LCD_FAST);
         nngray4_divider(NNGRAY4_DIV);
         screen();
+#ifdef VOX_MOB
+        scan.planes = (const uint8_t (*)[2][64])view;
+        for (unsigned p = 0; p < 6; ++p) scan.slot[p] = (uint8_t)p;
+        spare = 6;
+        scan_ok = sys_lcdscan(&scan) == 0;
+#endif
         /* Closed chests and each new render page initialize their own data
          * before a display phase can use the shared workspace. */
         vp_init(&vp, &sink);
@@ -2140,7 +2189,10 @@ static int finish_session(char *host, const char *name, const struct nn_sockaddr
     }
     if (sock >= 0) sys_close(sock);
     if (ui.seg) sys_close(0);
-    gray.pages = gray.ui = 0;
+    GRAY_PAGES = gray.ui = 0;
+#ifdef VOX_MOB
+    if (scan_ok) sys_lcdscan(0);
+#endif
     if (big) sys_free(big);
     nngray4_divider(NNGRAY4_KERNEL_DIV);
     sys_lcdmode(NN_LCD_NORMAL);

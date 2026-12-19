@@ -38,8 +38,6 @@
 #include "nnnix.h"
 #include "nngray.h"
 
-#define NNGRAY4_PHASES  3u
-#define NNGRAY4_US      10549u   /* 94.80 Hz: the user's panel at 95 Hz */
 #define NNGRAY4_LEAD_US 600u     /* page 0 goes out this long before a phase */
 #define NNGRAY4_LATE_US 500u     /* later than this: restart the schedule */
 #define NNGRAY4_DIV     1u       /* SPI3: PCLK / (2 * (1 + 1)) = 12.5 MHz */
@@ -63,13 +61,7 @@ struct nngray4 {
     uint8_t page[128];
 };
 
-/* Rows dark at levels 1 and 2, per phase and column x & 7. Values
- * follow (phase + Bayer[y][x] * 3 / 64) % 3 < level (see test_grayshow). */
-static const uint8_t nngray4_phase_masks[NNGRAY4_PHASES][2][8] = {
-    { { 0x55, 0x22, 0x55, 0x08, 0x55, 0x22, 0x55, 0x80 }, { 0x55, 0xbb, 0x55, 0xef, 0x55, 0xbb, 0x55, 0xff } },
-    { { 0xaa, 0x44, 0xaa, 0x10, 0xaa, 0x44, 0xaa, 0x00 }, { 0xff, 0x66, 0xff, 0x18, 0xff, 0x66, 0xff, 0x80 } },
-    { { 0x00, 0x99, 0x00, 0xe7, 0x00, 0x99, 0x00, 0x7f }, { 0xaa, 0xdd, 0xaa, 0xf7, 0xaa, 0xdd, 0xaa, 0x7f } },
-};
+#include "gray4_masks.h"
 
 /* Kept for SDK source compatibility with clients that use the Bayer cell.
  * The renderer uses the smaller precomputed phase table above. */

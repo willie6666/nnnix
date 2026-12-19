@@ -64,7 +64,12 @@ static struct step { uint32_t at; uint8_t type, code, down, shot; int8_t dy; cha
 static DIR *dirp;
 static FILE *files[FILES], *audio, *audio_log, *tone;
 #ifdef VOX_MOB
+#include "../../lib/gray4_masks.h"
 static FILE *lcd_trace;
+static struct nn_lcdscan *lcd_scan;
+static uint32_t next_scan;
+static unsigned lcd_phase;
+static void scan_advance(uint32_t to);
 static uint8_t column_file[FILES];
 #endif
 static int nsteps, next_step;
@@ -126,9 +131,28 @@ static void shot(uint32_t at)
 static void advance(uint32_t ms)
 {
     now += ms ? ms : 1u;
+#ifdef VOX_MOB
+    if (lcd_scan) scan_advance(now);
+#endif
     while (next_step < nsteps && steps[next_step].shot && steps[next_step].at <= now) shot(steps[next_step++].at);
     if (now > limit) { printf("sim: still running at %u ms\n", (unsigned)now); exit(1); }
 }
+
+#ifdef VOX_MOB
+static void scan_advance(uint32_t to)
+{
+    while (next_scan <= to * 1000u) {
+        unsigned mask = lcd_scan->pages;
+        lcd_scan->phase = (uint8_t)lcd_phase;
+        if (lcd_trace && mask) fprintf(lcd_trace, "%u irq\n", next_scan / 1000);
+        for (unsigned p = 1; p < 7; ++p)
+            if ((mask & (1u << p)) && lcd_scan->slot[p - 1] < 7)
+                nn_gray4_scan_row(frame + p * 128u, lcd_scan->planes[lcd_scan->slot[p - 1]], lcd_phase, p);
+        lcd_phase = (lcd_phase + 1) % NNGRAY4_PHASES;
+        next_scan += NNGRAY4_US;
+    }
+}
+#endif
 
 static FILE *fopen_in_dir(const char *name)
 {
@@ -532,6 +556,15 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         strcpy((char *)a, cwd);
         return (intptr_t)strlen(cwd);
     }
+#ifdef VOX_MOB
+    case SYS_LCDSCAN:
+        if (!getenv("NNNIX_SIM_VOX_LCD_IRQ")) return SYS_ENOSYS;
+        lcd_scan = (struct nn_lcdscan *)a;
+        lcd_phase = 0;
+        next_scan = now * 1000u + NNGRAY4_US;
+        if (lcd_scan) lcd_scan->phase = 0xff;
+        return 0;
+#endif
     case SYS_LCDMODE: return 0;
     case SYS_ALLOC: {
         const char *limit = getenv("NNNIX_SIM_ALLOC_LIMIT");
@@ -609,7 +642,12 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     }
 #endif
     case SYS_CLOSE:
-        if (a == FD_LCD) lcd_open = 0;
+        if (a == FD_LCD) {
+            lcd_open = 0;
+#ifdef VOX_MOB
+            lcd_scan = 0;
+#endif
+        }
         if (a == FD_INPUT) input_open = 0;
         if (file_of(a)) {
 #ifdef VOX_DETAIL
@@ -733,7 +771,13 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
 #ifdef VOX_MOB
             if (lcd_trace && column_file[a - FD_FILE]) {
                 fprintf(lcd_trace, "%u read\n", now);
-                usleep(4000);       /* emulate slow SPI Flash during walking */
+                if (lcd_scan) {
+                    /* Pause the entire foreground path across three phase
+                     * deadlines. Only the virtual hardware timer can paint. */
+                    usleep(34000);
+                    advance(34);
+                    fprintf(lcd_trace, "%u read-done\n", now);
+                } else usleep(4000);       /* prior cooperative-path check */
             }
 #endif
 #ifdef VOX_DETAIL

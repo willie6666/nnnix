@@ -63,6 +63,32 @@ def main(root):
         longest = max(longest, reads)
     assert longest < 10, f'{longest} successive Flash reads without an LCD refresh'
 
+    timed = root / 'walking_timer'
+    timed.mkdir()
+    def irq_args(port):
+        return '900:+w 2400:-w 2900:esc', ['-f', '127.0.0.1', str(port), 'vox'], 'vox'
+    frames = wire.run(timed, data, '', setup=irq_args, executable='sim_voxmob',
+                      env={**os.environ, 'NNNIX_SIM_VOX_LCD_TRACE': '1',
+                           'NNNIX_SIM_VOX_LCD_IRQ': '1'})
+    positions = [unpack_from('>d', f, 17)[0] for f in frames if f[:1] == b'\x06']
+    assert max(positions) > 13, positions
+    phase_times = []
+    blocked = []
+    begin = None
+    for row in (timed / 'vox-lcd-trace').read_text().splitlines():
+        t, event = row.split()
+        t = int(t)
+        if event == 'irq': phase_times.append(t)
+        if t < 1020: continue
+        if event == 'read': begin = t
+        if event == 'read-done' and begin is not None:
+            blocked.append((begin, t))
+            begin = None
+    assert len(blocked) >= 7, blocked
+    assert all(10 <= b - a <= 11 for a, b in zip(phase_times, phase_times[1:])), phase_times
+    assert all(sum(start < t <= end for t in phase_times) >= 3
+               for start, end in blocked), (blocked, phase_times)
+
 
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory(prefix='vox-fast-') as d:

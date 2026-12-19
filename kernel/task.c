@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "task.h"
+#include "console.h"
 #include "tty.h"
 #include "xip.h"
 #include "exec.h"
@@ -249,6 +250,7 @@ void task_start(struct task *t)
 
 void task_exit(int code)
 {
+    console_lcd_owner_exit(cur()->pid); /* stop ISR before freeing program RAM */
     /* The last reference to redirected output may commit it here. */
     if (vfs_task_exit() < 0 && !code) code = 1;
     uint32_t s = irq_save();

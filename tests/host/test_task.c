@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Exercise scheduler selection directly, including the 32-bit sequence wrap. */
+#include <stdint.h>
+void console_lcd_owner_exit(uint16_t pid) { (void)pid; }
 #include "../../kernel/task.c"
 #include "check.h"
 #include <stdlib.h>

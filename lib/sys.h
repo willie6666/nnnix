@@ -60,6 +60,7 @@ enum {
     SYS_MUTATE = 48, /* mutate(path, to, const struct nn_mutation *) */
     SYS_REPLACEFILE = 49, /* replacefile(path, guard, const struct nn_filedata *) */
     SYS_FINISH_MOVE = 50, /* finish_move(from, to, const struct nn_moveguards *) */
+    SYS_LCDSCAN = 51, /* lcdscan(nn_lcdscan *) -> 0; NULL stops the scan */
     SYS_COUNT
 };
 #define SYS_REBOOT_MAGIC 0x1d0cu
@@ -102,6 +103,15 @@ enum {
 
 /* Flags for sys_lcdmode; closing the display restores normal scan and pixels.
  * FAST selects the controller's documented faster scan, not a measured Hz. */
+/* Double-buffer one pair of column planes at a time. pages uses physical
+ * page bits 1..6. slot[p-1] selects one of seven 128-byte plane pairs.
+ * Publish a completed pair by changing one byte. Keep both objects alive
+ * until stopped or the last LCD descriptor is closed. */
+struct nn_lcdscan {
+    const uint8_t (*planes)[2][64];
+    volatile uint8_t pages, slot[6], phase; /* phase is published by the LCD driver */
+};
+
 enum { NN_LCD_NORMAL = 0, NN_LCD_ALL_ON = 1, NN_LCD_INVERT = 2, NN_LCD_FAST = 4 };
 
 #define NN_READ_PROMPT 0x80000000u    /* local nsh command prompt, not ordinary input */
@@ -384,6 +394,7 @@ static inline int sys_mkfs(const char *path) { return NN_SYSCALL1(SYS_MKFS, (uin
 static inline int sys_exec(const struct nn_exec *e) { return NN_SYSCALL1(SYS_EXEC, (uintptr_t)e); }
 /* Shell or foreground-root handoff: no redirects, and the caller must
  * exit on success. The next image loads after the old one is reaped. */
+static inline int sys_lcdscan(struct nn_lcdscan *scan) { return NN_SYSCALL1(SYS_LCDSCAN, (uintptr_t)scan); }
 static inline int sys_launch(const struct nn_exec *e) { return NN_SYSCALL1(SYS_LAUNCH, (uintptr_t)e); }
 static inline int sys_audiogain(int fd, unsigned gain) { return NN_SYSCALL2(SYS_AUDIOGAIN, fd, gain); }
 static inline int sys_lcdmode(unsigned mode) { return NN_SYSCALL1(SYS_LCDMODE, mode); }

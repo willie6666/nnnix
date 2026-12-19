@@ -7,6 +7,8 @@
  * frames: bit 8 selects data (1) or command (0). 8 pages of 8 pixel rows; the
  * board maps logical x to controller column 129 - x. The console draws its
  * text itself (kernel/console.c). */
+struct nn_lcdscan;
+int lcd_scan(struct nn_lcdscan *scan);
 void lcd_init(void);
 void lcd_clear(void);
 int lcd_set_mode(unsigned mode);     /* NN_LCD_* flags, 0 or -1 on SPI timeout */

@@ -23,6 +23,7 @@ void SysTick_Handler(void);
 void GPAB_IRQHandler(void);
 void UART1_IRQHandler(void);
 void TMR0_IRQHandler(void);
+void TMR1_IRQHandler(void);
 void EINT0_IRQHandler(void);
 
 #define DEFAULT (uintptr_t)Default_Handler
@@ -42,7 +43,8 @@ __attribute__((section(".vectors"), used)) const uintptr_t vectors[48] = {
     [16 + 4] = (uintptr_t)GPAB_IRQHandler,
     [21 ... 23] = DEFAULT,
     [16 + 8] = (uintptr_t)TMR0_IRQHandler,
-    [25 ... 28] = DEFAULT,
+    [16 + 9] = (uintptr_t)TMR1_IRQHandler,
+    [26 ... 28] = DEFAULT,
     [16 + 13] = (uintptr_t)UART1_IRQHandler,
     [30 ... 47] = DEFAULT,
 };

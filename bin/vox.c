@@ -564,7 +564,12 @@ static void on_event(void *ctx, const struct vp_event *e)
 #ifdef VOX_DETAIL
     {
         unsigned code = vw_detail_code((unsigned)v[3]);
-        if (!code || vw_detail_at(&world, v[0], v[1], v[2]) != code) vs_detail_drop(v[0] >> 4, v[2] >> 4);
+        if (!code || vw_detail_at(&world, v[0], v[1], v[2]) != code) {
+            vs_detail_drop(v[0] >> 4, v[2] >> 4);
+#ifdef VOX_MOB
+            vw_detail_forget(&world, v[0] >> 4, v[2] >> 4);
+#endif
+        }
         vw_detail_store(&world, v[0], v[1], v[2], code);
         change(v[0], v[1], v[2], vw_class((unsigned)v[3]));
 #endif

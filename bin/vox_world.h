@@ -43,6 +43,9 @@ struct vw {
 #ifdef VOX_DETAIL
     uint8_t detail_high[64];             /* one high bit per near cell */
     uint8_t detail[512];                 /* rolling 8³ detail codes, zero = coarse fallback */
+#ifdef VOX_MOB
+    uint16_t filled[8];                  /* complete 2×2 footprints per physical Y */
+#endif
 #endif
 };
 
@@ -104,6 +107,11 @@ void vw_detail_put(struct vw *w, int32_t x, int32_t y, int32_t z, unsigned word)
 unsigned vw_detail_code(unsigned word);
 void vw_detail_store(struct vw *w, int32_t x, int32_t y, int32_t z, unsigned code);
 int vw_detail_move(struct vw *w, int32_t x, int32_t y, int32_t z, int discard);
+#ifdef VOX_MOB
+static inline unsigned vw_detail_zrow(int32_t z) { return 15u << ((unsigned)(z & 6) * 2u); }
+unsigned vw_detail_footprints(const struct vw *w, int32_t cx, int32_t cz);
+void vw_detail_forget(struct vw *w, int32_t cx, int32_t cz);
+#endif
 void vw_detail_clear(struct vw *w, int32_t cx, int32_t cz);
 unsigned vw_shape(unsigned detail);      /* unjoined 2×2×2 occupancy; bit = x + 2*z + 4*y */
 unsigned vw_stair_shape_at(const struct vw *w, int32_t x, int32_t y, int32_t z, unsigned d);

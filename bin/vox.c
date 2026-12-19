@@ -1579,7 +1579,7 @@ static void play(void)
     uint32_t start = sys_uptime(), last = start, shown = last, frames = 0, idle = 0, beat = 0;
 #endif
 #ifdef VOX_DETAIL
-    uint32_t last_chunk = last, columns = 0;
+    uint32_t last_chunk = last, last_pose = last, columns = 0;
     unsigned bar = ~0u, waiting = 1;
 #endif
     for (;;) {
@@ -1623,6 +1623,13 @@ static void play(void)
                 if (!waiting) { waiting = 1; bar = ~0u; last_chunk = now; screen(); }
                 if (bar != me.count) { bar = me.count; load_bar(bar); }
                 if (now - last_chunk >= 30000u) { me.end = "World load incomplete"; break; }
+                /* A slow initial stream can put the server's Keep Alive
+                 * behind several MiB of chunks in TCP. Report our unchanged
+                 * pose in the meantime, just as when standing still in play. */
+                if (me.placed && now - last_pose >= 1000) {
+                    send_move();
+                    last_pose = now;
+                }
                 last = now;
                 game_mouse_dx(); game_mouse_dy();
                 sys_sleep(5);

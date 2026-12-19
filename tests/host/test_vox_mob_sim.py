@@ -160,13 +160,16 @@ def join_ui_tests(root):
     ):
         folder = root / name
         folder.mkdir()
-        harness.run(folder, data, f'300:shot {late}:shot {late + 100}:esc',
-                    executable='sim_voxmob')
+        frames = harness.run(folder, data, f'300:shot {late}:shot {late + 100}:esc',
+                             executable='sim_voxmob')
         waiting = read_frame(folder / '000300.pbm')
         assert set(waiting[41*W:]) == {48}, name
         final = read_frame(folder / f'{late:06}.pbm')
         assert label_matches(final, 'Cow') == show, name
-        if not show: assert set(final[41*W:]) == {48}, name
+        if not show:
+            assert set(final[41*W:]) == {48}, name
+            poses = [p[1:25] for p in frames if p[:1] == b'\x06']
+            assert len(poses) >= 2 and len(set(poses)) == 1, (name, poses)
 
 
 def main(root, gallery=None):

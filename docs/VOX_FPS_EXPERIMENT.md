@@ -64,10 +64,11 @@ authoritative replacement only after it succeeds.
 With the fast-LCD test firmware and app timestamps, two successive
 physical runs measured **6.89 / 6.75 FPS walking**, p95 **164 / 169 ms**,
 and maxima **166 / 177 ms**. Turning was **7.34 / 7.37 FPS**. Preset ray
-sampling and gray phases remained unchanged. Each run verified the
-entire 15,405-byte coarse arena against the replay, checked all 15
-detail lengths, and compared three physical detail payloads byte for
-byte. The dense host fixture additionally compares all 49 companions.
+sampling and gray phases remained unchanged. Both runs had the complete
+15,405-byte coarse arena and all 15 expected detail lengths. The first
+run also compared the entire physical arena and three detail payloads
+byte for byte; the second did not complete the temporary copy used
+for full readback. The dense host fixture compares all 49 companions.
 
 The full-interface candidate has 37,660 B of ARM text and needs a
 37,888 B XIP allocation (including header and page rounding). The

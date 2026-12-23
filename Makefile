@@ -378,7 +378,7 @@ HOST_TESTS += build/host/test_audio_driver
 HOST_TESTS += build/host/test_nngray
 HOST_TESTS += build/host/test_lcd build/host/test_lcdmode build/host/test_rtc
 HOST_TESTS += build/host/test_lcdphase build/host/test_graysync build/host/test_grayshow
-HOST_TESTS += build/host/test_grayfreq build/host/test_menu build/host/test_menu_lifecycle build/host/test_play
+HOST_TESTS += build/host/test_grayfreq build/host/test_menu build/host/test_menu_lifecycle build/host/test_menu_return build/host/test_play
 HOST_TESTS += build/host/test_textinput build/host/test_rescue
 HOST_TESTS += build/host/test_vox_mob_bounds build/host/test_vox_mob_proto build/host/test_vox_proto build/host/test_vox_world build/host/test_vox_store build/host/test_vox_detail
 HOST_TESTS += build/host/test_sync build/host/test_fwupdate build/host/test_httpd build/host/test_httpd_overlay
@@ -442,6 +442,10 @@ build/host/test_menu_overlay.o: kernel/menu.c kernel/menu.h kernel/menu_api.h
 build/host/test_menu: tests/host/test_menu.c kernel/menu.c kernel/menu.h kernel/menu_api.h net/netcfg.c lib/fmt.c drivers/font5x7.c drivers/font3x5.c build/host/test_menu_overlay.o
 	@mkdir -p build/host
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined -fno-sanitize-recover=undefined $< net/netcfg.c lib/fmt.c drivers/font5x7.c drivers/font3x5.c build/host/test_menu_overlay.o -o $@
+
+build/host/test_menu_return: tests/host/test_menu_return.c kernel/menu.c kernel/console.c
+	@mkdir -p $(@D)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter -g -DNNNIX_HOST -DMENU_EXTERNAL -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined -fno-sanitize-recover=undefined $< kernel/menu.c -o $@
 
 build/host/test_menu_lifecycle: tests/host/test_menu_lifecycle.c kernel/menu.c kernel/menu.h kernel/menu_api.h
 	@mkdir -p $(@D)

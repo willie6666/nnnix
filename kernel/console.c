@@ -748,6 +748,7 @@ void console_poll(int ready)
 {
     if (booting) {
         if (jiffies < 1100u || !ready) { show_menu(); return; }
+        gray_dirty = 0;              /* the boot picture stays until show_menu() */
         booting = 0;
     }
     if (shell_task && shell_task->state == TASK_ZOMBIE) {
@@ -761,7 +762,7 @@ void console_poll(int ready)
     if (shell_task) return;
 #ifdef MENU_EXTERNAL
     int menu_ready = menu_ui_reap();
-    if (menu_ready < 0) return;
+    if (menu_ready < 0) { gray_dirty = 0; return; }   /* the mouse may have asked for a picture */
     if (menu_ready && menu) { menu->refresh = jiffies; gray_dirty = 1; }
 #endif
     int k = button, enter = 0, mouse = tap;
@@ -868,10 +869,12 @@ void console_poll(int ready)
         }
         menu->refresh = jiffies;
     }
-    if (menu_redraw_due()) show_menu();
 #ifdef MENU_EXTERNAL
-    if (!menu->busy) menu_ui_request();
+    /* At boot or after a program, the recovery screen waits until the
+     * renderer has failed to load: until then the display stays as it is. */
+    if (!menu->busy && menu_ui_request()) return;
 #endif
+    if (menu_redraw_due()) show_menu();
 }
 
 int console_mode(int m)

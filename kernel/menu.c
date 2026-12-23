@@ -699,12 +699,13 @@ int menu_ui_reap(void)
     return menu_image.block != 0;
 }
 
-void menu_ui_request(void)
+int menu_ui_request(void)
 {
     if (!ui_loader && !menu_image.block && (int32_t)(jiffies - retry_at) >= 0) {
         ui_loader = task_spawn("menuui", ui_load, 0, 1152, 5, 0);
         retry_at = jiffies + 5000u;
     }
+    return ui_loader != 0;
 }
 
 struct loaded_image *menu_ui_drop(void)

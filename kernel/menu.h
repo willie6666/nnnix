@@ -43,7 +43,7 @@ void menu_cursor(uint8_t *page, unsigned p, unsigned pos);
 size_t menu_render(const struct menu *m, uint8_t *lo, uint8_t *hi, char *text, size_t size);
 #ifdef MENU_EXTERNAL
 int menu_ui_reap(void); /* -1 pending; 1 new renderer published; 0 otherwise */
-void menu_ui_request(void);
+int menu_ui_request(void); /* load it unless it is there or just failed; 1 while loading */
 struct loaded_image *menu_ui_drop(void);
 void menu_ui_hide(void);
 #endif

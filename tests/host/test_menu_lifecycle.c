@@ -48,7 +48,7 @@ static void finish(void)
 
 int main(void)
 {
-    menu_ui_request();
+    CHECK(menu_ui_request());
     CHECK_EQ_INT(spawns, 1);
     CHECK_EQ_INT(menu_ui_reap(), -1);
     CHECK(menu_ui_drop() == 0);
@@ -61,6 +61,7 @@ int main(void)
     CHECK_EQ_INT(menu_ui_reap(), 1);
     CHECK_EQ_INT(joins, 1);
     CHECK(menu_ui_drop() == &image);
+    CHECK(!menu_ui_request());   /* it is there */
     menu_ui_hide();
     CHECK(menu_ui_drop() == 0);
 
@@ -73,7 +74,7 @@ int main(void)
     CHECK_EQ_INT(joins, 2);
     CHECK(menu_ui_drop() == 0);
     jiffies += 4999;
-    menu_ui_request();
+    CHECK(!menu_ui_request());   /* it just failed: the recovery screen */
     CHECK_EQ_INT(spawns, 2);
     ++jiffies;
     result = 0;

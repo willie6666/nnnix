@@ -4,7 +4,7 @@
  * a column of pixels shares its horizontal direction, so its divisions are
  * made once per column; pitched, once per pixel, by table. Render eight rows at a time
  * to match the LCD. Faces are shaded by their direction and the block's
- * class in four levels of gray (docs/VOX_GRAY_PLAN.md), with a
+ * class in four levels of gray (docs/GRAYSCALE.md), with a
  * checkerboard of two levels for the tones between, and block edges are
  * drawn black. Faces within 7 blocks carry an 8x8 texture by class and by
  * the block above: stone (dark), grass and its side (light under air),

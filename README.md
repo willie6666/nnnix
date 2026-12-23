@@ -5,15 +5,16 @@
 
 Goals: three consoles (telnet, LCD + USB keyboard, serial), preemptive multitasking, file systems on SPI
 flash and a USB drive, and stand-alone loadable programs. See the
-[documentation index](docs/README.md) for user guides, design notes and archived tests.
+[documentation index](docs/README.md) for user guides and design notes.
 
 ## Status
 
-**M6 loadable programs and firmware updates over the network complete**: programs built with the SDK run from
-`/bin`, and an LDROM bootloader installs new firmware sent over the network (power-loss safe). M0-M6 are done;
-the remaining M7 items are optional. Programs run in place from the chip's flash: their code is written once
-into the APROM above the firmware, so a program takes RAM only for its data and stack, and `play`, `ed` and the
-text tools are programs in `/bin` rather than part of the firmware.
+The kernel, shell, file systems, network, loadable programs and network firmware updates are done. Programs
+built with the SDK run from `/bin`, in place from the chip's flash: their code is written once into the APROM
+above the firmware, so a program takes RAM only for its data and stack. The daily-use **Standard** firmware
+keeps even the shell and the Telnet, HTTP and launcher code in `/bin` to leave room for apps such as Vox, a
+Minecraft 1.8 client, and Slide, a melody game. An LDROM bootloader installs new firmware sent over the
+network (power-loss safe).
 
 ```
 nnnix$ ls / | grep usb
@@ -72,23 +73,21 @@ pid name prio state stack_used stack_size cpu_ms
 - Run-time settings (`sysctl`): console off/ask/on, idle logout, telnet session limit, telnetd/httpd on or off,
   watchdog timeout (a hardware watchdog resets the board if the kernel daemon stops running)
 - Kernel daemon `kd`: one event loop for the network, keyboard, telnet and diag listeners, the console shell and module supervision
-- `launch PROGRAM [ARG...]`: run an NXE without its parent shell; kd starts it after shell/session cleanup and restores logins after exit ([usage and measurements](docs/LAUNCH_2026-10-20.md))
+- `launch PROGRAM [ARG...]`: run an NXE without its parent shell; kd starts it after shell/session cleanup and restores logins after exit ([usage](docs/USER_ENV.md#running-without-a-shell))
 - SDK file fonts: `libnnfont.a` reads Unicode glyph pixels from compact NNF
   files; `fontdemo` displays WenQuanYi Bitmap Song 12×12 text on the LCD
   ([API, font conversion and demo](docs/FONTS.md)).
 - `textinput`: a reusable phone-style editor for English, digits and IPv4 using the nine onboard keys ([usage](docs/USER_ENV.md#textinput-enter-text-with-the-board-keypad), [SDK example](sdk/examples/inputdemo.c))
-- `vox`: a Minecraft 1.8 survival client for the **Standard firmware**. It joins a server on the computer (offline mode, no compression), draws the blocks around the player in 3D on the LCD with the animals and monsters among them, and supports mining, fighting, a 36-slot inventory including nine hotbar slots, and keyboard chat ([usage](docs/USER_ENV.md#vox-a-minecraft-18-client), [plan and measurements](docs/MINECRAFT_PLAN.md))
-- LCD grayscale experiments: `graydemo` compares three-phase patterns,
-  `graycal` adjusts intermediate shades, and `lcdpwm` tests global pixel
-  switching ([measurements, controls and visual limitations](docs/GRAYSCALE.md)).
-  `lcdphase` adds scan-setting and method comparisons, with
-  [nanoDLA bus captures](docs/LCD_TIMING_2026-10-20.md).
+- `vox`: a Minecraft 1.8 survival client for the **Standard firmware**. It joins a server on the computer (offline mode, no compression), draws the blocks around the player in 3D on the LCD with the animals and monsters among them, and supports mining, fighting, a 36-slot inventory including nine hotbar slots, and keyboard chat ([usage](docs/USER_ENV.md#vox-a-minecraft-18-client), [how it works](docs/VOX.md))
+- Four shades of gray on the 1-bit LCD: three pictures a cycle at the panel's 95 Hz scan, used by the launcher,
+  the apps and Vox; `nngray4.h` gives SDK programs the same loop, and `grayshow` demonstrates it
+  ([method and test programs](docs/GRAYSCALE.md))
 - File systems: VFS with `/` (littlefs on the SPI flash), `/usb` (CH376S FAT drive), `/dev`, `/proc`; per-task file descriptors and working directory; littlefs and CH376S work runs in the `fsd` task
 - Network: interrupt-driven W5500, socket layer with self re-arming listeners, telnet server with three sessions
 - Shell `nsh`: built in `help echo printf ps free uptime dmesg uname sleep clear reboot exit ls cat cp mv rm mkdir rmdir
-  touch pwd cd df ifconfig dhcp service test [ true false inc`. Loadable programs in `/bin` include
-  `mkfile sum sysctl netstat nc ntpdate date wc head tail grep hexdump ed play wget host ping snake tetris flappy remote`.
-  Both support shell redirection `< > >>`.
+  touch pwd cd df mkfs fwupdate ifconfig dhcp service test [ true false inc launch`. Loadable programs in `/bin`
+  include `mkfile sum sysctl netstat nc ntpdate date wc head tail grep hexdump ed edit play wget host ping remote
+  picker textinput snake tetris flappy slide vox`. Both support shell redirection `< > >>`.
 - M5 shell: quotes/escapes, per-session variables (`set`, `unset`, `env`, `$NAME`, `${NAME}`, `$?`),
   `sh`/`source` scripts and optional `/etc/rc` at boot; streaming `wc head tail grep hexdump`
 - Script control flow: `if`/`elif`/`else`, `while`, `break`/`continue`, string/integer/file
@@ -138,61 +137,11 @@ pid name prio state stack_used stack_size cpu_ms
 - Crash records: HardFaults and panics are saved in `.noinit` and reported after the reboot; the boot log shows the reset cause
 - Drivers: CH376S (USB drive, FAT), W5500 (hardware TCP/IP), CH9350 (USB keyboard/mouse, interrupt-driven receive)
 
-### Historical regression coverage
+### Tests
 
-The 2026-10-20 `-Oz` image (106476 bytes, CRC-32 `526aefad`) passed 149 selected board checks:
-37 standalone-launch checks, 95 existing regressions and 17 additional lifecycle,
-argument and network-cancellation checks. See the
-[second source audit](docs/AUDIT_2026-10-20_ROUND2.md) and
-[launch implementation and measurements](docs/LAUNCH_2026-10-20.md).
-The table records project regression coverage across runs; intentional crashes,
-watchdog resets and interrupted-update tests were not repeated for this image.
-The earlier [2026-10-20 source review](docs/REVIEW_2026-10-20.md) records the preceding
-fixes and their own board verification. Other historical measurements in the table
-remain results from their respective earlier runs.
-
-| On-target regression coverage (`make test`) | Result |
-| --- | --- |
-| Files: flash and USB read/write, copies both ways (CRC-checked), USB subdirectories, redirection, `mv` across file systems | pass |
-| Two sessions reading two different files on the single-file CH376S at once | pass |
-| Files survive a reboot | pass |
-| M5: quoting, variables, scripts/nesting, long-line rejection, `/etc/rc` after reboot and text tools | pass |
-| HTTP: 32 KiB binary roundtrip, atomic replacement, aborted upload, framing/path checks, TCP half-close | pass |
-| Pipes, background jobs, kill, Ctrl-C (back at the prompt in 2-4 ms), hang-up at logout, `/etc/rc` time limit | pass |
-| `ed` interactively and from a script, `date`/time zone, RTC across a reboot (within 1 s) | pass |
-| DHCP lease (0.2 s), packet format, no-server fallback; NTP; `nc` TCP/UDP client, server, interactive, Ctrl-C | pass |
-| `/etc/rc` configures the network by DHCP and starts telnetd at boot (lease 2.4 s after reset) | pass |
-| Settings: console on/ask/off (2144 B freed when the console logs out), idle logout, telnet session limit | pass |
-| Firmware update through the bootloader, an installation interrupted by a reset, the power-on path | pass |
-| Programs: `/bin/hello` with arguments and exit status, in pipelines and the background, Ctrl-C, from USB, damaged files refused, RAM reclaimed | pass |
-| `host` and `wget` against a DNS and an HTTP server on the test peer: CNAMEs, unknown names, a forged DNS answer from another port, 100 KB CRC-checked, absolute and relative redirects, chunked and unsized replies, malformed lengths and chunks, 404, a redirect loop, a refused port | pass |
-| LCD console: pixels as the fonts give them in both sizes, the scrollback a screen and a line at a time, a key returning to the terminal, `sysctl console_font`/`console_history`; `tail` from a pipe | pass |
-| Programs in APROM: written once and reused, two runs of one program at once, every relocation kind, a program filling the whole area, a new program going to RAM while running programs fill it, kept across a reboot | pass |
-| LCD player: a 60-frame video at its frame rate, one `/dev/lcd` writer at a time, picture until Enter, Ctrl-C, damaged files refused, RAM reclaimed | pass |
-| Sound: 2 s of samples in 2.0 s, one `/dev/audio` writer, a video with sound on time and without gaps, Ctrl-C silences it | pass |
-| `/dev/input`: keyboard and mouse frames through the CH9350 parser, the keypad, one reader at a time, SW_INT ending a program that makes no system calls and a game holding the LCD; `snake`, `tetris`, `flappy` start, play and end | pass |
-| Efficiency: a video during a USB copy on time (fsd sleeps while the CH376 works), a program killed during a copy exits cleanly, audio interrupt latency under `ps`/`/proc` | pass (16 us) |
-| Review fixes (R24-R35): two tasks sharing `/dev/audio`, cut-short NNV files, the last frame's time, `mv` into a directory, out-of-range `kill`, 0-byte reads, `ed`'s last line, flash dumps during writes, a `/usb` file open across the CH376 bench | pass |
-| Review fixes: background redirections, memory of killed programs, concurrent terminal output, DHCP lease end, same-file `cp`/`mv`, `nc` both ways with back-pressure (32 KiB) | pass |
-| littlefs write / read (32 KiB) | 37-50 KiB/s / 256 KiB/s |
-| Console: banner, typing, line editing, clear, scrolling, shell restart after `exit` | pass |
-| Two telnet sessions: one runs `sleep 2`, the other answers | in 4 ms |
-| Line editing, Ctrl-C, Ctrl-D, three sessions, log-out and reconnect, heap leak checks | pass |
-| W5500 send / receive (128 KiB, SPI 12.5 MHz, 4 KiB socket buffer) | 452 KiB/s / 510 KiB/s, verified byte by byte |
-| CH376S raw write / read 256 KiB (SPI 12.5 MHz) | 114 kB/s / 230 kB/s, 0 errors |
-| Preemption: worst lateness of a 10 ms ticker with the CPU saturated | 0 ms |
-| Round-robin between two equal-priority CPU hogs | 500 / 500 ms |
-| Stack overflow detection, HardFault capture, crash report kept after reboot, watchdog reset | pass |
-| Free RAM floor: heap free while `free` runs with the console shell (and its 512 B scrollback) and one telnet session | 5208 B (test limit 5200 B) |
-| Code size / static RAM including crash records / main stack / heap | 104.0 KiB / 2880 B / 512 B / 12992 B |
-| APROM for program code / writing a new program / RAM `hello` needs besides its stack | 24 KiB / 20 ms per 512 B page / 24 B |
-
-A historical host run passed 104714 checks (including 80243 date conversions, file-font parsing/rendering, standalone handoff, Cortex-M0 division,
-scheduler rollover, malformed DHCP replies, CH376S/W5500 fault handling, littlefs on a RAM flash, usbfs against a CH376S model, the NNV decoder against the encoder, the sound ring's ADPCM blocks, the APROM slots on a simulated flash, the console's scrollback, URL resolution against RFC 3986's examples, SPI1 with a stuck controller, `mknxe` on damaged ELF files, `/dev/input`'s events, terminal cancellation, ICMP sockets, binary printf and network commands), plus 60 shell integration cases
-and 6 remote-server tests, plus 5 BDF-to-NNF conversion tests. Fault models verify that a failed nested-script rewind
-preserves the parent and USB handles stay invalid after 126 reconnects,
-including seeks. Regression cases also cover full terminal input buffers,
-redirection write-back failures and truncated remote input events.
+`make host-test` runs unit tests, fault models, simulators of the games, the apps and Vox, and the Python tools'
+tests on the build machine, without a board. `make test` flashes Diagnostic and runs the on-target suite over an
+isolated Ethernet link (Linux). See [Firmware and testing](docs/OPERATIONS.md#tests-without-or-with-a-board).
 
 ## Hardware
 
@@ -220,7 +169,17 @@ numbers the expansion header pins from 1. PC8–PC11 correspond to **JP6 pins 9�
 PB2, PB8, PB10 and PB14 correspond to **JP5 pins 3, 9, 11 and 15**.
 The onboard SD slot shares PC8–PC11. Leave it empty for the SPI tests.
 
-Board details and constraints (LIN sharing, byte-only CH376S transfers and more) are in [docs/PLAN.md](docs/PLAN.md), section 2.
+Known constraints of this hardware:
+
+- The CH376S needs byte-by-byte SPI transfers; back-to-back 32-bit transfers corrupt data. It also has only one
+  file open at a time, so `/usb` reopens and seeks when several files are in use.
+- PB4/PB5 are shared with the onboard LIN transceiver, which must stay idle with PB5 held high, so the CH9350
+  link is receive only.
+- PB0 (UART0 RX) may be driven by the onboard RS-232 transceiver, so the serial console is log output only.
+- Writing APROM while running from it needs the FMC's APUEN bit and an ISP command that runs from a copy in RAM
+  (`arch/nuc140/fmc.c`); nothing may be fetched from APROM meanwhile, so each 512-byte page erase stops the CPU
+  for about 20 ms. Program slots above the firmware are written this way; the firmware itself is replaced by the
+  LDROM bootloader.
 
 ## Building and running
 
@@ -357,20 +316,29 @@ OpenOCD lookup order: `$NNNIX_OPENOCD_ROOT` (an extracted Debian openocd package
 
 ```
 arch/nuc140/   startup, vector table, clock, pins, context switch, HardFault, linker script
-kernel/        scheduler, synchronisation, system calls, kmalloc, klog, panic, kd (kernel daemon), tty, line editor, vt, console, input, module supervision, diag service, program loader and APROM slots (xip)
-net/           socket layer, sockets for programs, interface config, DHCP client, telnet filter, telnetd, HTTP server
-drivers/       uart spi ch376 w5500 ch9350 hidkey kbd lcd font5x7 spiflash rtc
-fs/            vfs and fsd, rootfs (littlefs), usbfs (CH376S), devfs, procfs, littlefs port
-lib/           printf subset, string functions, calendar time, EABI division (no divide instruction on M0), system-call stubs (sys.h), user stdio
-user/          nsh shell and its built-in commands (file, network, settings), parser, scheduler demo programs
-bin/           the programs for /bin: play, ed, wc head tail grep hexdump, wget host (built like SDK programs)
+kernel/        scheduler, synchronisation, system calls, kmalloc, klog, panic, kd (kernel daemon), tty, line editor, vt,
+               console and its gray launcher, menu, input, launch, module supervision, diag service, firmware update,
+               program loader and APROM slots (xip)
+net/           socket layer, sockets for programs, interface config, DHCP client, telnet, HTTP server and transfers
+drivers/       uart spi ch376 w5500 ch9350 hidkey kbd lcd fonts spiflash rtc adc audio
+fs/            vfs and fsd, rootfs (littlefs), usbfs (CH376S), devfs, procfs, pipes, littlefs port
+lib/           printf subset, string functions, calendar time, DNS, NNV, EABI division (no divide instruction on M0),
+               system-call stubs (sys.h), user stdio
+user/          nsh shell, parser, control flow, test and printf, built-in commands (file, network, settings), rescue prompt
+bin/           the programs for /bin: play, ed, edit, text tools, wget, host, ping, remote, picker, textinput, the games,
+               slide, vox and voxsetup (built like SDK programs)
+help/          command help files for /usr/share/help
+examples/      shell scripts and a practice Slide chart
+fonts/         notice for the WenQuanYi font that `make fonts` downloads
 third_party/   littlefs v2.11.3 (BSD-3-Clause), unmodified
-tests/host/    host unit tests (including a recorded CH9350 capture)
+tests/host/    host unit tests, simulators and tool tests (including a recorded CH9350 capture)
 boot/          LDROM bootloader: installs staged firmware images, then starts APROM
-tools/         flash.py (APROM, LDROM, CONFIG0), console.py, nntest.py, nncp.py (HTTP file transfer),
-               nnupdate.py (firmware update), mknxe.py (ELF to NXE), nnshare.py (internet for the board)
-sdk/           loadable program SDK: crt0, nnnix.h, linker script, Makefile, examples
-docs/          user guides, design notes and dated validation evidence
+tools/         flash.py (APROM, LDROM, CONFIG0), board_status.py, console.py, nntest.py, nncp.py (HTTP file transfer),
+               nnupdate.py (firmware and program install), mknxe.py (ELF to NXE), nnsize.py and nnbudget.py (sizes),
+               mknnv.py, mkslide.py, mknnf.py, the Vox tools and mcserver.sh, nnshare.py and nnmacshare.sh
+               (internet for the board), nnremote.py (a computer's screen on the LCD)
+sdk/           loadable program SDK: crt0, nnnix.h, nngray4.h, nnfont, linker script, Makefile, examples
+docs/          user guides and design notes
 ```
 
 ## License

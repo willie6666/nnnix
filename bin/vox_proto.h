@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* The Minecraft Java Edition protocol 47 (1.8.x) reader for vox, the board's
- * client (docs/MINECRAFT_PLAN.md). It takes the server's bytes in pieces of
+ * client (docs/VOX.md). It takes the server's bytes in pieces of
  * any size and keeps no packet in RAM: packets of 125 KB (Map Chunk Bulk) go
  * by in under 400 bytes of state. Fields it does not need are skipped by the
  * packet's length, and so are the light arrays and biomes of chunks.

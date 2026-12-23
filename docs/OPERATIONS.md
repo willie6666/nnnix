@@ -12,13 +12,11 @@ and the [user guide](USER_ENV.md) for using the board after it boots.
 | **Standard** | Daily use, including Vox | `build/compact/nnnix.bin` | `make standard` | `make flash-standard` | `make status-standard` | `make size-standard` |
 | **Diagnostic** | Full board tests and debugging | `build/nnnix.bin` | `make diagnostic` | `make flash-diagnostic` | `make status-diagnostic` | `make size-diagnostic` |
 
-These are new names for the existing builds. Older docs called today's
-Standard **compact** and today's Diagnostic **standard**. Artifact paths
-and build identifiers such as the `-compact` suffix have not changed.
-`make compact`, `make flash-compact` and `make status-compact` still select
-Standard. Bare `make`, `make all`, `make flash`, `make status`, `make size`
-and `make test` still select Diagnostic. Prefer the explicit names so it's
-clear which profile you are using.
+Standard's artifacts keep the older name **compact** in their path and
+build identifier (the `-compact` suffix). `make compact`, `make flash-compact`
+and `make status-compact` also select Standard. Bare `make`, `make all`,
+`make flash`, `make status`, `make size` and `make test` select Diagnostic.
+Prefer the explicit names so it's clear which profile you are using.
 
 Both builds produce the same NXEs in `build/bin/` and load `mkfile`,
 `sum`, `sysctl`, `netstat`, `nc`, `ntpdate` and `date` from `/bin`.
@@ -32,18 +30,13 @@ fills it, so its address form is a separate program that ends first.
 `make standard` checks these cases. Slot sizes include alignment and headers.
 A slot that fits does not guarantee enough run-time RAM: start from the
 launcher or use `launch PROGRAM` to free the shell's RAM. The
-`size-standard` target reports the combined Slide and picker XIP footprint. When updating an older
-installation manually, install `/bin/picker` before replacing `/bin/slide`;
-the old `/bin/slidepick` is no longer used and can be removed.
+`size-standard` target reports the combined Slide and picker XIP footprint.
+Slide needs `/bin/picker` for **Add folder/song**; install both.
 
-`head` and `tail` now share `/bin/head`. Run `make programs` first to
-clear an old generated `build/bin/tail.nxe`; installation does not delete
-an existing `/bin/tail`. To reclaim that file's storage, install the new `/bin/head`
-and `/bin/nsh`, start a new Standard shell (or boot the updated Diagnostic
-firmware), and remove only the old stock `/bin/tail`. Keep a custom
-`/bin/tail`, or the stock file if you still use an older Diagnostic
-image. A real `/bin/tail` takes precedence; with no file, the new shell
-runs `/bin/head` in tail mode for both `tail` and `/bin/tail`.
+`head` and `tail` share `/bin/head`: with no `/bin/tail` file, the shell
+runs `/bin/head` in tail mode for both `tail` and `/bin/tail`. A real
+`/bin/tail` takes precedence. A `/bin/tail` left by an old installation
+can be removed once the current `/bin/head` and shell are installed.
 
 Diagnostic listens on TCP port 5000. Standard does not listen there by
 default; Telnet, HTTP file transfer and network firmware updates don't

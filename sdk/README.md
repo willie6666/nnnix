@@ -102,16 +102,15 @@ Put it in `sdk/examples/` (or build it from the current directory with
   memory, which stay until the last of them has ended. When the program ends,
   its children are stopped at their next system call.
 - `examples/memtest.c` checks that heap blocks keep their contents over time.
-- `examples/graydemo.c` compares temporal and spatial dithering;
-  `examples/graycal.c` calibrates two intermediate shades with `nngray.h`.
-  `examples/lcdpwm.c` is a NUC140-specific global-switching experiment requiring
-  the new `sys_lcdmode` syscall. See [LCD grayscale experiments](../docs/GRAYSCALE.md)
-  for measurements and the observed flicker limitations.
-  `examples/lcdphase.c` compares global-on commands, inversion and full-frame
-  writes with two controller scan settings and microsecond period adjustment;
-  see [logic analyzer measurements](../docs/LCD_TIMING_2026-10-20.md).
-  Its `-b` preset compares four RAM write orders at S1/40 Hz/44% to investigate
-  [moving diagonal bands](../docs/LCD_ORDER_2026-10-21.md).
+- `examples/grayshow.c` draws four screens in four shades with `nngray4.h`,
+  the method the system uses; `examples/graysync.c`, `grayfreq.c`,
+  `lcdphase.c` and `lcdpwm.c` are the LCD experiments that led to it
+  (`sys_lcdmode`). See [LCD grayscale](../docs/GRAYSCALE.md).
+- `examples/tone.c` plays a sequence of notes through `/dev/tone`.
+- `examples/pickdemo.c` and `examples/inputdemo.c` call `/bin/picker` and
+  `/bin/textinput` as child programs (see the sections above).
+- `examples/primes.c` counts primes with a heap sieve; `examples/upper.c`
+  upper-cases standard input, for pipes.
 - `examples/relocs.c` holds every kind of address a program can have in its
   tables and checks them as it runs (a test).
 - `examples/audioshare.c` has a worker and the program write to one open
@@ -137,10 +136,12 @@ small helpers in `crt0.c`. Version 2 of the table also gives the console's
 fonts (`__nn_lib->font3x5`, `font5x7`), so text costs a program no code. `hello` has 232 bytes of code and needs 8 bytes of
 RAM for its data.
 
-The system's own programs (`play`, `ed`, `wc`, `head`, `tail`, `grep`,
-`hexdump`, `wget`, `host`, and the games `snake`, `tetris`, `flappy`) are built the same way, from `bin/` at the top of the repository
-(`make programs`, into `build/bin/`), and installed in `/bin` by
-`tools/nnupdate.py --bin build/bin`.
+The system's own programs (`play`, `ed`, `edit`, the text tools, the
+network tools, `picker`, `textinput`, the games, `slide`, `vox` and, on
+Standard, the shell `nsh`) are built the same way, from `bin/` and `user/`
+at the top of the repository (`make programs`, into `build/bin/`), and
+installed in `/bin` by `tools/nnupdate.py --bin build/bin`. See
+[the program list](../docs/USER_ENV.md#programs).
 
 SDK builds track changes to `CLANG`, `AR`, `CFLAGS` and `LDFLAGS`. If you
 change an external compiler wrapper without changing its reported version or
@@ -155,8 +156,9 @@ or `"head"` for head mode.
 ## Limits
 
 - Code (text: code and read-only data): at most 64 KiB, and the APROM above the
-  firmware currently holds about 24 KiB of programs at a time (what the firmware leaves). Data and bss: at most
-  8 KiB, in RAM. Each program also gets a task stack, 1 KiB by default
+  firmware holds only what the firmware leaves: `make size-standard` and
+  `make size-diagnostic` report it (Standard leaves far more room). Data and
+  bss: at most 8 KiB, in RAM. Each program also gets a task stack, 1 KiB by default
   (`make STACK=2048`), and a few hundred bytes of kernel bookkeeping. When
   every page of the APROM area belongs to a program that is running, a new
   program's code goes to RAM instead (and must then fit there too).

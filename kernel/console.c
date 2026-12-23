@@ -257,7 +257,7 @@ static void text(const char *s, size_t n)
 }
 
 /* ---- The launcher in four shades ----
- * The way nngray4.h shows them (the user's pick, docs/GRAYSYNC.md): the
+ * The way nngray4.h shows them (the user's pick, docs/GRAYSCALE.md): the
  * controller scanning at 95 Hz, SPI3 at 12.5 MHz, one picture every
  * 10549 us in a 3-phase cycle, each pixel's phases offset by an 8x8 Bayer
  * cell. A task above kd sends the phases while the launcher is up (2.2 KiB

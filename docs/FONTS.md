@@ -36,8 +36,8 @@ have `mknnf.py` use a larger cell and a suitable baseline and leave out
 Upload the small font to try it (use the board's real address):
 
 ```sh
-python3 tools/nncp.py --host 192.168.2.214 put sdk/build/fontdemo.nxe /bin/fontdemo
-python3 tools/nncp.py --host 192.168.2.214 put build/fonts/wqy12-demo.nnf /home/wqy12.nnf
+python3 tools/nncp.py --host BOARD_IP put sdk/build/fontdemo.nxe /bin/fontdemo
+python3 tools/nncp.py --host BOARD_IP put build/fonts/wqy12-demo.nnf /home/wqy12.nnf
 ```
 
 On the board's shell:
@@ -58,7 +58,7 @@ The full font can live on the USB drive, leaving the internal flash for other
 data:
 
 ```sh
-python3 tools/nncp.py --host 192.168.2.214 --timeout 90 put build/fonts/WQY12.NNF /home/.wqy-upload
+python3 tools/nncp.py --host BOARD_IP --timeout 90 put build/fonts/WQY12.NNF /home/.wqy-upload
 ```
 
 On the board, check with `df` that about 700 KiB is free for the temporary
@@ -72,8 +72,7 @@ launch fontdemo
 ```
 
 `fontdemo` uses `/usb/WQY12.NNF` by default. `launch` frees the shell that
-called it; logins reopen after the font screen ends. The program, the small
-font and the full USB font were installed on the test board in this round.
+called it; logins reopen after the font screen ends.
 
 ## Using it from other programs
 
@@ -182,30 +181,3 @@ python3 tools/mknnf.py FONT.bdf OUTPUT.nnf --text-file CHARS.txt   # a UTF-8 lis
 
 BBX coordinates follow the [BDF specification](https://www.xfree86.org/current/bdf.html).
 The font's source and licence are in [fonts/wqy/NOTICE.md](../fonts/wqy/NOTICE.md).
-
-## Verification (2026-10-20)
-
-- Host: 129 checks of font reading, UTF-8, clipping at the edges and across
-  pages, with UBSan, plus 5 BDF conversion tests. The full host suite: 104714
-  custom checks, 60 shell and 6 remote-server tests pass.
-- Board: 27/27. The small font in flash and the full font on USB, the library
-  linked into another independent NXE, lookups alternating between two USB
-  handles, the fallback for missing characters, a bad file, Ctrl-C, Escape,
-  SW_INT, repeated `-t` taking the last value, and the heap recovering
-  afterwards all pass.
-- The 1024-byte buffer rendered on the board matches a frame computed
-  independently from the original BDF exactly: FNV-1a `5051a5c7`, SHA-256
-  `f9f82dad87f9cc07006ad68857e3dd97b239d7a4e1a32da21455209c67474649`. The LCD
-  write returned 1024; this verifies the frame sent to the LCD, not a photo of
-  the panel or pixels read back.
-- The library object is 1263 B of text and 0 B of data/bss. The demo's 2048 B
-  stack peaked at 712 B; afterwards the heap was back to 7352 B free with a
-  single telnet shell.
-- The firmware stays at 106476 bytes, CRC-32 `526aefad`, with 24 KiB of XIP.
-  The original `sysctl` settings and the `dhcp` line in `/etc/rc` were kept.
-
-The test records are in [fonts-2026-10-20](fonts-2026-10-20/). This preview is
-drawn from the frame buffer produced on the board, enlarged 4 times to show the
-pixels:
-
-![Preview of the LCD font screen](fonts-2026-10-20/lcd-preview.png)

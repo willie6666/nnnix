@@ -1,9 +1,11 @@
-# User environment: shell, editor, clock and network (M5)
+# User environment: shell, editors, clock, network and apps
 
-The LCD/keyboard and telnet consoles use the same `nsh`. Most commands are
-built into the firmware; the larger ones (`play`, `ed`, `wc`, `head`, `tail`,
-`grep`, `hexdump`, `wget`, `host`) are programs in `/bin` (see "Loadable
-programs"). Scripts are text files on littlefs or the USB drive.
+The LCD/keyboard and telnet consoles use the same `nsh`. On Diagnostic the
+shell and its built-in commands are part of the firmware; on Standard the
+shell is the program `/bin/nsh` with the same built-ins. Other commands
+(`play`, `ed`, `edit`, the text tools, the network tools, the games and
+more) are programs in `/bin` (see [Programs](#programs)). Scripts are text
+files on littlefs or the USB drive.
 
 ## Command help
 
@@ -144,9 +146,7 @@ running the program.
 
 The program's initial data/bss and stack must fit while loading, before the
 shell is released. To use the additional space, allocate large working buffers
-with `malloc` after the program starts. On the tested build this recovers
-1,840 bytes in the original handoff measurements. See
-[the implementation and board measurements](LAUNCH_2026-10-20.md).
+with `malloc` after the program starts.
 
 ## Scripts and boot
 
@@ -187,6 +187,14 @@ unsupported. With no arguments it adds no words. Other expansions still
 produce a single word. There is no globbing or field splitting. `shift` rejects
 negative, nonnumeric or excessive counts without changing the list; it cannot
 run in a pipeline/background job or outside a script. `$0` never shifts.
+
+The example scripts in `examples/scripts` are not installed automatically.
+Copy them to the board once (HTTP must be on, and the folder must exist):
+
+```
+mkdir /home/nsh-examples                                     # on the board
+python3 tools/nncp.py --host BOARD_IP put examples/scripts/argv.sh /home/nsh-examples/argv.sh
+```
 
 `examples/scripts/argv.sh` prints each argument with `printf '%s\n' "$@"`.
 It preserves spaces and empty arguments. Use `sh /home/nsh-examples/argv.sh
@@ -319,7 +327,7 @@ The server supports `GET` and `PUT` for literal paths below `/home/`. Names may
 contain ASCII letters, digits, `.`, `_` and `-`, up to 31 bytes per component and
 63 bytes per absolute path. Dot components, encoded URLs, query strings and
 the reserved `.http-` temporary-file prefix are rejected. Parent directories
-must already exist. A PUT needs `Content-Length`, allows at most 1 MiB, and may
+must already exist. A PUT needs `Content-Length`, allows at most 2 MiB, and may
 use `Expect: 100-continue`. Chunked uploads are not implemented. Requests and
 responses use one connection each; header and idle timeouts release a stalled
 worker. Request headers are limited to 2 KiB total and 126 bytes before CRLF per line.
@@ -614,7 +622,7 @@ and background jobs.
 `/dev/lcd` remains a raw 1024-byte framebuffer. There is no `lcd` command or
 `/bin/lcd`; bytes are pixels, with byte `x + 128*(y/8)` containing pixel (x,y)
 in bit `y%8`. Writing ASCII does not draw a font. The example
-`sh /home/nsh-examples/raw-box.sh` now generates all pixels itself using
+`sh /home/nsh-examples/raw-box.sh` (copied as above) generates all pixels itself using
 `if`, `while` and `printf '%b'`, batching 32 bytes per append to
 `/home/.nsh-box.raw`. No precomputed bitmap is needed. An optional argument
 chooses a different output file. It then displays the filled rectangle with:
@@ -818,12 +826,20 @@ use per stack size, also of tasks that have ended.
 ## Programs
 
 Commands that are not built in are loaded from `/bin/NAME` (or from a path
-that contains `/`, such as `/usb/tool.nxe`); `help` lists both. `play`, `ed`
-and the text tools (`wc`, `head`, `tail`, `grep`, `hexdump`) are such programs.
-So are `mkfile`, `sum`, `sysctl`, `netstat`, `nc`, `ntpdate` and `date`
-on both firmware profiles. Build them with `make`, then install them
-separately. On an existing board, do this before flashing if the startup
-script uses any of the moved commands:
+that contains `/`, such as `/usb/tool.nxe`); `help` lists both. The system's
+programs, built from `bin/` and `user/` by `make standard` or
+`make diagnostic` into `build/bin/`, are:
+
+| Kind | Programs |
+| --- | --- |
+| Shell (Standard) | `nsh` |
+| Files and text | `mkfile`, `sum`, `wc`, `head` (also `tail`), `grep`, `hexdump`, `ed`, `edit`, `picker`, `textinput` |
+| System and network | `date`, `sysctl`, `netstat`, `nc`, `ntpdate`, `host`, `ping`, `wget`, `remote` |
+| Media and games | `play`, `snake`, `tetris`, `flappy`, `slide`, `vox`, `voxsetup` |
+| Services (Standard, loaded by the firmware) | `telnetio`, `httpd2`, `menuui` |
+
+Install them all at once. On an existing board, do this before flashing,
+because the startup script and the Standard shell depend on them:
 
 ```
 python3 tools/nnupdate.py --host BOARD_IP --bin build/bin
@@ -917,8 +933,8 @@ button is the action key too):
   score grows.
 
 After a game over, any key plays again and quit ends it; the best score of the
-run is printed when it ends. A game takes about 3 KiB of APROM and 1.5 KiB of
-RAM (its stack and a 1 KiB picture) while it runs. They are also built for
+run is printed when it ends. A game takes about 4 KiB of APROM and 2.5 KiB of
+RAM (its 1 KiB stack, a 1 KiB picture and its state) while it runs. They are also built for
 the host (`make build/host/sim_tetris` ...): `tests/host/game_sim.c` runs one
 on a simulated clock with keys from the command line and saves the screen as
 PBM pictures.
@@ -928,7 +944,7 @@ PBM pictures.
 `vox` joins a Minecraft Java Edition 1.8.x server (protocol 47) and shows
 the world in 3D on the LCD. The server must be in offline mode with
 compression off; `tools/mcserver.sh` runs such a server on a computer
-(docs/MINECRAFT_PLAN.md: Paper 1.8.8, the default terrain, survival mode on Easy).
+([the test server](VOX.md#the-test-server): Paper 1.8.8, the default terrain, survival mode on Easy).
 Use Standard: run `make standard`, then follow the [installation order](OPERATIONS.md#installing-or-inspecting).
 Stage the shell and service images from the working firmware or Diagnostic
 before switching to Standard; install the Vox programs from the same build
@@ -1020,8 +1036,7 @@ left anywhere does not tilt the view at the start; its ends look straight up
 and down. The mouse looks as far (88.6 degrees each way). Looking up, the
 picture is sky above the window; looking down, the usual window origin is
 four blocks below the feet. Frame time depends on view angle, terrain and
-flash I/O. See the [grayscale design note](VOX_GRAY_PLAN.md) for measurements
-from a particular build.
+flash I/O. See [how Vox works](VOX.md) for the renderer and the gray display.
 
 There is no auto-jump: a block one high takes a jump (Space or 5). Blocks at
 most half a block high are walked onto, as in 1.8: bottom slabs, stairs the
@@ -1060,7 +1075,7 @@ keys, and substitutes ? for characters outside the LCD font.
 Each run adds a line to `/home/vox.log`: why it ended, how many of the 49
 chunks had come, the 3D frames drawn, and `gray late`, the missed gray
 deadlines that restarted the phase schedule with a view on screen. To measure
-the frame rate, see [measurements](MINECRAFT_PLAN.md#memory-budget-after-phase-7).
+the frame rate, see [tests and measurements](VOX.md#tests-and-measurements).
 The HUD updates every eight 3D frames.
 
 It draws only the blocks around the player: a 32 by 32 window, 12 blocks

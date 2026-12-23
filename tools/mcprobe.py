@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """A Minecraft Java Edition protocol 47 (1.8.x) probe, the reference for the
-board's client (docs/MINECRAFT_PLAN.md, phase 1).
+board's client (docs/VOX.md).
 
   mcprobe.py --status [HOST[:PORT]]          the server list ping
   mcprobe.py --join HOST[:PORT] [--name N] [--seconds S] [--capture FILE] [--events FILE]

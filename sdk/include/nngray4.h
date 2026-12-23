@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Four shades on the NUC140 LCD, the way the user picked on the board with
- * graysync (docs/GRAYSYNC.md, 2026-12-14):
+ * graysync (docs/GRAYSCALE.md, 2026-12-14):
  *
  * - the controller scans at 95 Hz (sys_lcdmode NN_LCD_FAST);
  * - one picture per scan, 10549 us apart (94.80 Hz on that panel);

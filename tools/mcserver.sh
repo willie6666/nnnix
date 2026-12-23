@@ -1,13 +1,13 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# The Minecraft 1.8.8 test server for the board's client (docs/MINECRAFT_PLAN.md).
+# The Minecraft 1.8.8 test server for the board's client (docs/VOX.md).
 #
 #   tools/mcserver.sh start | stop | status | log | cmd 'COMMAND'
 #
 # Port 25565, the default terrain generator (hills, caves, water, trees).
 #
 # Expects build/mcserver/jre (a Java 8 runtime) and build/mcserver/paper-1.8.8-445.jar;
-# the plan says where they come from. The world, settings and logs are in
+# docs/VOX.md says where they come from. The world, settings and logs are in
 # build/mcserver/server, outside the repository. Running the server means
 # accepting the Minecraft EULA: `start` writes eula.txt only when MC_EULA=yes.
 # `cmd` types a console command into the server through a named pipe

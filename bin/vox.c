@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* vox: a Minecraft 1.8 (protocol 47) client for a server in offline mode
- * without compression (docs/MINECRAFT_PLAN.md). It walks, jumps, breaks and
+ * without compression (docs/VOX.md). It walks, jumps, breaks and
  * places blocks, and shows the world in 3D on the LCD in four shades of gray.
  *
  *   vox [-q] [IP [PORT [NAME]]]   no address: voxsetup asks for it
@@ -1015,7 +1015,7 @@ __attribute__((noinline)) static int controls(unsigned *pressed, unsigned *held)
     return 0;
 }
 
-/* Gray on the text pages (docs/VOX_GRAY_PLAN.md, "Gray menus"): pump()
+/* Gray on the text pages (docs/VOX.md, "Four shades on the LCD"): pump()
  * draws each of them again for every phase, so a shade is that phase's dots.
  * tone: the rows dark at level 1 and 2 this phase, by x & 7. */
 static const uint8_t (*tone)[8];
@@ -1219,7 +1219,7 @@ __attribute__((noinline)) static void panel(int i)
     } else pack_page(i, t);
 }
 
-/* The view in four shades (docs/VOX_GRAY_PLAN.md, sdk/include/nngray4.h):
+/* The view in four shades (docs/GRAYSCALE.md, sdk/include/nngray4.h):
  * screen pages 1-6 as 64 columns of two pixels, 2 bits a pixel (vr_page),
  * shown as three 1-bit pictures in turn, one each scan of the panel. pump()
  * writes the next picture when its time comes; play() calls it between the

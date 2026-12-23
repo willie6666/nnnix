@@ -153,13 +153,26 @@ the column arrived:
   and those written back, are files `/.nnvoxc00` to `/.nnvoxc77`
   (64 slots keyed by coordinates modulo 8, so a 7 × 7 view never
   collides). A section takes 1,024 bytes.
-- Exact near-player codes go in `/.nnvoxd/` (nine bytes per eight blocks)
-  when the flash has more than 1,120 KiB free at launch, capped at
-  480 KiB.
+- Exact near-player codes go in `/.nnvoxd/`, one file per column. Where the
+  flash has more than 1,120 KiB free at launch, all of them (nine bytes per
+  eight blocks), for 480 KiB at most. For the other columns, only the groups
+  of eight blocks with a shape in them, such as grass, a torch or a slab: a
+  few KiB, at most two flash blocks. Shapes beyond that are seen as whole
+  blocks, or not at all if they are plants.
+- A block change is added at the end of its column's file of codes, four
+  bytes each, and read back over what comes before it. Changes wait in the
+  renderer's memory (`vr_spare()`), free between frames, until `vs_late()`.
 - Block changes inside the window mark the column dirty; it is written
   back to a temporary file and renamed over the old one before the window
   moves. A failed write invalidates that column.
-- Slots are keyed in RAM. A new connection or dimension starts empty, and
+- Block changes outside the window (another player's) wait in a list of 24
+  in RAM. They go into the window when it covers them; when fewer than 8
+  places are free, whole columns are written, and a read from the socket
+  takes no more changes than there are places. When 64 or more blocks of a
+  column change in one tick, the server sends its sections again instead;
+  of those only what the window covers is kept.
+- Slots are keyed in RAM: a byte each, and the up to four 8 × 8 column areas
+  a 7 × 7 view can touch. A new connection or dimension starts empty, and
   columns the server unloads are removed.
 
 Loading reads the player's column first and services the display between
@@ -171,9 +184,37 @@ the others. `voxsetup` removes the caches of earlier versions
 While playing, `receive()` reads for up to 12 ms per frame, or 50 ms when
 at least 1 KiB is waiting; while loading it reads for up to 400 ms. Vox
 holds the startup screen until all 49 columns of the 7 × 7 view have
-arrived, and gravity waits for the player's own column.
+arrived, and gravity waits for the player's own column. The server moves its
+view only after 8 blocks, so the view may be centred one column beside the
+player's. While playing, the player stops at the edge of a column that has
+not come yet.
+
+## Standing and mining when the window is wrong
+
+The exact shapes near the player can be missing: not read back yet, more than
+a file holds, or dropped when a whole section came again. So:
+
+- Up to 0.6 blocks inside the floor, the player is lifted onto it. The server
+  allows 1/16 and otherwise puts the player back on every tick.
+- Put back up less than a block, the player stands there (`me.held`) until
+  they leave the cell, jump, or a block in it changes.
+- Partly inside a block, the player can move sideways and up, not down.
+- Mining starts at once with an estimate, from the exact code or else from
+  the place: four blocks of soil, then stone. The server's answer corrects
+  it, but can be tens of seconds behind when new terrain is coming.
+- When the time is up the block goes at once. An answer to the start that
+  comes later is dropped (`ui.gone`); a second one means the server does not
+  agree and puts the block back. "Done" sent too early does no harm: the
+  server then finishes the block by itself.
 
 ## Memory and size
+
+Free heap while Vox runs is about 120 bytes at its lowest, with both files of
+a column open. The second takes 224; without room for it, columns are kept without exact
+shapes, and without room for the first Vox stops with "World cache write
+failed". Compare `llvm-size build/bin/vox.elf` before and after a change:
+every byte of data or BSS comes from there. The simulator does not have this
+limit: check on the board that `/.nnvoxd` holds files while Vox runs.
 
 Vox runs with a 1,280-byte task stack. `make standard` fails if Vox and
 the Telnet transport do not fit in XIP together; `make size-standard`

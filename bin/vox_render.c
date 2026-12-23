@@ -298,6 +298,8 @@ static struct {
     int32_t dy[8], inv_row[8];
     int16_t row_x[8], row_z[8]; /* projected Q12, bounded by +/-6112 */
 } pg;
+_Static_assert(sizeof pg >= VR_SPARE * 4u, "vr_spare");
+uint32_t *vr_spare(void) { return (uint32_t *)(void *)&pg; }
 
 uint8_t vr_sample;
 

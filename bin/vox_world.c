@@ -661,13 +661,13 @@ static int32_t plane_t(int32_t delta, int32_t d, int32_t inv)
 }
 
 /* Camera-relative AABBs are prepared once, not per pixel. */
-static int32_t mob_bounds[VW_MOB_MAX][5];
+int32_t vw_mob_bounds[VW_MOB_MAX][5];
 unsigned vw_mob_active;
 
 void vw_mob_frame(unsigned slot, const int32_t pos[3], const int32_t eye[3],
                   unsigned width, unsigned height)
 {
-    int32_t *box = mob_bounds[slot];
+    int32_t *box = vw_mob_bounds[slot];
     box[3] = (int32_t)width * 16;
     box[4] = (int32_t)height * 16;
     for (unsigned a = 0; a < 3; ++a) {
@@ -734,7 +734,7 @@ unsigned vw_mob_cast(const struct vw_ray *r, int32_t limit)
     for (unsigned i = 0; mask; ++i, mask >>= 1) if (mask & 1u) {
         struct vw_hit h;
         h.t = 0; h.axis = 2; h.step = 1;
-        if (!cast_box(mob_bounds[i], r, &h, 0, 0, (unsigned)limit)) continue;
+        if (!cast_box(vw_mob_bounds[i], r, &h, 0, 0, (unsigned)limit)) continue;
         limit = h.t;
         hit = ((i + 1u) << 2) | (h.axis ? h.axis : 3u);
     }
@@ -743,13 +743,25 @@ unsigned vw_mob_cast(const struct vw_ray *r, int32_t limit)
 
 /* These binary stencils don't depend on which grayscale tile is cached.
  * Ladder rails are columns 1 and 6, with two full rungs. Vines have a
- * leaf cluster and trailing stems. Low bit is the first texture column. */
+ * leaf cluster and trailing stems, plants a tuft of blades. Low bit is the
+ * first texture column. */
 #define VD_RAY_CUTOUT 512u
 #define VD_RAY_SELECT 1024u /* only targeting skips a piston head's shaft */
 #define VD_SELECT_FLAG (VD_RAY_SELECT >> 6)
 _Static_assert((VW_RENDER_CUTOUT << 6) == VD_RAY_CUTOUT, "render flag layout");
 static const uint8_t ladder_cut[8] = { 0x42, 0xff, 0x42, 0x42, 0x42, 0xff, 0x42, 0x42 };
 static const uint8_t vine_cut[8] = { 0x7c, 0xfe, 0xbf, 0x7d, 0x35, 0x6d, 0x29, 0x18 };
+static const uint8_t plant_cut[8] = { 0x10, 0x52, 0x54, 0x35, 0xb6, 0x9c, 0x5a, 0x3c };
+
+/* Drawn as two crossed planes: saplings, webs, grass, dead bushes, flowers,
+ * fire, reeds and the plants of two blocks. */
+static int is_plant(unsigned d)
+{
+#define P(id) (UINT32_C(1) << (VD_ID_##id - VD_ID_6))
+    return d == VD_ID_175 ||
+           (d - VD_ID_6 < 32u && ((P(6) | P(30) | P(31) | P(32) | P(37) | P(38) | P(51) | P(83)) >> (d - VD_ID_6) & 1u));
+#undef P
+}
 
 /* Sample the same plane from either side. Using the first face of the
  * thin aim box makes a shallow ray see different texels on reversal. */
@@ -771,6 +783,27 @@ static int cast_cutout(const uint8_t *mask, const struct vw_box *box, const int3
     h->axis = (uint8_t)a;
     h->step = d > 0 ? 1 : -1;
     return 1;
+}
+
+/* A plant's two planes stand in the middle of its cell, half a cell before
+ * the ray's next crossings: at TX and TZ. Grass fills the view, so this is
+ * kept apart from the boxes. Beyond tmax, or behind the eye: no hit. */
+__attribute__((noinline))
+static int cast_plant(const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h, uint32_t tx, uint32_t tz)
+{
+    unsigned a = tz < tx ? 2 : 0;
+    uint32_t t = a ? tz : tx;
+    for (unsigned n = 0; n < 2 && t <= (uint32_t)r->tmax; ++n, a = 2 - a, t = tx + tz - t) {
+        unsigned o = 2 - a;
+        int32_t v = eye[1] - h->b[1] * 4096 + ((int32_t)t * r->d[1] >> 12);
+        int32_t u = eye[o] - h->b[o] * 4096 + ((int32_t)t * r->d[o] >> 12);
+        if ((uint32_t)(u | v) >= 4096 || !(plant_cut[7 - (v >> 9)] >> (u >> 9) & 1)) continue;
+        h->t = (int32_t)t;
+        h->axis = (uint8_t)a;
+        h->step = r->d[a] > 0 ? 1 : -1;
+        return 1;
+    }
+    return 0;
 }
 
 __attribute__((noinline))
@@ -931,6 +964,7 @@ int vw_cast_shaded(const struct vw *w, const int32_t eye[3], const struct vw_ray
     int32_t x = eye[0] >> 12, y = (eye[1] >> 12) - w->yb, z = eye[2] >> 12;
     int sx = r->d[0] > 0 ? 1 : -1, sy = r->d[1] > 0 ? 1 : -1, sz = r->d[2] > 0 ? 1 : -1;
     unsigned flags = (glass_mask & (VD_SELECT_FLAG | VW_RENDER_CUTOUT)) << 6;
+#define PLANT(d) ((flags & VD_RAY_CUTOUT) && is_plant(d))
     if (
         !(glass_mask & VW_RENDER_SKIP_ORIGIN) &&
         (uint32_t)y < VW_H && ((uint32_t)(x - w->ox) | (uint32_t)(z - w->oz)) < VW_W) {
@@ -940,7 +974,8 @@ int vw_cast_shaded(const struct vw *w, const int32_t eye[3], const struct vw_ray
             uint32_t end = tx < ty ? tx : ty;
             if (tz < end) end = tz;
             *h = (struct vw_hit){ { x, y + w->yb, z }, 0, 1, (uint8_t)(cls ? cls : VW_LIGHT), (int8_t)sy };
-            if (cast_detail(w, eye, r, h, detail | flags, end)) {
+            if (PLANT(detail) ? cast_plant(eye, r, h, tx - ((uint32_t)r->inv[0] >> 1), tz - ((uint32_t)r->inv[2] >> 1))
+                              : cast_detail(w, eye, r, h, detail | flags, end)) {
                 return (int)detail + 1;
             }
         }
@@ -1040,11 +1075,14 @@ solid:
         if (model) {
             uint32_t end = tx < ty ? tx : ty;
             if (tz < end) end = tz;
-            if (!cast_detail(w, eye, r, h, shape | flags, end)) continue;
+            if (!(PLANT(shape) ? cast_plant(eye, r, h, tx - ((uint32_t)r->inv[0] >> 1), tz - ((uint32_t)r->inv[2] >> 1))
+                               : cast_detail(w, eye, r, h, shape | flags, end))) continue;
         }
         return (int)shape + 1;
     }
 }
+
+#undef PLANT
 
 int vw_cast_render(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h, unsigned glass_mask)
 {

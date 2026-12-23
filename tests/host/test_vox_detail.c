@@ -530,6 +530,54 @@ static void test_oriented_models(void)
     assert(vw_cast_render(&w, inside_eye, &r, &h, VW_RENDER_CUTOUT) && h.b[0] == 0);
 }
 
+/* Rays from all around at a plant: a hit is on one of the two planes, where
+ * the tuft has a texel, and none nearer was missed. The eye is rounded to
+ * 1/256 block, so rays along a plane or at a texel's edge are left out. */
+static void test_plant(void)
+{
+    static const uint8_t tuft[8] = { 0x10, 0x52, 0x54, 0x35, 0xb6, 0x9c, 0x5a, 0x3c };
+    unsigned hits = 0, misses = 0;
+    uint32_t seed = 1;
+#define RANDOM(n) ((int32_t)((seed = seed * 1103515245u + 12345u) >> 8) % (n))
+    reset();
+    blocks(0, 5, 0, (31 << 4) | 1);
+    for (unsigned k = 0; k < 20000; ++k) {
+        int32_t at[3] = { RANDOM(4096), 5 * 4096 + RANDOM(4096), RANDOM(4096) };    /* a point in its cell */
+        int32_t eye[3] = { RANDOM(6 * 4096) - 10240, 5 * 4096 + RANDOM(4096), RANDOM(6 * 4096) - 10240 };
+        struct vw_ray r = { .tmax = 8 << 12, .top = VW_H };
+        for (unsigned a = 0; a < 3; ++a) {
+            r.d[a] = (at[a] - eye[a]) / 2;
+            r.inv[a] = vw_inv(r.d[a]);
+        }
+        double best = 1e9;
+        int near_edge = 0;
+        for (unsigned a = 0; a < 3; a += 2) {
+            int32_t side = r.d[a] < 0 ? -r.d[a] : r.d[a];
+            for (unsigned o = 0; o < 3; ++o)
+                if (r.d[o] > side * 3 || r.d[o] < side * -3) near_edge = 1;
+            if (near_edge) break;
+            double t = (2048.0 - eye[a]) / r.d[a], u = eye[2 - a] + t * r.d[2 - a], v = eye[1] - 5 * 4096 + t * r.d[1];
+            if (t < 0 || t > 7.9) continue;
+            double fu = u / 512 - (int)(u / 512), fv = v / 512 - (int)(v / 512);
+            if (u < -40 || v < -40 || u > 4136 || v > 4136) continue;
+            if (fu < .1 || fu > .9 || fv < .1 || fv > .9) near_edge = 1;
+            if (u < 0 || v < 0 || u >= 4096 || v >= 4096) continue;
+            if ((tuft[7 - (int)v / 512] >> ((int)u / 512) & 1) && t < best) best = t;
+        }
+        if (near_edge) continue;
+        struct vw_hit h;
+        int hit = vw_cast_render(&w, eye, &r, &h, VW_RENDER_CUTOUT) && h.b[1] == 5;
+        assert(hit == (best < 1e9));
+        if (hit) {
+            double off = (h.t / 4096.0 - best) * r.d[h.axis];
+            assert(!h.b[0] && !h.b[2] && off < 32 && off > -32);
+            ++hits;
+        } else ++misses;
+    }
+#undef RANDOM
+    assert(hits > 2000 && misses > 2000);
+}
+
 static void test_cutout_plane(void)
 {
     /* The first and last surfaces of each thick model intersect different
@@ -699,6 +747,7 @@ int main(void)
     test_extra_models();
     test_container_collision();
     test_oriented_models();
+    test_plant();
     test_cutout_plane();
     test_cutout();
     puts("test_vox_detail: connected models, rail slopes, glass and circuit components passed");

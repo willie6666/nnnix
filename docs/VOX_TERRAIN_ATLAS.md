@@ -207,6 +207,10 @@ Holes do not change aiming, selection or climbing. Signs remain opaque,
 and glass keeps its existing checkerboard transparency. Far terrain is
 unchanged.
 
+Saplings, webs, grass, dead bushes, flowers, fire, reeds and double plants are
+two crossed planes with one shared mask, a tuft of blades (`plant_cut`).
+Aiming still uses the whole box, so a plant is mined like any other block.
+
 Use `tests/host/vox_cutout_gallery.py` with the host simulator to photograph
 a striped wall behind the vine, ladder and sign. `--checkout` can select a
 prebuilt baseline simulator for side-by-side comparison.

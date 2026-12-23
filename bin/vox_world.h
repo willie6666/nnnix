@@ -130,6 +130,8 @@ uint32_t vw_ray_first(const int32_t eye[3], const struct vw_ray *r, int a);
 #define VW_RENDER_SKIP_ORIGIN 32u  /* the eye cell is known not to contain a shape */
 #define VW_MOB_MAX 4u
 extern unsigned vw_mob_active;
+/* Set by vw_mob_frame for the picture that follows; free between pictures. */
+extern int32_t vw_mob_bounds[VW_MOB_MAX][5];
 /* Size is Q8, body coordinates Q5. Front-most hit is (slot+1)<<2 | shade. */
 void vw_mob_frame(unsigned slot, const int32_t pos[3], const int32_t eye[3], unsigned width, unsigned height);
 unsigned vw_mob_cast(const struct vw_ray *r, int32_t limit);

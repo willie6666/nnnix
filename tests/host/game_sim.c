@@ -23,6 +23,8 @@
  * One TCP socket is real (vox: build/host/sim_vox ... -- IP PORT NAME): while
  * it is open the clock follows real time, since the other end does not wait,
  * and the bytes received are kept in DIR/net.bin.
+ * From $NNNIX_SIM_BOARD ms on, vox reads (60 KB/s at most) and draws about
+ * as slowly as on the board.
  * /dev/lcd takes lseek to a page, and lcdmode. SysTick moves on as it is read.
  * The game's output goes to stdout, then "sim: ended at MS ms". It must end
  * by the script's last step + 60 s (a script that does not end it fails). */
@@ -74,6 +76,11 @@ static uint8_t column_file[FILES];
 #endif
 static int nsteps, next_step;
 static uint32_t now, limit;
+static int like_board(void)
+{
+    const char *from = getenv("NNNIX_SIM_BOARD");
+    return from && now >= strtoul(from, 0, 10);
+}
 static uint8_t frame[1024];
 static size_t lcd_pos;
 static const char *dir = ".";
@@ -552,7 +559,8 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     case SYS_STATFS: {
         /* Model the board filesystem, not the test runner's real disk quota. */
         struct nn_statfs *st = (struct nn_statfs *)b;
-        *st = (struct nn_statfs){4096, 480, getenv("NNNIX_SIM_SMALL_FLASH") ? 128 : 350};
+        const char *few = getenv("NNNIX_SIM_SMALL_FLASH");   /* blocks free */
+        *st = (struct nn_statfs){4096, 480, few ? (uint32_t)atoi(few) : 350};
         return 0;
     }
     case SYS_MKDIR: {
@@ -826,12 +834,14 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         if (a == FD_SOCK) {                  /* what came is kept in DIR/net.bin */
             static FILE *net;
             ssize_t got = recv(sock, (void *)b, (size_t)c, MSG_DONTWAIT);
+            if (got > 0 && like_board()) usleep((useconds_t)got * 16u);
             if (got > 0 && (net || (net = fopen_in_dir("net.bin")))) { fwrite((void *)b, 1, (size_t)got, net); fflush(net); }
             return got;
         }
         if (a != FD_INPUT) return 0;
         struct nn_input_event *e = (struct nn_input_event *)b;
         int got = 0;
+        if (sock >= 0 && like_board()) usleep(20000);
         while (got < c / 8 && next_step < nsteps && steps[next_step].at <= now) {
             struct step *s = &steps[next_step++];
             if (s->shot) { shot(s->at); continue; }

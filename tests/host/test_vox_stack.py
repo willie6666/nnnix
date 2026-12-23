@@ -28,6 +28,10 @@ STAIR_RAY = (
 ARCH_CALL_SB = 8
 SAVED_CONTEXT = 64 + 4
 SAFETY_MARGIN = 64  # extra room beyond the kernel's red zone for this path
+# Data and BSS. With 5,956 bytes the board's heap has 120 bytes left while a
+# column's two files are open. The second takes 224: with 6,208 it could not
+# be opened, and no column kept its exact shapes.
+STATIC_MAX = 6016
 
 
 def main(readelf, elf, nxe):
@@ -65,6 +69,11 @@ def main(readelf, elf, nxe):
     header = (ROOT / 'kernel/task.h').read_text()
     redzone = int(re.search(r'^#define TASK_REDZONE\s+(\d+)u', header, re.M)[1])
     _text, _data, reserved = validate_nxe(Path(nxe).read_bytes())
+    sections = subprocess.check_output([readelf, '-S', '-W', elf], text=True)
+    static = sum(int(size, 16) for size in re.findall(r'\s\.(?:data|bss)\s+\w+\s+\w+\s+\w+\s+(\w+)', sections))
+    print(f'{Path(nxe).stem} static RAM: {static} B, at most {STATIC_MAX} B', flush=True)
+    if not 0 < static <= STATIC_MAX:
+        raise SystemExit('Vox leaves the board too little heap for its column files (docs/VOX.md)')
     for label, path in paths.items():
         depth = sum(frames[name] for name in path)
         required = depth + ARCH_CALL_SB + SAVED_CONTEXT + redzone

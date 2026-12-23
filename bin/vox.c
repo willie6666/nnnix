@@ -52,7 +52,9 @@ static struct {
     int32_t pos[3], vy, pitch;           /* feet, Q12; the look up (+) or down, 1/65536 turn */
     uint16_t yaw;
     uint8_t placed, ground, on_ground, owe, half;
-    uint8_t ready[7], count, loading;
+    uint8_t held;                        /* the server has a floor here that the window does not show */
+    uint8_t count, loading;
+    uint16_t ready[9];                   /* columns come, 4 each way: the server's 7 by 7 can be one off ours */
     int16_t cx, cz;
     int32_t dimension;
     int32_t step[3];                     /* the last block walked into that vox asked about; half: it is a half one */
@@ -119,10 +121,13 @@ static struct {
      * the layout never goes on the wire or into a saved file. */
     uint16_t prop[4];                    /* a furnace's: fire left, fire in all, cooked, to cook */
     uint8_t kind, size, top;             /* the window's: its own slots, the first row shown */
-    uint8_t mode, page, selected, cursor, hp, food, seg, pending, face, len, blocked, window, bar;
+    uint8_t mode, page, selected, cursor, hp, food, seg, pending, face, len, blocked, window;
+    uint8_t asked;                       /* the server has not said yet what the block mined is */
+    uint8_t slow;                        /* the LEDs show the time off the ground, 5 times as long */
+    uint8_t gone[6];                     /* mined before the server said what they were: gone_key(), 0 free */
     uint16_t action, reject;
     int32_t block[3];
-    uint32_t notice, dug, need;          /* mining since, and how long it takes (~0: not known yet) */
+    uint32_t notice, dug, need;          /* mining since, and how long it takes standing (~0: not known, or never) */
     char line[3][32], edit[64];
     struct item slot[55];      /* 46..54: 3x3 workbench; 46..48: a furnace's input, fuel and result */
 } ui;
@@ -154,27 +159,41 @@ __attribute__((noinline)) static struct item *hand(void) { return &ui.slot[36 + 
 __attribute__((noinline)) static struct item *at(unsigned k) { return k >= 64 ? &big->box[k - 64] : &ui.slot[k]; }
 static unsigned item_id(const struct item *s) { return s->hi * 256u + s->lo; }
 
+/* The held item: 1 pickaxe, 2 axe, 3 shovel, 0 none of these. *MATERIAL: 0
+ * wood, stone, iron, diamond, gold. */
+__attribute__((noinline)) static unsigned hand_tool(unsigned *material)
+{
+    static const uint16_t tools[] = { 269, 273, 256, 277, 284 };   /* the shovels; pickaxe and axe follow each */
+    unsigned item = hand()->n ? item_id(hand()) : 0;
+    for (unsigned i = 0; i < 5; ++i)
+        if (item - tools[i] < 3) {
+            *material = i;
+            return item - tools[i] ? item - tools[i] : 3;
+        }
+    return 0;
+}
+
 /* How long mining the block WORD (id << 4 | meta) takes with the held item
  * standing, in ms, as the server counts it (tools/voxdig.py); ~0: never. */
 __attribute__((noinline)) static uint32_t dig_time(unsigned word)
 {
-    static const uint16_t tools[] = { 269, 273, 256, 277, 284 };   /* wood, stone, iron, diamond, gold: shovel, pickaxe, axe */
     unsigned id = word >> 4, b = id < DIG_IDS ? dig_block[id] : 0, h = dig_hard[b & 31];
-    unsigned item = hand()->n ? item_id(hand()) : 0, kind = 0, speed = 1, tier = 0, need = 0;
+    unsigned i, kind = hand_tool(&i), speed = 1, tier = 0, need = 0;
     if (h == 0xffff) return ~0u;
-    for (unsigned i = 0; i < 5; ++i)
-        if (item - tools[i] < 3) {
-            kind = item - tools[i] ? item - tools[i] : 3;
-            speed = i == 4 ? 12 : 2 + 2 * i;
-            tier = i == 4 ? 0 : i;
-        }
-    for (unsigned i = 0; i < sizeof dig_tier / sizeof dig_tier[0]; ++i)
+    if (kind) {
+        speed = i == 4 ? 12 : 2 + 2 * i;
+        tier = i == 4 ? 0 : i;
+    }
+    for (i = 0; i < sizeof dig_tier / sizeof dig_tier[0]; ++i)
         if (dig_tier[i] >> 2 == id) need = dig_tier[i] & 3;
     if (kind != (b >> 5 & 3)) kind = 0, speed = 1;
     /* Damage a tick: speed / hardness / 30, or / 100 without the tool it needs. */
     uint32_t ticks = (h * (!(b & 128) || (kind && tier >= need) ? 3u : 10u) + 2 * speed - 1) / (2 * speed);
-    return ticks * (me.on_ground ? 50u : 250u);
+    return ticks * 50u;
 }
+
+/* The server counts by where the player is when it is done, not at the start. */
+static uint32_t dig_need(void) { return ui.need > ~0u / 5u ? ~0u : me.on_ground ? ui.need : ui.need * 5u; }
 
 static void put_item(const struct item *s)
 {
@@ -320,6 +339,7 @@ __attribute__((noinline)) static void follow(int teleported)
     int32_t x = me.pos[0] >> 12, y = me.pos[1] >> 12, z = me.pos[2] >> 12;
     if (vw_detail_move(&world, x, y, z, 0)) vs_detail_recenter();
     int m = vw_moves(&world, x, y, z);
+    if (teleported) me.ground = (uint8_t)vs_cached(x >> 4, z >> 4);
     if (!m) return;
     vs_save(&world, rx);
     unsigned columns = VW_ALL;
@@ -331,6 +351,33 @@ __attribute__((noinline)) static void follow(int teleported)
 
 static const char outside_range[] = "Position outside Vox range";
 
+static void initial_column(const int32_t *v, int ready)
+{
+    if (!me.loading) return;
+    unsigned x = v[0] - me.cx + 4, z = v[1] - me.cz + 4;
+    if (x >= 9 || z >= 9) return;
+    unsigned bit = 1u << z;
+    if (!ready) {
+        if (me.ready[x] & bit) { me.ready[x] ^= bit; --me.count; }
+    } else if (!(me.ready[x] & bit)) {
+        if (v[2] && !vs_cached(v[0], v[1])) { me.end = "World cache write failed"; return; }
+        me.ready[x] |= (uint16_t)bit;
+        ++me.count;
+    }
+}
+
+/* A whole 7 by 7 has come, centred on our column or one beside it. */
+static int view_ready(void)
+{
+    for (unsigned i = 0; i < 3; ++i) {
+        unsigned all = ~0u;
+        for (unsigned x = 0; x < 7; ++x) all &= me.ready[i + x];
+        for (unsigned z = 0; z < 3; ++z)
+            if ((all >> z & 127u) == 127u) return 1;
+    }
+    return 0;
+}
+
 static void teleport(const struct vp_event *e)
 {
     int32_t pos[3];
@@ -339,20 +386,32 @@ static void teleport(const struct vp_event *e)
             me.end = outside_range;
             return;
         }
+    /* Put back up where we were, less than a block above: we fell into
+     * something, such as a fence whose shape is not known any more. */
+    int32_t rise = pos[1] - me.pos[1];
+    me.held = me.placed && !(((pos[0] ^ me.pos[0]) | (pos[2] ^ me.pos[2])) >> 12) &&
+              (rise ? (uint32_t)rise < 4096u : me.held);
     memcpy(me.pos, pos, sizeof pos);
     me.yaw = (uint16_t)((e->v[5] & 8 ? me.yaw : 0) + e->v[3]);
     me.vy = 0;
     if (!me.placed
         || (me.loading && (me.cx != me.pos[0] >> 16 || me.cz != me.pos[2] >> 16))
        ) {                                             /* columns follow the initial position */
-        vw_detail_move(&world, me.pos[0] >> 12, me.pos[1] >> 12, me.pos[2] >> 12, 1);
-        vw_reset(&world, me.pos[0] >> 12, me.pos[1] >> 12, me.pos[2] >> 12);
+        if (!me.placed) {                               /* else follow() moves the window */
+            vw_detail_move(&world, me.pos[0] >> 12, me.pos[1] >> 12, me.pos[2] >> 12, 1);
+            vw_reset(&world, me.pos[0] >> 12, me.pos[1] >> 12, me.pos[2] >> 12);
+        }
         memset(me.ready, 0, sizeof me.ready);
         me.cx = (int16_t)(me.pos[0] >> 16);
         me.cz = (int16_t)(me.pos[2] >> 16);
         me.count = 0;
         me.loading = 1;
         me.ground = 0;
+        /* The server does not send again what came before this. */
+        for (int32_t i = 0; i < 81; ++i) {
+            int32_t v[3] = { me.cx + i / 9 - 4, me.cz + i % 9 - 4, 0 };
+            if (vs_cached(v[0], v[1])) initial_column(v, 1);
+        }
     }
     me.placed = 1;
     me.owe |= OWE_MOVE | OWE_FOLLOW;
@@ -361,16 +420,26 @@ static void teleport(const struct vp_event *e)
 /* A block changed: in the window, and its column to be written back. */
 static void change(int32_t x, int32_t y, int32_t z, unsigned cls)
 {
+    vs_change(&world, x, y, z, cls);
     if (vw_get(&world, x, y, z) == cls) return;         /* e.g. the answer to an abort */
     vw_set(&world, x, y, z, cls);
     vs_dirty(&world, x, z);
 }
 
 #define half_block vw_step_word
-
 static void progress(uint8_t interval)
 {
     if (ui.seg) sys_write(0, &interval, 1);
+}
+
+/* The LEDs fill in the time mining still takes; one byte is 64 ms. */
+static void dig_bar(void)
+{
+    uint32_t need = dig_need(), gone = sys_uptime() - ui.dug;
+    ui.slow = !me.on_ground;
+    if (!ui.dug || need == ~0u) { progress(0); return; }
+    need = need > gone ? (need - gone) / 64u + 1u : 1u;
+    progress((uint8_t)(need > 255u ? 255u : need));
 }
 
 /* What the server's packets asked for. Not sent from inside the reader: a
@@ -378,7 +447,7 @@ static void progress(uint8_t interval)
  * reader's would not fit. */
 static void answer(void)
 {
-    if (me.owe & OWE_BAR) progress(ui.bar);
+    if (me.owe & OWE_BAR) dig_bar();
     if (me.owe & OWE_ACK) {
         begin(0x0f); put(ui.window); put_be(ui.reject, 2); put(1); send();
     }
@@ -402,18 +471,42 @@ __attribute__((noinline)) static int in_current_column(const int32_t *v)
     return v[0] == me.pos[0] >> 16 && v[1] == me.pos[2] >> 16;
 }
 
-static void initial_column(const int32_t *v, int ready)
+/* The entry of a block that is gone here while the server's answer to the
+ * abort before it is still to come, or 0. */
+static uint8_t gone_key(const int32_t *v) { return (uint8_t)((v[0] + v[1] * 5 + v[2] * 25) | 128); }
+static uint8_t *gone(uint8_t key)
 {
-    if (!me.loading) return;
-    unsigned x = v[0] - me.cx + 3, z = v[1] - me.cz + 3;
-    if (x >= 7 || z >= 7) return;
-    unsigned bit = 1u << z;
-    if (!ready) {
-        if (me.ready[x] & bit) { me.ready[x] ^= bit; --me.count; }
-    } else if (!(me.ready[x] & bit)) {
-        if (v[2] && !vs_cached(v[0], v[1])) { me.end = "World cache write failed"; return; }
-        me.ready[x] |= (uint8_t)bit;
-        ++me.count;
+    for (unsigned i = 0; i < sizeof ui.gone; ++i)
+        if (ui.gone[i] == key) return ui.gone + i;
+    return 0;
+}
+
+/* The block at v[0..2] is now the word v[3]. */
+__attribute__((noinline)) static void block_change(const int32_t v[4])
+{
+    uint8_t *late = gone(gone_key(v));
+    if (late) {                                         /* what it was, not that it is back */
+        *late = 0;
+        if (v[3]) return;
+    }
+    unsigned code = vw_detail_code((unsigned)v[3]);
+    if (!code || vw_detail_at(&world, v[0], v[1], v[2]) != code) vs_note(v[0], v[1], v[2], code);
+    vw_detail_store(&world, v[0], v[1], v[2], code);
+    change(v[0], v[1], v[2], vw_class((unsigned)v[3]));
+    if (!memcmp(me.step, v, sizeof me.step)) me.half = half_block((unsigned)v[3]);
+    if (v[0] == me.pos[0] >> 12 && v[2] == me.pos[2] >> 12) me.held = 0;
+    /* The block mined: gone, or what it is (the answer to dig()'s abort). */
+    if (ui.dug && !memcmp(ui.block, v, sizeof ui.block)) {
+        if (!v[3]) ui.dug = ui.asked = 0;
+        else {
+            uint32_t need = dig_time((unsigned)v[3]);
+            if (!ui.asked) return;
+            ui.asked = 0;
+            memset(ui.gone, 0, sizeof ui.gone);         /* answers come in order */
+            if (need == ui.need) return;                /* as guessed: the LEDs go on */
+            ui.need = need;
+        }
+        me.owe |= OWE_BAR;
     }
 }
 
@@ -433,9 +526,9 @@ static void on_event(void *ctx, const struct vp_event *e)
         }
         ui.mode = v[1] & 7;
         ui.hp = 20;
-        ui.bar = 0;
         me.owe |= OWE_BAR;
-        ui.dug = ui.window = ui.pending = 0;
+        ui.dug = ui.window = ui.pending = ui.asked = 0;
+        memset(ui.gone, 0, sizeof ui.gone);
         ui.cursor = 9;
         break;
     case VP_CHAT: chat(e->text, v[1]); break;
@@ -483,27 +576,7 @@ static void on_event(void *ctx, const struct vp_event *e)
         vw_column(&world, v[0], v[1], 1);
         if (in_current_column(v)) me.ground = 0;
         vs_unload(v[0], v[1]); break;
-    case VP_BLOCK:
-    {
-        unsigned code = vw_detail_code((unsigned)v[3]);
-        if (!code || vw_detail_at(&world, v[0], v[1], v[2]) != code) {
-            vs_detail_drop(v[0] >> 4, v[2] >> 4);
-            vw_detail_forget(&world, v[0] >> 4, v[2] >> 4);
-        }
-        vw_detail_store(&world, v[0], v[1], v[2], code);
-        change(v[0], v[1], v[2], vw_class((unsigned)v[3]));
-        if (!memcmp(me.step, v, sizeof me.step)) me.half = half_block((unsigned)v[3]);
-        /* The block mined: gone, or what it is (the answer to dig()'s abort). */
-        if (ui.dug && !memcmp(ui.block, v, sizeof ui.block)) {
-            if (!v[3]) ui.dug = 0;
-            else if (ui.need == ~0u) ui.need = dig_time((unsigned)v[3]);
-            else break;
-            /* The LEDs fill in that time; one byte is 64 ms. */
-            ui.bar = !ui.dug || ui.need == ~0u ? 0 : ui.need > 255 * 64 ? 255 : ui.need / 64 + 1;
-            me.owe |= OWE_BAR;
-        }
-    }
-        break;
+    case VP_BLOCK: block_change(v); break;
     case VP_KICK: me.end = "kicked by the server"; break;
     case VP_FATAL: me.end = v[0] == 1 ? "the server is in online mode" : v[0] == 2 ? "the server compresses" : "bad stream"; break;
     }
@@ -563,8 +636,14 @@ static void move(int a, int32_t d)
     int32_t p[3] = { me.pos[0], me.pos[1], me.pos[2] };
     p[a] += d;
     if (!d || !vw_pos_ok(p[a])) return;
+    /* Not into a column that has not come: it would look like air. */
+    if (a != 1 && !vs_cached(p[0] >> 16, p[2] >> 16) && vs_cached(me.pos[0] >> 16, me.pos[2] >> 16)) return;
     int rise = blocked(p);
-    if (!rise || blocked(me.pos)) { me.pos[a] = p[a]; return; }   /* free, or stuck inside: let go */
+    int stuck = rise && blocked(me.pos);
+    /* Stuck inside a block: let go sideways and up. Not down, where nothing
+     * would stop us, and the server lets who is stuck fall through too. */
+    if (stuck && a == 1 && d < 0) { me.on_ground = 1; me.vy = 0; return; }
+    if (!rise || stuck) { me.pos[a] = p[a]; return; }
     /* If the obstacle's top is exactly at the already-clear starting
      * position, every searched point below it is inside that obstacle. */
     if (a == 1 && d < 0 && rise == -d) { me.on_ground = 1; me.vy = 0; return; }
@@ -636,10 +715,21 @@ __attribute__((noinline)) static void tick(unsigned held)
     } else
     if ((held & GAME_A) && me.on_ground) me.vy = 1720;
     if (me.vy < -3600) me.vy = -3600;                   /* less than a block a tick */
-    me.on_ground = 0;
-    move(1, me.vy);
+    /* A little inside the floor: onto it. The server allows 1/16 of a block,
+     * and puts back a player who sinks further, over and over. */
+    int32_t up[3] = { me.pos[0], me.pos[1], me.pos[2] };
+    int rise = blocked(up);
+    if (rise && rise <= 2457) {
+        up[1] += rise;
+        if (!blocked(up)) { me.pos[1] = up[1]; me.vy = 0; }
+    }
+    if (me.vy > 0) me.held = 0;
+    me.on_ground = me.held;
+    if (me.held) me.vy = 0;
+    else move(1, me.vy);
     move(0, vx);
     move(2, vz);
+    if (((lx ^ me.pos[0]) | (lz ^ me.pos[2])) >> 12) me.held = 0;
     me.vy = (me.vy - 328) * 4014 >> 12;
     /* Moving into the backing block while in the ladder cell climbs,
      * matching the server's horizontal-collision climb trigger. */
@@ -738,15 +828,41 @@ static void dig_packet(unsigned action)
     position_action(action, ui.block, ui.face);
 }
 
+static int solid(int32_t x, int32_t y, int32_t z)
+{
+    unsigned c = vw_get(&world, x, y, z);
+    return c == VW_DARK || c == VW_LIGHT;
+}
+
+/* What the block mined probably is, before the server says: its answer can
+ * be behind a lot of terrain. By the exact code if the window has one, or
+ * else by its place: natural ground is four blocks of soil, then stone. */
+__attribute__((noinline)) static unsigned dig_guess(void)
+{
+    int32_t x = ui.block[0], y = ui.block[1], z = ui.block[2];
+    unsigned code = vw_detail_at(&world, x, y, z), sides = 0;
+    for (unsigned word = 16; code && word < DIG_IDS * 16u; ++word)
+        if (vw_detail_code(word) == code) return word;
+    for (unsigned i = 0; i < 5; ++i) {                  /* 4: its own column */
+        int32_t nx = x + (i == 0) - (i == 1), nz = z + (i == 2) - (i == 3);
+        unsigned up = 1;
+        while (up < 5 && solid(nx, y + (int32_t)up, nz)) ++up;
+        if (up == 5) return 1 << 4;                     /* stone */
+        sides += i < 4 && solid(nx, y, nz);
+    }
+    if (vw_get(&world, x, y, z) == VW_LIGHT) return 2 << 4;   /* grass */
+    return sides ? 3 << 4 : 17 << 4;                    /* dirt, or a trunk on its own */
+}
+
 /* 0 start, 1 cancel, 2 done. A start is preceded by a cancel: the server
  * answers it with the block, which says how long it takes to mine. */
 static void dig(unsigned action)
 {
-    ui.need = ~0u;
     if (!action && ui.mode != 1) dig_packet(1);
     dig_packet(action);
     if (action) {
         ui.dug = 0;
+        ui.asked = 0;
         progress(0);
     }
 }
@@ -811,8 +927,25 @@ __attribute__((noinline)) static void use(unsigned pressed, unsigned held, uint3
             memcpy(ui.block, h.b, sizeof ui.block);
             ui.face = (uint8_t)face;
             dig(0);
-            if (ui.mode != 1) ui.dug = now;
-        } else if (now - ui.dug >= ui.need) dig(2);
+            if (ui.mode != 1) {
+                ui.dug = now;
+                ui.asked = 1;
+                ui.need = dig_time(dig_guess());
+                dig_bar();
+            }
+        } else if (now - ui.dug >= dig_need()) {
+            /* Gone at once, as the real client does: the server's word for
+             * it can be late. It puts the block back if it does not agree;
+             * told too early, it mines the rest by itself. */
+            int32_t v[4] = { h.b[0], h.b[1], h.b[2], 0 };
+            unsigned asked = ui.asked;
+            dig(2);
+            block_change(v);
+            if (asked) {
+                uint8_t *free = gone(0);
+                if (free) *free = gone_key(v);
+            }
+        } else if (ui.slow == me.on_ground) dig_bar();
     } else if (pressed & PLACE) {
         begin(8);
         put_position(h.b);
@@ -1359,11 +1492,14 @@ static int receive(uint32_t ms)
         if (sys_sockinfo(sock, &i)) return 0;
         if (!i.rx) return i.state == NN_SS_ESTABLISHED;
         if (i.rx >= 1024 && ms < 50) ms = 50;
-        int n = sys_read(sock, rx, i.rx < sizeof rx ? i.rx : sizeof rx);
+        /* Inside a long field (terrain, mostly) no block change can come. */
+        unsigned most = vp.need - vp.got >= sizeof rx ? sizeof rx : vs_room();
+        int n = sys_read(sock, rx, i.rx < most ? i.rx : most);
         if (n <= 0) return 0;
         me.bytes += (uint32_t)n;
         vp_feed(&vp, rx, (uint32_t)n);
         vs_flush(&world, rx);
+        vs_late(&world, rx);
         if (me.owe) answer();
         pump();
     } while (!me.end && sys_uptime() - start < ms);
@@ -1408,7 +1544,7 @@ static void play(void)
         /* Drain terrain while joining. During play reserve most of a tick
          * for input and rendering, allowing more for a full receive queue. */
         int loading = waiting || !me.ground;
-        int got = receive(loading ? 400 : 12);
+        int got = receive(loading ? 400 : ui.asked ? 100 : 12);
         if (!got) { if (!me.end) me.end = "the server closed the connection"; }
         if (me.end) break;
         if (me.owe & OWE_FOLLOW) {                      /* teleported */
@@ -1418,7 +1554,7 @@ static void play(void)
         if (ui.hp && (!me.ground || me.loading || waiting)) {
             uint32_t now = sys_uptime();
             if (columns != me.columns) { last_chunk = now; columns = me.columns; }
-            if (me.ground && (!me.loading || me.count == 49)) {
+            if (me.ground && (!me.loading || view_ready())) {
                 me.loading = waiting = 0;
                 last = shown = now;
             } else {
@@ -1452,6 +1588,11 @@ static void play(void)
         else { pressed = held = 0; game_mouse_dx(); game_mouse_dy(); }
         uint32_t now = sys_uptime();
         if (now - last > 1000) last = now - 50;          /* fell behind: skip, do not race */
+        /* The server drops who is silent for 30 s, the dead too. */
+        if (!ui.hp && me.placed && now - last_pose >= 1000) {
+            send_move();
+            last_pose = now;
+        }
         for (; now - last >= 50; last += 50) {
             int32_t was[4] = { me.pos[0], me.pos[1], me.pos[2], me.yaw + me.pitch * 7 };
             if (!ui.hp) continue;
@@ -1472,6 +1613,7 @@ static void play(void)
         int32_t eye[3] = { me.pos[0], me.pos[1] + EYE, me.pos[2] };
         mobs_frame(eye);
         use(pressed, held, now);
+        vs_late(&world, rx);                            /* a block mined */
         vr_frame = (uint8_t)(now >> 9);                 /* the water moves two texels a second */
         /* The text pages: pump() draws them, each phase. A menu or the
          * death screen takes them all; playing, the top line and the belt,

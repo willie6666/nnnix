@@ -1081,6 +1081,9 @@ the block) and works out the time as 1.8 does, from the block's hardness and
 the tool held (tools/voxdig.py): dirt by hand 0.75 s, stone 7.5 s, stone
 with a wooden pickaxe 1.15 s; five times longer in the air. It does not know
 Efficiency or Haste: with those it still takes the time without them.
+Until the server answers, vox goes by what the block probably is. When the
+time is up the block goes from the picture at once; it comes back if the
+server does not agree.
 A one-byte write to `/dev/seg` starts such a bar: the time in 64 ms, 0 clears it.
 
 The top line shows the held item, or the mob at the cross, then the frame
@@ -1107,7 +1110,8 @@ high. Beyond the window the picture ends at the horizon.
 Vox keeps a bounded terrain cache in `/.nnvoxa`, `/.nnvoxc*` and `/.nnvoxd`:
 the 7 by 7 columns the server has in view (1 KiB per section, so about 49 KiB
 on a superflat world and at most 784 KiB), the exact shapes for blocks near
-the player where there is space (at most 480 KiB more), and staging files.
+the player (at most 480 KiB more, and a few KiB for each of the other
+columns), and staging files.
 Columns the server unloads
 are removed. A new connection or dimension starts with an empty cache. When there is too little free flash
 at launch, it plays without keeping columns. Moving the window can pause

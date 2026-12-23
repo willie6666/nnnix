@@ -388,11 +388,13 @@ def reload_from_flash(folder):
     actions = '1250:+equal 1550:-equal 1700:esc'
     frames = run(folder, (data, jump), actions)
     assert first_target(frames) == position_word(8, 5, 15), first_target(frames)
-    # Leave enough space for coarse data only. The same ray still works,
-    # but treats the unrecoverable slab as a whole block.
-    env = {**os.environ, 'NNNIX_SIM_SMALL_FLASH': '1'}
-    frames = run(folder, (data, jump), actions, env=env)
-    assert first_target(frames) == position_word(8, 5, 14), first_target(frames)
+    # Without space for whole detail files the shapes alone are kept. With
+    # space for coarse data only the same ray still works, but treats the
+    # unrecoverable slab as a whole block.
+    for free, z in ('128', 15), ('110', 14):
+        env = {**os.environ, 'NNNIX_SIM_SMALL_FLASH': free}
+        frames = run(folder, (data, jump), actions, env=env)
+        assert first_target(frames) == position_word(8, 5, z), (free, first_target(frames))
 
 
 def teleport_column_identity(folder):

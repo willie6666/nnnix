@@ -30,7 +30,7 @@ def neighbours(cores=ORIGIN):
     return wire
 
 
-def join(step=False):
+def join(step=False, target=1):
     stream = packet(2, string('0' * 36) + string('vox'))
     stream += packet(1, pack('>iBbBB', 1, 0, 0, 1, 4) + string('flat') + b'\0')
     stream += packet(8, pack('>dddffb', 8.5, 4, 8.5, 0, 0, 0))
@@ -39,7 +39,7 @@ def join(step=False):
     if step:
         blocks[2 * (4 * 256 + 10 * 16 + 8)] = 16  # a step at the feet, two free above
     else:
-        blocks[2 * (5 * 256 + 10 * 16 + 8)] = 16  # target at eye height
+        blocks[2 * (5 * 256 + 10 * 16 + 8)] = target << 4  # at eye height
     stream += packet(0x21, pack('>ii?H', 0, 0, True, 1) + string(bytes(blocks) + bytes(4352)))
     stream += packet(6, pack('>fBf', 8.25, 7, 1))
     slots = [b'\xff\xff'] * 45
@@ -54,7 +54,7 @@ def join(step=False):
     return stream + neighbours()
 
 
-def run(folder, data, steps, block=3 << 4, ack=False, setup=None, env=None, *, expected_rc=0):
+def run(folder, data, steps, block=3 << 4, ack=False, setup=None, env=None, *, floor=None, late=0, expected_rc=0):
     with socket.socket() as server:
         server.bind(('127.0.0.1', 0))
         server.settimeout(5)
@@ -72,8 +72,9 @@ def run(folder, data, steps, block=3 << 4, ack=False, setup=None, env=None, *, e
                 assert conn.recv(1, socket.MSG_PEEK)  # wait for the handshake
                 if isinstance(data, tuple):
                     conn.sendall(data[0])
-                    time.sleep(0.55)
-                    conn.sendall(data[1])
+                    for part in data[1:]:
+                        time.sleep(0.55)
+                        conn.sendall(part)
                 else:
                     conn.sendall(data)
                 wire = bytearray()
@@ -82,12 +83,20 @@ def run(folder, data, steps, block=3 << 4, ack=False, setup=None, env=None, *, e
                     wire.extend(part)
                     # Answer a dig abort (0x07 status 1) as the server does:
                     # with the block there, BLOCK wherever it is (dirt: 0.75 s
-                    # to mine by hand).
+                    # to mine by hand); None: it has none there.
                     while done < len(wire) and done + 1 + wire[done] <= len(wire):
                         frame = bytes(wire[done + 1:done + 1 + wire[done]])
                         done += 1 + wire[done]
-                        if frame[:2] == b'\x07\x01':
+                        # LATE: that many times, and only when it is mined.
+                        if late and frame[:2] == b'\x07\x02':
+                            conn.sendall(packet(0x23, frame[2:10] + varint(block)) * late)
+                        if block is not None and not late and frame[:2] == b'\x07\x01':
                             conn.sendall(packet(0x23, frame[2:10] + varint(block)))
+                        # FLOOR: who sinks below it is put back on it.
+                        if floor is not None and frame[:1] == b'\x06':
+                            x, y, z = unpack_from('>ddd', frame, 1)
+                            if y < floor:
+                                conn.sendall(packet(8, pack('>dddffb', x, floor, z, 0, 0, 0)))
                         # ACK: accept every click, as the server does.
                         if ack and frame[:1] == b'\x0e':
                             conn.sendall(packet(0x32, frame[1:2] + frame[5:7] + b'\x01'))
@@ -191,8 +200,111 @@ def workspace_oom(folder):
                     proc.kill()
 
 
+def flat(cx, cz):
+    """A column of four layers of dirt."""
+    return packet(0x21, pack('>ii?H', cx, cz, True, 1) + string(b'\x30\0' * 1024 + bytes(6144 + 4096 + 256)))
+
+
+def hello(x=8.5, z=8.5, y=4):
+    return (packet(2, string('0' * 36) + string('vox')) + packet(1, pack('>iBbBB', 1, 0, 0, 1, 4) + string('flat') + b'\0')
+            + packet(8, pack('>dddffb', x, y, z, 0, 0, 0)))
+
+
+def poses(frames):
+    return [unpack_from('>ddd', f, 1) for f in frames if f[0] == 6]
+
+
+def view_one_off(folder):
+    """The server's 7 by 7 can be centred one column beside the player's."""
+    run(folder, hello() + b''.join(flat(x, z) for x in range(-2, 5) for z in range(-3, 4)), '1500:esc')
+    report = (folder / 'home/vox.log').read_text().splitlines()[-1]
+    assert '49/49 chunks' in report and ' 0 frames' not in report, report
+
+
+def missing_column(folder):
+    """The next column is not there: stop at its edge, and go on when it comes."""
+    start = hello() + b''.join(flat(x, z) for x in range(-3, 4) for z in range(-3, 4))
+    gone = packet(0x21, pack('>ii?H', 0, 1, True, 0) + string(b''))
+    got = poses(run(folder, (start, gone), '900:+w 3600:-w 3700:esc'))
+    assert got and all(y == 4 for _, y, _ in got) and 15.5 < max(z for *_, z in got) < 16, got[-3:]
+    got = poses(run(folder, (start, gone, b'', b'', b'', b'', flat(0, 1)), '900:+w 4600:-w 4700:esc'))
+    assert got and all(y == 4 for _, y, _ in got) and max(z for *_, z in got) > 17, got[-3:]
+
+
+def far_changes(folder):
+    """Another player mines and builds 20 blocks away; we then walk there."""
+    def change(x, y, z, word):
+        return packet(0x23, position_word(x, y, z) + varint(word))
+    start = hello() + b''.join(flat(x, z) for x in range(-3, 4) for z in range(-3, 4))
+    built = b''.join(change(x, y, 32, 1 << 4) for x in range(6, 12) for y in (4, 5))
+    walk = '900:+w 7400:-w 7500:esc'
+    got = poses(run(folder, start + built, walk))
+    assert 31 < max(z for *_, z in got) < 32, got[-3:]
+    # The same wall, there from the start and mined by them.
+    got = poses(run(folder, start + built + b''.join(
+        change(x, y, 32, 0) for x in range(6, 12) for y in (4, 5)), walk))
+    assert max(z for *_, z in got) > 33, got[-3:]
+
+
+def no_such_block(folder):
+    """A block the server does not have (it never answers) goes away."""
+    got = poses(run(folder, join(target=3), '600:+equal 1500:-equal 1600:+w 2800:-w 2900:esc', block=None))
+    assert max(z for *_, z in got) > 10, got[-3:]
+
+
+def dead(folder):
+    """On the death screen we are not silent either: the server would drop us."""
+    got = poses(run(folder, join() + packet(6, pack('>fBf', 0, 7, 1)), '4000:esc'))
+    assert 3 <= len(got) <= 6 and len(set(got)) == 1, got
+
+
+def late_answer(folder):
+    """What the block is comes once it is mined: it stays gone, unless the
+    server then says that it is still there."""
+    for refused in (False, True):
+        frames = run(folder, join(target=3), '600:+equal 1500:-equal 1600:+w 2800:-w 2900:esc',
+                     late=2 if refused else 1)
+        assert [f[1] for f in frames if f[0] == 7][:3] == [1, 0, 2], frames
+        far = max(z for *_, z in poses(frames))
+        assert far < 10 if refused else far > 10, (refused, far)
+
+
+def no_answer_yet(folder):
+    """The answer is behind a lot of terrain: the LEDs and the end by our own estimate."""
+    frames = run(folder, join(target=3), '600:+equal 3500:-equal 3600:esc', block=None)
+    assert [f[1] for f in frames if f[0] == 7][:3] == [1, 0, 2], frames
+    assert (folder / 'led.bin').read_bytes()[0] == 750 // 64 + 1
+
+
+def sunk(folder):
+    """A little inside the floor: onto it, not through it."""
+    ground = b''.join(flat(x, z) for x in range(-3, 4) for z in range(-3, 4))
+    got = poses(run(folder, hello(y=3.9375) + ground, '2500:esc', floor=3.9375))
+    assert got[-1][1] == 4 and min(y for _, y, _ in got) == 3.9375, got
+
+
+def in_a_wall(folder):
+    """Partly inside a block: no way down through the ground, but one out."""
+    start = join() + packet(8, pack('>dddffb', 8.5, 4, 9.9, 0, 0, 0))
+    got = poses(run(folder, start, '2000:esc'))
+    assert all(y == 4 for _, y, _ in got), got
+    got = poses(run(folder, start, '900:+s 1500:-s 2000:esc'))
+    assert all(y == 4 for _, y, _ in got) and got[-1][2] < 9, got
+
+
+def hidden_floor(folder):
+    """The server puts us back on something we do not see: stand there."""
+    ground = b''.join(flat(x, z) for x in range(-3, 4) for z in range(-3, 4))
+    got = poses(run(folder, hello(y=6) + ground, '4000:esc', floor=5))
+    assert got[-1][1] == 5 and sum(y < 5 for _, y, _ in got) <= 4, got
+    # Off it, we fall to the ground.
+    got = poses(run(folder, hello(y=6) + ground, '1500:+w 2100:-w 4000:esc', floor=None))
+    assert got[-1][1] == 4, got
+
+
 def main():
-    for case in (no_address, connection_failures, workspace_oom):
+    for case in (no_address, connection_failures, workspace_oom, view_one_off, missing_column, far_changes, no_such_block,
+                 dead, late_answer, no_answer_yet, sunk, in_a_wall, hidden_floor):
         with tempfile.TemporaryDirectory() as path:
             case(Path(path))
     with tempfile.TemporaryDirectory() as path:
@@ -210,7 +322,9 @@ def main():
         assert not any(f.startswith(b'\x10') for f in frames)
         # Abort (asks what the block is), start, done once dirt is mined.
         assert [f[1] for f in frames if f[0] == 7][:3] == [1, 0, 2]
-        assert (folder / 'led.bin').read_bytes()[:2] == bytes([750 // 64 + 1, 0])
+        # The LEDs: as long as the stone in the terrain takes, then the dirt
+        # the server says it is.
+        assert (folder / 'led.bin').read_bytes()[:3] == bytes([7500 // 64 + 1, 750 // 64 + 1, 0])
         assert len({p.read_bytes() for p in folder.glob('*.pbm')}) == 3
         # A server update must refresh the cached belt even without input.
         # The selected slot is black in every gray phase, with a white icon.

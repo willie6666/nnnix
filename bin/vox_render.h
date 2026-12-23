@@ -34,6 +34,10 @@ void vr_page(uint8_t lo[64], uint8_t hi[64], int page, const struct vw *w, const
 void vr_begin(const struct vw *w, const int32_t eye[3], unsigned yaw, int32_t pitch);
 void vr_start(uint8_t lo[64], uint8_t hi[64], int page);
 void vr_column(int x);
+/* The renderer's own memory, free for others from the last column of a frame
+ * to the next vr_begin: VR_SPARE words. */
+#define VR_SPARE 34u
+uint32_t *vr_spare(void);
 /* Moves the water's texture across (a texel each step). */
 extern uint8_t vr_frame;
 /* 0 = original 2x1 rays; 1 = 2x2 in both stationary and moving views. */

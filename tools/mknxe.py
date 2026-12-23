@@ -26,6 +26,13 @@ import zlib
 
 TEXT_MAX, DATA_MAX = 64 * 1024, 8 * 1024                 # kernel/exec.c: text; data + bss
 NXE_MAGIC = 0x3145584e
+NXE_TELNET_MAGIC = 0x3154584e
+NXE_HTTP_MAGIC = 0x3158484e
+NXE_HTTPD_MAGIC = 0x3144484e
+NXE_HTTPD2_MAGIC = 0x3244484e
+NXE_MENUUI_MAGIC = 0x31554d4e
+NATIVE_IMAGES = {'telnetio': NXE_TELNET_MAGIC, 'httpio': NXE_HTTP_MAGIC,
+                 'httpd': NXE_HTTPD_MAGIC, 'httpd2': NXE_HTTPD2_MAGIC, 'menuui': NXE_MENUUI_MAGIC}
 NXE_VERSION = 3
 LIB_VERSION = 2                                           # lib/nnlib.h NN_LIB_VERSION
 DATA_BASE = 0x10000000                                    # sdk/nxe.ld
@@ -79,7 +86,7 @@ def section(secs, i, what):
     return secs[i]
 
 
-def convert(data, stack):
+def convert(data, stack, native=None):
     entry, secs = sections(data)
     alloc = [s for s in secs if s['flags'] & SHF_ALLOC and s['size']]
     if any(s['type'] == SHT_RELA and section(secs, s['info'], 'a relocation section')['flags'] & SHF_ALLOC for s in secs):
@@ -162,7 +169,9 @@ def convert(data, stack):
     trel = b''.join(struct.pack('<I', r) for r in sorted(text_relocs))
     drel = b''.join(struct.pack('<I', data_relocs[r]) for r in sorted(data_relocs))
     text_crc = zlib.crc32(bytes(text) + trel) & 0xffffffff
-    head = struct.pack('<IHHIIIIHHII', NXE_MAGIC, NXE_VERSION, LIB_VERSION, len(text), len(rw), bss, entry,
+    if native and (rw or bss or stack):
+        raise ElfError('Native service image must be stateless and have no task stack')
+    head = struct.pack('<IHHIIIIHHII', NATIVE_IMAGES.get(native, NXE_MAGIC), NXE_VERSION, LIB_VERSION, len(text), len(rw), bss, entry,
                        len(text_relocs), len(data_relocs), stack, text_crc)
     header = head + struct.pack('<I', zlib.crc32(head + bytes(rw) + drel) & 0xffffffff)
     return (header + bytes(text) + trel + bytes(rw) + drel,
@@ -174,16 +183,18 @@ def convert(data, stack):
 NXE_HEADER = struct.Struct('<IHHIIIIHHIII')
 
 
-def validate_nxe(data):
+def validate_nxe(data, *, native=None):
     if len(data) < NXE_HEADER.size:
         raise ValueError('truncated NXE header')
     magic, version, abi, text, rw, bss, entry, tr, dr, stack, tcrc, dcrc = NXE_HEADER.unpack_from(data)
-    if magic != NXE_MAGIC or version != NXE_VERSION or abi > LIB_VERSION:
+    if magic != (NATIVE_IMAGES.get(native, NXE_MAGIC)) or version != NXE_VERSION or abi > LIB_VERSION:
         raise ValueError('unsupported NXE or library version')
     if not (0 < text <= TEXT_MAX and rw + bss <= DATA_MAX and not (text | rw | bss) & 3 and
             entry < text and entry & 1 and tr <= text // 4 and dr <= rw // 4 and
             (not stack or 512 <= stack <= 4096)):
         raise ValueError('invalid NXE header')
+    if native and (rw or bss or stack):
+        raise ValueError("Native service image must be stateless")
     start = NXE_HEADER.size
     split = start + text + 4 * tr
     if len(data) != split + rw + 4 * dr:
@@ -200,7 +211,7 @@ def validate_nxe(data):
         if off & 2 or not last < (off & ~3) < rw:
             raise ValueError('invalid NXE data relocation')
         last = off & ~3
-    return text, rw + bss, stack or 1024
+    return text, rw + bss, 0 if native else stack or 1024
 
 
 def main():
@@ -208,11 +219,12 @@ def main():
     parser.add_argument('elf')
     parser.add_argument('nxe')
     parser.add_argument('--stack', type=int, default=0, help='task stack in bytes (default: the loader\'s 1024)')
+    parser.add_argument('--native', choices=NATIVE_IMAGES, help='build a private stateless service image')
     args = parser.parse_args()
     with open(args.elf, 'rb') as f:
         data = f.read()
     try:
-        out, info = convert(data, args.stack)
+        out, info = convert(data, args.stack, args.native)
     except ElfError as exc:
         sys.exit(f'mknxe: {args.elf}: {exc}')
     except (struct.error, ValueError, IndexError, KeyError) as exc:   # a damage the checks above missed

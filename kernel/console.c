@@ -8,6 +8,9 @@
 #include "kmem.h"
 #include "launch.h"
 #include "menu.h"
+#ifdef MENU_EXTERNAL
+#include "xip.h"
+#endif
 #include "scrollback.h"
 #include "../arch/nuc140/arch.h"
 #include "../arch/nuc140/regs.h"
@@ -16,12 +19,14 @@
 #include "../drivers/kbd.h"
 #include "../drivers/lcd.h"
 #include "../lib/sys.h"
+#include "../net/http.h"
 #include "../user/rescue.h"
 
 #define INPUT_QUEUE 64u
 
 static struct task *shell_task;
 static struct menu *menu;
+static uint32_t menu_return;   /* page, tile, row, first; not a heap pin */
 static uint8_t button, tap;           /* a key from the keypad; one a mouse click stands for */
 static uint8_t booting = 1;
 
@@ -419,6 +424,17 @@ int console_lcd_mode(unsigned mode)
     return e;
 }
 
+int console_lcd_scan(struct nn_lcdscan *scan)
+{
+    if (!graphics || graphics_owner != task_self()->pid) return SYS_ENODEV;
+    return lcd_scan(scan) ? SYS_EINVAL : 0;
+}
+
+void console_lcd_owner_exit(uint16_t pid)
+{
+    if (graphics_owner == pid) lcd_scan(0);
+}
+
 void console_lcd_release(void)
 {
     mutex_lock(&lcd_lock);
@@ -640,13 +656,53 @@ void console_mouse(int buttons, int dx, int dy, int wheel)
     if (k) tap = (uint8_t)k;
 }
 
+#ifdef MENU_EXTERNAL
+static void release_menu_ui(void)
+{
+    struct loaded_image *block = menu_ui_drop();
+    if (!block) return;
+    mutex_lock(&lcd_lock);
+    menu_ui_hide();
+    mutex_unlock(&lcd_lock);
+    xip_release(block);
+}
+#else
+#define release_menu_ui() ((void)0)
+#endif
+
 static void hide_menu(void)
 {
     gray_stop();
+    release_menu_ui();
     mutex_lock(&lcd_lock);
     kfree(menu);
     menu = 0;
     mutex_unlock(&lcd_lock);
+}
+
+/* Preserve navigation, not a heap allocation: a foreground app may hand
+ * off to an image that needs the whole contiguous high block. */
+static void release_launch_menu(void)
+{
+    menu_return = menu->page | (uint32_t)menu->tile << 8 |
+                  (uint32_t)menu->row << 16 | (uint32_t)menu->first << 24;
+    hide_menu();
+}
+
+static int restore_menu(void)
+{
+    struct menu *m = kmalloc_high(sizeof *m);
+    if (!m) return 0;
+    *m = (struct menu){ .refresh = jiffies, .px = 256, .py = 128 };
+    /* Cortex-M0 cannot use a combined unaligned store for these fields. */
+    volatile struct menu *fields = m;
+    fields->page = (uint8_t)menu_return;
+    fields->tile = (uint8_t)(menu_return >> 8);
+    fields->row = (uint8_t)(menu_return >> 16);
+    fields->first = (uint8_t)(menu_return >> 24);
+    menu_return = 0;
+    menu = m;
+    return 1;
 }
 
 /* A temporary frame costs no RAM while a game or shell is running. */
@@ -672,6 +728,7 @@ static void menu_start(void)
 {
     gray_stop();
     show_menu();
+    release_menu_ui();
     menu->worker = task_spawn("open", menu_worker, menu, 1152u, 5, 0);
     if (!menu->worker) { menu->busy = 0; menu->error = SYS_ENOMEM; }
 }
@@ -696,6 +753,11 @@ void console_poll(int ready)
         mutex_unlock(&lcd_lock);
     }
     if (shell_task) return;
+#ifdef MENU_EXTERNAL
+    int menu_ready = menu_ui_reap();
+    if (menu_ready < 0) return;
+    if (menu_ready && menu) { menu->refresh = jiffies; gray_dirty = 1; }
+#endif
     int k = button, enter = 0, mouse = tap;
     button = tap = 0;
     uint32_t s = irq_save();
@@ -718,8 +780,10 @@ void console_poll(int ready)
         if (menu->worker->state != TASK_ZOMBIE) return;
         int result = task_join(menu->worker, 0);
         if (menu->busy == MENU_LOAD) {
-            if (!result) result = menu_finish_load(menu);
-            else launch_finish(0);
+            if (!result) {
+                result = menu_finish_load(menu);
+                if (!result) { release_launch_menu(); return; }
+            } else launch_finish(0);
         }
         mutex_lock(&lcd_lock);
         menu->worker = 0;
@@ -729,8 +793,24 @@ void console_poll(int ready)
         mutex_unlock(&lcd_lock);
         k = enter = 0;
     }
+#if defined(NNNIX_COMPACT) && !defined(NNNIX_COMPACT_DIAG)
+    if (menu && menu->busy == MENU_LOAD && !menu->worker) {
+        if (!graphics && httpd_quiesced()) {
+            menu_start();
+            if (menu->worker) return;
+        } else {
+            if (!graphics && (int32_t)(jiffies - menu->refresh) < 0) return;
+            menu->busy = 0;
+            menu->error = SYS_EBUSY;
+        }
+        launch_menu_cancel();
+        menu->refresh = jiffies;
+        k = enter = 0;
+    }
+#endif
     if (launch_active() || graphics) {
         gray_stop();
+        release_menu_ui();
         if (menu) menu->refresh = jiffies;
         notice_shown = 0;
         return;
@@ -747,12 +827,7 @@ void console_poll(int ready)
         }
         return;
     }
-    if (!menu) {
-        struct menu *m = kmalloc_high(sizeof *m);
-        if (!m) return;
-        *m = (struct menu){ .refresh = jiffies, .px = 256, .py = 128 };
-        menu = m;
-    }
+    if (!menu && !restore_menu()) return;
     if (launch_error) {
         (void)launch_take_error(1);  /* keep it pending if menu allocation failed */
         mutex_lock(&lcd_lock);
@@ -770,12 +845,27 @@ void console_poll(int ready)
         if (action == MENU_SHELL) { hide_menu(); start_shell(); return; }
         if (action == MENU_FONT) console_text_size(!small);
         if (menu->busy) {
+#if defined(NNNIX_COMPACT) && !defined(NNNIX_COMPACT_DIAG)
+            int e = launch_menu_request();
+            if (!e) {
+                gray_stop();
+                show_menu();
+                menu->refresh = jiffies + 1500u;
+                return;
+            }
+            menu->busy = 0;
+            menu->error = e;
+#else
             menu_start();
             if (menu->worker) return;
+#endif
         }
         menu->refresh = jiffies;
     }
     if (menu_redraw_due()) show_menu();
+#ifdef MENU_EXTERNAL
+    if (!menu->busy) menu_ui_request();
+#endif
 }
 
 int console_mode(int m)

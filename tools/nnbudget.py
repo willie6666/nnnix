@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from mknxe import validate_nxe
+from mknxe import NATIVE_IMAGES, validate_nxe
 
 
 def sections(elf, size):
@@ -33,14 +33,26 @@ def measure(build, size, nm):
             f'{profile} XIP free': 131072 - ((flash + 511) & ~511),
         })
     result['LDROM image'] = (build / 'boot.bin').stat().st_size
-    for program in sorted((build / 'bin').glob('*.nxe')):
+    result.update(program_budgets(build))
+    return result
+
+
+def program_budgets(build):
+    result = {}
+    programs = sorted((build / 'bin').glob('*.nxe'))
+    experiments = build / 'experimental'
+    programs.extend(sorted(experiments.glob('*.nxe')))  # Optional; older builds lack this directory.
+    for program in programs:
         name = program.stem
         if name == 'lcd':  # retired; see nnsize.py
             continue
-        text, ram, stack = validate_nxe(program.read_bytes())
+        text, ram, stack = validate_nxe(program.read_bytes(), native=name if name in NATIVE_IMAGES else None)
+        if program.parent == experiments:
+            name = f'experimental/{name}'
+            result[f'{name} text'] = text  # Page rounding can hide a near-full slot.
         result[f'{name} XIP slot'] = (text + 32 + 511) & ~511
         result[f'{name} static SRAM'] = ram
-        result[f'{name} stack reservation'] = stack
+        result[f'{name} NXE stack field' if name in NATIVE_IMAGES else f'{name} stack reservation'] = stack
     return result
 
 

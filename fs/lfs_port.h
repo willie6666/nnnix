@@ -18,7 +18,7 @@
 
 static inline uint32_t lfs_max(uint32_t a, uint32_t b) { return a > b ? a : b; }
 static inline uint32_t lfs_min(uint32_t a, uint32_t b) { return a < b ? a : b; }
-static inline uint32_t lfs_aligndown(uint32_t a, uint32_t alignment) { return a - (a % alignment); }
+static inline uint32_t lfs_aligndown(uint32_t a, uint32_t alignment) { return !(alignment & (alignment - 1)) && alignment ? a & ~(alignment - 1) : a - (a % alignment); }
 static inline uint32_t lfs_alignup(uint32_t a, uint32_t alignment) { return lfs_aligndown(a + alignment - 1, alignment); }
 
 /* Smallest power of two >= a, as an exponent. */

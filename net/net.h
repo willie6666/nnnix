@@ -21,6 +21,7 @@ extern const uint8_t net_buffers_kib[8];
 /* Interface configuration (netcfg.c). */
 extern struct w5500_netcfg net_cfg;
 extern uint8_t net_dns[4];
+extern volatile uint32_t net_http_epoch; /* Standard: explicit stop/start invalidates this run */
 extern volatile uint8_t net_services;    /* NN_SVC_* */
 int  net_hw_configure(void);             /* publish W5500 only after initialization */
 void net_poll(void);                     /* restore dirty addresses, then run DHCP */

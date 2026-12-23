@@ -37,6 +37,9 @@ int  console_lcd_claim(void);         /* 0, or SYS_EBUSY */
 uint16_t console_lcd_owner(void);     /* the pid holding /dev/lcd, 0 if none */
 int console_lcd_write(uint32_t off, const void *p, uint32_t n);   /* 0 or SYS_EIO */
 int console_lcd_mode(unsigned mode);  /* NN_LCD_*, only the current writer */
+struct nn_lcdscan;
+int console_lcd_scan(struct nn_lcdscan *scan);
 void console_lcd_release(void);
+void console_lcd_owner_exit(uint16_t pid);
 
 #endif

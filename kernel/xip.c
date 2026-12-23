@@ -14,6 +14,7 @@
 #include <stddef.h>
 #include "xip.h"
 #include "kmem.h"
+#include "../lib/string.h"
 
 #ifdef NNNIX_HOST
 /* tests/host/test_xip.c: APROM is an array there, and the test supplies the
@@ -51,7 +52,7 @@ void xip_unlock(void) { mutex_unlock(&lock); }
 #define HEADER    XIP_HEADER
 
 /* crc: the program's text_crc (its name); sum: the CRC-32 of the text in the slot. */
-struct slot_header { uint32_t magic, size, crc, seq, sum, check, live, reserved; };
+struct slot_header { uint32_t magic, size, crc, seq, sum, check, live, kind; };
 _Static_assert(sizeof(struct slot_header) == HEADER, "slot header size");
 
 static uint32_t base;                        /* the area's first page */
@@ -63,7 +64,7 @@ static uint8_t blocked;                      /* last begin: live XIP prevented a
 static struct loaded_image *images;          /* every image a task uses or is about to */
 
 static const struct slot_header *header(uint32_t a) { return (const struct slot_header *)(const void *)AP(a); }
-static uint32_t check_of(const struct slot_header *h) { return ~(h->magic ^ h->size ^ h->crc ^ h->seq ^ h->sum); }
+static uint32_t check_of(const struct slot_header *h) { return ~(h->magic ^ h->size ^ h->crc ^ h->seq ^ h->sum ^ ~h->kind); }
 static uint32_t sum_of(uint32_t text, uint32_t size) { return ~lfs_crc(~0u, AP(text), size); }
 static uint32_t span(uint32_t size) { return (HEADER + size + FMC_PAGE - 1u) / FMC_PAGE * FMC_PAGE; }
 
@@ -111,11 +112,11 @@ void xip_init(void)
 
 uint32_t xip_base(void) { return base; }
 
-const uint8_t *xip_find(uint32_t crc, uint32_t size)
+const uint8_t *xip_find_at(uint32_t crc, uint32_t size, uint32_t slot, uint32_t kind)
 {
     bad_slot = 0;
     for (uint32_t a = base, s; (s = next_slot(&a));) {
-        if (header(s)->crc != crc || header(s)->size != size) continue;
+        if ((slot && s != slot) || header(s)->kind != kind || header(s)->crc != crc || header(s)->size != size) continue;
         if (sum_of(s + HEADER, size) == header(s)->sum) { bad_slot = 0; return AP(s + HEADER); }
         /* Treat damaged contents as a miss, but leave flash unchanged
          * until a validated replacement can be written. */
@@ -124,6 +125,29 @@ const uint8_t *xip_find(uint32_t crc, uint32_t size)
     }
     return 0;
 }
+
+uint32_t xip_service_slot(uint32_t size, int telnet)
+{
+    uint32_t n = span(size), end = telnet ? AP_END : AP_END - XIP_TELNET_SPAN;
+    return n <= (telnet ? XIP_TELNET_SPAN : XIP_HTTP_SPAN) && end - n >= base ? end - n : 0;
+}
+
+uint32_t xip_shell_slot(uint32_t size)
+{
+    /* Keep the shared login shell below the services, even when HTTP will
+     * start only after a login. Nothing is reserved once it goes idle. */
+    return base + span(size) <= AP_END - XIP_TELNET_SPAN - XIP_HTTP_SPAN ? base : 0;
+}
+
+uint32_t xip_menu_slot(uint32_t size)
+{
+    /* Keep the menu below the two native services and above the login
+     * shell. Just a placement choice: no reservation survives release. */
+    uint32_t n = span(size), end = AP_END - XIP_TELNET_SPAN - XIP_HTTP_SPAN;
+    return n <= end && end - n >= base ? end - n : 0;
+}
+
+int xip_matches(uint32_t addr, const void *bytes, uint32_t n) { return !memcmp(AP(addr), bytes, n); }
 
 /* The end of a slot in use that overlaps [from, to), or 0 when none does. */
 static uint32_t in_use_within(uint32_t from, uint32_t to)
@@ -135,12 +159,16 @@ static uint32_t in_use_within(uint32_t from, uint32_t to)
 
 int xip_blocked(void) { return blocked; }
 
-uint32_t xip_begin(uint32_t size)
+uint32_t xip_begin_at(uint32_t size, uint32_t slot)
 {
     room_at = room_end = blocked = 0;
     if (base >= AP_END || size > AP_END - base - HEADER) return 0;
     uint32_t need = span(size), at = next_at;
-    for (int wrapped = 0;;) {
+    if (slot) {
+        if (slot < base || slot > AP_END - need || slot % FMC_PAGE) return 0;
+        if (in_use_within(slot, slot + need)) { blocked = 1; return 0; }
+        at = slot;
+    } else for (int wrapped = 0;;) {
         if (at + need > AP_END) {
             if (wrapped++) { blocked = 1; return 0; }
             at = base;
@@ -173,19 +201,20 @@ int xip_write(uint32_t addr, const uint32_t *words, uint32_t n)
     return 0;
 }
 
-int xip_commit(uint32_t text, uint32_t size, uint32_t crc)
+int xip_commit_as(uint32_t text, uint32_t size, uint32_t crc, uint32_t kind)
 {
     uint32_t s = text - HEADER;
     if (s != room_at || span(size) != room_end - room_at) return -1;
-    struct slot_header h = { XIP_MAGIC, size, crc, next_seq, sum_of(text, size), 0, ~0u, ~0u };
+    struct slot_header h = { XIP_MAGIC, size, crc, next_seq, sum_of(text, size), 0, ~0u, kind };
     h.check = check_of(&h);
     room_at = room_end = 0;
+    if (kind != UINT32_MAX && fmc_write(s + offsetof(struct slot_header, kind), kind)) return -1;
     const uint32_t *w = (const uint32_t *)&h;
     for (uint32_t i = 0; i <= offsetof(struct slot_header, check) / 4u; ++i)   /* check last */
         if (fmc_write(s + 4u * i, w[i])) return -1;
     if (!slot_span(s)) return -1;
     ++next_seq;
-    next_at = s + span(size);
+    if (kind == UINT32_MAX) next_at = s + span(size);
     ++slots_written;
     return 0;
 }
@@ -206,6 +235,15 @@ void xip_release(struct loaded_image *image)
         if (*p == image) { *p = image->next; break; }
     irq_restore(s);
     kfree(image);
+}
+
+/* A task preempted in a TTY callback may hold native tty locks. The kill
+ * path must let it return through those frames, just like resident code. */
+int xip_kernel_code(uint32_t pc)
+{
+    for (struct loaded_image *i = images; i; i = i->next)
+        if (pc - (i->slot + XIP_HEADER) < i->kernel_text) return 1;
+    return 0;
 }
 
 void xip_stats(struct xip_stats *st)

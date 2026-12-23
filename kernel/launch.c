@@ -7,6 +7,8 @@
 #include "../fs/vfs.h"
 #include "../lib/string.h"
 #include "../user/nsh.h"
+#include "../net/telnetd.h"
+#include "../net/http.h"
 #include "../arch/nuc140/arch.h"
 
 static struct task *program;
@@ -34,15 +36,49 @@ int launch_take_error(int consume)
 }
 
 
-int launch_active(void) { return launcher || program || started || pending.block || deferred; }
+#if defined(NNNIX_HOST) || (defined(NNNIX_COMPACT) && !defined(NNNIX_COMPACT_DIAG))
+static uint8_t menu_wait;
+#else
+#define menu_wait 0
+#endif
 
-static int reserve(void)
+int launch_active(void) { return menu_wait || launcher || program || started || pending.block || deferred; }
+
+static int occupied(void)
+{
+    return launch_active() || telnetd_busy() || httpd_busy();
+}
+
+#if defined(NNNIX_HOST) || (defined(NNNIX_COMPACT) && !defined(NNNIX_COMPACT_DIAG))
+/* kd reserves without ever waiting for kd. Once HTTP has been reaped the
+ * menu can afford its load worker; that task then inherits the reservation. */
+int launch_menu_request(void)
 {
     uint32_t s = irq_save();
-    if (launch_active()) { irq_restore(s); return SYS_EBUSY; }
+    int e = occupied() ? SYS_EBUSY : 0;
+    if (!e) menu_wait = 1;
+    irq_restore(s);
+    return e;
+}
+
+void launch_menu_cancel(void) { menu_wait = 0; }
+#endif
+
+static int reserve(int menu)
+{
+    uint32_t s = irq_save();
+#if defined(NNNIX_HOST) || (defined(NNNIX_COMPACT) && !defined(NNNIX_COMPACT_DIAG))
+    if (menu && menu_wait) menu_wait = 0;
+    else
+#else
+    (void)menu;
+#endif
+    if (occupied()) { irq_restore(s); return SYS_EBUSY; }
     launcher = task_self()->pid;           /* reserve before loading can block */
     irq_restore(s);
-    return 0;
+    int e = httpd_quiesce();
+    if (e) launcher = 0;
+    return e;
 }
 
 static int defer(const struct nn_exec *req, const struct task *self)
@@ -55,7 +91,10 @@ static int defer(const struct nn_exec *req, const struct task *self)
         if (n > 512u - bytes) return SYS_EINVAL;
         bytes += n;
     }
-    struct deferred_launch *d = kmalloc(sizeof *d + bytes);
+    /* Arguments outlive the old task but not the new load. Keep them at
+     * the high edge: a low first-fit can pin the middle of the region
+     * reclaimed when a small foreground launcher exits. */
+    struct deferred_launch *d = kmalloc_high(sizeof *d + bytes);
     if (!d) return SYS_ENOMEM;
     d->tty = self->tty;
     d->prio = self->prio;
@@ -63,7 +102,7 @@ static int defer(const struct nn_exec *req, const struct task *self)
     int e = vfs_abspath(self->cwd ? self->cwd : "/", req->path, d->path, sizeof d->path);
     if (e > 0) e = 0;
     if (!e && self->cwd) {
-        d->cwd = kmalloc(strlen(self->cwd) + 1);
+        d->cwd = kmalloc_high(strlen(self->cwd) + 1);
         if (!d->cwd) e = SYS_ENOMEM;
         else strcpy(d->cwd, self->cwd);
     }
@@ -82,12 +121,15 @@ static int defer(const struct nn_exec *req, const struct task *self)
 
 int launch_program(const struct nn_exec *req)
 {
-    /* Only shell tasks may hand off. No terminal/file references are kept:
-     * stdout/stderr use the kernel log; input comes from /dev/input. */
-    if (!req || req->fd_in != -1 || req->fd_out != -1 || task_self()->user) return SYS_EINVAL;
-    int e = reserve();
-    if (e) return e;
+    /* A shell or the active foreground root can hand off. Its descendants
+     * cannot. No file references survive the handoff. */
+    if (!req || req->fd_in != -1 || req->fd_out != -1) return SYS_EINVAL;
     struct task *self = task_self();
+    if (self == program && started == 2)
+        return deferred ? SYS_EBUSY : defer(req, self);
+    if (self->user) return SYS_EINVAL;
+    int e = reserve(0);
+    if (e) return e;
     int pid = self->image ? defer(req, self) : exec_prepare(req, &program);
     if (pid < 0) launcher = 0;             /* caller retains its shell on failure */
     return pid;
@@ -95,7 +137,7 @@ int launch_program(const struct nn_exec *req)
 
 int launch_load(const char *path)
 {
-    int e = reserve();
+    int e = reserve(1);
     if (e) return e;
     e = exec_load(path, &pending);
     if (e) launcher = 0;
@@ -148,7 +190,7 @@ static void poll_deferred(void)
         d->cwd = 0;
     }
     if (e) notice = e;
-    if (e == EXEC_XIP_BUSY) kprintf("launch: %s blocked by active XIP; close other sessions\n", d->path);
+    if (e == EXEC_XIP_BUSY) kprintf("launch %s: XIP busy\n", d->path);
     else if (e) kprintf("launch: %s failed (%d)\n", d->path, e);
     kfree(d->cwd);
     kfree(d);
@@ -157,7 +199,7 @@ static void poll_deferred(void)
 
 void launch_poll(void)
 {
-    if (deferred) { poll_deferred(); return; }
+    if (deferred && !program) { poll_deferred(); return; }
     /* The root may exit before its cancelled descendants have released their
      * shared image and heap. Keep logins closed until kd has reaped them. */
     if (started == 3) {
@@ -181,7 +223,7 @@ void launch_poll(void)
     } else if (program->state == TASK_ZOMBIE) {
         int code = task_join(program, 0);
         program = 0;
-        started = 3;
+        started = deferred ? 0 : 3;
         kprintf("launch: exit %d\n", code);
     }
 }

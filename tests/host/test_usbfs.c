@@ -19,7 +19,8 @@ static char dir[NN_PATH_MAX];        /* directory opened last; "" is the root */
 static uint32_t pos, live;           /* the open file's position and size as the chip knows them */
 
 struct modules_state modules = { .ch376 = 1 };
-void *kmalloc(size_t n) { return malloc(n); }
+static size_t open_allocation;
+void *kmalloc(size_t n) { open_allocation = n; return malloc(n); }
 void kfree(void *p) { free(p); }
 void kprintf(const char *fmt, ...) { (void)fmt; }
 void ch376_lock(void) { }
@@ -176,8 +177,49 @@ static int open_file(const char *path, int flags, struct file *f)
     return usbfs_ops.open(&usb, path, flags, f);
 }
 
+/* Keep a short and a near-limit name alive across chip file switches. The
+ * caller's path is scratch; the handle must own the normalized copy. */
+static void handle_paths(void)
+{
+    static const char *const parts[] =
+        { "/AAAA0001.ABC", "/AAAA0002.AB", "/AAAA0003.AB", "/AAAA0004.AB", "/LEAF0005.ABC" };
+    int ids[5];
+    char path[NN_PATH_MAX] = "";
+    for (unsigned i = 0; i < 5; ++i) {
+        strcat(path, parts[i]);
+        ids[i] = add(path, i != 4);
+        CHECK(ids[i] >= 0);
+        if (ids[i] < 0) return;
+    }
+    strcpy((char *)disk[ids[4]].data, "z");
+    disk[ids[4]].size = 1;
+    struct file leaf, root;
+    CHECK_EQ_INT(open_file("", O_RDONLY, &root), 0);       /* canonical "/" */
+    size_t small = open_allocation;
+    CHECK_EQ_INT(usbfs_ops.close(&root), 0);
+    CHECK_EQ_INT(strlen(path), NN_PATH_MAX - 2);
+    CHECK_EQ_INT(open_file(path + 1, O_RDONLY, &leaf), 0); /* to83 adds the leading slash */
+    CHECK(open_allocation > small && open_allocation <= small + NN_PATH_MAX);
+    path[1] = 'X';
+    CHECK_EQ_INT(open_file("///", O_RDONLY, &root), 0);
+    char c = 0;
+    CHECK_EQ_INT(usbfs_ops.read(&leaf, &c, 1), 1);
+    CHECK_EQ_INT(c, 'z');
+    CHECK_EQ_INT(usbfs_ops.close(&leaf), 0);
+    CHECK_EQ_INT(usbfs_ops.close(&root), 0);
+
+    char slashes[NN_PATH_MAX * 3];
+    memset(slashes, '/', sizeof slashes - 1);
+    slashes[sizeof slashes - 1] = 0;
+    CHECK_EQ_INT(open_file(slashes, O_RDONLY, &root), 0);
+    CHECK(open_allocation <= small + NN_PATH_MAX);         /* request is bounded */
+    CHECK_EQ_INT(usbfs_ops.close(&root), 0);
+    for (unsigned i = 0; i < 5; ++i) disk[ids[i]].used = 0;
+}
+
 int main(void)
 {
+    handle_paths();
     struct file a, b;
     char buf[64];
 

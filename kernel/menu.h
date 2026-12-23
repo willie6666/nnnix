@@ -5,6 +5,10 @@
 #include <stdint.h>
 #include "../lib/sys.h"
 
+#if defined(NNNIX_COMPACT) && !defined(NNNIX_COMPACT_DIAG) && !defined(NNNIX_HOST)
+#define MENU_EXTERNAL
+#endif
+
 enum { MENU_IDLE, MENU_SHELL, MENU_LOAD, MENU_FONT };
 struct menu {
     struct task *worker;
@@ -37,4 +41,10 @@ static inline unsigned menu_cursor_pos(const struct menu *m)
 }
 void menu_cursor(uint8_t *page, unsigned p, unsigned pos);
 size_t menu_render(const struct menu *m, uint8_t *lo, uint8_t *hi, char *text, size_t size);
+#ifdef MENU_EXTERNAL
+int menu_ui_reap(void); /* -1 pending; 1 new renderer published; 0 otherwise */
+void menu_ui_request(void);
+struct loaded_image *menu_ui_drop(void);
+void menu_ui_hide(void);
+#endif
 #endif

@@ -40,6 +40,16 @@ static int sock = -1;
 /* rx: the server's bytes; between them the packets sent (all short), the
  * column files' buffer (vox_store.h), a single LCD page, and log text. */
 static uint8_t rx[128];
+/* In detail builds, share the recurring RX address and fixed font argument
+ * instead of loading them at each HUD, menu and inventory call site. */
+#ifdef VOX_DETAIL
+__attribute__((noinline)) static void vox_text(int x, const char *str)
+{
+    game_page_text(rx, x, str, 0);
+}
+#else
+#define vox_text(x, str) game_page_text(rx, (x), (str), 0)
+#endif
 _Static_assert(sizeof rx == GAME_W, "one page fits rx");
 #define tx rx
 static unsigned txn;
@@ -47,15 +57,24 @@ static struct {
     int32_t pos[3], vy, pitch;           /* feet, Q12; the look up (+) or down, 1/65536 turn */
     uint16_t yaw;
     uint8_t placed, ground, on_ground, owe, half;
+#ifdef VOX_DETAIL
+    uint8_t ready[7], count, loading;
+    int16_t cx, cz;
+#endif
     int32_t dimension;
     int32_t step[3];                     /* the last block walked into that vox asked about; half: it is a half one */
     int16_t knob;                        /* VR1 where it last took effect */
     uint32_t keepalive;
     const char *end;                     /* why it ended */
-    uint32_t bytes, columns, frames, auto_ms;
+    uint32_t bytes, columns, frames;
+#ifndef VOX_MOB
+    uint32_t auto_ms;
+#endif
+#ifndef VOX_MOB
     uint32_t draw_ms, net_ms, keep_ms, moves, move_ms;    /* where the time went (keep: the column files) */
     uint32_t play_ms, slow_ms, gray_ms;
     uint32_t gray_late;                  /* gray phases that came too late, so the cycle started again */
+#endif
 } me;
 
 /* Out of line: inlined, each of the many calls loads tx's and txn's -frwpi
@@ -110,6 +129,19 @@ struct item { uint8_t hi, lo, n, damage_hi, damage_lo; };
 enum { PLAY, PACK, TYPE };
 enum { TABLE = 1, FURNACE, BOX };        /* the window open: a workbench, a furnace, a chest or another box */
 static struct {
+#ifdef VOX_DETAIL
+    /* On Thumb-1, the hot menu fields fit small immediate offsets when
+     * placed before the slot and chat buffers. This is private RAM only:
+     * the layout never goes on the wire or into a saved file. */
+    uint16_t prop[4];                    /* a furnace's: fire left, fire in all, cooked, to cook */
+    uint8_t kind, size, top;             /* the window's: its own slots, the first row shown */
+    uint8_t mode, page, selected, cursor, hp, food, seg, pending, face, len, blocked, window, bar;
+    uint16_t action, reject;
+    int32_t block[3];
+    uint32_t notice, dug, need;          /* mining since, and how long it takes (~0: not known yet) */
+    char line[3][32], edit[64];
+    struct item slot[55];      /* 46..54: 3x3 workbench; 46..48: a furnace's input, fuel and result */
+#else
     struct item slot[55];      /* 46..54: 3x3 workbench; 46..48: a furnace's input, fuel and result */
     char line[3][32], edit[64];
     uint32_t notice, dug, need;          /* mining since, and how long it takes (~0: not known yet) */
@@ -118,14 +150,22 @@ static struct {
     uint8_t mode, page, selected, cursor, hp, food, seg, pending, face, len, blocked, window, bar;
     uint8_t kind, size, top;             /* the window's: its own slots, the first row shown */
     uint16_t prop[4];                    /* a furnace's: fire left, fire in all, cooked, to cook */
+#endif
 } ui;
 
 /* The view in four shades: screen pages 1-6 as 64 columns of two pixels,
  * 2 bits a pixel (see pump()). A chest's items (cursor 64 on) use the same
  * memory: while a window is open the view is not shown, and it is drawn
  * again before it is. */
+#ifdef VOX_MOB
+#define VIEW_PAIRS 7
+static struct nn_lcdscan scan;
+static uint8_t scan_ok, spare, ui_phase = 0xff;
+#else
+#define VIEW_PAIRS 6
+#endif
 static struct {
-    union { uint8_t view[6][2][64]; struct item box[54]; };
+    union { uint8_t view[VIEW_PAIRS][2][64]; struct item box[54]; };
     /* Only unshaded ink and text. Allocate after the server editor exits. */
     uint8_t belt[128];
     char hand[16], fps[8];
@@ -133,9 +173,18 @@ static struct {
 #define view (big->view)
 static struct {
     uint32_t next;
-    uint8_t phase, pages, ui, title;     /* pages: bit i, page i shows the view; ui: a text page; title: the loading screen */
+    uint8_t phase,
+#ifndef VOX_MOB
+        pages,
+#endif
+        ui, title;     /* pages: bit i, page i shows the view; ui: a text page; title: the loading screen */
     uint8_t belt_valid;                  /* cached hand text and item pixels */
 } gray;
+#ifdef VOX_MOB
+#define GRAY_PAGES scan.pages
+#else
+#define GRAY_PAGES gray.pages
+#endif
 
 __attribute__((noinline)) static struct item *hand(void) { return &ui.slot[36 + ui.selected]; }
 /* The item at cursor K: window 0's 0..45, a workbench's or furnace's 46.., a box's 64.. */
@@ -167,10 +216,7 @@ __attribute__((noinline)) static uint32_t dig_time(unsigned word)
 static void put_item(const struct item *s)
 {
     if (!s->n) { put_be(0xffff, 2); return; }
-    put_be(item_id(s), 2);
-    put(s->n);
-    put(s->damage_hi);
-    put(s->damage_lo);
+    for (unsigned i = 0; i < sizeof *s; ++i) put(((const uint8_t *)s)[i]);
     put(0);
 }
 
@@ -216,6 +262,10 @@ static void chat(const char *s, int n)
 }
 
 /* The callbacks must not call into the kernel while vp_feed owns rx. */
+#ifdef VOX_MOB
+/* Keep the non-rendering packet handler out of the event dispatcher. */
+__attribute__((noinline))
+#endif
 static void update(int id, const uint8_t *b, unsigned n)
 {
     if (id == 6 && n >= 9) {
@@ -246,7 +296,7 @@ static void update(int id, const uint8_t *b, unsigned n)
         ui.cursor = kind == TABLE ? 9 : kind == FURNACE ? 46 : 64;
         ui.pending = ui.top = 0;
         memset(ui.prop, 0, sizeof ui.prop);
-        if (kind == BOX) { gray.pages = 0; memset(big->box, 0, sizeof big->box); }   /* the view leaves the screen first */
+        if (kind == BOX) { GRAY_PAGES = 0; memset(big->box, 0, sizeof big->box); }   /* the view leaves the screen first */
     } else if (id == 0x31 && n >= 5 && b[0] == ui.window && !b[1] && b[2] < 4) {   /* a furnace's fire and progress */
         ui.prop[b[2]] = (uint16_t)(b[3] * 256u + b[4]);
     } else if (id == 0x2e && n && b[0] == ui.window) {
@@ -282,16 +332,35 @@ static void send_byte(unsigned id, unsigned b)
 static void send_move(void)
 {
     begin(0x06);
+#ifdef VOX_DETAIL
+    for (unsigned a = 0; a < 3; ++a) put_real(me.pos[a], 12, 1);
+#else
     put_real(me.pos[0], 12, 1);
     put_real(me.pos[1], 12, 1);
     put_real(me.pos[2], 12, 1);
+#endif
     put_real(me.yaw * 45, 13, 0);                       /* 1/65536 turn in degrees */
     put_real(-me.pitch * 45, 13, 0);                    /* degrees, down positive */
     put(me.on_ground);
     send();
 }
 
+#ifdef VOX_MOB
+#define pump vox_refresh
+void vox_refresh(void);
+#else
 static void pump(void);
+#endif
+#ifdef VOX_DETAIL
+__attribute__((noinline)) static void position_action(unsigned action, const int32_t pos[3], unsigned face)
+{
+    begin(7);
+    put(action);
+    put_position(pos);
+    put(face);
+    send();
+}
+#endif
 
 /* The window moved with the player: what it had written back, what it
  * moves onto loaded (vox_store.h). Called from play() itself: the kernel's
@@ -300,17 +369,24 @@ static void pump(void);
 __attribute__((noinline)) static void follow(int teleported)
 {
     int32_t x = me.pos[0] >> 12, y = me.pos[1] >> 12, z = me.pos[2] >> 12;
+#ifdef VOX_DETAIL
+    if (vw_detail_move(&world, x, y, z, 0)) vs_detail_recenter();
+#endif
     int m = vw_moves(&world, x, y, z);
     if (!m) return;
+#ifndef VOX_MOB
     uint32_t t = sys_uptime();
+#endif
     vs_save(&world, rx);
     unsigned columns = VW_ALL;
     if (m == 2) vw_reset(&world, x, y, z);
     else columns = vw_follow(&world, x, z);
     int known = vs_load(&world, columns, rx, x >> 4, z >> 4, pump);
     if (teleported && m == 2) me.ground = (uint8_t)known;
+#ifndef VOX_MOB
     me.move_ms += sys_uptime() - t;
     me.moves++;
+#endif
 }
 
 static const char outside_range[] = "Position outside Vox range";
@@ -326,8 +402,22 @@ static void teleport(const struct vp_event *e)
     memcpy(me.pos, pos, sizeof pos);
     me.yaw = (uint16_t)((e->v[5] & 8 ? me.yaw : 0) + e->v[3]);
     me.vy = 0;
-    if (!me.placed) {                                   /* nothing kept yet: the columns follow */
+    if (!me.placed
+#ifdef VOX_DETAIL
+        || (me.loading && (me.cx != me.pos[0] >> 16 || me.cz != me.pos[2] >> 16))
+#endif
+       ) {                                             /* columns follow the initial position */
+#ifdef VOX_DETAIL
+        vw_detail_move(&world, me.pos[0] >> 12, me.pos[1] >> 12, me.pos[2] >> 12, 1);
+#endif
         vw_reset(&world, me.pos[0] >> 12, me.pos[1] >> 12, me.pos[2] >> 12);
+#ifdef VOX_DETAIL
+        memset(me.ready, 0, sizeof me.ready);
+        me.cx = (int16_t)(me.pos[0] >> 16);
+        me.cz = (int16_t)(me.pos[2] >> 16);
+        me.count = 0;
+        me.loading = 1;
+#endif
         me.ground = 0;
     }
     me.placed = 1;
@@ -342,6 +432,7 @@ static void change(int32_t x, int32_t y, int32_t z, unsigned cls)
     vs_dirty(&world, x, z);
 }
 
+#ifndef VOX_DETAIL
 /* Is block WORD (id << 4 | meta) at most half a block high, so that walking
  * steps onto it as in 1.8 (step height 0.6)? Bottom slabs, stairs the right
  * way up, beds, cakes, daylight sensors. vox's window holds them as whole
@@ -354,6 +445,10 @@ static int half_block(unsigned word)
         if (ids[i] == word >> 4) return i < 4 || !(word & (i < 7 ? 8u : 4u));
     return 0;
 }
+
+#else
+#define half_block vw_step_word
+#endif
 
 static void progress(uint8_t interval)
 {
@@ -383,6 +478,32 @@ static void answer(void)
     if (me.owe & OWE_MOVE) send_move();
     me.owe &= OWE_FOLLOW;                               /* for play() */
 }
+
+#ifdef VOX_DETAIL
+__attribute__((noinline)) static int in_current_column(const int32_t *v)
+{
+    return v[0] == me.pos[0] >> 16 && v[1] == me.pos[2] >> 16;
+}
+#else
+#define in_current_column(v) ((v)[0] == me.pos[0] >> 16 && (v)[1] == me.pos[2] >> 16)
+#endif
+
+#ifdef VOX_DETAIL
+static void initial_column(const int32_t *v, int ready)
+{
+    if (!me.loading) return;
+    unsigned x = v[0] - me.cx + 3, z = v[1] - me.cz + 3;
+    if (x >= 7 || z >= 7) return;
+    unsigned bit = 1u << z;
+    if (!ready) {
+        if (me.ready[x] & bit) { me.ready[x] ^= bit; --me.count; }
+    } else if (!(me.ready[x] & bit)) {
+        if (v[2] && !vs_cached(v[0], v[1])) { me.end = "World cache write failed"; return; }
+        me.ready[x] |= (uint8_t)bit;
+        ++me.count;
+    }
+}
+#endif
 
 static void on_event(void *ctx, const struct vp_event *e)
 {
@@ -427,19 +548,43 @@ static void on_event(void *ctx, const struct vp_event *e)
     case VP_COLUMN:
         me.columns++;
         vw_column(&world, v[0], v[1], v[3]);
+#ifdef VOX_DETAIL
+        if (v[3]) {
+            initial_column(v, 0);
+            vw_detail_clear(&world, v[0], v[1]);
+        }
+        else vs_detail_drop(v[0], v[1]);
+#endif
         vs_column(v[0], v[1], (unsigned)v[2], v[3]);
         if (!v[3])                                      /* some sections only: kept as a change */
             for (int32_t z = v[1] * 16; z < v[1] * 16 + 16; z += 8)
                 for (int32_t x = v[0] * 16; x < v[0] * 16 + 16; x += 8) vs_dirty(&world, x, z);
         /* A column spans several network budgets. Do not fall through it
          * while the higher sections are still in flight. */
-        if (v[3] && v[0] == me.pos[0] >> 16 && v[1] == me.pos[2] >> 16) me.ground = 0;
+        if (v[3] && in_current_column(v)) me.ground = 0;
         break;
     case VP_READY:
-        if (me.placed && v[0] == me.pos[0] >> 16 && v[1] == me.pos[2] >> 16) me.ground = 1;
+        if (me.placed && in_current_column(v)) me.ground = 1;
+#ifdef VOX_DETAIL
+        initial_column(v, 1);
+#endif
         break;
-    case VP_UNLOAD: vs_unload(v[0], v[1]); break;
+    case VP_UNLOAD:
+#ifdef VOX_DETAIL
+        initial_column(v, 0);
+        vw_detail_clear(&world, v[0], v[1]);
+        vw_column(&world, v[0], v[1], 1);
+        if (in_current_column(v)) me.ground = 0;
+#endif
+        vs_unload(v[0], v[1]); break;
     case VP_BLOCK:
+#ifdef VOX_DETAIL
+    {
+        unsigned code = vw_detail_code((unsigned)v[3]);
+        if (!code || vw_detail_at(&world, v[0], v[1], v[2]) != code) vs_detail_drop(v[0] >> 4, v[2] >> 4);
+        vw_detail_store(&world, v[0], v[1], v[2], code);
+        change(v[0], v[1], v[2], vw_class((unsigned)v[3]));
+#endif
         if (!memcmp(me.step, v, sizeof me.step)) me.half = half_block((unsigned)v[3]);
         /* The block mined: gone, or what it is (the answer to dig()'s abort). */
         if (ui.dug && !memcmp(ui.block, v, sizeof ui.block)) {
@@ -450,7 +595,11 @@ static void on_event(void *ctx, const struct vp_event *e)
             ui.bar = !ui.dug || ui.need == ~0u ? 0 : ui.need > 255 * 64 ? 255 : ui.need / 64 + 1;
             me.owe |= OWE_BAR;
         }
+#ifdef VOX_DETAIL
+    }
+#else
         change(v[0], v[1], v[2], vw_class((unsigned)v[3]));
+#endif
         break;
     case VP_KICK: me.end = "kicked by the server"; break;
     case VP_FATAL: me.end = v[0] == 1 ? "the server is in online mode" : v[0] == 2 ? "the server compresses" : "bad stream"; break;
@@ -466,14 +615,52 @@ static void on_blocks(void *ctx, int32_t cx, int32_t cz, unsigned sy, unsigned i
 
 static const struct vp_sink sink = { on_event, on_blocks, 0 };
 
-/* Is any solid block in the player's box with its feet at p? */
+#ifdef VOX_DETAIL
+/* Decorative gaps don't cut the solid collision span of a fence/gate.
+ * Thin models share catalogue boxes with the ray renderer. */
+__attribute__((noinline))
+static int blocks_special(const int32_t p[3], int32_t x, int32_t y, int32_t z, unsigned d)
+{
+    unsigned state = vw_special_state(&world, x, y, z, d);
+    int32_t px = p[0] - x * 4096, py = p[1] - y * 4096, pz = p[2] - z * 4096;
+    struct vw_box b;
+    for (unsigned i = 0; vw_special_box(state, i, 1, &b); ++i)
+        if (b.hi[0] > b.lo[0] && px + HALF > b.lo[0] * 256 && px - HALF < b.hi[0] * 256 &&
+            py + HEIGHT > b.lo[1] * 256 && py < b.hi[1] * 256 &&
+            pz + HALF > b.lo[2] * 256 && pz - HALF < b.hi[2] * 256) return b.hi[1] * 256 - py;
+    return 0;
+}
+
+#endif
+
+/* Is any solid block in the player's box with its feet at p?
+ * Detail: a hit returns the positive Q12 rise to that obstacle's top. */
 static int blocked(const int32_t p[3])
 {
-    for (int32_t y = p[1] >> 12; y <= (p[1] + HEIGHT - 1) >> 12; ++y)
+    int32_t floor = p[1] >> 12, y0 = floor;
+#ifdef VOX_DETAIL
+    /* The top half of a fence can intersect feet in the cell above it. */
+    if ((p[1] & 4095) < 2048) --y0;
+#endif
+    for (int32_t y = y0; y <= (p[1] + HEIGHT - 1) >> 12; ++y)
         for (int32_t z = (p[2] - HALF) >> 12; z <= (p[2] + HALF - 1) >> 12; ++z)
             for (int32_t x = (p[0] - HALF) >> 12; x <= (p[0] + HALF - 1) >> 12; ++x) {
+#ifdef VOX_DETAIL
+                unsigned d = vw_detail_at(&world, x, y, z);
+                if (y < floor && !vw_is_fence(d) && !vw_is_gate(d)) continue;
+                if (vw_is_shape(d)) {
+                    int rise = blocks_special(p, x, y, z, d);
+                    if (rise) return rise;
+                    continue;
+                }
+#endif
                 unsigned c = vw_get(&world, x, y, z);
-                if (c == VW_DARK || c == VW_LIGHT) return 1;
+                if (c == VW_DARK || c == VW_LIGHT)
+#ifdef VOX_DETAIL
+                    return (y + 1) * 4096 - p[1];
+#else
+                    return 1;
+#endif
             }
     return 0;
 }
@@ -484,8 +671,29 @@ static void move(int a, int32_t d)
     int32_t p[3] = { me.pos[0], me.pos[1], me.pos[2] };
     p[a] += d;
     if (!d || !vw_pos_ok(p[a])) return;
-    if (!blocked(p) || blocked(me.pos)) { me.pos[a] = p[a]; return; }   /* free, or stuck inside: let go */
+    int rise = blocked(p);
+    if (!rise || blocked(me.pos)) { me.pos[a] = p[a]; return; }   /* free, or stuck inside: let go */
+#ifdef VOX_MOB
+    /* If the obstacle's top is exactly at the already-clear starting
+     * position, every searched point below it is inside that obstacle. */
+    if (a == 1 && d < 0 && rise == -d) { me.on_ground = 1; me.vy = 0; return; }
+#endif
     if (a != 1 && me.on_ground && !ui.dug) {
+#ifdef VOX_DETAIL
+        /* Lift only to an actual collision top. Another part of the
+         * footprint may require a higher step, but never more than 0.6. */
+        while ((p[1] += rise) - me.pos[1] <= 2457) {
+            rise = blocked(p);
+            if (rise) continue;
+            int32_t step[3] = { me.pos[0], p[1], me.pos[2] };
+            if (!blocked(step)) {
+                memcpy(me.pos, p, sizeof p);
+                return;
+            }
+            break;
+        }
+        p[1] = me.pos[1];
+#endif
         /* The block walked into at the feet, with room above it: step onto
          * it if it is a half one. Only the server knows; it answers a dig
          * abort with the block (as dig() does). Not while mining: the abort
@@ -493,15 +701,23 @@ static void move(int a, int32_t d)
         int32_t c[3] = { me.pos[0] >> 12, me.pos[1] >> 12, me.pos[2] >> 12 };
         c[a] = (d > 0 ? p[a] + HALF - 1 : p[a] - HALF) >> 12;
         p[1] += 4096;
-        if (!blocked(p)) {
+        if (!blocked(p)
+#ifdef VOX_DETAIL
+            && !vw_is_shape(vw_detail_at(&world, c[0], c[1], c[2]))
+#endif
+        ) {
             if (memcmp(c, me.step, sizeof c)) {
                 memcpy(me.step, c, sizeof c);
                 me.half = 0;
+#ifdef VOX_DETAIL
+                position_action(1, c, 1);
+#else
                 begin(7);
                 put(1);
                 put_position(c);
                 put(1);
                 send();
+#endif
             } else if (me.half) {
                 memcpy(me.pos, p, sizeof p);
                 return;
@@ -509,9 +725,21 @@ static void move(int a, int32_t d)
         }
         p[1] -= 4096;
     }
+#ifdef VOX_DETAIL
+    /* Keep the old position as the clear endpoint. This also stops at an
+     * internal half-plane rather than snapping through it to a cell edge. */
+    int32_t free = me.pos[a], stop = p[a];
+    while (stop - free > 1 || free - stop > 1) {
+        p[a] = free + (stop - free) / 2;
+        if (blocked(p)) stop = p[a];
+        else free = p[a];
+    }
+    me.pos[a] = free;
+#else
     int32_t size = a == 1 ? HEIGHT : HALF, low = a == 1 ? 0 : HALF;
     if (d > 0) me.pos[a] = (int32_t)((uint32_t)((p[a] + size - 1) >> 12) << 12) - size;   /* against its face */
     else me.pos[a] = (int32_t)((uint32_t)(((p[a] - low) >> 12) + 1) << 12) + low;
+#endif
     if (a == 1) {
         me.on_ground = d < 0;
         me.vy = 0;
@@ -528,6 +756,14 @@ __attribute__((noinline)) static void tick(unsigned held)
     vr_forward(me.yaw, &fx, &fz);
     int32_t speed = f && s ? 625 : 884, vx = (f * fx - s * fz) * speed >> 12, vz = (f * fz + s * fx) * speed >> 12;
     if (!me.ground) return;                             /* nothing to stand on yet */
+#ifdef VOX_DETAIL
+    int ladder = vw_is_ladder(vw_detail_at(&world, me.pos[0] >> 12, me.pos[1] >> 12, me.pos[2] >> 12));
+    int32_t lx = me.pos[0], lz = me.pos[2];
+    if (ladder) {
+        if (held & GAME_A) me.vy = 819;       /* keypad or jump may explicitly climb */
+        else if (me.vy < -614) me.vy = -614; /* sliding down is limited by the rungs */
+    } else
+#endif
     if ((held & GAME_A) && me.on_ground) me.vy = 1720;
     if (me.vy < -3600) me.vy = -3600;                   /* less than a block a tick */
     me.on_ground = 0;
@@ -535,10 +771,82 @@ __attribute__((noinline)) static void tick(unsigned held)
     move(0, vx);
     move(2, vz);
     me.vy = (me.vy - 328) * 4014 >> 12;
+#ifdef VOX_DETAIL
+    /* Moving into the backing block while in the ladder cell climbs,
+     * matching the server's horizontal-collision climb trigger. */
+    if (ladder && (me.pos[0] - lx != vx || me.pos[2] - lz != vz)) me.vy = 819;
+#endif
 }
 
-/* The block under the crosshair, within reach. */
-static int aim(struct vw_hit *h)
+#ifdef VOX_MOB
+_Static_assert(VP_MOB_MAX == VW_MOB_MAX, "mob slot count");
+static volatile uint32_t scene_since;
+static uint32_t gray_late;
+static uint8_t full_quality;
+static uint8_t mob_target;                          /* slot + 1, 0 is none */
+static uint8_t mob_type[VP_MOB_MAX];
+/* VMB1 is little-endian, as is the Cortex-M0/host target. Only the 11
+ * visible glyphs fit before the heart, so skip the final 4 bytes per row. */
+struct mob_preset { uint16_t width, height; char label[12]; };
+static struct mob_preset mob_spec[VP_MOB_MAX];
+_Static_assert(sizeof(struct mob_preset) == 16, "VMB1 prefix layout");
+static const char mob_path[] = "/usr/share/vox/mobs.vmb";
+static uint8_t mob_catalog;
+
+__attribute__((noinline)) static void load_mob(unsigned slot, unsigned type)
+{
+    struct mob_preset *spec = &mob_spec[slot];
+    if (mob_catalog) {
+        int fd = sys_open(mob_path, O_RDONLY);
+        if (fd >= 0) {
+            int index = type <= 68 ? (int)type - 50 : type <= 101 ? (int)type - 71 : 31;
+            int offset = 4 + index * 20;
+            int got = sys_lseek(fd, offset, SEEK_SET) == offset && sys_read(fd, spec, sizeof *spec) == sizeof *spec;
+            if (!sys_close(fd) && got && ((spec->width - 1u) | (spec->height - 1u)) < 4096) {
+                spec->label[11] = 0;
+                if (spec->label[0]) goto ready;
+            }
+        }
+    }
+    /* A missing/incompatible optional catalogue keeps animals playable. */
+    spec->width = type == 92 ? 230 : 154;
+    spec->height = type == 92 ? 333 : 461;
+    memcpy(spec->label, type == 92 ? "Cow" : "Mob", 4);
+ready:
+    mob_type[slot] = (uint8_t)type;
+}
+
+__attribute__((noinline)) static void mobs_frame(const int32_t eye[3])
+{
+    vw_mob_active = 0;
+    mob_target = 0;
+    if (ui.page || !ui.hp) return;
+    for (unsigned i = 0; i < VP_MOB_MAX; ++i) {
+        const struct vp_mob *m = &vp.mob[i];
+        if (!m->key) continue;
+        if (mob_type[i] != m->type) load_mob(i, m->type);
+        vw_mob_frame(i, m->pos, eye, mob_spec[i].width, mob_spec[i].height);
+    }
+}
+
+__attribute__((noinline)) static void read_mob_catalog(void)
+{
+    int fd = sys_open(mob_path, O_RDONLY);
+    if (fd < 0) return;
+    uint32_t magic;
+    int ok = sys_read(fd, &magic, 4) == 4 && magic == 0x31424d56u /* VMB1 LE */ &&
+        sys_lseek(fd, 0, SEEK_END) == 644;
+    if (!sys_close(fd)) mob_catalog = (uint8_t)ok;
+}
+#endif
+
+/* The block under the crosshair, within reach. Voxmob records actionable
+ * mob focus from this same ray so the HUD agrees with the click. */
+static int aim(struct vw_hit *h
+#ifdef VOX_DETAIL
+               , unsigned *cursor
+#endif
+)
 {
     int32_t eye[3] = { me.pos[0], me.pos[1] + EYE, me.pos[2] };
     struct vw_ray r;
@@ -546,16 +854,42 @@ static int aim(struct vw_hit *h)
     for (int a = 0; a < 3; ++a) r.inv[a] = vw_inv(r.d[a]);
     r.tmax = 5 << 12;
     r.top = VW_H;
+#ifdef VOX_DETAIL
+#ifdef VOX_MOB
+    int block = vw_cast(&world, eye, &r, h);
+    if (vw_mob_active)
+        mob_target = (uint8_t)(vw_mob_cast(&r, block && h->t < (3 << 12) ? h->t : (3 << 12)) >> 2);
+    if (!block) return 0;
+#else
+    if (!vw_cast(&world, eye, &r, h)) return 0;
+#endif
+    if (cursor) {
+        unsigned packed = 0;
+        for (unsigned a = 0; a < 3; ++a) {
+            /* Protocol 47 expects local hit coordinates in sixteenths,
+             * important for placing an upper/lower slab or a stair. */
+            int32_t local = ((eye[a] - h->b[a] * 4096 + (h->t * r.d[a] >> 12)) >> 8);
+            packed = packed << 8 | (unsigned)(local < 0 ? 0 : local > 15 ? 15 : local);
+        }
+        *cursor = packed;
+    }
+    return 1;
+#else
     return vw_cast(&world, eye, &r, h);
+#endif
 }
 
 static void dig_packet(unsigned action)
 {
+#ifdef VOX_DETAIL
+    position_action(action, ui.block, ui.face);
+#else
     begin(7);
     put(action);
     put_position(ui.block);
     put(ui.face);
     send();
+#endif
 }
 
 /* 0 start, 1 cancel, 2 done. A start is preceded by a cancel: the server
@@ -571,12 +905,49 @@ static void dig(unsigned action)
     }
 }
 
+#ifdef VOX_DETAIL
+static int use_in_air(unsigned id)
+{
+    /* Item IDs >= 256 are not necessarily food/tools used in air. These
+     * Java 1.8 items need the precise position and face of the block. */
+#define BIT(id) (UINT32_C(1) << ((id) & 31))
+    static const uint32_t target[] = {
+        BIT(259) | BIT(287),
+        BIT(290) | BIT(291) | BIT(292) | BIT(293) | BIT(294) | BIT(295),
+        BIT(321) | BIT(323) | BIT(324) | BIT(328) | BIT(330) | BIT(331) |
+        BIT(338) | BIT(342) | BIT(343) | BIT(351),
+        BIT(354) | BIT(355) | BIT(356) | BIT(361) | BIT(362) | BIT(372) |
+        BIT(383),
+        BIT(385) | BIT(389) | BIT(390) | BIT(391) | BIT(392) | BIT(397) |
+        BIT(404) | BIT(407) | BIT(408),
+        BIT(416) | BIT(422) | BIT(425) | BIT(427) | BIT(428) | BIT(429) |
+        BIT(430) | BIT(431),
+    };
+    if (id < 256) return 0;
+    unsigned index = (id - 256) >> 5;
+    return index >= sizeof target / sizeof *target || !(target[index] & BIT(id));
+#undef BIT
+}
+#endif
+
 __attribute__((noinline)) static void use(unsigned pressed, unsigned held, uint32_t now)
 {
     struct vw_hit h;
     if (ui.dug && (!(held & DIG) || ui.page || !ui.hp || ui.mode == 1)) dig(1);
+#ifdef VOX_MOB
+    unsigned acting = ((pressed | held) & DIG) | (pressed & PLACE);
+    if (!(acting | vw_mob_active)) return;
+    unsigned cursor = 0x080808;
+    int target = aim(&h, pressed & PLACE ? &cursor : 0);
+    if (!acting) return;
+#else
     if (!(((pressed | held) & DIG) || (pressed & PLACE))) return;
+#endif
+#ifdef VOX_DETAIL
+    if ((pressed & PLACE) && hand()->n && use_in_air(item_id(hand()))) {
+#else
     if ((pressed & PLACE) && item_id(hand()) >= 256 && hand()->n) {
+#endif
         begin(8);                        /* use in air, e.g. eat */
         for (int i = 0; i < 9; ++i) put(255);
         put_item(hand());
@@ -584,7 +955,28 @@ __attribute__((noinline)) static void use(unsigned pressed, unsigned held, uint3
         send();
         return;
     }
+#ifdef VOX_DETAIL
+#ifdef VOX_MOB
+    if (mob_target && ((pressed | held) & DIG)) {
+        if (ui.dug) dig(1);
+        if ((pressed & DIG) && !me.end) {
+            send_move();               /* This click may also turn the camera. */
+            if (me.end) return;         /* Never attack from an unsent pose. */
+            begin(0x02);               /* Protocol 47 Use Entity */
+            put_varint(vp.mob[mob_target - 1u].key - 1u);
+            put(1);                    /* Attack; no hit coordinates */
+            send();
+        }
+        return;                        /* Do not mine behind the mob while held. */
+    }
+    if (!target) { if (ui.dug) dig(1); return; }
+#else
+    unsigned cursor = 0x080808;
+    if (!aim(&h, pressed & PLACE ? &cursor : 0)) { if (ui.dug) dig(1); return; }
+#endif
+#else
     if (!aim(&h)) { if (ui.dug) dig(1); return; }
+#endif
     unsigned face = (h.axis == 1 ? 0u : h.axis == 2 ? 2u : 4u) + (h.step < 0);   /* the side hit, as the server numbers it */
     if ((pressed | held) & DIG) {
         if (ui.dug && memcmp(h.b, ui.block, sizeof ui.block)) dig(1);
@@ -599,7 +991,11 @@ __attribute__((noinline)) static void use(unsigned pressed, unsigned held, uint3
         put_position(h.b);
         put(face);
         put_item(hand());
+#ifdef VOX_DETAIL
+        put_be(cursor, 3);
+#else
         put_be(0x080808, 3);
+#endif
         send();
     }
 }
@@ -665,7 +1061,7 @@ static void click(unsigned button, unsigned mode)
     memcpy(b, &tmp, sizeof tmp);
 }
 
-static void pack_key(unsigned p)
+__attribute__((noinline)) static void pack_key(unsigned p)
 {
     /* Spatial neighbours for result, 2x2 inputs and armour. */
     static const uint8_t nav[9][4] = {
@@ -673,30 +1069,50 @@ static void pack_key(unsigned p)
         {2,6,7,7}, {5,1,8,8}, {0,8,5,9}, {7,3,6,10}
     };
     static const uint8_t top[9] = {7,8,8,3,3,4,4,0,0};
+    /* A 3x3 workbench's own slots, then its result. The pack shares
+     * the usual cursor grid except when crossing its top border. */
+    static const uint8_t bench[10][4] = {
+        {0,47,52,49}, {46,48,53,50}, {47,0,54,51},
+        {48,50,46,52}, {49,51,47,53}, {50,0,48,54},
+        {51,53,49,9}, {52,54,50,9}, {53,0,51,9},
+        {51,51,51,17}
+    };
+    static const uint8_t oven[3][4] = { {46,48,46,47}, {47,48,46,11}, {46,48,46,15} };
+    static const int8_t travel[4] = {-1, 1, -9, 9};
     unsigned k = ui.cursor;
-    for (int d = 0; d < 4; ++d) if (p & (1u << d)) {
-        if (ui.window && ui.kind == TABLE && (k == 0 || k >= 46 || (d == 2 && k < 18))) {
-            if (!k) k = d == 3 ? 17 : 51;
-            else if (k < 18) k = 52;
-            else if (d == 0) k = k == 46 ? 0 : k-1;
-            else if (d == 1) k = (k-46)%3 == 2 ? 0 : k+1;
-            else if (d == 2) k = k < 49 ? k+6 : k-3;
-            else k = k >= 52 ? 9 : k+3;
-        } else if (ui.window && ui.kind == FURNACE && (k >= 46 || (d == 2 && k < 18))) {
-            /* Input over fuel on the left, the result on the right. */
-            static const uint8_t oven[3][4] = { {46,48,46,47}, {47,48,46,11}, {46,48,46,15} };
-            k = k >= 46 ? oven[k - 46][d] : k < 14 ? 47 : 48;
-        } else if (ui.window && ui.kind == BOX) {
+    for (unsigned d = 0; d < 4; ++d) if (p & (1u << d)) {
+        switch (ui.window ? ui.kind : 0) {
+        case TABLE:
+            if (!k || k >= 46) { k = bench[k ? k - 46 : 9][d]; continue; }
+            if (d == 2 && k < 18) { k = 52; continue; }
+            break;
+        case FURNACE:
+            if (k >= 46) { k = oven[k - 46][d]; continue; }
+            if (d == 2 && k < 18) { k = k < 14 ? 47 : 48; continue; }
+            break;
+        case BOX: {
             /* Rows of 9: the box's, then the pack's three and the belt. */
-            unsigned n = (ui.size + 8u) / 9u, rows = n + 4, i = k >= 64 ? k - 64 : 9 * n + k - 9;
-            unsigned r = i / 9, c = i % 9;
-            if (d < 2) c = (c + (d ? 1 : 8)) % 9;
-            else r = (r + (d == 2 ? rows - 1 : 1)) % rows;
-            i = r * 9 + c;
-            k = i < 9 * n ? 64 + (i < ui.size ? i : ui.size - 1u) : i - 9 * n + 9;
-        } else if (k < 9) k = nav[k][d];
-        else if (d == 2 && k < 18) k = top[k-9];
-        else k = 9 + (k - 9 + (d == 0 ? 35 : d == 1 ? 1 : d == 2 ? 27 : 9)) % 36;
+            unsigned n = (ui.size + 8u) / 9u, end = 9 * n;
+            int i = k >= 64 ? k - 64 : end + k - 9;
+            if (d < 2) {
+                unsigned c = i % 9;
+                i += d ? (c == 8 ? -8 : 1) : (c == 0 ? 8 : -1);
+            } else {
+                i += travel[d];
+                if (i < 0) i += end + 36;
+                else if ((unsigned)i >= end + 36) i -= end + 36;
+            }
+            k = (unsigned)i < end ? 64 + ((unsigned)i < ui.size ? (unsigned)i : ui.size - 1u) : (unsigned)i - end + 9;
+            continue;
+        }
+        default: break;
+        }
+        if (k < 9) k = nav[k][d];
+        else if (d == 2 && k < 18) k = top[k - 9];
+        else {
+            int i = (int)k + travel[d];
+            k = (unsigned)(i < 9 ? i + 36 : i >= 45 ? i - 36 : i);
+        }
     }
     ui.cursor = k;
     if (p) ui.blocked = 0;
@@ -713,6 +1129,7 @@ __attribute__((noinline)) static int controls(unsigned *pressed, unsigned *held)
     if (!ui.hp) {
         if (p & GAME_A) { send_byte(0x16, 0); }
         ui.page = PLAY;
+        *pressed = *held = 0;                /* a click here must not dig after respawning */
         for (int i = 0; i < n; ++i) if (keys[i] == 27 || keys[i] == 'q') return 1;
         return 0;
     }
@@ -779,6 +1196,11 @@ __attribute__((noinline)) static int controls(unsigned *pressed, unsigned *held)
  * draws each of them again for every phase, so a shade is that phase's dots.
  * tone: the rows dark at level 1 and 2 this phase, by x & 7. */
 static const uint8_t (*tone)[8];
+#ifdef VOX_DETAIL
+__attribute__((noinline)) static void clear_page(void) { memset(rx, 0, sizeof rx); }
+#else
+#define clear_page() memset(rx, 0, 128)
+#endif
 
 static unsigned dots(unsigned x, unsigned level) { return level > 2 ? 255u : level ? tone[level - 1][x & 7] : 0u; }
 
@@ -791,6 +1213,15 @@ static void shade(unsigned x0, unsigned x1, unsigned rows, unsigned level, unsig
         rx[x] = (uint8_t)(how == 2 ? (p & ~rows) | d : how ? (p & ~rows) | (d & ~p) : p | d);
     }
 }
+
+#ifdef VOX_DETAIL
+__attribute__((noinline)) static void shade_page(unsigned rows, unsigned level, unsigned how)
+{
+    shade(0, 128, rows, level, how);
+}
+#else
+#define shade_page(rows, level, how) shade(0, 128, (rows), (level), (how))
+#endif
 
 /* Small, position-independent labels. Unlisted items keep their numeric ID. */
 static const char *label(const struct item *s, char fallback[6])
@@ -834,7 +1265,7 @@ static void item_ink(unsigned x, unsigned k)
         memcpy(rx+x, shape[icon], 5);
         char t[4];
         nn_snprintf(t, sizeof t, "%u", (unsigned)s->n);
-        game_page_text(rx, x + (s->n < 10 ? 9 : 5), t, 0);
+        vox_text(x + (s->n < 10 ? 9 : 5), t);
     } else if (k >= 5 && k <= 8) {                      /* an empty armour slot: its outline in gray */
         for (unsigned j = 0; j < 5; ++j) rx[x + 4 + j] = (uint8_t)(shape[12 + k - 5][j] & dots(x + 4 + j, 2));
     }
@@ -854,7 +1285,7 @@ static void cell(unsigned x, unsigned k, unsigned focus)
 
 static void row(unsigned first, unsigned highlight)
 {
-    memset(rx, 0, 128);
+    clear_page();
     for (unsigned i = 0; i < 9; ++i) cell(1 + 14*i, first+i, highlight);
 }
 
@@ -879,9 +1310,9 @@ static void info(char *t, unsigned hand, const char *note, int x)
     char id[6];
     nn_snprintf(t, 36, "%s %s x%u", hand ? "Hand" : "Slot", label(s, id), (unsigned)s->n);
     if (ui.blocked && hand) strcpy(t, ui.window && ui.kind != TABLE ? "Empty hand first" : "Empty hand and grid first");
-    else game_page_text(rx, x, note, 0);
-    game_page_text(rx, 2, t, 0);
-    shade(0, 128, 255, 2, 1);
+    else vox_text(x, note);
+    vox_text(2, t);
+    shade_page(255, 2, 1);
 }
 
 /* A furnace's or a box's page i: a line on what is chosen, then its slots
@@ -910,9 +1341,18 @@ static void box_page(int i, char *t)
         r = ui.top + (unsigned)i - 1;
         if (r >= n) { row(9 + 9 * (r - n), k); return; }
         for (unsigned c = 0; c < 9 && r * 9 + c < ui.size; ++c) cell(1 + 14 * c, 64 + r * 9 + c, k);
-        if (r == n - 1) shade(0, 128, 0x80, 2, 2);      /* a line under the box's own rows */
+        if (r == n - 1) shade_page(0x80, 2, 2);      /* a line under the box's own rows */
     }
 }
+
+#ifdef VOX_DETAIL
+__attribute__((noinline)) static void cursor_cell(unsigned x, unsigned k)
+{
+    cell(x, k, ui.cursor);
+}
+#else
+#define cursor_cell(x, k) cell((x), (k), ui.cursor)
+#endif
 
 static void pack_page(int i, char *t)
 {
@@ -922,24 +1362,24 @@ static void pack_page(int i, char *t)
     };
     if (ui.window && ui.kind != TABLE) box_page(i, t);
     else if (ui.window && i < 3) {
-        for (int j = 0; j < 3; j++) cell(14*j, 46 + 3*i + j, ui.cursor);
-        if (i == 1) { game_page_text(rx, 46, "->", 0); cell(59, 0, ui.cursor); }
-        if (i == 0) game_page_text(rx, 50, "3x3 CRAFT", 0);
+        for (int j = 0; j < 3; j++) cursor_cell(14*j, 46 + 3*i + j);
+        if (i == 1) { vox_text(46, "->"); cursor_cell(59, 0); }
+        if (i == 0) vox_text(50, "3x3 CRAFT");
         if (i == 2) {
             char id[6];
             nn_snprintf(t, 36, "%s x%u", label(ui.slot+45, id), (unsigned)ui.slot[45].n);
-            game_page_text(rx, 55, ui.blocked ? "Empty grid + hand" : t, 0);
+            vox_text(55, ui.blocked ? "Empty grid + hand" : t);
         }
     } else if (i < 2) {
-        cell(1, 5+2*i, ui.cursor);
-        cell(15, 6+2*i, ui.cursor);
+        cursor_cell(1, 5+2*i);
+        cursor_cell(15, 6+2*i);
         memcpy(rx+34, figure[i], 12);
-        cell(58, 1+2*i, ui.cursor);
-        cell(72, 2+2*i, ui.cursor);
-        if (!i) game_page_text(rx, 91, "CRAFT", 0);
+        cursor_cell(58, 1+2*i);
+        cursor_cell(72, 2+2*i);
+        if (!i) vox_text(91, "CRAFT");
         else {
-            game_page_text(rx, 92, "->", 0);
-            cell(108, 0, ui.cursor);
+            vox_text(92, "->");
+            cursor_cell(108, 0);
         }
     } else if (i == 2 || i == 6) info(t, i == 2, i == 2 ? "3 split" : "5 move", 88);
     else row(i == 7 ? 36 : 9*(i-2), ui.cursor);
@@ -948,22 +1388,22 @@ static void pack_page(int i, char *t)
 __attribute__((noinline)) static void panel(int i)
 {
     char t[36];
-    memset(rx, 0, 128);
+    clear_page();
     if (!ui.hp) {
         if (i == 2) game_page_text(rx, -1, "You died", 1);
-        if (i == 5) game_page_text(rx, -1, "5 / Space to respawn", 0);
-        shade(0, 128, 255, 1, 0);
+        if (i == 5) vox_text(-1, "5 / Space to respawn");
+        shade_page(255, 1, 0);
     } else if (ui.page == TYPE) {
         if (!i) {
-            game_page_text(rx, -1, "CHAT   Enter send   Esc back", 0);
-            shade(0, 128, 255, 2, 1);
+            vox_text(-1, "CHAT   Enter send   Esc back");
+            shade_page(255, 2, 1);
         }
-        if (i >= 2 && i <= 4) game_page_text(rx, 1, ui.line[i-2], 0);
+        if (i >= 2 && i <= 4) vox_text(1, ui.line[i-2]);
         if (i == 7) {
             ui.edit[ui.len] = 0;
             nn_snprintf(t, sizeof t, ">%s_", ui.edit + (ui.len > 29 ? ui.len - 29 : 0));
-            game_page_text(rx, 0, t, 0);
-            shade(0, 128, 255, 1, 0);
+            vox_text(0, t);
+            shade_page(255, 1, 0);
         }
     } else pack_page(i, t);
 }
@@ -977,20 +1417,24 @@ __attribute__((noinline)) static void panel(int i)
  * and on top of the renderer's frame it overflowed (the board rebooted).
  * The text pages (HUD, belt, menus, the title screen) have gray too: pump()
  * shades them for each phase, reusing the belt ink and HUD labels.
- * The picture goes out in rx, which is free wherever pump() runs. */
+ * The picture goes out in rx, which is free wherever pump() runs.
+ * With LCDSCAN (VoxMob) the timer writes the most recent complete plane
+ * pairs, even while the game waits for Flash, and pump() writes only the
+ * text pages with the timer's phase. Older firmware uses the path above. */
 
+#ifndef VOX_DETAIL
 /* The title screen: a sky with the name, what it is doing, then the ground. */
 static void title(int i)
 {
     char t[32];
-    memset(rx, 0, 128);
+    clear_page();
     if (i == 1) game_page_text(rx, -1, "vox", 1);
-    if (i == 4) game_page_text(rx, -1, me.placed ? "loading the world" : "joining", 0);
+    if (i == 4) vox_text(-1, me.placed ? "loading the world" : "joining");
     if (i == 5) {
         nn_snprintf(t, sizeof t, "%u columns, %u KiB", (unsigned)me.columns, (unsigned)(me.bytes >> 10));
-        game_page_text(rx, -1, t, 0);
+        vox_text(-1, t);
     }
-    if (i < 3) shade(0, 128, 255, 1, 0);
+    if (i < 3) shade_page(255, 1, 0);
     for (unsigned x = 0; x < 128 && i >= 6; ++x) {      /* grass with an uneven edge, dirt with stones */
         unsigned grass = i == 7 ? 3u : x * 5 % 7 < 3 ? 0xf0u : 0xe0u;
         unsigned dirt = i == 7 ? (dots(x, 1) | (x * 3 % 11 ? 0u : 8u << x % 5)) & ~grass : 0u;
@@ -998,72 +1442,132 @@ static void title(int i)
     }
 }
 
-/* The top line: what is in hand, health and food as bars, frames a second. */
+#endif
+
+/* Held item or focused mob, FPS and mode. Health and food use /dev/seg. */
 static void hud(void)
 {
-    static const uint8_t icon[2][5] = { {12, 30, 60, 30, 12}, {32, 28, 30, 14, 12} };   /* a heart, a drumstick */
     belt();
-    memset(rx, 0, 128);
-    game_page_text(rx, 1, big->hand, 0);
-    game_page_text(rx, 104, big->fps, 0);
-    if (ui.mode == 1) game_page_text(rx, 124, "C", 0);
-    for (unsigned k = 0; k < 2; ++k) {
-        unsigned x = 47 + 28 * k;
-        memcpy(rx + x, icon[k], 5);
-        memset(rx + x + 6, 0x3c, k ? ui.food : ui.hp > 20 ? 20 : ui.hp);
-    }
-    shade(0, 128, 0x7f, 2, 1);                          /* white on dark gray */
-    for (unsigned k = 0; k < 2; ++k) {                  /* what is missing, light gray */
-        unsigned x = 53 + 28 * k, v = k ? ui.food : ui.hp > 20 ? 20 : ui.hp;
-        shade(x + v, x + 20, 0x3c, 1, 2);
-    }
-    shade(0, 128, 0x80, 3, 2);                          /* a line under it */
+    clear_page();
+#ifdef VOX_MOB
+    vox_text(1, mob_target ? mob_spec[mob_target - 1u].label : big->hand);
+#else
+    vox_text(1, big->hand);
+#endif
+    vox_text(104, big->fps);
+    if (ui.mode == 1) vox_text(124, "C");
+    shade_page(0x7f, 2, 1);                          /* white on dark gray */
+    shade_page(0x80, 3, 2);                          /* a line under it */
 }
 
 /* Text page i for this phase, in rx. */
 static void ui_page(int i)
 {
+#ifndef VOX_DETAIL
     if (gray.title) title(i);
-    else if (ui.page || !ui.hp) panel(i);
+    else
+#endif
+    if (ui.page || !ui.hp) panel(i);
     else if (!i) hud();
     else if (i == 7) {
         memcpy(rx, big->belt, 128);  /* page zero refreshed the cache */
         for (unsigned k = 0; k < 9; ++k) tile(1 + 14*k, k == ui.selected);
     } else {                                            /* 5, 6: the newest chat, over the view */
-        memset(rx, 0, 128);
-        if (i >= 5) game_page_text(rx, 1, ui.line[i - 4], 0);
-        shade(0, 128, 255, 1, 0);
+        clear_page();
+        if (i >= 5) vox_text(1, ui.line[i - 4]);
+        shade_page(255, 1, 0);
     }
 }
 
+#ifdef VOX_MOB
+__attribute__((noinline)) void vox_refresh(void)
+#else
 __attribute__((noinline)) static void pump(void)
+#endif
 {
+#ifdef VOX_MOB
+    /* A scene only publishes rendered pages after enabling its UI mask. */
+    if (!gray.ui) return;
+#elif defined(VOX_DETAIL)
+    if (!(GRAY_PAGES | gray.ui)) return;            /* the static loading screen */
+#endif
+#ifdef VOX_MOB
+    /* Input and packets can change panels before play rebuilds their mask.
+     * In that interval neither the previous page layout nor its view applies. */
+    if ((gray.ui == 0xff) != (ui.page || !ui.hp)) return;
+#endif
+#ifdef VOX_MOB
+    if (scan_ok) {
+        unsigned phase = scan.phase;
+        if (phase >= NNGRAY4_PHASES || phase == ui_phase) return;
+        ui_phase = (uint8_t)phase;
+        tone = nngray4_phase_masks[phase];
+        for (unsigned p = 0; p < 8; ++p) if (gray.ui >> p & 1) {
+            ui_page((int)p);
+            game_write_page((int)p, rx);
+        }
+        return;
+    }
+#endif
     uint32_t now = nngray4_micros();
     int32_t early = (int32_t)(gray.next - now);
     if (early > 1000) return;                          /* the last millisecond is waited for */
-    if (early < -(int32_t)NNGRAY4_LATE_US) { gray.next = now; if (gray.pages) ++me.gray_late; }
+    if (early < -(int32_t)NNGRAY4_LATE_US) {
+        gray.next = now;
+#ifdef VOX_MOB
+        if (GRAY_PAGES) ++gray_late;
+#else
+        if (GRAY_PAGES) ++me.gray_late;
+#endif
+    }
+#ifndef VOX_MOB
     uint32_t began = sys_uptime();
+#endif
     tone = nngray4_phase_masks[gray.phase];
+#ifdef VOX_MOB
+    int next_page = -1;
+#endif
     for (unsigned i = 0; i < 8; ++i) {
         if (gray.ui >> i & 1) ui_page((int)i);
-        else if (gray.pages >> i & 1) {
+        else if (GRAY_PAGES >> i & 1) {
             const uint8_t *l = view[i - 1][0], *h = view[i - 1][1];
+#ifdef VOX_MOB
+            for (unsigned x = 0; x < 128; x += 2) {
+                unsigned a = l[x >> 1], b = h[x >> 1], ab = a & b, k = x & 7;
+                rx[x] = (uint8_t)(ab | (a & tone[0][k]) | (b & tone[1][k]));
+                rx[x + 1] = (uint8_t)(ab | (a & tone[0][k + 1]) | (b & tone[1][k + 1]));
+            }
+#else
             for (unsigned x = 0; x < 128; ++x) {
                 unsigned a = l[x >> 1], b = h[x >> 1];
                 rx[x] = (uint8_t)((a & b) | (a & tone[0][x & 7]) | (b & tone[1][x & 7]));
             }
+#endif
             /* The crosshair, centred on (64,32): black over levels 0-1, white
              * over 2-3, the same in every phase, so it stays sharp on gray. */
 #define CROSS(x, m) (rx[x] = (uint8_t)((rx[x] & ~(m)) | ((m) & ~h[(x) >> 1])))
             if (i == 3) CROSS(64, 0xc0);
+#ifdef VOX_DETAIL
+            if (i == 4) for (unsigned x = 62; x <= 66; ++x) { unsigned m = x == 64 ? 7 : 1; CROSS(x, m); }
+#else
             if (i == 4) { CROSS(62, 1); CROSS(63, 1); CROSS(64, 7); CROSS(65, 1); CROSS(66, 1); }
+#endif
 #undef CROSS
         } else continue;
         /* Page 0 a little before the phase, the others at it (nngray4_show). */
+#ifdef VOX_MOB
+        /* After the first nonzero page, we are already past this deadline. */
+        if (next_page <= 1) nngray4_until(i ? gray.next : gray.next - NNGRAY4_LEAD_US);
+        /* /dev/lcd advances on success. A skip or short/error needs a seek. */
+        next_page = game_write_page(next_page == (int)i ? -1 : (int)i, rx) == GAME_W ? (int)i + 1 : -1;
+#else
         nngray4_until(i ? gray.next : gray.next - NNGRAY4_LEAD_US);
         game_write_page((int)i, rx);
+#endif
     }
+#ifndef VOX_MOB
     me.gray_ms += sys_uptime() - began;
+#endif
     gray.next += NNGRAY4_US;
     gray.phase = gray.phase == NNGRAY4_PHASES - 1 ? 0 : gray.phase + 1;
 }
@@ -1075,18 +1579,53 @@ static void pump_for(uint32_t ms)
     do {
         pump();
         game_poll();
+#ifdef VOX_DETAIL
+        if (!(GRAY_PAGES | gray.ui)) sys_sleep(ms);
+        else
+#endif
+#ifdef VOX_MOB
+        if (scan_ok) sys_sleep(1);
+        else
+#endif
         nngray4_until(gray.next - 1000);
-    } while ((int32_t)(end - sys_uptime()) > 0);
+    } while (
+#ifdef VOX_DETAIL
+             (GRAY_PAGES | gray.ui) &&
+#endif
+             (int32_t)(end - sys_uptime()) > 0);
 }
 
+#ifdef VOX_DETAIL
+static void server_page(int i, const char *left, const char *right);
+/* Draw a single static bar, not the temporal gray frame, while chunks arrive. */
+static void screen(void)
+{
+    GRAY_PAGES = gray.ui = 0;
+    for (int i = 0; i < 8; ++i)
+        server_page(i, i == 2 ? "LOADING WORLD" : "", 0);
+}
+
+static void load_bar(unsigned done)
+{
+    char label[12];
+    nn_snprintf(label, sizeof label, "%u / 49", done);
+    server_page(3, label, 0);
+    clear_page();
+    for (unsigned x = 14; x < 114; ++x)
+        rx[x] = x == 14 || x == 113 || x - 15 < done * 2u ? 0x3c : 0x24;
+    game_write_page(4, rx);
+}
+#else
 /* Show the game loading screen. */
 static void screen(void)
 {
     gray.title = 1;
     gray.ui = 0xff;
-    gray.pages = 0;
+    GRAY_PAGES = 0;
     pump();
 }
+
+#endif
 
 /* Read for MS, extending a busy play slice to one tick. 0 on close. */
 static int receive(uint32_t ms)
@@ -1101,9 +1640,13 @@ static int receive(uint32_t ms)
         if (n <= 0) return 0;
         me.bytes += (uint32_t)n;
         vp_feed(&vp, rx, (uint32_t)n);
+#ifndef VOX_MOB
         uint32_t t = sys_uptime();
+#endif
         vs_flush(&world, rx);
+#ifndef VOX_MOB
         me.keep_ms += sys_uptime() - t;
+#endif
         if (me.owe) answer();
         pump();
     } while (!me.end && sys_uptime() - start < ms);
@@ -1127,40 +1670,115 @@ static void look(unsigned *pressed, unsigned *held)
         me.knob = (int16_t)k;
     }
     if (b & NN_MOUSE_LEFT) *held |= DIG;
+#ifndef VOX_MOB
     if (me.auto_ms) me.pitch = -5461;                   /* 30 degrees down */
+#endif
     if (me.pitch > LOOK_MAX) me.pitch = LOOK_MAX;
     if (me.pitch < -LOOK_MAX) me.pitch = -LOOK_MAX;
 }
 
+#ifdef VOX_DETAIL
+static void update_atlas(void);
+#endif
+
 static void play(void)
 {
-    uint32_t start = sys_uptime(), last = start, sample_ms = 0, idle = 0, beat = 0;
+    uint32_t last = sys_uptime(), idle = 0;
+#ifdef VOX_MOB
+    unsigned tap = 0;
+#else
+    uint32_t start = last, beat = 0;
+#endif
+#ifdef VOX_DETAIL
+    uint32_t shown = last, last_chunk = last, last_pose = last, columns = 0;
+    unsigned bar = ~0u, waiting = 1;
+#else
+    uint32_t sample_ms = 0;
+#endif
     for (;;) {
         unsigned pressed = game_pressed(), held = game_held();
         /* Pad 1 cancels a pending connection and uses an item in play.
          * Escape and q arrive separately in the typed character queue. */
         if (pressed & GAME_QUIT) pressed |= PLACE;
         if (controls(&pressed, &held)) break;
+#ifndef VOX_MOB
         if (me.auto_ms && me.ground) {                  /* autopilot: a square walk, a jump, a block */
             uint32_t t = sys_uptime() - start;
             if (t > me.auto_ms) { me.end = "autopilot done"; break; }
+#ifdef VOX_DETAIL
+            unsigned h = t / 100u, step = h / 25u;
+            held = GAME_UP | (h % 40 < 4 ? GAME_RIGHT : 0) | (h % 30 == 0 ? GAME_A : 0);
+            if (step != beat) { beat = step; pressed |= beat & 1 ? DIG : PLACE; }
+#else
             held = GAME_UP | (t % 4000 < 400 ? GAME_RIGHT : 0) | (t % 3000 < 100 ? GAME_A : 0);
             if (t / 2500 != beat) { beat = t / 2500; pressed |= beat & 1 ? DIG : PLACE; }
+#endif
         }
+#endif
+#ifndef VOX_MOB
         uint32_t t1 = sys_uptime();
+#endif
         /* Drain terrain while joining. During play reserve most of a tick
          * for input and rendering, allowing more for a full receive queue. */
+#ifdef VOX_DETAIL
+        int loading = waiting || !me.ground;
+#else
         int loading = !me.ground;
+#endif
         int got = receive(loading ? 400 : 12);
+#ifndef VOX_MOB
         uint32_t received = sys_uptime();
         me.net_ms += received - t1;
         if (loading) t1 = received;
+#endif
         if (!got) { if (!me.end) me.end = "the server closed the connection"; }
         if (me.end) break;
         if (me.owe & OWE_FOLLOW) {                      /* teleported */
             me.owe = 0;
             follow(1);
         }
+#ifdef VOX_DETAIL
+        if (ui.hp && (!me.ground || me.loading || waiting)) {
+            uint32_t now = sys_uptime();
+            if (columns != me.columns) { last_chunk = now; columns = me.columns; }
+            if (me.ground && (!me.loading || me.count == 49)) {
+                me.loading = waiting = 0;
+                last = shown = now;
+            } else {
+                if (!waiting) { waiting = 1; bar = ~0u; last_chunk = now; screen(); }
+                if (bar != me.count) { bar = me.count; load_bar(bar); }
+                if (now - last_chunk >= 30000u) { me.end = "World load incomplete"; break; }
+                /* A slow initial stream can put the server's Keep Alive
+                 * behind several MiB of chunks in TCP. Report our unchanged
+                 * pose in the meantime, just as when standing still in play. */
+                if (me.placed && now - last_pose >= 1000) {
+                    send_move();
+                    last_pose = now;
+                }
+                last = now;
+                game_mouse_dx(); game_mouse_dy();
+                sys_sleep(5);
+                game_poll();
+                continue;
+            }
+        }
+        if (me.ground) {
+            uint32_t started = sys_uptime();
+            vs_detail_pull(&world, rx);
+#ifdef VOX_MOB
+            pump();
+#endif
+            if (sys_uptime() - started < 4) vs_detail_pull(&world, rx);
+#ifndef VOX_MOB
+            me.keep_ms += sys_uptime() - started;
+#endif
+        }
+#endif
+#ifdef VOX_MOB
+        const unsigned move_keys = GAME_UP | GAME_DOWN | GAME_LEFT | GAME_RIGHT | SIDE_L | SIDE_R;
+        tap = ui.page || !ui.hp ? 0 : tap | (pressed & move_keys);
+        if ((pressed & GAME_QUIETER) && !ui.page) full_quality ^= 1;
+#endif
         if (!ui.page && ui.hp) look(&pressed, &held);
         else { pressed = held = 0; game_mouse_dx(); game_mouse_dy(); }
         uint32_t now = sys_uptime();
@@ -1168,7 +1786,14 @@ static void play(void)
         for (; now - last >= 50; last += 50) {
             int32_t was[4] = { me.pos[0], me.pos[1], me.pos[2], me.yaw + me.pitch * 7 };
             if (!ui.hp) continue;
+#ifdef VOX_MOB
+            /* A complete down/up pair can arrive between frames. Use its
+             * edge for one tick, not for every catch-up tick. */
+            tick(held | tap);
+            tap = 0;
+#else
             tick(held);
+#endif
             if (!me.placed) continue;
             if (me.ground) follow(0);
             if (was[0] != me.pos[0] || was[1] != me.pos[1] || was[2] != me.pos[2] || was[3] != me.yaw + me.pitch * 7 ||
@@ -1176,23 +1801,43 @@ static void play(void)
                 idle = 0;
                 send_move();
             }
+#ifdef VOX_MOB
+            pump();
+#endif
         }
         if (ui.dug && !me.ground) dig(1);
+#ifndef VOX_DETAIL
         if (ui.hp && !ui.page && (!me.placed || !me.ground)) {
             screen();
             continue;
         }
+#endif
+#ifdef VOX_MOB
+        int32_t eye[3] = { me.pos[0], me.pos[1] + EYE, me.pos[2] };
+        mobs_frame(eye);
+        use(pressed, held, now);
+#else
         use(pressed, held, now);
         int32_t eye[3] = { me.pos[0], me.pos[1] + EYE, me.pos[2] };
+#endif
+#ifndef VOX_MOB
         uint32_t t0 = sys_uptime();
+#endif
         vr_frame = (uint8_t)(now >> 9);                 /* the water moves two texels a second */
         /* The text pages: pump() draws them, each phase. A menu or the
          * death screen takes them all; playing, the top line and the belt,
          * and pages 5-6 while a chat line is new. */
         unsigned text = ui.page || !ui.hp ? 0xffu : (int32_t)(ui.notice - now) > 0 ? 0xe1u : 0x81u;
+#ifdef VOX_MOB
+        vr_sample = !full_quality;
+        if (text != 0xff && !scene_since) scene_since = now;
+#endif
         gray.title = 0;
+#ifdef VOX_MOB
+        if (text != gray.ui) ui_phase = 0xff;
+#endif
         gray.ui = (uint8_t)text;
-        gray.pages &= (uint8_t)~text;
+        GRAY_PAGES &= (uint8_t)~text;
         if (text == 0xff) { pump_for(30); continue; }
         vr_begin(&world, eye, me.yaw, me.pitch);
         for (int i = 1; i < 7; i++) {
@@ -1200,20 +1845,56 @@ static void play(void)
             /* A column at a time, the phases going out between: from here,
              * not from inside the renderer, so the LCD's system call does
              * not sit on the renderer's stack frame. */
-            vr_start(view[i - 1][0], view[i - 1][1], i);
+#ifdef VOX_MOB
+            unsigned pair = scan_ok ? spare : (unsigned)i - 1u;
+#else
+            unsigned pair = (unsigned)i - 1u;
+#endif
+            vr_start(view[pair][0], view[pair][1], i);
             for (int x = 0; x < 64; ++x) { vr_column(x); pump(); }
-            gray.pages |= (uint8_t)(1u << i);
+#ifdef VOX_MOB
+            if (scan_ok) {
+                unsigned old = scan.slot[i - 1];
+                __asm__ volatile("" ::: "memory"); /* publish both planes together */
+                scan.slot[i - 1] = spare;
+                spare = (uint8_t)old;
+            }
+            game_poll();  /* retain quick press/release edges during a frame */
+#endif
+            GRAY_PAGES |= (uint8_t)(1u << i);
         }
+#ifndef VOX_MOB
         me.draw_ms += sys_uptime() - t0;
+#endif
+#ifdef VOX_DETAIL
+#ifndef VOX_MOB
+        uint32_t atlas_start = sys_uptime();
+#endif
+        update_atlas();
+#ifndef VOX_MOB
+        me.keep_ms += sys_uptime() - atlas_start;
+#endif
+#endif
         pump();
+        game_poll();
+#ifndef VOX_MOB
         uint32_t ms = sys_uptime() - t1;
         me.play_ms += ms;
         if (ms > me.slow_ms) me.slow_ms = ms;
+#ifndef VOX_DETAIL
         sample_ms += ms;
-        if (!(++me.frames & 7)) {
+#endif
+#endif
+        if (!(++me.frames & 7u)) {
+#ifdef VOX_DETAIL
+            now = sys_uptime();
+            unsigned fps = 80000u / (now - shown + 1);
+            shown = now;
+#else
             unsigned fps = 80000u / (sample_ms + 1);
-            nn_snprintf(big->fps, sizeof big->fps, "%u.%u", fps / 10, fps % 10);
             sample_ms = 0;
+#endif
+            nn_snprintf(big->fps, sizeof big->fps, "%u.%u", fps / 10, fps % 10);
         }
     }
     vs_save(&world, rx);                                /* the files as the window has them */
@@ -1246,12 +1927,13 @@ static void server_page(int i, const char *left, const char *right)
 {
     memset(rx, 0, sizeof rx);
     game_page_text(rx, right ? 4 : -1, left, !i);
-    if (right) game_page_text(rx, 36, right, 0);
+    if (right) vox_text(36, right);
     if (!i)
         for (unsigned x = 0; x < GAME_W; ++x) rx[x] ^= 255;
     game_write_page(i, rx);
 }
 
+#ifndef VOX_DETAIL
 static void server_form(const char *ip, const char *port, int field, const char *error)
 {
     server_page(0, "VOX SERVER", 0);
@@ -1361,6 +2043,8 @@ static int server_edit(const char ip[17], const char port[7], struct nn_sockaddr
     }
 }
 
+#endif
+
 /* Split the first line of a server settings file in place. */
 static int config(const char *path, char **word)
 {
@@ -1383,9 +2067,10 @@ static int config(const char *path, char **word)
     return n;
 }
 
-/* The two validated tokens "IP PORT" on one line. Keep saved form state
+/* The validated tokens "IP PORT [NAME]" on one line. Keep saved form state
  * separate from /etc/vox and the disposable /home/.vox-v2 column files.
  * The exclusive LCD owner is the only writer to the staging file. */
+#ifndef VOX_DETAIL
 static const char last_server[] = "/home/.vox-server";
 static const char next_server[] = "/home/.vox-tmp";
 static void save_endpoint(const struct nn_sockaddr *a, struct nn_sockaddr *last, const char *host, const char *port)
@@ -1398,6 +2083,7 @@ static void save_endpoint(const struct nn_sockaddr *a, struct nn_sockaddr *last,
     if (n == len && !rc && !sys_rename(next_server, last_server)) *last = *a;
     else sys_unlink(next_server);
 }
+#endif
 
 static void format_ip(char *out, const struct nn_sockaddr *addr)
 {
@@ -1428,15 +2114,83 @@ closed:;
     return !sys_netcfg(&net, NN_NET_GET) && !(net.link & 1) ? "No Ethernet link" : "Check server IP/port";
 }
 
+#ifdef VOX_DETAIL
+static const char atlas_path[] = "/usr/share/vox/terrain.vxt";
+
+static int read_tile(int fd, unsigned slot, unsigned code, unsigned version)
+{
+    unsigned word = code < VR_ATLAS_SHAPES ? vr_material_word(code) :
+                    vr_atlas_shape_word(code);
+    int off = 4 + (int)(version == 2 ? word : word >> 4) * VR_ATLAS_BYTES;
+    if (sys_lseek(fd, off, SEEK_SET) != off || sys_read(fd, rx, VR_ATLAS_BYTES) != VR_ATLAS_BYTES) return 0;
+    vr_atlas_store(slot, code, rx);
+    return 1;
+}
+
+static void read_atlas(void)
+{
+    vr_atlas_reset();
+    int fd = sys_open(atlas_path, O_RDONLY);
+    if (fd < 0) return;
+    unsigned version = 0;
+    if (sys_read(fd, rx, 4) == 4 && !memcmp(rx, "VXT", 3) && (rx[3] == '1' || rx[3] == '2'))
+        version = rx[3] - '0';
+    int size = version == 2 ? 65540 : 4100;
+    int ok = version && sys_lseek(fd, 0, SEEK_END) == size;
+    for (unsigned i = 0; i < VR_ATLAS_WARM && ok; ++i) ok = read_tile(fd, i, i + 1, version);
+    if (!sys_close(fd) && ok) vr_atlas_ok = (uint8_t)version;
+}
+
+/* Read optional boxes once. The NXE loads defaults from .data. A
+ * malformed, short or missing override must leave all defaults intact. */
+static void read_models(void)
+{
+    int fd = sys_open("/usr/share/vox/models.vxm", O_RDONLY);
+    if (fd < 0) return;
+    int len = sys_read(fd, rx, VW_MODEL_BYTES + 5), closed = sys_close(fd);
+    if (len != (int)(VW_MODEL_BYTES + 4) || closed || memcmp(rx, "VXM1", 4) ||
+        !vw_models_validate(rx + 4)) return;
+    memcpy(vw_models, rx + 4, VW_MODEL_BYTES);
+}
+
+/* Service a ray's request after drawing, never from the ray itself. */
+__attribute__((noinline)) static void update_atlas(void)
+{
+    unsigned slot, code = vr_atlas_choose(&slot);
+    if (!code || !vr_atlas_ok) return;
+    int fd = sys_open(atlas_path, O_RDONLY);
+    if (fd < 0) {
+        /* The column spool may temporarily occupy the last descriptor or
+         * heap space. Rays can request the tile again on the next frame. */
+        if (fd != SYS_EMFILE && fd != SYS_ENOMEM) vr_atlas_ok = 0;
+        return;
+    }
+    int ok = read_tile(fd, slot, code, vr_atlas_ok);
+    if (sys_close(fd) || !ok) vr_atlas_ok = 0;
+}
+#endif
+
 __attribute__((noinline)) static const char *dial(const struct nn_sockaddr *addr)
 {
     server_page(3, "Connecting", 0);
     const char *error = connect(addr);
     if (!error) {
         vs_init();
+#ifdef VOX_DETAIL
+        read_atlas();
+#endif
         /* A chest can populate the workspace during the very first feed. */
         big = sys_alloc(sizeof *big);
-        if (big) { strcpy(big->fps, "0.0"); return 0; }
+        if (big) {
+            strcpy(big->fps, "0.0");
+#ifdef VOX_DETAIL
+            read_models();
+#endif
+#ifdef VOX_MOB
+            read_mob_catalog();
+#endif
+            return 0;
+        }
         error = no_ram;
     }
     if (sock >= 0) { sys_close(sock); sock = -1; }
@@ -1460,9 +2214,18 @@ static int finish_session(char *host, const char *name, const struct nn_sockaddr
         sys_lcdmode(NN_LCD_FAST);
         nngray4_divider(NNGRAY4_DIV);
         screen();
+#ifdef VOX_MOB
+        scan.planes = (const uint8_t (*)[2][64])view;
+        for (unsigned p = 0; p < 6; ++p) scan.slot[p] = (uint8_t)p;
+        spare = 6;
+        scan_ok = sys_lcdscan(&scan) == 0;
+#endif
         /* Closed chests and each new render page initialize their own data
          * before a display phase can use the shared workspace. */
         vp_init(&vp, &sink);
+#ifdef VOX_MOB
+        vp.mob_view = me.pos;
+#endif
         begin(0x00);                                    /* Handshake: protocol 47, then login */
         put_varint(47);
         put_string(host);
@@ -1476,16 +2239,35 @@ static int finish_session(char *host, const char *name, const struct nn_sockaddr
     }
     if (sock >= 0) sys_close(sock);
     if (ui.seg) sys_close(0);
-    gray.pages = gray.ui = 0;
+    GRAY_PAGES = gray.ui = 0;
+#ifdef VOX_MOB
+    if (scan_ok) sys_lcdscan(0);
+#endif
     if (big) sys_free(big);
     nngray4_divider(NNGRAY4_KERNEL_DIV);
     sys_lcdmode(NN_LCD_NORMAL);
+#ifdef VOX_DETAIL
+    if (me.end) { server_page(3, me.end, 0); sys_sleep(1500); }
+#else
     if (me.end == outside_range) { server_page(3, outside_range, 0); sys_sleep(1500); }
+#endif
     game_close();
+#ifndef VOX_MOB
     uint32_t took = sys_uptime() - began;
+#endif
     char *line = (char *)rx;
+#ifndef VOX_MOB
     unsigned fps = me.frames * 1000u / (me.play_ms / 10u + 1);
+#endif
     int fd = sys_open("/home/vox.log", O_WRONLY | O_CREAT | O_APPEND);
+#ifdef VOX_MOB
+    (void)began;
+    int len = nn_snprintf(line, sizeof rx, "vox: %s; %u/49 chunks; %u frames; gray late %u\n",
+                          me.end ? me.end : "ended", (unsigned)me.count, (unsigned)me.frames,
+                          (unsigned)gray_late);
+    printf("%s", line);
+    if (fd >= 0) sys_write(fd, line, (size_t)len);
+#else
     for (int i = 0; i < 2; ++i) {                       /* the run, then where its time went */
         if (i) nn_snprintf(line, sizeof rx, "vox: ms avg %u max %u draw %u net %u files %u moves %u/%u gray %u late %u\n",
                            (unsigned)(me.frames ? me.play_ms / me.frames : 0), (unsigned)me.slow_ms,
@@ -1497,13 +2279,26 @@ static int finish_session(char *host, const char *name, const struct nn_sockaddr
         printf("%s", line);
         if (fd >= 0) sys_write(fd, line, strlen(line));
     }
+#endif
     if (fd >= 0) sys_close(fd);
+#ifdef VOX_MOB
+    return me.end != 0;
+#else
     return me.end && strcmp(me.end, "autopilot done") ? 1 : 0;
+#endif
 }
 
 int cmd_vox(int argc, char **argv)
 {
     char *word[3] = { 0, "25565", "nnnix" }, host[17], name[VP_NAME_MAX + 1];
+#ifdef VOX_MOB
+#ifdef NNNIX_HOST
+    full_quality = 1;
+    if (argc > 1 && !strcmp(argv[1], "-f")) { full_quality = 0; --argc; ++argv; }
+#endif
+    if (argc > 1 && !strcmp(argv[1], "-q")) { full_quality = 1; --argc; ++argv; }
+#endif
+#ifndef VOX_MOB
     int automatic = argc > 2 && !strcmp(argv[1], "-a");
     if (automatic) {
         for (const char *s = argv[2]; (unsigned)(*s - '0') <= 9 && me.auto_ms < 3600000u; ++s)
@@ -1511,20 +2306,41 @@ int cmd_vox(int argc, char **argv)
         argc -= 2;
         argv += 2;
     }
+#endif
+#ifdef VOX_DETAIL
+    int edit = 0;   /* The connection form is a separate XIP image. */
+#else
     int edit = argc == 1 && !automatic;
+#endif
     int n = argc > 1 ? argc - 1 : config("/etc/vox", word);
     if (argc > 1)
         for (int i = 0; i < n && i < 3; ++i) word[i] = argv[i + 1];
     struct nn_sockaddr addr = { .port = (uint16_t)parse_port(word[1]) };
     int ip_ok = n && !parse_ip(word[0], addr.ip), name_ok = strlen(word[2]) <= VP_NAME_MAX;
+    for (const char *p = word[2]; *p; ++p)
+        if ((unsigned)((*p | 32) - 'a') > 25 && (unsigned)(*p - '0') > 9 && *p != '_')
+            name_ok = 0;
+    name_ok &= word[2][0] != 0;
     if (!edit && (!ip_ok || !addr.port || !name_ok || n > 3)) {
+#ifdef VOX_MOB
+        printf("voxmob [-q] [IP [PORT [NAME]]]\n");
+#elif defined(VOX_DETAIL)
+        printf("voxdetail [-a SEC] [IP [PORT [NAME]]]\n");
+#else
         printf("vox [-a SEC] [IP [PORT [NAME]]]\n");
+#endif
         return 2;
     }
-    strcpy(name, name_ok ? word[2] : "nnnix");            /* out of rx, where the packets are made */
+    strcpy(name, name_ok ? word[2] : "nnnix");  /* out of shared RX scratch */
+#ifndef VOX_DETAIL
     host[0] = 0;
     if (ip_ok) strcpy(host, word[0]);
+#endif
     if (game_open("vox")) return 1;
+#ifdef VOX_DETAIL
+    uint32_t began = sys_uptime();
+    me.end = dial(&addr);
+#else
     struct nn_sockaddr saved = { .port = 0 };
     if (edit && config(last_server, word) == 2 && !parse_ip(word[0], saved.ip) &&
         (saved.port = (uint16_t)parse_port(word[1]))) {
@@ -1550,5 +2366,6 @@ int cmd_vox(int argc, char **argv)
         me.end = dial(&addr);
         if (!me.end || !edit) break;
     }
+#endif
     return finish_session(host, name, &addr, began);
 }

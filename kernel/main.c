@@ -70,7 +70,7 @@ void kmain(void)
     for (int i = 0; i < 8; ++i) if ((cause >> i) & 1u && reset_names[i]) kprintf(" %s", reset_names[i]);
     kprintf("\n");
 #else
-    kprintf("reset cause 0x%02x\n", cause);
+    kprintf("reset 0x%02x\n", cause);
 #endif
     fault_report_last();
 
@@ -82,7 +82,7 @@ void kmain(void)
     telnetd_init();
     console_init();
     spiflash_init();
-    kprintf("spiflash: jedec id %06x, %u KiB\n", spiflash_jedec_id(), spiflash_size() / 1024u);
+    kprintf("spiflash: %06x, %u KiB\n", spiflash_jedec_id(), spiflash_size() / 1024u);
     vfs_init();
     xip_init();
     kd_init();

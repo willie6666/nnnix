@@ -2,6 +2,7 @@
 /* Real VFS mutation job, serialized synchronously; assert rejected operations
  * never reach a mutating mount method. USB controller behavior has its own test. */
 #include "../../fs/vfs.h"
+#include "../../lib/fs_private.h"
 #include "../../kernel/task.h"
 #include "check.h"
 #include <stdlib.h>
@@ -120,6 +121,59 @@ static int mutate(const char *desc, const char *to, const struct nn_fileguard *g
     return e;
 }
 
+/* fsd adapter coverage; test_rootfs exercises these operations on littlefs. */
+static int http_end_calls, reap_result;
+static struct file *current_http;
+int rootfs_stage_begin(struct file *f, const char *path)
+{
+    CHECK(!strcmp(path, NN_HTTP_STAGE_PREFIX "0.tmp"));
+    CHECK_EQ_INT(f->flags, O_WRONLY | O_CREAT | O_EXCL);
+    CHECK(f->mnt->ops == &lfs_ops);
+    current_http = f;
+    return 0;
+}
+int rootfs_stage_end(struct file *f, const char *to)
+{
+    CHECK(f == current_http && !strcmp(to, "/home/result"));
+    ++http_end_calls;
+    return SYS_EIO;
+}
+int rootfs_stage_reap(const char *path)
+{
+    CHECK(!strcmp(path, NN_HTTP_STAGE_PREFIX "0.tmp"));
+    return reap_result;
+}
+static void http_job_test(void)
+{
+    const char *stage = NN_HTTP_STAGE_PREFIX "0.tmp";
+    struct nn_fileguard before, after;
+    CHECK_EQ_INT(vfs_fileguard("/replace", &before), 0);
+    int fd = vfs_http_begin(stage);
+    CHECK(fd >= 3 && vfs_fd_is_open(fd));
+    CHECK_EQ_INT(vfs_fileguard("/replace", &after), 0);
+    CHECK(before.revision != after.revision);
+    CHECK_EQ_INT(vfs_http_end(fd, "/home/result"), SYS_EIO);
+    CHECK(!vfs_fd_is_open(fd));
+    CHECK_EQ_INT(vfs_http_end(fd, "/home/result"), SYS_EBADF);
+    CHECK_EQ_INT(http_end_calls, 1);
+
+    fd = vfs_http_begin(stage);
+    CHECK_EQ_INT(vfs_dup2(fd, 1), 1);
+    CHECK_EQ_INT(vfs_http_end(fd, "/home/result"), SYS_EBUSY);
+    CHECK(!vfs_fd_is_open(fd) && vfs_fd_is_open(1));
+    CHECK_EQ_INT(vfs_close(1), 0);
+    CHECK_EQ_INT(http_end_calls, 1);
+
+    CHECK_EQ_INT(vfs_fileguard("/replace", &before), 0);
+    CHECK_EQ_INT(vfs_http_reap(stage), 0);
+    CHECK_EQ_INT(vfs_fileguard("/replace", &after), 0);
+    CHECK_EQ_INT(after.revision, before.revision);
+    reap_result = 1;                /* a durable owned orphan got removed */
+    CHECK_EQ_INT(vfs_http_reap(stage), 0);
+    CHECK_EQ_INT(vfs_fileguard("/replace", &after), 0);
+    CHECK(before.revision != after.revision);
+}
+
 int main(void)
 {
     struct nn_fileguard g, next;
@@ -219,5 +273,6 @@ int main(void)
     CHECK_EQ_INT(stage_removed, 2);
     CHECK_EQ_INT(vfs_fileguard("/usb/a", &g), 0);
     CHECK_EQ_INT(vfs_replacefile("/usb/a", &g, &bytes), SYS_EROFS);
+    http_job_test();
     return check_summary("test_vfs_mutation");
 }

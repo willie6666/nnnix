@@ -28,10 +28,10 @@ jobs:
           echo 'deb [signed-by=/usr/share/keyrings/llvm.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-21 main' |
             sudo tee /etc/apt/sources.list.d/llvm21.list >/dev/null
           sudo apt-get update
-          sudo apt-get install -y clang-21 lld-21 llvm-21 python3-numpy ffmpeg
+          sudo apt-get install -y clang-21 lld-21 llvm-21 python3-numpy python3-pil ffmpeg
           echo /usr/lib/llvm-21/bin >> "$GITHUB_PATH"
       - name: Build ARM profiles and run host regressions
-        run: make -j2 host-test standard diagnostic boot
+        run: make -j2 host-test standard diagnostic boot test-voxdetail-stack test-voxmob-stack
       - name: Report flash, SRAM and NXE sizes
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -41,7 +41,15 @@ jobs:
           # Older revisions need not have this workflow or the budget tool.
           if [[ "$BASE" =~ ^[a-f0-9]{40}$ ]] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             git worktree add --detach "$work" "$BASE"
-            if make -C "$work" -j2 build/compact/nnnix.bin build/nnnix.bin programs boot &&
+            targets=(build/compact/nnnix.bin build/nnnix.bin programs boot)
+            # Query Make rather than grepping rule text: a revision can
+            # declare either experiment with a static pattern or variable.
+            for experiment in voxdetail voxmob; do
+              if make -s -n -C "$work" "$experiment" >/dev/null 2>&1; then
+                targets+=("$experiment")
+              fi
+            done
+            if make -C "$work" -j2 "${targets[@]}" &&
               python3 tools/nnbudget.py --build "$work/build" --write "$RUNNER_TEMP/nnnix-base.json"; then
               opts=(--base "$RUNNER_TEMP/nnnix-base.json")
             else
@@ -49,3 +57,4 @@ jobs:
             fi
           fi
           python3 tools/nnbudget.py "${opts[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 tools/nnsize.py --programs build/experimental --require voxdetail --require voxmob build/compact/nnnix.bin | tee -a "$GITHUB_STEP_SUMMARY"

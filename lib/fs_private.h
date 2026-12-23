@@ -11,9 +11,10 @@
 #define NN_HTTP_STAGE_PREFIX "/home/.http-upload-"
 #define NN_HTTP_STAGE_SLOTS 8
 
-/* Kernel-only. These enqueue littlefs attribute access on fsd. */
-int rootfs_http_tag(int fd);
-int rootfs_http_owned(const char *stage);
-void rootfs_http_untag(const char *path, const char *stage);
+/* Private HTTP transaction, not a syscall: begin returns the exclusive
+ * writer; end consumes it (NULL destination = discard). */
+int vfs_http_begin(const char *stage);
+int vfs_http_end(int fd, const char *destination);
+int vfs_http_reap(const char *stage);
 
 #endif

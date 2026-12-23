@@ -4,7 +4,7 @@
 import argparse
 from pathlib import Path
 
-from mknxe import validate_nxe
+from mknxe import NATIVE_IMAGES, validate_nxe
 
 
 def main():
@@ -14,6 +14,8 @@ def main():
     parser.add_argument('--group', action='append', default=[], help='comma-separated NXE names sharing XIP')
     parser.add_argument('--require-group', action='append', default=[], metavar='NAME,NAME',
                         help='fail if listed NXEs cannot share XIP')
+    parser.add_argument('--require-edge', action='append', default=[], metavar='NAME,BYTES',
+                        help='fail if a required edge-placed service exceeds its slot budget')
     parser.add_argument('--require', action='append', default=[], metavar='NAME',
                         help='fail if this NXE is missing or cannot fit in XIP')
     args = parser.parse_args()
@@ -30,7 +32,7 @@ def main():
         if path.stem == 'lcd':          # retired; an old build artifact may remain
             continue
         try:
-            text, ram, stack = validate_nxe(path.read_bytes())
+            text, ram, stack = validate_nxe(path.read_bytes(), native=path.stem if path.stem in NATIVE_IMAGES else None)
         except (ValueError, OSError) as exc:
             parser.error(f'{path}: {exc}')
         metrics[path.stem] = text, ram, stack
@@ -53,6 +55,13 @@ def main():
         if group in args.require_group and needed > room:
             parser.error(f'{group} needs {needed - room} more bytes of XIP')
     print('XIP capacity only; runtime RAM and device ownership also limit concurrency.')
+    if NATIVE_IMAGES.keys() & slots.keys():
+        print('Native service images show their NXE stack field, not the firmware worker stack.')
+    for entry in args.require_edge:
+        name, budget = entry.split(',')
+        limit = room - 1024 - 4096 if budget == 'shell' else int(budget)
+        if name not in slots or slots[name] > limit or slots[name] > room:
+            parser.error(f'{name} is missing or exceeds its {limit} B service edge slot')
     for name in args.require:
         if name not in slots:
             parser.error(f'missing required NXE: {name}')

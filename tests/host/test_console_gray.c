@@ -298,5 +298,23 @@ int main(void)
     console_mouse_reset();
     CHECK_EQ_INT(launcher.buttons, 0);
     CHECK_EQ_INT(launcher.px, px);
+    menu = 0;
+    CHECK(restore_menu());
+    menu->page = 1;
+    menu->tile = 0;
+    menu->row = 4;
+    menu->first = 1;
+    release_launch_menu();
+    CHECK(!menu && !frame_live && !stack_live);
+    CHECK(restore_menu());
+    CHECK_EQ_INT(menu->page, 1);
+    CHECK_EQ_INT(menu->row, 4);
+    CHECK_EQ_INT(menu->first, 1);
+    CHECK_EQ_INT(menu->pointer, 0);
+    hide_menu();
+    CHECK(restore_menu());
+    CHECK_EQ_INT(menu->page, 0);
+    CHECK_EQ_INT(menu->row, 0);
+    hide_menu();
     return check_summary("test_console_gray");
 }

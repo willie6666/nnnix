@@ -36,5 +36,20 @@ void vr_start(uint8_t lo[64], uint8_t hi[64], int page);
 void vr_column(int x);
 /* Moves the water's texture across (a texel each step). */
 extern uint8_t vr_frame;
+#ifdef VOX_MOB
+/* 0 = original 2x1 rays; 1 = 2x2 in both stationary and moving views. */
+extern uint8_t vr_sample;
+#endif
+#ifdef VOX_DETAIL
+#include "vox_material.h"
+extern uint8_t vr_atlas_ok;            /* 0 = absent, otherwise VXT file version */
+/* Atlas I/O is owned by Vox outside the renderer. Each frame requests at
+ * most one new tile; a missing tile uses the ordinary renderer. */
+#define VR_ATLAS_SHAPES 160u
+unsigned vr_atlas_shape_word(unsigned key);
+void vr_atlas_reset(void);
+unsigned vr_atlas_choose(unsigned *slot);
+void vr_atlas_store(unsigned slot, unsigned code, const uint8_t tile[VR_ATLAS_BYTES]);
+#endif
 
 #endif

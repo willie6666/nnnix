@@ -50,15 +50,20 @@ uint32_t lfs_crc(uint32_t crc, const void *buffer, size_t size)   /* fs/lfs_port
 static uint32_t off(const uint8_t *p) { return p ? (uint32_t)(p - host_aprom) : 0; }
 
 /* A program of size bytes whose words are seed + index: 0 when it fits. */
-static uint32_t install(uint32_t size, uint32_t crc, uint32_t seed)
+static uint32_t install_at(uint32_t size, uint32_t crc, uint32_t seed, uint32_t slot, uint32_t kind)
 {
-    uint32_t at = xip_begin(size);
+    uint32_t at = xip_begin_at(size, slot);
     if (!at) return 0;
     for (uint32_t i = 0; i < size / 4u; ++i) {
         uint32_t w = seed + i;
         if (xip_write(at + 4u * i, &w, 1)) return 0;
     }
-    return xip_commit(at, size, crc) ? 0 : at;
+    return xip_commit_as(at, size, crc, kind) ? 0 : at;
+}
+
+static uint32_t install(uint32_t size, uint32_t crc, uint32_t seed)
+{
+    return install_at(size, crc, seed, 0, UINT32_MAX);
 }
 
 static int intact(uint32_t at, uint32_t size, uint32_t seed)
@@ -136,9 +141,11 @@ int main(void)
 
     /* In use: never dropped. With c and d running, 12 pages after f (4-15)
      * would cover them: the room goes past them, over e. */
-    struct loaded_image ic = { .slot = c - XIP_HEADER }, id = { .slot = d - XIP_HEADER };
+    struct loaded_image ic = { .slot = c - XIP_HEADER }, id = { .slot = d - XIP_HEADER, .kernel_text = 6000 };
     xip_register(&ic);
     xip_register(&id);
+    CHECK(!xip_kernel_code(c) && !xip_kernel_code(d - 1));
+    CHECK(xip_kernel_code(d) && xip_kernel_code(d + 5999) && !xip_kernel_code(d + 6000));
     uint32_t g = install(6000, 0x9999, 700);
     CHECK_EQ_INT(g, e);
     CHECK(!xip_find(0xeeee, 6000));
@@ -155,6 +162,7 @@ int main(void)
     CHECK_EQ_INT(found, 2);
     xip_release(&ic);
     xip_release(&id);
+    CHECK(!xip_kernel_code(d));
     uint32_t h = install(14000, 0x7777, 800);    /* now it can */
     CHECK_EQ_INT(h, 0x1c000 + XIP_HEADER);
     CHECK(intact(h, 14000, 800));
@@ -220,5 +228,82 @@ int main(void)
     before_writes = writes;
     CHECK_EQ_INT(xip_write(0x1c020, &w, 1), -1);  /* no active reservation after commit */
     CHECK_EQ_INT(writes, before_writes);
+    /* Ordinary menu → Telnet → full shell with HTTP enabled. Both service
+     * slots stay together at the high edge regardless of the ring cursor. */
+    memset(host_aprom, 0xff, sizeof host_aprom);
+    host_flash_end = 0x17000;
+    xip_init();
+    CHECK_EQ_INT(install(18832, 10, 125), 0x17020);
+    uint32_t old = install(520, 11, 333);
+    CHECK(old != xip_service_slot(520, 1) + XIP_HEADER);
+    uint32_t tel = xip_service_slot(520, 1), web = xip_service_slot(3316, 0);
+    CHECK_EQ_INT(tel, AP_SIZE - 1024);
+    CHECK_EQ_INT(web, tel - 3584);
+    CHECK(!xip_service_slot(1024, 1) && !xip_service_slot(4096, 0));
+    CHECK(!xip_find_at(11, 520, tel, 22)); /* reject the warm interior entry */
+    CHECK_EQ_INT(install_at(520, 11, 333, tel, 22), tel + XIP_HEADER);
+    CHECK_EQ_INT(install_at(3316, 12, 444, web, 23), web + XIP_HEADER);
+    CHECK(!xip_find_at(11, 520, tel, 23));
+    CHECK_EQ_INT(off(xip_find_at(11, 520, tel, 22)), tel + XIP_HEADER);
+    uint32_t exact = 333;
+    CHECK(xip_matches(tel + XIP_HEADER, &exact, 4));
+    struct loaded_image it = { .slot = tel, .kernel_text = 520 }, iw = { .slot = web, .kernel_text = 3316 };
+    xip_register(&it);
+    xip_register(&iw);
+    CHECK_EQ_INT(xip_begin_at(520, tel), 0);
+    CHECK(xip_blocked());
+    uint32_t shell = xip_shell_slot(22592);
+    CHECK_EQ_INT(shell, 0x17000);
+    CHECK(!xip_shell_slot(36864 - XIP_HEADER));
+    CHECK_EQ_INT(install_at(22592, 13, 555, shell, UINT32_MAX), shell + XIP_HEADER);
+    CHECK(intact(tel + XIP_HEADER, 520, 333) && intact(web + XIP_HEADER, 3316, 444));
+    xip_release(&it);
+    xip_release(&iw);
+    /* Shell-first also works: starting HTTP later cannot overlap it. */
+    struct loaded_image ish = { .slot = shell };
+    xip_register(&ish);
+    CHECK_EQ_INT(install_at(3316, 14, 777, web, 23), web + XIP_HEADER);
+    CHECK(intact(shell + XIP_HEADER, 22592, 555));
+    xip_release(&ish);
+    /* Services use no permanent reservation once disabled. */
+    CHECK_EQ_INT(install(36864 - XIP_HEADER, 14, 666), 0x17020);
+
+    /* A menu can boot before remote nsh and both native listeners. */
+    memset(host_aprom, 0xff, sizeof host_aprom);
+    host_flash_end = 91504;
+    xip_init();
+    uint32_t menu = xip_menu_slot(6412), sh = xip_shell_slot(22592);
+    CHECK(menu && sh);
+    CHECK(sh + 23040u <= menu && menu + 6656u <= web);
+    uint32_t menu_text = install_at(6412, 16, 123, menu, 31);
+    CHECK_EQ_INT(menu_text, menu + XIP_HEADER);
+    struct loaded_image menu_ref = { .slot = menu }, shell_ref = { .slot = sh };
+    xip_register(&menu_ref);
+    CHECK_EQ_INT(install_at(22592, 17, 456, sh, UINT32_MAX), sh + XIP_HEADER);
+    xip_register(&shell_ref);
+    CHECK_EQ_INT(install_at(520, 18, 789, tel, 22), tel + XIP_HEADER);
+    CHECK_EQ_INT(install_at(3316, 19, 123, web, 23), web + XIP_HEADER);
+    CHECK(intact(menu_text, 6412, 123) && intact(sh + XIP_HEADER, 22592, 456));
+    xip_release(&shell_ref);
+    /* A full Vox region overlaps the installed menu until handoff drops it. */
+    CHECK(!install(37392, 20, 789));
+    xip_release(&menu_ref);
+    xip_register(&it);  /* even if Telnet still owns its edge slot */
+    uint32_t vox = install(37392, 20, 789);
+    CHECK_EQ_INT(vox, sh + XIP_HEADER);
+    CHECK_EQ_INT(off(xip_find(20, 37392)), vox);
+    CHECK(!xip_find_at(16, 6412, menu, 31));
+
+    /* Returning and launching again is functional, but this overlap has
+     * a real cost: the warm slots invalidate each other. Quantify it. */
+    int before_cycle = erases;
+    CHECK_EQ_INT(install_at(6412, 16, 123, menu, 31), menu_text);
+    CHECK_EQ_INT(erases - before_cycle, 13);
+    CHECK(!xip_find(20, 37392));
+    CHECK_EQ_INT(install(37392, 20, 789), vox);
+    CHECK_EQ_INT(erases - before_cycle, 13 + 74);
+    CHECK(intact(tel + XIP_HEADER, 520, 789));
+    xip_release(&it);
+
     return check_summary("test_xip");
 }

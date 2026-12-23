@@ -49,6 +49,30 @@ void mutex_unlock(struct mutex *m) { (void)m; }
 static struct menu m;
 static uint8_t bytes[LCD_FRAME+2];
 
+size_t menu_render_overlay(const struct menu_api *, const struct menu *, uint8_t *,
+                           uint8_t *, char *, size_t);
+
+/* The native NXE consumes exactly the same model, rendered both to its
+ * grayscale planes and the diagnostic text transcript. */
+static void compare_overlay(const struct menu *state)
+{
+    const struct menu_api api = {
+        &jiffies, &modules, font3x5, font5x7, &slide_knob, nn_snprintf,
+        net_config, uart1_stats, kmem_stats, spiflash_size, board_module_int,
+        console_text_size, console_history, input_hid_seen, input_bad_bytes
+    };
+    uint8_t resident[2 * LCD_FRAME], overlay[2 * LCD_FRAME];
+    char a[256], b[256];
+    for (int mono = 0; mono < 2; ++mono) {
+        size_t x = menu_render(state, mono ? 0 : resident, resident + LCD_FRAME, a, sizeof a);
+        size_t y = menu_render_overlay(&api, state, mono ? 0 : overlay, overlay + LCD_FRAME, b, sizeof b);
+        CHECK_EQ_INT(x, y);
+        CHECK(!memcmp(a, b, x));
+        CHECK(!memcmp(resident + (mono ? LCD_FRAME : 0), overlay + (mono ? LCD_FRAME : 0),
+                      mono ? LCD_FRAME : 2 * LCD_FRAME));
+    }
+}
+
 static void screen(const char *want)
 {
     char out[256];
@@ -59,6 +83,7 @@ static void screen(const char *want)
     menu_render(&m, 0, bytes+1, 0, 0);
     CHECK_EQ_INT(bytes[0], 123);
     CHECK_EQ_INT(bytes[LCD_FRAME+1], 123);
+    compare_overlay(&m);
 }
 
 static int press(const char *keys)
@@ -156,6 +181,13 @@ static void test_box(void)
 int main(void)
 {
     test_box();
+    for (unsigned page = HOME; page <= SERVICES; ++page) {
+        struct menu state = { .page = page, .row = 1, .field = 1,
+                              .pointer = 1, .px = 300, .py = 180 };
+        compare_overlay(&state);
+    }
+    for (int e = 0; e > -25; --e)
+        compare_overlay(&(struct menu){ .error = e, .busy = !e });
     net_config(&config, NN_NET_SET);
     last_op = 0;
     bytes[0] = bytes[LCD_FRAME+1] = 123;

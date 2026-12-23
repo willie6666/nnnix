@@ -73,6 +73,40 @@ static void event(struct vp *p, uint8_t type, int32_t a, int32_t b, int32_t c, i
 __attribute__((noinline)) static void event2(struct vp *p, uint8_t type, int32_t a, int32_t b)
 { event(p, type, a, b, 0, 0); }
 
+#ifdef VOX_MOB
+static struct vp_mob *mob_find(struct vp *p, uint32_t key)
+{
+    for (unsigned i = 0; i < VP_MOB_MAX; ++i)
+        if (p->mob[i].key == key) return &p->mob[i];
+    return 0;
+}
+
+/* Maximum distance along an axis in wire units, without multiplication.
+ * Both the player and entity coordinates are within the fixed-point limit. */
+static uint32_t mob_distance(const int32_t pos[3], const int32_t view[3])
+{
+    uint32_t far = 0;
+    for (unsigned a = 0; a < 3; ++a) {
+        int32_t d = pos[a] - (view[a] >> 7);
+        uint32_t n = (uint32_t)(d < 0 ? -d : d);
+        if (n > far) far = n;
+    }
+    return far;
+}
+
+static struct vp_mob *mob_slot(struct vp *p, const int32_t pos[3])
+{
+    struct vp_mob *m = mob_find(p, 0);
+    if (m || !p->mob_view) return m;
+    uint32_t far = mob_distance(pos, p->mob_view);
+    for (unsigned i = 0; i < VP_MOB_MAX; ++i) {
+        uint32_t n = mob_distance(p->mob[i].pos, p->mob_view);
+        if (n > far) { far = n; m = &p->mob[i]; }
+    }
+    return m;
+}
+#endif
+
 /* want() and step() out of line: inlined into vp_feed they cost about 360
  * bytes more (spills of its big frame); the stack stays the same. */
 __attribute__((noinline)) static void want(struct vp *p, uint8_t read, uint32_t n)
@@ -266,6 +300,60 @@ __attribute__((noinline)) static void step(struct vp *p)
         p->sink->event(p->sink->ctx, &e);
         break;
     }
+#ifdef VOX_MOB
+    case 0x13:                                          /* Destroy Entities: count, ids (all VarInts) */
+        if (!p->step) { p->step = 1; want(p, RD_VARINT, 0); return; }
+        if (p->step == 1) {
+            if (p->v > p->left) goto bad;                /* each id needs at least one byte */
+            p->count = p->v;
+            p->step = 2;
+        } else {
+            struct vp_mob *m = mob_find(p, p->v + 1u);
+            if (m) m->key = 0;
+            --p->count;
+        }
+        if (p->count) { want(p, RD_VARINT, 0); return; }
+        break;
+    case 0x0f: case 0x15: case 0x17: case 0x18: {        /* Spawn Mob / Relative Move [+ Look] / Teleport */
+        unsigned spawn = p->pid == 0x0f;
+        if (!p->step++) { want(p, RD_VARINT, 0); return; }
+        if (p->step == 2) {
+            if (v < 0) break;
+            p->count = p->v + 1u;
+            static const uint8_t widths[] = {
+                [0x0f - 0x0f] = 23, [0x15 - 0x0f] = 4, [0x17 - 0x0f] = 6, [0x18 - 0x0f] = 15
+            };
+            unsigned len = widths[p->pid - 0x0f];
+            want(p, RD_FIELD, len); return;
+        }
+        struct vp_mob *m = mob_find(p, p->count);
+        unsigned type = spawn ? *f++ : 0;
+        if (spawn && type - 50u > 18u && type - 90u > 11u && type != 120u) {
+            if (m) m->key = 0;                           /* an ID reused by an unsupported type */
+            break;
+        }
+        if (!m && !spawn) break;
+        /* The two relative packets have the short fields. */
+        unsigned relative = p->got <= 6u;
+        int32_t pos[3];
+        for (unsigned a = 0; a < 3; ++a) {
+            if (relative) pos[a] = m->pos[a] + (int8_t)*f++;
+            else { pos[a] = (int32_t)be32(f); f += 4; }
+            if ((uint32_t)pos[a] + 16777216u > 33554432u) {
+                if (m) m->key = 0;
+                goto done_mob;
+            }
+        }
+        if (!m) m = mob_slot(p, pos);
+        if (m) {
+            m->key = p->count;
+            if (spawn) m->type = (uint8_t)type;          /* no metadata-dependent dimensions yet */
+            for (unsigned a = 0; a < 3; ++a) m->pos[a] = pos[a];
+        }
+    done_mob:
+        break;
+    }
+#endif
     case 0x2f: case 0x30: inventory(p); return;
     case 0x00:                                          /* Keep Alive */
         if (!p->step++) { want(p, RD_VARINT, 0); return; }
@@ -274,6 +362,9 @@ __attribute__((noinline)) static void step(struct vp *p)
     case 0x01:                                          /* Join Game: int eid, u8 mode, i8 dim */
     case 0x07:                                          /* Respawn: int dim, u8 difficulty, u8 mode */
         if (!p->step++) { want(p, RD_FIELD, 6); return; }
+#ifdef VOX_MOB
+        for (unsigned i = 0; i < VP_MOB_MAX; ++i) p->mob[i].key = 0;
+#endif
         if (p->pid == 0x01) {
             p->sky = (int8_t)f[5] == 0;
             event(p, VP_JOIN, (int32_t)be32(f), f[4], (int8_t)f[5], 0);
@@ -360,7 +451,8 @@ __attribute__((noinline)) static void step(struct vp *p)
             goto next_column;
         }
         case 10: goto next_section;                     /* a section's blocks went by */
-        case 11:                                        /* the column's light and biomes skipped */
+        case 11:                                      /* the whole column is now received */
+            if (p->ground) event(p, VP_READY, p->cx, p->cz, p->mask, 0);
             if (p->pid == 0x21) goto done;
             goto next_column;
         }
@@ -378,7 +470,6 @@ __attribute__((noinline)) static void step(struct vp *p)
             unsigned sy = p->sy == 0xff ? 0 : p->sy + 1u;
             while (sy < 16 && !(p->mask >> sy & 1u)) ++sy;
             if (sy < 16) { p->sy = (uint8_t)sy; p->step = 10; want(p, RD_BLOCKS, SECTION_BYTES); return; }
-            if (p->ground) event2(p, VP_READY, p->cx, p->cz);
             p->step = 11;
             want(p, RD_SKIP, tail_bytes(p));
             return;

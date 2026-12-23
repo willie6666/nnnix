@@ -19,6 +19,12 @@
 #define DATA_MAX      (8u * 1024u)   /* data + bss */
 #define DEFAULT_STACK 1024u
 #define CHUNK         16u            /* words read at a time */
+#if defined(NNNIX_HOST) || (defined(NNNIX_COMPACT) && !defined(NNNIX_COMPACT_DIAG))
+#define EXEC_NATIVE 1
+#else
+#define EXEC_NATIVE 0
+#endif
+#define CACHE_DIFFERENT 2             /* warm native code differs from its source */
 #define APROM_FAILED  1              /* load_text: APROM refused a word */
 
 uint32_t lfs_crc(uint32_t crc, const void *buffer, size_t size);   /* fs/lfs_port.c, zlib's CRC-32 */
@@ -50,9 +56,9 @@ static int read_at(struct file_at *f, uint32_t pos, void *buf, uint32_t n)
     return e;
 }
 
-static int header_ok(const struct nxe_header *h)
+static int header_ok(const struct nxe_header *h, uint32_t magic)
 {
-    return h->magic == NXE_MAGIC && h->version == NXE_VERSION && h->lib_version <= NN_LIB_VERSION &&
+    return h->magic == magic && (magic == NXE_MAGIC || !(h->data | h->bss | h->stack)) && h->version == NXE_VERSION && h->lib_version <= NN_LIB_VERSION &&
            h->text && !(h->text % 4) && h->text <= TEXT_MAX && !(h->data % 4) && !(h->bss % 4) &&
            h->data <= DATA_MAX && h->bss <= DATA_MAX - h->data && h->entry < h->text && (h->entry & 1u) &&
            h->text_relocs <= h->text / 4u && h->data_relocs <= h->data / 4u &&
@@ -81,12 +87,12 @@ static uint32_t next_reloc(struct file_at *f, struct relocs *r, int *e)
 /* The text, relocated for `at`, into APROM (ram == 0, at: the slot's text) or
  * into RAM at ram. With both destinations zero, only preflight.
  * Checks it and its relocations against text_crc. */
-__attribute__((noinline)) static int load_text(struct file_at *f, const struct nxe_header *h, uint32_t at, uint8_t *ram)
+__attribute__((noinline)) static int load_text(struct file_at *f, const struct nxe_header *h, uint32_t at, uint8_t *ram, int verify)
 {
     const uint32_t text_pos = sizeof *h, rel_pos = text_pos + h->text;
     struct relocs r = { .pos = rel_pos, .left = h->text_relocs, .next = ~0u };
     uint32_t words[CHUNK], crc = ~0u, last = 0;
-    int e = 0;
+    int e = 0, different = 0;
     for (uint32_t done = 0; done < h->text;) {
         uint32_t n = h->text - done < sizeof words ? h->text - done : sizeof words;
         if ((e = read_at(f, text_pos + done, words, n))) return e;
@@ -98,7 +104,8 @@ __attribute__((noinline)) static int load_text(struct file_at *f, const struct n
             r.next = ~0u;
         }
         if (e) return e;
-        if (ram) memcpy(ram + done, words, n);
+        if (EXEC_NATIVE && verify) different |= !xip_matches(at + done, words, n);
+        else if (ram) memcpy(ram + done, words, n);
         else if (at && xip_write(at + done, words, n / 4u)) return APROM_FAILED;
         done += n;
     }
@@ -115,7 +122,7 @@ __attribute__((noinline)) static int load_text(struct file_at *f, const struct n
         }
         crc ^= r.crc;
     }
-    return ~crc == h->text_crc ? 0 : SYS_ENOEXEC;           /* damaged or truncated upload */
+    return ~crc == h->text_crc ? (different ? CACHE_DIFFERENT : 0) : SYS_ENOEXEC;           /* damaged or truncated upload */
 }
 
 /* Data into sb, relocated, checked with the header against data_crc. Not inlined: its buffer
@@ -146,40 +153,52 @@ __attribute__((noinline)) static int load_data(struct file_at *f, const struct n
 
 /* The text in APROM: a slot that has it, or one written now; 0 when there is
  * no room (or writing failed). Under the xip lock. */
-static const uint8_t *text_in_aprom(struct file_at *f, const struct nxe_header *h, uint8_t *sb, int *e)
+static const uint8_t *text_in_aprom(struct file_at *f, const struct nxe_header *h, uint8_t *sb, int shell, int *e)
 {
-    const uint8_t *text = xip_find(h->text_crc, h->text);
+    uint32_t slot = 0, kind = UINT32_MAX;
+    if (EXEC_NATIVE && shell) {
+        slot = xip_shell_slot(h->text);
+        if (!slot) { *e = SYS_ENOEXEC; return 0; }
+    }
+    if (EXEC_NATIVE && h->magic != NXE_MAGIC) {
+        kind = h->magic;
+        slot = kind == NXE_MENUUI_MAGIC ? xip_menu_slot(h->text) : xip_service_slot(h->text, kind == NXE_TELNET_MAGIC);
+        if (!slot) { *e = SYS_ENOEXEC; return 0; }
+    }
+    const uint8_t *text = xip_find_at(h->text_crc, h->text, slot, kind);
     if (text) {
         /* A verified cached copy does not certify the current source. */
-        *e = load_text(f, h, 0, 0);
-        return *e ? 0 : text;
+        int native = kind != UINT32_MAX;
+        *e = load_text(f, h, native ? slot + XIP_HEADER : 0, 0, native);
+        if (*e != CACHE_DIFFERENT) return *e ? 0 : text;
+        /* A different same-key image never becomes a kernel callback. */
     }
     /* Validate the complete cold image before xip_begin evicts anything.
      * Recheck the actual bytes streamed into flash afterward; never trust
      * the preflight alone if the backing file changes between passes. */
     *e = load_data(f, h, 0, sb);
-    if (!*e) *e = load_text(f, h, 0, 0);
+    if (!*e) *e = load_text(f, h, 0, 0, 0);
     if (*e) return 0;
-    uint32_t at = xip_begin(h->text);
+    uint32_t at = xip_begin_at(h->text, slot);
     if (!at) return 0;
-    *e = load_text(f, h, at, 0);
+    *e = load_text(f, h, at, 0, 0);
     if (*e == APROM_FAILED) *e = 0;                         /* RAM will do */
-    else if (!*e && !xip_commit(at, h->text, h->text_crc)) return (const uint8_t *)(uintptr_t)at;
+    else if (!*e && !xip_commit_as(at, h->text, h->text_crc, kind)) return (const uint8_t *)(uintptr_t)at;
     return 0;
 }
 
 int exec_is_program_code(uint32_t pc)
 {
-    return (pc >= xip_base() && pc < 0x20000u) || (pc >= 0x20000000u && pc < 0x20004000u);
+    return (pc >= xip_base() && pc < 0x20000u && (!EXEC_NATIVE || !xip_kernel_code(pc))) || (pc >= 0x20000000u && pc < 0x20004000u);
 }
 
-int exec_load(const char *path, struct exec_image *out)
+static int load_image(const char *path, struct exec_image *out, uint32_t magic, int shell)
 {
     struct file_at f = { vfs_open(path, O_RDONLY), 0 };
     if (f.fd < 0) return f.fd;
     struct nxe_header h;
     int e = read_at(&f, 0, &h, sizeof h);
-    if (!e && !header_ok(&h)) e = SYS_ENOEXEC;
+    if (!e && !header_ok(&h, magic)) e = SYS_ENOEXEC;
     /* Require an exact envelope before allocating or opening a cache slot. */
     if (!e && vfs_lseek(f.fd, 0, SEEK_END) != (int)(sizeof h + h.text + 4u * h.text_relocs + h.data + 4u * h.data_relocs))
         e = SYS_ENOEXEC;
@@ -195,7 +214,9 @@ int exec_load(const char *path, struct exec_image *out)
         vfs_close(f.fd);
         return SYS_ENOMEM;
     }
-    const uint8_t *text = text_in_aprom(&f, &h, (uint8_t *)(block + 1), &e);
+    const uint8_t *text = text_in_aprom(&f, &h, (uint8_t *)(block + 1), shell, &e);
+    if (EXEC_NATIVE && !e && !text && magic != NXE_MAGIC)
+        e = xip_blocked() ? EXEC_XIP_BUSY : SYS_ENOMEM; /* never run a native callback from RAM */
     if (!e && !text && kmem_grow(block, bytes + h.text)) {
         /* Preserve the RAM fallback even if the first allocation sat before
          * an occupied block. Free it before requesting a larger one. */
@@ -205,10 +226,11 @@ int exec_load(const char *path, struct exec_image *out)
     }
     uint8_t *sb = block ? (uint8_t *)(block + 1) : 0;                   /* 8-byte aligned, like the block */
     if (!e) {
-        *block = (struct loaded_image){ .slot = text ? (uint32_t)(uintptr_t)text - XIP_HEADER : 0 };
+        *block = (struct loaded_image){ .slot = text ? (uint32_t)(uintptr_t)text - XIP_HEADER : 0,
+                                        .kernel_text = EXEC_NATIVE && magic != NXE_MAGIC ? h.text : 0 };
         if (!text) {
             text = sb + ram;
-            e = load_text(&f, &h, (uint32_t)(uintptr_t)text, sb + ram);
+            e = load_text(&f, &h, (uint32_t)(uintptr_t)text, sb + ram, 0);
         }
     }
     if (!e) e = load_data(&f, &h, text, sb);
@@ -221,6 +243,15 @@ int exec_load(const char *path, struct exec_image *out)
                                 h.stack ? h.stack : DEFAULT_STACK };
     return 0;
 }
+
+int exec_load(const char *path, struct exec_image *out) { return load_image(path, out, NXE_MAGIC, 0); }
+#if EXEC_NATIVE
+int exec_load_telnet(const char *path, struct exec_image *out) { return load_image(path, out, NXE_TELNET_MAGIC, 0); }
+
+int exec_load_menu(const char *path, struct exec_image *out) { return load_image(path, out, NXE_MENUUI_MAGIC, 0); }
+
+int exec_load_http(const char *path, struct exec_image *out) { return load_image(path, out, NXE_HTTPD2_MAGIC, 0); }
+#endif
 
 int exec_start(struct exec_image *image, const struct nn_exec *req, struct task **paused)
 {
@@ -252,7 +283,7 @@ int exec_shell(int boot, int *status)
     struct task *self = task_self();
     if (self->user || self->image) return SYS_EINVAL;
     struct exec_image image;
-    int e = exec_load("/bin/nsh", &image);
+    int e = load_image("/bin/nsh", &image, NXE_MAGIC, EXEC_NATIVE);
     if (e) return e;
     if (image.stack > self->stack_size) { xip_release(image.block); return SYS_ENOMEM; }
     /* Do not release on return: children can still share the image until

@@ -27,7 +27,7 @@ enum {
                           v[5] flags: bits 0-4 make x y z yaw pitch relative  */
     VP_COLUMN,         /* v[0] cx, v[1] cz, v[2] section mask, v[3] ground-up:
                           the blocks of its sections follow (vp_blocks)        */
-    VP_READY,          /* cx, cz after all blocks of a full column arrived     */
+    VP_READY,          /* cx, cz, section mask after the entire full column */
     VP_UNLOAD,         /* v[0] cx, v[1] cz                                      */
     VP_BULK_SKIPPED,   /* v[0] columns in a 0x26 too large to follow           */
     VP_BLOCK,          /* v[0..2] x y z, v[3] id << 4 | meta                   */
@@ -56,6 +56,15 @@ struct vp_sink {
     void *ctx;
 };
 
+#ifdef VOX_MOB
+#define VP_MOB_MAX 4
+struct vp_mob {
+    uint32_t key;                   /* non-negative wire entity ID + 1; 0 is empty */
+    int32_t pos[3];                 /* signed wire coordinates in 1/32 blocks */
+    uint8_t type;                   /* Java 1.8 Spawn Mob type */
+};
+#endif
+
 struct vp {
     const struct vp_sink *sink;
     uint32_t left;                   /* bytes of the packet still to come */
@@ -69,6 +78,10 @@ struct vp {
     uint8_t ground, colsky, sy, bulk_n, bulk_i, odd, odd_byte;
     /* Bulk headers are contiguous and no RD_FIELD occurs while their
      * blocks go by. Keep the wire representation in the field buffer. */
+#ifdef VOX_MOB
+    const int32_t *mob_view;        /* optional live position (three Q12 coordinates) */
+    struct vp_mob mob[VP_MOB_MAX];
+#endif
     uint8_t field[320];              /* chat prefix or inventory scratch */
 };
 

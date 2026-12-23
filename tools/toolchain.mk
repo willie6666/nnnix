@@ -9,7 +9,9 @@ OBJCOPY ?= $(LLVM_BIN)llvm-objcopy
 SIZE    ?= $(LLVM_BIN)llvm-size
 export PATH := $(LLVM_BIN):$(BREW_PREFIX)/opt/lld/bin:$(PATH)
 endif
-HOSTCC ?= /usr/bin/cc
+# Recent SDKs define memcpy and friends as fortify macros, which the host tests
+# that include lib/string.h cannot parse.
+HOSTCC ?= /usr/bin/cc -D_FORTIFY_SOURCE=0
 HOST_GC := -Wl,-dead_strip
 else
 HOST_GC := -Wl,--gc-sections

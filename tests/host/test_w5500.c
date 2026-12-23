@@ -7,7 +7,8 @@
 static uint16_t address;
 static unsigned byte, reads, unstable;
 static int fail_command_read, command_read, irq_write, fail_irq_write, write, fail_config, power_loss;
-static uint8_t irq_bits;
+static uint8_t irq_bits, status = W5500_SOCK_ESTABLISHED;
+static int fail_status;
 static uint16_t value;
 static struct task me;
 static unsigned waits, transactions;
@@ -58,7 +59,7 @@ void spi_read(void *buf, size_t n)
         command_read = address == Sn_CR;
         if (address == Sn_IR) CHECK(event_lock.owner == &me);
         *(uint8_t *)buf = address == Sn_IR ? irq_bits :
-                          address == Sn_SR ? W5500_SOCK_ESTABLISHED : address == SIR ? !!irq_bits : 0;
+                          address == Sn_SR ? status : address == SIR ? !!irq_bits : 0;
         return;
     }
     CHECK_EQ_INT(n, 2);
@@ -70,7 +71,7 @@ void spi_read(void *buf, size_t n)
 }
 int spi_end(void)
 {
-    return (command_read && fail_command_read) || (irq_write && fail_irq_write) ||
+    return (address == Sn_SR && !write && fail_status) || (command_read && fail_command_read) || (irq_write && fail_irq_write) ||
            (write && address == 1 && fail_config) ? -1 : 0;
 }
 
@@ -105,6 +106,16 @@ int main(void)
     CHECK_EQ_INT(w5500_status(0), W5500_SOCK_CLOSED);
     fail_config = 0;
     CHECK_EQ_INT(w5500_configure(&cfg, buffers), 0);
+
+    /* STOP requires positive evidence: a nonclosed status or failed read of
+     * zero is not confirmation; the retry must check the physical chip. */
+    CHECK_EQ_INT(w5500_close_checked(4), -1);
+    status = W5500_SOCK_CLOSED;
+    fail_status = 1;
+    CHECK_EQ_INT(w5500_close_checked(4), -1);
+    fail_status = 0;
+    CHECK_EQ_INT(w5500_close_checked(4), 0);
+    status = W5500_SOCK_ESTABLISHED;
 
     /* Both collectors share the read/clear/publish lock. A failed W1C
      * must not be consumed then erroneously reappear on another SEND. */

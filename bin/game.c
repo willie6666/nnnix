@@ -29,10 +29,14 @@ static int mouse_dx, mouse_dy;        /* motion since game_mouse_dx()/dy() were 
 static int menu_mouse, menu_wheel, menu_click;
 #endif
 static int any;                       /* some key or keypad key was pressed (game_over) */
+#ifndef VOX_DETAIL_INPUT
 static int typing;
+#endif
 static int knob = -1;
 #ifdef VOX_INPUT
+#ifndef VOX_DETAIL_INPUT
 static uint8_t edit_pad;
+#endif
 static char typed[32];
 #else
 static char typed[8];
@@ -125,11 +129,34 @@ static unsigned pad_action(unsigned code) { return code < 10 ? pad[code] : 0; }
 
 static unsigned key_action(unsigned code)
 {
+#ifdef VOX_DETAIL_INPUT
+    /* Two USB usage codes per byte; zero is unbound, otherwise bit+1.
+     * The endpoint editor is a separate program, so this map is fixed. */
+#define KBIT(a) ((a) ? __builtin_ctz((unsigned)(a)) + 1u : 0u)
+#define KEYS(even, a, b) [(even) / 2u] = KBIT(a) | (KBIT(b) << 4)
+    static const uint8_t map[] = {
+        KEYS(0x04, GAME_SLOWER, 0), KEYS(0x06, 0, GAME_FASTER), /* A D */
+        KEYS(0x16, GAME_DOWN, 0), KEYS(0x1a, GAME_UP, 0),      /* S W */
+        KEYS(0x2c, GAME_A, GAME_QUIETER),                      /* Space - */
+        KEYS(0x2e, GAME_LOUDER, GAME_SLOWER),                  /* = [ */
+        KEYS(0x30, GAME_FASTER, 0),                            /* ] */
+        KEYS(0x3a, 0, GAME_KNOB), KEYS(0x3c, GAME_QUIETER, 0), /* F2 F3 */
+        KEYS(0x4e, GAME_PAGE, GAME_RIGHT),                     /* PgDn, right */
+        KEYS(0x50, GAME_LEFT, GAME_DOWN), KEYS(0x52, GAME_UP, 0),
+        KEYS(0x56, GAME_QUIETER, GAME_LOUDER),                  /* keypad - + */
+    };
+#undef KEYS
+#undef KBIT
+    if (code >= 2u * sizeof map) return 0;
+    unsigned bit = (map[code >> 1] >> ((code & 1u) * 4u)) & 15u;
+    return (1u << bit) >> 1;
+#else
     if (typing && code >= NN_KEY_A && code < NN_KEY_ENTER) return 0;      /* letters and digits are text */
     switch (code) {
     case NN_KEY_UP: case NN_KEY_A + 'w' - 'a': return GAME_UP;
     case NN_KEY_DOWN: case NN_KEY_A + 's' - 'a': return GAME_DOWN;
 #ifdef VOX_INPUT
+    case 0x3c: return GAME_QUIETER; /* USB HID F3: Vox quality */
     case NN_KEY_LEFT: return GAME_LEFT;
     case NN_KEY_RIGHT: return GAME_RIGHT;
     case NN_KEY_A: return GAME_SLOWER;              /* vox: A and D step aside, as [ and ] */
@@ -152,6 +179,7 @@ static unsigned key_action(unsigned code)
     case 0x2f: return GAME_SLOWER;                   /* [ */
     default: return 0;
     }
+#endif
 }
 
 /* The actions of all the keys down now. */
@@ -187,8 +215,10 @@ void game_poll(void)
 #ifdef VOX_INPUT
                 if (e->value && typed_n < sizeof typed) {
                     char c = e->ch;
+#ifndef VOX_DETAIL_INPUT
                     if (typing == GAME_TYPE_SERVER && e->code == NN_KEY_UP) c = '\v';
                     if (typing == GAME_TYPE_SERVER && e->code == NN_KEY_DOWN) c = '\t';
+#endif
                     if (c) typed[typed_n++] = c;
                 }
 #else
@@ -201,7 +231,7 @@ void game_poll(void)
                 if (e->value) keys_down[e->code >> 3] |= (uint8_t)(1u << (e->code & 7));
                 else keys_down[e->code >> 3] &= (uint8_t)~(1u << (e->code & 7));
             } else if (e->type == NN_INPUT_PAD && e->code <= 9) {
-#ifdef VOX_INPUT
+#if defined(VOX_INPUT) && !defined(VOX_DETAIL_INPUT)
                 if (typing == GAME_TYPE_SERVER && e->code) {
                     unsigned k = e->code;
                     /* A pad release in the form navigates or opens the
@@ -263,9 +293,15 @@ unsigned game_held(void) { return held_actions(); }
 
 void game_typing(int on)
 {
+#ifdef VOX_DETAIL_INPUT
+    (void)on;   /* the separate launcher owns address/name editing */
+#else
     typing = on;
 #ifdef VOX_INPUT
     edit_pad = 0;
+#endif
+#endif
+#ifdef VOX_INPUT
     pressed &= ~(GAME_MOUSE_LEFT | GAME_MOUSE_RIGHT);
 #endif
     typed_n = 0;
@@ -308,10 +344,13 @@ int game_menu_wheel(void) { int n = menu_wheel; menu_wheel = 0; return n; }
 int game_menu_click(void) { int n = menu_click; menu_click = 0; return n; }
 #endif
 
-void game_write_page(int i, const uint8_t page[GAME_W])
+int game_write_page(int i, const uint8_t page[GAME_W])
 {
-    sys_lseek(lcd, i * GAME_W, SEEK_SET);
-    sys_write(lcd, page, GAME_W);
+    if (i >= 0) {
+        int pos = sys_lseek(lcd, i * GAME_W, SEEK_SET);
+        if (pos < 0) return pos;
+    }
+    return sys_write(lcd, page, GAME_W);
 }
 
 /* Both fonts fit one LCD page. Leave the bottom row of a small HUD alone. */

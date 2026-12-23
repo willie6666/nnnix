@@ -14,11 +14,11 @@
 
 struct ufile {
     struct ufile *next;              /* all open handles, including inactive files/directories */
-    char path[NN_PATH_MAX];          /* 8.3 upper case, absolute within the drive */
     uint32_t size;
     uint8_t gen;                     /* mount_gen when opened */
     uint8_t dir, dirty;
     int8_t error;                    /* a write-back that failed while switching files, for close */
+    char path[];                     /* owned uppercase 8.3 path; one allocation per open */
 };
 
 static struct ufile *current;        /* file the chip has open */
@@ -212,7 +212,11 @@ static int locate(uint32_t offset)
 static int u_open(struct mount *m, const char *path, int flags, struct file *f)
 {
     (void)m;
-    struct ufile *u = kmalloc(sizeof *u);
+    /* to83 only removes separators or changes case, except that it can
+     * prefix '/' (also for the empty root). Its output is always < NN_PATH_MAX. */
+    size_t n = strlen(path) + (*path != '/');
+    if (n >= NN_PATH_MAX) n = NN_PATH_MAX - 1u;
+    struct ufile *u = kmalloc(sizeof *u + n + 1u);
     if (!u) return SYS_ENOMEM;
     memset(u, 0, sizeof *u);
     int e = to83(path, u->path);
@@ -363,7 +367,7 @@ static int u_lseek(struct file *f, int32_t off, int whence)
  * else starts it again and skips the entries already returned. A directory of
  * N entries takes N steps instead of N(N+1)/2. */
 
-static int readdir_locked(struct file *f, struct nn_dirent *d)
+static int readdir_locked(struct file *f, struct nn_dirent *d, const char *path)
 {
     struct ufile *u = f->priv;
     uint8_t ent[32];
@@ -379,10 +383,10 @@ static int readdir_locked(struct file *f, struct nn_dirent *d)
         } else {
             deactivate();
             if (!mounted || invalidate()) return SYS_EIO;
-            s = walk(u->path, 0);
+            s = walk(path, 0);
             if (invalidate()) return SYS_EIO;
             if (s != CH376_OPEN_DIR) e = s == CH376_OK ? SYS_ENOTDIR : status_error(s);   /* gone, or not listed */
-            else s = ch376_enum_first(strcmp(u->path, "/") ? "*" : "/*");
+            else s = ch376_enum_first(strcmp(path, "/") ? "*" : "/*");
         }
         listing = 0;
         while (s == CH376_ENTRY_READY) {
@@ -418,7 +422,7 @@ static int u_readdir(struct file *f, struct nn_dirent *d)
 {
     ch376_lock();
     int e = ensure();
-    if (!e) e = readdir_locked(f, d);
+    if (!e) e = readdir_locked(f, d, ((struct ufile *)f->priv)->path);
     ch376_unlock();
     return e;
 }
@@ -500,8 +504,7 @@ static int remove_path(struct mount *m, const char *path, int regular)
             struct ufile dir = { .dir = 1, .gen = mounted };
             struct file f = { .priv = &dir };
             struct nn_dirent d;
-            strcpy(dir.path, p83);
-            int r = readdir_locked(&f, &d);
+            int r = readdir_locked(&f, &d, p83);
             if (listing == &dir) listing = 0;
             e = r > 0 ? SYS_ENOTEMPTY : r;
         }

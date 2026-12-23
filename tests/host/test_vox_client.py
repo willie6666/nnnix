@@ -40,7 +40,8 @@ def join(step=False):
     return stream
 
 
-def run(folder, data, steps, block=3 << 4, ack=False, setup=None):
+def run(folder, data, steps, block=3 << 4, ack=False, setup=None, env=None, executable="sim_vox",
+        *, expected_rc=0):
     with socket.socket() as server:
         server.bind(('127.0.0.1', 0))
         server.settimeout(5)
@@ -49,8 +50,8 @@ def run(folder, data, steps, block=3 << 4, ack=False, setup=None):
         game_args = ['127.0.0.1', str(port), 'vox']
         if setup:
             steps, game_args, name = setup(port)
-        args = [str(ROOT / 'build/host/sim_vox'), '-o', str(folder), *steps.split(), '--', *game_args]
-        proc = subprocess.Popen(args, stdout=subprocess.PIPE)
+        args = [str(ROOT / 'build/host' / executable), '-o', str(folder), *steps.split(), '--', *game_args]
+        proc = subprocess.Popen(args, stdout=subprocess.PIPE, env=env)
         try:
             conn, _ = server.accept()
             with conn:
@@ -78,7 +79,7 @@ def run(folder, data, steps, block=3 << 4, ack=False, setup=None):
                         if ack and frame[:1] == b'\x0e':
                             conn.sendall(packet(0x32, frame[1:2] + frame[5:7] + b'\x01'))
             output = proc.communicate(timeout=3)[0]
-            assert proc.returncode == 0, output
+            assert proc.returncode == expected_rc, output
         finally:
             if proc.poll() is None:
                 proc.kill()

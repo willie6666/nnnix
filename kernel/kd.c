@@ -83,10 +83,11 @@ static void kd_main(void *arg)
             if (modules.w5500) {
                 diag_poll();
                 net_poll();
-                httpd_poll();
-                if (logins_open()) telnetd_poll();
             }
-            console_poll(logins_open());
+            httpd_poll();    /* also reap an ended worker after Ethernet is unplugged */
+            int logins = logins_open();
+            if (logins) telnetd_poll();   /* reap remote ttys even if W5500 was unplugged */
+            console_poll(logins);
             launch_poll();
         }
         int second = due(second_at);

@@ -125,9 +125,12 @@ device (or use dup2 to connect it to stdin). Stdout and stderr go to the UART ke
 pipelines, background `&`, and use as an `if`/`while` condition are rejected.
 The ordinary command and `sys_exec()` behavior is unchanged.
 
-While the program runs, new Telnet logins and automatic LCD shell creation
-are suspended. Existing other shells remain open and still cost RAM. Their
-normal commands work, but a second `launch` returns `busy`. The calling
+Use the LCD launcher or local LCD Console for `launch`. UART0 is log output, not an interactive console. If a Telnet session or its
+terminal jobs are still open, or while an HTTP transfer is running, `launch`
+returns `busy` rather than interrupting that work. Log out of the remote
+sessions or finish the transfer, then retry locally. While the program runs,
+new Telnet logins, HTTP transfers and automatic LCD shell creation are
+suspended. The calling
 shell's other background jobs are cancelled when it exits, as with logout.
 After the standalone program and its cancelled children have been reaped,
 logins resume according to the original
@@ -142,7 +145,7 @@ running the program.
 The program's initial data/bss and stack must fit while loading, before the
 shell is released. To use the additional space, allocate large working buffers
 with `malloc` after the program starts. On the tested build this recovers
-1,840 bytes compared with keeping its Telnet shell. See
+1,840 bytes in the original handoff measurements. See
 [the implementation and board measurements](LAUNCH_2026-10-20.md).
 
 ## Scripts and boot
@@ -287,6 +290,9 @@ or overflowing durations instead of accepting a partial number.
 W5500 socket 4 serves one HTTP transfer at a time on TCP port 8080. A worker and
 its small buffers exist only during the connection; the LCD and telnet shells
 keep running while a client transfers a file or waits to send a header.
+
+On Standard, use `service httpd start` before manual file transfers
+and `service httpd stop` when done. `nnupdate.py` does this itself.
 
 From a host with a route to the board:
 
@@ -713,7 +719,7 @@ free -l                    also the lowest free since boot or `free -r` (which s
 | `console` | `off`, `ask`, `on` | `ask` (default) shows the launcher and starts a shell on demand. `on`: a shell always, restarted after logout. `off`: no shell; a running one logs out at once |
 | `idle_logout` | seconds, `0` = never | a terminal without input for that long reads as end of file, so its shell logs out and frees its RAM. Busy commands are not interrupted. With `console=on` a new console shell starts right away |
 | `telnet_max` | `0`-`3` | how many telnet sessions are accepted at once; sessions already open stay |
-| `telnetd`, `httpd` | `on`, `off` | the same as `service ... start/stop`; idle servers cost no RAM, only their sessions do |
+| `telnetd`, `httpd` | `on`, `off` | the same as `service ... start/stop`; Telnet allocates per session; Standard HTTP reserves a 1,152 B task stack and pins its XIP slot while enabled, even when idle |
 | `watchdog` | `0`, `2`, `7`, `26` | seconds without the kernel daemon before the chip resets (default 26; 0 turns it off) |
 | `console_font` | `normal`, `small` | the LCD's text: 21x8 with the 5x7 font, or 32x10 with a 3x5 one (also Ctrl+- and Ctrl+= on the keyboard). No RAM effect |
 | `console_history` | bytes, `0`-`8192` | the LCD's scrollback, allocated while the console shell runs (default 512, about 30 lines); `0` keeps none. A size that does not fit in RAM is refused (`out of memory`) and the old scrollback kept |
@@ -724,6 +730,38 @@ for example:
 ```
 sysctl console=ask idle_logout=900 telnet_max=2
 ```
+
+On Standard, the port 23 listener is small and resident, but the Telnet
+transport in `/bin/telnetio` loads into XIP only when a client connects.
+All live terminals share its APROM slot. Once the final terminal and its
+jobs exit, the slot can be reused without an immediate flash erase.
+`sysctl telnetd=off` stops new logins; it does not kill existing shells.
+`sysctl telnetd=on` allows new logins again. Neither the on/off setting nor a
+local `launch` disables DHCP or outgoing connections. Diagnostic retains
+built-in Telnet and HTTP handlers.
+
+Standard boots with Telnet on and HTTP off. Use `service httpd start`
+(or `sysctl httpd=on`) before an ordinary `nncp.py` or curl transfer,
+then `service httpd stop` when done. On Standard, starting loads
+`/bin/httpd2`, including the listener and handler. The service holds one
+task stack and its XIP slot until stopped. Stopping drains an active transfer;
+`launch` waits for an idle service to unload before allocating the next
+program and restores enabled services afterward. The HTTP allowlist and
+owner-checked PUT staging still apply; Standard refuses to replace native
+service images through PUT. Use HTTP and Telnet only on a trusted LAN.
+
+Before upgrading Standard, supply the matching `httpd2.nxe`, `telnetio.nxe`,
+`menuui.nxe` and `nsh.nxe` using `nnupdate.py --bin build/bin`. The normal
+launcher uses `/bin/menuui` when no local application owns the LCD; its
+XIP pages are released before a game loads. If it is missing or broken,
+the firmware still shows a minimal recovery screen and allows Console access. The updater reads back
+staged bytes before the system shell moves the native image into place,
+then checks required service images on SPI Flash before rebooting.
+`nnupdate.py` uses Telnet to open HTTP only for transfers, restoring
+it to off afterward if it was off before. If HTTP was already on it
+leaves that setting alone. Diagnostic keeps its previous defaults. To recover missing or damaged service images without network
+access, use a local console and USB storage, or boot Diagnostic.
+
 
 Other memory is fixed: the kernel daemon, the file system task and the idle
 task (about 3 KiB of stacks), and about 2.4 KiB of static data. `ps` shows each
@@ -888,12 +926,30 @@ PBM pictures.
 
 ### vox: a Minecraft 1.8 client
 
+For the experimental mob build, install the Vox setup image (voxsetup.nxe)
+as /bin/vox, the game as /bin/voxmob, and the shared editor as /bin/textinput.
+Games → Vox opens setup: select IPv4, port or name to open the common editor,
+then choose Connect. Setup exits before starting Vox, so the two images do
+not occupy XIP together. This requires firmware with foreground handoff.
+
+With the test server's view-distance=3, Vox holds the startup screen until
+all 49 chunks in the initial 7×7 view arrive. A stalled or missing chunk
+fails the load instead of revealing an incomplete view. The persistent
+Minecraft world remains on the server and is streamed as the player moves.
+
+The mob build defaults to fixed 2×2 LCD sampling, including when walking
+or turning. F3 switches to the original 2×1 sampling; press it again to
+return to 2×2. Sampling only affects the image, not aim, collisions, entities
+or packet handling. Add -q before the address in a launch command to start
+with 2×1 sampling.
+
 `vox` joins a Minecraft Java Edition 1.8.x server (protocol 47) and shows
 the world in 3D on the LCD. The server must be in offline mode with
 compression off; `tools/mcserver.sh` runs such a server on a computer
 (docs/MINECRAFT_PLAN.md: Paper 1.8.8, the default terrain, survival mode on Easy).
-Use Standard: run `make standard` and `make flash-standard`, then
-[install the Vox NXE](OPERATIONS.md#installing-or-inspecting) separately. Existing worlds
+Use Standard: run `make standard`, then follow the [installation order](OPERATIONS.md#installing-or-inspecting).
+Stage the shell and service images from the working firmware or Diagnostic
+before switching to Standard; install the Vox NXE from the same build. Existing worlds
 retain their settings. Use `gamemode survival nnnix` on the server console
 while the player is online if an existing player is still in creative mode.
 
@@ -1029,6 +1085,10 @@ crafting tables, furnaces and supported container windows, including large
 chests. The host integration suite covers furnaces and large chests. Entity
 rendering is still out of scope. Item metadata is read, and nested NBT tags
 are skipped; the server keeps the full stack.
+
+An opt-in [near-terrain experiment](VOX_TERRAIN_ATLAS.md#run-the-experiment)
+tests more detailed models, glass, torches, redstone states and separate
+grayscale atlases without changing the standard Vox launcher or connection form.
 
 ### picker: select a file or folder
 
@@ -1273,12 +1333,12 @@ in LDROM and CONFIG0 must select it at power-on. From a Linux test peer
 with a dedicated adapter, one command updates the firmware:
 
 ```
-sudo python3 tools/nnupdate.py --iface eth1 build/compact/nnnix.bin
+sudo python3 tools/nnupdate.py --iface eth1 build/compact/nnnix.bin --bin build/bin
 ```
 
 The example installs Standard; use `build/nnnix.bin` to install Diagnostic.
 On a trusted LAN, use `--host BOARD_IP` instead of `--iface eth1`; the LAN
-form does not need root. It uploads the image to `/home/nnnix.bin` and runs
+form does not need root. It uploads the image to a temporary `/home/.fw-*.bin` and runs
 `fwupdate` on the board:
 
 ```

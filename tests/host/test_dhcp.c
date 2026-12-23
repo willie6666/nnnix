@@ -124,6 +124,21 @@ static void offered(void)
 
 int main(void)
 {
+#ifdef NNNIX_COMPACT
+    CHECK_EQ_INT(net_services, NN_SVC_TELNETD);
+    uint32_t initial = net_http_epoch;
+    struct nn_netcfg service = {.services = NN_SVC_HTTPD};
+    CHECK_EQ_INT(net_config(&service, NN_NET_SERVICES), 0);
+    CHECK_EQ_INT(net_http_epoch, initial + 1);
+    service.services |= NN_SVC_TELNETD;
+    CHECK_EQ_INT(net_config(&service, NN_NET_SERVICES), 0);
+    CHECK_EQ_INT(net_http_epoch, initial + 1);    /* unrelated change */
+    service.services &= ~NN_SVC_HTTPD;
+    CHECK_EQ_INT(net_config(&service, NN_NET_SERVICES), 0);
+    CHECK_EQ_INT(net_http_epoch, initial + 2);
+#else
+    CHECK_EQ_INT(net_services, NN_SVC_TELNETD | NN_SVC_HTTPD);
+#endif
     uint8_t p[512];
     unsigned n;
     jiffies = 100;
@@ -333,5 +348,9 @@ int main(void)
     CHECK_EQ_INT(state(), NN_DHCP_BOUND);
     CHECK_EQ_INT(net_prefix(applied.mask), 0);
 
+#ifdef NNNIX_COMPACT
+    return check_summary("test_dhcp_standard");
+#else
     return check_summary("test_dhcp");
+#endif
 }

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "vfs.h"
+#include "../lib/fs_private.h"
 #include "../kernel/klog.h"
 #include "../kernel/kmem.h"
 #include "../kernel/panic.h"
@@ -195,6 +196,54 @@ int vfs_open(const char *path, int flags)
     struct vreq r = { .fn = do_open, .arg = flags };
     int e = resolve(path, abs, &r);
     return e ? e : open_req(&r, flags);
+}
+
+/* The private HTTP callbacks run whole ownership transitions under fsd and
+ * advance the same revision used by guarded editor mutations. Submission
+ * uses only canonical names supplied by the HTTP parser and slot generator. */
+static int do_http_begin(struct vreq *r)
+{
+    mutated(r);
+    return rootfs_stage_begin(r->f, r->path);
+}
+
+int vfs_http_begin(const char *stage)
+{
+    struct vreq r = { .fn = do_http_begin, .m = &mounts[MOUNTS-1], .path = stage };
+    return open_req(&r, O_WRONLY | O_CREAT | O_EXCL);
+}
+
+static int do_http_end(struct vreq *r)
+{
+    mutated(r);
+    return rootfs_stage_end(r->f, r->path);
+}
+
+int vfs_http_end(int fd, const char *dest)
+{
+    struct file *f = fd_file(fd);
+    if (!f || f->mnt != &mounts[MOUNTS-1]) return SYS_EBADF;
+    /* The worker never spawns or dup's an upload fd. If that changes, drop
+     * this reference but do not publish while the other reference is live. */
+    if (f->refs != 1) { vfs_close(fd); return SYS_EBUSY; }
+    task_self()->fds[fd] = 0;
+    struct vreq r = { .fn = do_http_end, .m = f->mnt, .f = f, .path = dest };
+    int e = run(&r);
+    kfree(f);
+    return e;
+}
+
+static int do_http_reap(struct vreq *r)
+{
+    int e = rootfs_stage_reap(r->path);
+    if (e) mutated(r);  /* removed, or storage error with uncertain outcome */
+    return e < 0 ? e : 0;
+}
+
+int vfs_http_reap(const char *stage)
+{
+    struct vreq r = { .fn = do_http_reap, .m = &mounts[MOUNTS-1], .path = stage };
+    return run(&r);
 }
 
 /* Files are shared between tasks (spawn, dup2): reference counts change only

@@ -469,6 +469,10 @@ void vs_detail_pull(struct vw *w, uint8_t *buf)
         int i = cached_slot(cx, cz);
         if (i < 0 || !charged(i) || (st.key[i] & BAD_DETAIL)) continue;
 #ifdef VOX_MOB
+        unsigned missing = vw_detail_footprints(w, cx, cz) & ~w->filled[y & 7];
+        if (!missing) continue;
+#endif
+#ifdef VOX_MOB
         if (!st.pull_mask || st.pull_slot != (unsigned)i) {
             pull_close();
             int opened = sys_open(detail_name((unsigned)i), O_RDONLY);
@@ -522,11 +526,15 @@ void vs_detail_pull(struct vw *w, uint8_t *buf)
             int32_t x = cx * 16, z = cz * 16, end = z + 16;
             if (z < w->dz) z = w->dz & ~3;
             if (end > w->dz + 8) end = w->dz + 8;
-            int pos = off + (int)((z & 15) * (ENH_STRIP / 4u));
-            ok = sys_lseek(fd, pos, SEEK_SET) == pos;
             while (ok && z < end) {
-                unsigned n = end - z > 4 ? 2u : 1u;
-                ok = pull_strips(w, fd, x, y, z, n);
+                unsigned rows = 255u << ((unsigned)(z & 4) * 2u);
+                unsigned in_view = rows;
+                if (z < w->dz) in_view &= vw_detail_zrow(z + 2);
+                else if (end - z < 4) in_view &= vw_detail_zrow(z);
+                if (!(missing & in_view)) { z += 4; continue; }
+                unsigned n = end - z > 4 && (missing & (rows ^ 65535u)) ? 2u : 1u;
+                int pos = off + (int)((z & 15) * (ENH_STRIP / 4u));
+                ok = sys_lseek(fd, pos, SEEK_SET) == pos && pull_strips(w, fd, x, y, z, n);
                 z += (int32_t)(4u * n);
                 vox_refresh();
             }
@@ -550,6 +558,7 @@ void vs_detail_pull(struct vw *w, uint8_t *buf)
         }
 #ifdef VOX_MOB
         if (!ok || st.de_cursor == 32) pull_close();
+        if (ok) w->filled[y & 7] |= (uint16_t)missing;
 #else
         if (sys_close(fd)) ok = 0;
 #endif
@@ -734,7 +743,7 @@ void vs_flush(struct vw *w, uint8_t *buf)
     if (st.moved) load(w, st.cx, st.cz, buf, NULL);
     if (st.de_plan && !st.de_stale && w && st.cx >= (w->dx >> 4) &&
         st.cx <= ((w->dx + 7) >> 4) && st.cz >= (w->dz >> 4) &&
-        st.cz <= ((w->dz + 7) >> 4)) vs_detail_recenter();
+        st.cz <= ((w->dz + 7) >> 4)) { vw_detail_forget(w, st.cx, st.cz); vs_detail_recenter(); }
 }
 #else
 static int publish(void)

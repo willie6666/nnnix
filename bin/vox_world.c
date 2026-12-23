@@ -173,7 +173,7 @@ int vw_detail_move(struct vw *w, int32_t x, int32_t y, int32_t z, int discard)
         for (unsigned i = 0; i < sizeof w->detail; ++i) w->detail[i] = 0;
         for (unsigned i = 0; i < sizeof w->detail_high; ++i) w->detail_high[i] = 0;
 #ifdef VOX_MOB
-        for (unsigned k = 0; k < 8; ++k) w->detail_shape_rows[k] = 0;
+        for (unsigned k = 0; k < 8; ++k) { w->detail_shape_rows[k] = 0; w->filled[k] = 0; }
 #endif
     } else if (shift) {
 #ifdef VOX_MOB
@@ -186,7 +186,17 @@ int vw_detail_move(struct vw *w, int32_t x, int32_t y, int32_t z, int discard)
         for (int32_t k = y; k < y + 8; ++k)
             for (int32_t j = z; j < z + 8; ++j)
                 for (int32_t i = x; i < x + 8; ++i)
-                    if (!in_detail(w, i, k, j)) detail_set(w, i, k, j, 0);
+                    if (!in_detail(w, i, k, j)) {
+#ifdef VOX_MOB
+                        /* Aligned even origins make a 2x2 group wholly
+                         * retained or wholly new. Touch its top-left once. */
+                        if (!((i | j) & 1)) {
+                            unsigned row = (unsigned)(j & 6) * 2u;
+                            w->filled[k & 7] &= (uint16_t)~(1u << (row + ((i & 6) >> 1)));
+                        }
+#endif
+                        detail_set(w, i, k, j, 0);
+                    }
     }
     w->dx = x;
     w->dy = y;
@@ -194,8 +204,29 @@ int vw_detail_move(struct vw *w, int32_t x, int32_t y, int32_t z, int discard)
     return shift || discard;
 }
 
+#ifdef VOX_MOB
+unsigned vw_detail_footprints(const struct vw *w, int32_t cx, int32_t cz)
+{
+    unsigned x = 0, z = 0;
+    for (int32_t j = w->dx; j < w->dx + 8; j += 2)
+        if ((j >> 4) == cx) x |= 1u << ((j & 6) >> 1);
+    for (int32_t j = w->dz; j < w->dz + 8; j += 2)
+        if ((j >> 4) == cz) z |= vw_detail_zrow(j);
+    return x * 0x1111u & z;
+}
+
+void vw_detail_forget(struct vw *w, int32_t cx, int32_t cz)
+{
+    unsigned keep = ~vw_detail_footprints(w, cx, cz);
+    for (unsigned y = 0; y < 8; ++y) w->filled[y] &= (uint16_t)keep;
+}
+#endif
+
 void vw_detail_clear(struct vw *w, int32_t cx, int32_t cz)
 {
+#ifdef VOX_MOB
+    vw_detail_forget(w, cx, cz);
+#endif
     for (int32_t z = w->dz; z < w->dz + 8; ++z)
         for (int32_t x = w->dx; x < w->dx + 8; ++x)
             if ((x >> 4) == cx && (z >> 4) == cz)

@@ -399,7 +399,7 @@ __attribute__((noinline)) static unsigned read_column(int fd, uint8_t *buf)
 static int read_layer(int fd, uint8_t *buf, unsigned enhanced)
 {
     if (!enhanced) return sys_read(fd, buf, LAYER) == LAYER;
-    uint8_t tail[8];
+    uint8_t tail[8] = { 0 };             /* the last strip sets it; GCC cannot see that */
     for (unsigned j = 0; j < LAYER; j += 16) {
         if (j == 48) memcpy(tail, buf + ENH_SCRATCH, sizeof tail);
         if (sys_read(fd, buf + ENH_SCRATCH, ENH_STRIP) != ENH_STRIP) return 0;

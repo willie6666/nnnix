@@ -27,7 +27,7 @@ nnnix$ play /home/photo.nnv        # stays until Enter
 nnnix$ play /home/clip.nnv         # plays once
 nnnix$ play -l /home/clip.nnv      # loops until Ctrl-C
 nnnix$ play -l /home/clip.nnv &    # in the background; `kill %1` ends it
-nnnix$ play -v /home/clip.nnv      # then: frames, time taken, frames shown late
+nnnix$ play -v /home/clip.nnv      # then: frames, time taken, frames late and skipped
 nnnix$ play -s /home/clip.nnv      # with its sound on the buzzer (see below)
 ```
 
@@ -59,7 +59,9 @@ On the board the player keeps one decoded frame (two separately allocated
 1 KiB planes), a short read buffer and one 128-byte LCD staging page.
 It shows three mixed scan phases per video frame. Start at 12 fps;
 `--gray4` accepts at most 30 fps, but slow storage, busy firmware or audio
-can lower the delivered rate. If fast scanning is unavailable, playback
+can lower the delivered rate. A frame more than half its time late is decoded
+but not drawn (at most three in a row), and its note still sounds, so the
+melody keeps time and the picture drops frames instead. If fast scanning is unavailable, playback
 uses a stable spatial pattern instead. A local gray still keeps all three
 phases active until a mouse click, keypad 5/1 or USB Enter/Space/Esc. A
 shell still waiting on terminal Enter shows the final frame as a stable
@@ -335,7 +337,10 @@ four bytes of little-endian centihertz (96–20,000 Hz, or 0 for rest).
 The note changes with the following displayed frame (at its first scan
 in temporal grayscale) and stops at the end of playback, even if the
 final image stays on screen. Playback uses `/dev/tone`, like Slide, with
-the same volume knob. `mknnv.py info` validates and reports the buzzer
+the same volume knob. The player moves the whole melody up by as many octaves
+(at most 3) as keep its highest note, in the first 64 KiB of the file, at or
+below 5400 Hz (1 when it reads a pipe), because this buzzer sounds low notes out of tune, and
+evens out how loud the notes are (`bin/buzzer.h`). `mknnv.py info` validates and reports the buzzer
 track. Old viewers can skip these records and still display the video
 silently.
 

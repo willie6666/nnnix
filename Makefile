@@ -88,6 +88,9 @@ build/compact/lfs/lfs.o: $(LFS_C) $(COMPACT_DEPS)
 	$(CLANG) $(CFLAGS) $(COMPACT_DEFS) -flto -MMD -MP -c $< -o $@
 
 build/compact/nnnix.elf build/nnnix.elf: LDFLAGS += -Wl,--icf=safe
+# A lower LTO inlining threshold than -Oz's own, and sections in order of
+# alignment: less code and padding, the same stack depth on the fsd and kd paths.
+build/compact/nnnix.elf build/nnnix.elf: LDFLAGS += -Wl,-mllvm,-inline-threshold=-15,--sort-section=alignment
 # Standard keeps larger applications in APROM XIP. Promote suitable
 # constants into Thumb literal pools to free pages without removing services.
 ifeq ($(COMPACT_DIAG),0)
@@ -184,9 +187,12 @@ PROG_SRCS_picker = bin/picker.c
 PROG_SRCS_textinput = bin/textinput.c bin/textedit.c
 PROG_SRCS_voxsetup = bin/voxsetup.c
 PROG_SRCS_vox = bin/vox.c bin/vox_proto.c bin/vox_world.c bin/vox_store.c bin/vox_render.c
+PROG_INLINE = -mllvm -inline-threshold=-15
 PROG_CFLAGS = --target=arm-none-eabi -mcpu=cortex-m0 -mthumb -Os -ffreestanding -fno-builtin \
-              -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib
-PROG_LDFLAGS = -nostdlib -fuse-ld=lld -Wl,-T,sdk/nxe.ld,--emit-relocs,--gc-sections
+              -ffunction-sections -fdata-sections -fropi -frwpi -Wall -Wextra -Werror -std=c11 -Isdk/include -Ilib \
+              -mllvm -arm-promote-constant -mllvm -arm-promote-constant-max-size=128 $(PROG_INLINE) \
+              -Wno-unused-command-line-argument
+PROG_LDFLAGS = -nostdlib -fuse-ld=lld -Wl,-T,sdk/nxe.ld,--emit-relocs,--gc-sections,--icf=safe,--sort-section=alignment
 PROG_CONFIG := $(call nnnix_quote,$(CLANG)) $(call nnnix_quote,$(PROG_CFLAGS)) $(call nnnix_quote,$(PROG_LDFLAGS))
 build/.prog-config: FORCE
 	$(call nnnix_stamp,$(PROG_CONFIG),$(call nnnix_tool,$(CLANG)); $(call nnnix_tool,ld.lld))
@@ -260,8 +266,10 @@ build/prog/slide.o build/prog/picker.o build/prog/textinput.o build/prog/textedi
 # sites, paid for in the NXE's relocation table. Thumb literal pools keep the
 # renderer small as well.
 VOX_OBJS = $(addprefix build/prog/,vox.o vox_proto.o vox_store.o vox_world.o vox_render.o)
-$(VOX_OBJS): PROG_CFLAGS += -Oz -fno-ropi -fstack-size-section -mllvm -arm-promote-constant -mllvm -arm-promote-constant-max-size=128
+$(VOX_OBJS): PROG_CFLAGS += -Oz -fno-ropi -fstack-size-section
 $(VOX_OBJS): Makefile
+# Its hot loops keep the compiler's own inlining.
+$(VOX_OBJS): PROG_INLINE =
 build/prog/vox_proto.o: PROG_CFLAGS += -fno-jump-tables
 # Its own startup and input objects, with the frame sizes test-vox-stack reads.
 VOX_RUNTIME_OBJS := build/prog/vox_game.o build/prog/main_vox.o build/prog/vox_crt0.o
@@ -564,6 +572,10 @@ build/host/sim_play: bin/picker.c bin/video_browser.c
 build/host/sim_%: tests/host/game_sim.c bin/%.c bin/game.c lib/fmt.c drivers/font3x5.c drivers/font5x7.c sdk/include/nngray4.h
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -O1 -g -D_DEFAULT_SOURCE -DNNNIX_HOST -DGAME=cmd_$* $(if $(filter slide play,$*),-DSIM_SLIDE_PARENT) $(if $(filter play,$*),-DSIM_VIDEO_PARENT) $(if $(filter slide picker play edit,$*),-DSLIDE_FRAME_HEAP) -iquote sdk/include -iquote lib -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
+build/host/sim_tune: tests/host/game_sim.c sdk/examples/tune.c lib/fmt.c drivers/font3x5.c drivers/font5x7.c sdk/include/nngray4.h
+	@mkdir -p $(dir $@)
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -O1 -g -DNNNIX_HOST -Dmain=cmd_tune -iquote sdk/include -iquote lib -Isdk/include -Ilib -c sdk/examples/tune.c -o build/host/tune.o
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -O1 -g -D_DEFAULT_SOURCE -DNNNIX_HOST -DGAME=cmd_tune -iquote sdk/include -iquote lib -fsanitize=undefined -fno-sanitize-recover=undefined build/host/tune.o tests/host/game_sim.c lib/fmt.c drivers/font3x5.c drivers/font5x7.c -o $@
 # vox in the simulator, with a real connection: build/host/sim_vox -o DIR STEPS -- IP PORT NAME
 build/host/sim_vox: tests/host/game_sim.c bin/vox.c bin/vox_proto.c bin/vox_world.c bin/vox_store.c bin/vox_render.c bin/game.c lib/fmt.c drivers/font3x5.c drivers/font5x7.c sdk/include/nngray4.h
 	@mkdir -p $(dir $@)
@@ -679,12 +691,12 @@ build/host/test_audio: tests/host/test_audio.c drivers/audioring.h lib/nnv.h | h
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $< -o $@
 # Also cross-build the seven SPI-installed tools so their NXE links are tested.
-HOST_BINS = $(HOST_TESTS) build/bin/wget.elf $(MOVED:%=build/bin/%.nxe) $(GAMES:%=build/host/sim_%) build/host/sim_nsh build/host/sim_textutil build/host/sim_vox build/host/sim_voxsetup
+HOST_BINS = $(HOST_TESTS) build/bin/wget.elf $(MOVED:%=build/bin/%.nxe) $(GAMES:%=build/host/sim_%) build/host/sim_tune build/host/sim_nsh build/host/sim_textutil build/host/sim_vox build/host/sim_voxsetup
 # One target per test, so make -j runs independent ones side by side:
 #   make -j8 host-test            everything
 #   make check-test_games         one of them
 CHECK_VOX = test_vox_client test_vox_detail_sim test_vox_setup test_vox_mob_sim test_vox_mobs_sim test_vox_mob_transport test_vox_fast
-CHECK_PY = test_build_config test_flash test_lcd_capture test_mknnv test_mknnf test_mknxe test_mkslide test_mkvoxt test_mkvoxmodel test_voxresource test_mkvoxmob test_games test_video_browser test_nsh test_textutil test_nnscreen test_nnremote test_nnshare test_nnupdate test_nntest
+CHECK_PY = test_build_config test_flash test_lcd_capture test_mknnv test_mknnf test_mknxe test_mkslide test_mkvoxt test_mkvoxmodel test_voxresource test_mkvoxmob test_games test_tunecheck test_video_browser test_nsh test_textutil test_nnscreen test_nnremote test_nnshare test_nnupdate test_nntest
 CHECK_BIN = $(notdir $(HOST_TESTS))
 CHECKS = $(addprefix check-,$(CHECK_BIN) $(CHECK_PY) $(CHECK_VOX) voxclass voxboxes capture)
 .PHONY: $(CHECKS)
@@ -728,7 +740,7 @@ check-capture:
 # Track project headers conservatively rather than relying on incomplete lists
 # in these recipes. A header edit now invalidates host binaries as well as ARM.
 HOST_HEADERS := $(wildcard arch/nuc140/*.h bin/*.h boot/*.h drivers/*.h fs/*.h kernel/*.h lib/*.h net/*.h sdk/include/*.h third_party/littlefs/*.h user/*.h tests/host/*.h)
-$(HOST_TESTS) $(GAMES:%=build/host/sim_%) build/host/sim_nsh build/host/sim_textutil build/host/sim_vox build/host/sim_voxsetup: $(HOST_HEADERS) $(BUILD_RULES) build/.host-config
+$(HOST_TESTS) $(GAMES:%=build/host/sim_%) build/host/sim_tune build/host/sim_nsh build/host/sim_textutil build/host/sim_vox build/host/sim_voxsetup: $(HOST_HEADERS) $(BUILD_RULES) build/.host-config
 
 
 size: build/nnnix.bin programs

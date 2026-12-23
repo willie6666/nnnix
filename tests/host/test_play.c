@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "check.h"
+#include "../../bin/buzzer.h"
 #include "../../lib/nnv.h"
 #include "../../lib/sys.h"
 #include <stdlib.h>
@@ -17,9 +18,11 @@ static unsigned lcd_at, phases, fast, reject_fast, sub_us;
 static uint8_t phase_byte[3];
 static intptr_t alloc_size[5];
 static unsigned audio, knob_sent, gains, gain_values[2];
-static int allow_audio, expect_silent_wait;
+static int allow_audio, expect_silent_wait, can_seek;
 static unsigned close_after, back_at, phase_n, phase_at[32], still_on_silence, enter_at;
-static unsigned tone_count, tone_opens, tone_value[6], tone_time[6];
+#define TONES 64
+static unsigned tone_count, tone_opens, tone_value[TONES], tone_time[TONES];
+static unsigned slow, scans;             /* ms for each 10 bytes read; page 0 writes */
 
 volatile uint32_t *host_reg(uint32_t addr)
 {
@@ -44,6 +47,7 @@ intptr_t host_syscall(int op, intptr_t a, intptr_t b, intptr_t c)
     case SYS_ISATTY: return tty;
     case SYS_LSEEK:
         if (a == 4) { lcd_at = (unsigned)b; return b; }
+        if (a == 3 && can_seek && c == SEEK_SET) { offset = (unsigned)b; return b; }
         return SYS_EINVAL;   /* stdin may be a pipe */
     case SYS_LCDMODE:
         if (a == NN_LCD_FAST) { if (reject_fast) return SYS_EINVAL; ++fast; }
@@ -126,6 +130,8 @@ intptr_t host_syscall(int op, intptr_t a, intptr_t b, intptr_t c)
         }
         if (a == 0 || a == 3) {
             unsigned take = (unsigned)c < end - offset ? (unsigned)c : end - offset;
+            if (slow && take > 10) take = 10;
+            delay += slow;
             memcpy((void *)b, nnv + offset, take);
             offset += take;
             return take;
@@ -135,8 +141,8 @@ intptr_t host_syscall(int op, intptr_t a, intptr_t b, intptr_t c)
         if (a == 9) {
             const uint8_t *w = (const uint8_t *)b;
             CHECK_EQ_INT(c, 4);
-            CHECK(tone_count < 6);
-            if (tone_count < 6) {
+            CHECK(tone_count < TONES);
+            if (tone_count < TONES) {
                 tone_time[tone_count] = delay;
                 tone_value[tone_count++] = nnv_u16(w) | (uint32_t)nnv_u16(w + 2) << 16;
             }
@@ -144,6 +150,7 @@ intptr_t host_syscall(int op, intptr_t a, intptr_t b, intptr_t c)
         }
         CHECK_EQ_INT(a, 4);
         if (c == 128) {
+            scans += !lcd_at;
             if (!lcd_at && phases < 3) phase_byte[phases++] = *(const uint8_t *)b;
             if (!lcd_at && phase_n < sizeof phase_at / sizeof phase_at[0]) phase_at[phase_n++] = delay;
             lcd_at = (lcd_at + 128) % NNV_FRAME;
@@ -222,13 +229,14 @@ static void check_tone(void)
     tone_count = tone_opens = 0;
     CHECK_EQ_INT(video_play_file("/pic.nnv"), 0);
     CHECK_EQ_INT(tone_opens, 1);
-    CHECK_EQ_INT(tone_count, 4);
+    CHECK_EQ_INT(tone_count, 5);
     CHECK_EQ_INT(tone_value[0], NN_TONE_VOLUME(0));
     CHECK_EQ_INT(tone_value[1], NN_TONE_VOLUME(100));
-    CHECK_EQ_INT(tone_value[2], 44000);
-    CHECK_EQ_INT(tone_time[2], 0);
-    CHECK_EQ_INT(tone_value[3], 0);
-    CHECK_EQ_INT(tone_time[3], 50);
+    CHECK_EQ_INT(tone_value[2], NN_TONE_VOLUME(buzzer_level(88000, 100)));
+    CHECK_EQ_INT(tone_value[3], 88000);  /* no second look: an octave up */
+    CHECK_EQ_INT(tone_time[3], 0);
+    CHECK_EQ_INT(tone_value[4], 0);
+    CHECK_EQ_INT(tone_time[4], 50);
     CHECK_EQ_INT(audio + file + alloc + lcd + gains, 0);
 }
 
@@ -253,7 +261,7 @@ static void check_tone_completion(void)
     start_tone_case(1, 1);
     CHECK_EQ_INT(cmd_play(4, wait), 0);
     CHECK_EQ_INT(reads, 1);
-    CHECK_EQ_INT(tone_value[2], 44000);
+    CHECK_EQ_INT(tone_value[3], 88000);  /* no second look: an octave up */
     CHECK_EQ_INT(close_after, 50);
     tty = expect_silent_wait = 0;
 
@@ -279,7 +287,7 @@ static void check_tone_completion(void)
     back_at = 20;
     CHECK_EQ_INT(video_play_file("/pic.nnv"), 0);
     CHECK_EQ_INT(shown, 1);
-    CHECK_EQ_INT(tone_count, 3);  /* volume events + first note, never the next note */
+    CHECK_EQ_INT(tone_count, 4);  /* volume events + first note, never the next note */
     CHECK_EQ_INT(close_after, 20);
     CHECK_EQ_INT(audio + alloc + lcd + file, 0);
 }
@@ -305,14 +313,81 @@ static void check_gray_tone_timing(void)
         for (unsigned i = 0; i < scans && i < phase_n; ++i)
             CHECK(abs((int)scan_at[i] - (int)phase_at[i]) <= 1);
         if (attempt == 2) {
-            CHECK_EQ_INT(tone_count, 4);
-            CHECK_EQ_INT(tone_value[2], 44000);
-            CHECK_EQ_INT(tone_value[3], 0);
-            CHECK(abs((int)tone_time[2] - (int)phase_at[0]) <= 1);
-            CHECK(abs((int)tone_time[3] - (int)phase_at[3]) <= 1);
+            CHECK_EQ_INT(tone_count, 5);
+            CHECK_EQ_INT(tone_value[3], 88000);  /* no second look: an octave up */
+            CHECK_EQ_INT(tone_value[4], 0);
+            CHECK(abs((int)tone_time[3] - (int)phase_at[0]) <= 1);
+            CHECK(abs((int)tone_time[4] - (int)phase_at[3]) <= 1);
         }
         CHECK_EQ_INT(audio + fast + alloc + lcd + file, 0);
     }
+}
+
+/* The notes a and b, a frame each, as they sound. */
+/* A drive too slow for every frame: frames go undrawn, the notes stay on time. */
+static void check_slow(unsigned planes, unsigned ms, unsigned most, unsigned drawn_min, unsigned drawn_max)
+{
+    enum { FRAMES = 60 };
+    start_tone_case(planes, FRAMES);
+    nnv[10] = 40;
+    for (unsigned i = 0; i < FRAMES; ++i) {
+        const uint8_t rec[] = { NNV_TONE, 4, 0, (uint8_t)(0xe0 + (i & 1)), 0xab, 0, 0, NNV_DELTA, 0, 0 };
+        memcpy(nnv + NNV_HEADER + i * sizeof rec, rec, sizeof rec);
+    }
+    slow = ms;
+    scans = 0;
+    knob_sent = 2;                       /* no volume changes between the notes */
+    CHECK_EQ_INT(video_play_file("/pic.nnv"), 0);
+    slow = 0;
+    CHECK_EQ_INT(tone_count, FRAMES + 1);   /* a volume word, then every note */
+    for (unsigned i = 0; i < FRAMES; ++i)
+        CHECK(abs((int)(tone_time[i + 1] - tone_time[1]) - (int)(i * 40)) <= (int)most);
+    unsigned drawn = planes == 2 ? scans / 3 : shown;   /* a gray frame may be scanned twice */
+    CHECK(drawn >= drawn_min && drawn <= drawn_max);
+    CHECK_EQ_INT(audio + fast + alloc + lcd + file, 0);
+}
+
+static void check_octaves(int seekable, uint32_t a, uint32_t b, uint32_t want_a, uint32_t want_b)
+{
+    unsigned n = 0;
+    start_tone_case(1, 2);
+    for (unsigned i = 0; i < 4; ++i) {
+        nnv[NNV_HEADER + 3 + i] = (uint8_t)(a >> (8 * i));
+        nnv[NNV_HEADER + 13 + i] = (uint8_t)(b >> (8 * i));
+    }
+    can_seek = seekable;
+    knob_sent = 2;                                       /* the knob says nothing: full volume */
+    CHECK_EQ_INT(video_play_file("/pic.nnv"), 0);
+    CHECK_EQ_INT(shown, 2);
+    for (unsigned i = 0; i < tone_count; ++i) {
+        if (tone_value[i] & 0x80000000u) continue;       /* a volume */
+        CHECK_EQ_INT(tone_value[i], n ? want_b : want_a);
+        if (i) CHECK_EQ_INT(tone_value[i - 1], NN_TONE_VOLUME(buzzer_level(n ? want_b : want_a, 100)));
+        ++n;
+    }
+    CHECK_EQ_INT(n, 2);
+    CHECK_EQ_INT(audio + alloc + lcd + file, 0);
+    can_seek = 0;
+}
+
+static void check_buzzer(void)
+{
+    check_octaves(1, 27718, 83061, 110872, 332244);      /* two octaves */
+    check_octaves(1, 55437, 234932, 110874, 469864);     /* one */
+    check_octaves(1, 44000, 49388, 352000, 395104);      /* never more than three */
+    check_octaves(1, 300000, 600000, 300000, 600000);    /* high already: as in the file */
+    check_octaves(0, 44000, 400000, 88000, 400000);      /* past the top: that note alone comes down */
+    for (uint32_t f = 9600; f < 2000000u; f += f / 97u + 1u) {
+        unsigned before = 0;
+        CHECK_EQ_INT(buzzer_level(f, 0), 0);
+        for (unsigned v = 1; v <= 100; ++v) {
+            unsigned l = buzzer_level(f, v);
+            CHECK(l >= 1 && l <= 100 && l >= before);
+            before = l;
+        }
+    }
+    CHECK_EQ_INT(buzzer_level(209300, 64), buzzer_volume[1][24]);
+    CHECK_EQ_INT(buzzer_level(526600, 100), buzzer_volume[2][40]);
 }
 
 int main(void)
@@ -396,5 +471,10 @@ int main(void)
     check_tone();
     check_tone_completion();
     check_gray_tone_timing();
+    check_slow(2, 0, 30, 60, 90);        /* a gray frame may start half a scan early or late */
+    check_slow(2, 24, 45, 30, 59);       /* reading outlasts the pause between scans: too much for 40 ms */
+    check_slow(1, 15, 20, 60, 60);
+    check_slow(2, 60, 60 * 40, 15, 40);  /* hopeless: it runs long, but the picture still moves */
+    check_buzzer();
     return check_summary("test_play");
 }

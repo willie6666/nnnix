@@ -8,8 +8,9 @@
  *   -w  wait for Enter after the last frame (always for a picture)
  *   -s  sound: play the file's sound on the buzzer (/dev/adpcm, which decodes
  *       it as it plays). Off unless asked for: the buzzer gets the rhythm
- *       across but little of the pitch
- *   -v  at the end, print the frame count, the time taken and late frames
+ *       across but little of the pitch. A buzzer track (tools/nnvtone.py) goes
+ *       up by whole octaves to where the buzzer sounds in tune, evened out
+ *   -v  at the end, print the frame count, the time taken, late and skipped frames
  * A video whose header gives no time per frame is a live stream (tools/
  * nnscreen.py): each frame shows as soon as it has come.
  * The console text comes back when play ends. Make files with tools/mknnv.py.
@@ -17,6 +18,7 @@
  * A program in /bin: its code runs from APROM, so playing takes about 2.3 KiB
  * of RAM, its task's stack and the state below, all in one block allocated
  * per run. */
+#include "buzzer.h"
 #include "../user/cmds.h"
 #include "../lib/stdio.h"
 #include "../lib/string.h"
@@ -27,6 +29,7 @@
 #define AUDIO_RATE 8000u                 /* what /dev/adpcm plays */
 #define DEVICE_IO (-3)
 enum { SOUND_OFF, SOUND_ON, SOUND_AUTO };
+#define SKIP_MAX 3                       /* frames in a row not drawn to catch up: the picture still moves */
 #define CUT_SHORT (-2)                   /* fewer frames than the header says */
 
 #define BUF_FILE 512u                    /* each fsd read, which waits its turn behind other jobs, brings more */
@@ -38,6 +41,7 @@ struct player {
     int fd, snd;
     uint32_t pitch, last_pitch;          /* direct tone in centihertz, 0 rests */
     int tone;
+    uint8_t octaves, volume, level;      /* the tones go up by octaves; the volume asked for and the one set */
     uint8_t buf[];
 };
 
@@ -161,10 +165,54 @@ static int tone_write(int fd, uint32_t w)
     return sys_write(fd, b, sizeof b) == sizeof b ? 0 : DEVICE_IO;
 }
 
+/* The frequency to sound for the file's: octaves up, but not past the top. */
+static uint32_t buzzer_pitch(const struct player *p)
+{
+    uint32_t f = p->pitch << p->octaves;               /* at most 20 kHz * 8: fits */
+    while (f > BUZZER_TOP && f > p->pitch) f >>= 1;
+    return f;
+}
+
+static int set_level(struct player *p, uint32_t f)
+{
+    unsigned v = f ? buzzer_level(f, p->volume) : p->volume;
+    if (v == p->level) return 0;
+    p->level = (uint8_t)v;
+    return tone_write(p->snd, NN_TONE_VOLUME(v));
+}
+
+/* Low notes seem out of tune on this buzzer (buzzer.h): the whole melody goes
+ * up by as many octaves, 3 at most, as keep the highest note of the file's
+ * first LOOK_AHEAD bytes below BUZZER_TOP. A pipe cannot be read twice: 1. */
+#define LOOK_AHEAD 65536u
+static int choose_octaves(struct player *p)
+{
+    uint32_t top = 0, seen = 0;
+    p->octaves = 1;
+    if (sys_lseek(p->fd, NNV_HEADER, SEEK_SET) < 0) return 0;
+    p->have = p->at = 0;
+    while (seen < LOOK_AHEAD) {
+        uint8_t rec[NNV_RECORD], f[4];
+        if (get(p, rec, NNV_RECORD) != NNV_RECORD) break;
+        uint32_t len = nnv_u16(rec + 1);
+        seen += NNV_RECORD + len;
+        if (rec[0] == NNV_TONE && len == sizeof f) {
+            if (get(p, f, sizeof f) != sizeof f) break;
+            uint32_t v = nnv_u16(f) | (uint32_t)nnv_u16(f + 2) << 16;
+            if (v > top && v <= 2000000u) top = v;
+        } else if (skip(p, len)) break;
+    }
+    if (top) for (p->octaves = 0; p->octaves < 3 && top << (p->octaves + 1) <= BUZZER_TOP; ) ++p->octaves;
+    p->have = p->at = 0;
+    return sys_lseek(p->fd, NNV_HEADER, SEEK_SET) < 0 ? -1 : 0;
+}
+
 static int update_tone(struct player *p)
 {
     if (!p->tone || p->snd < 0 || p->pitch == p->last_pitch) return 0;
-    int r = tone_write(p->snd, p->pitch);
+    uint32_t f = buzzer_pitch(p);
+    int r = f ? set_level(p, f) : 0;
+    if (!r) r = tone_write(p->snd, f);
     if (!r) p->last_pitch = p->pitch;
     return r;
 }
@@ -175,11 +223,12 @@ static void close_sound(struct player *p)
     p->snd = -1;
 }
 
-static void volume_knob(const struct player *p, const struct nn_input_event *ev)
+static void volume_knob(struct player *p, const struct nn_input_event *ev)
 {
     if (p && ev->type == NN_INPUT_KNOB && p->snd >= 0) {
         if (p->tone) {
-            (void)tone_write(p->snd, NN_TONE_VOLUME((NN_KNOB_POSITION(ev) * 100u + 2047u) / 4095u));
+            p->volume = (uint8_t)((NN_KNOB_POSITION(ev) * 100u + 2047u) / 4095u);
+            (void)set_level(p, p->last_pitch ? buzzer_pitch(p) : 0);
             return;
         }
         /* Round ADC 0..4095 to Q8. Both endpoints are reachable. */
@@ -188,7 +237,7 @@ static void volume_knob(const struct player *p, const struct nn_input_event *ev)
     }
 }
 
-static int still_done(int fd, const struct player *p)
+static int still_done(int fd, struct player *p)
 {
     struct nn_input_event ev;
     while (sys_read(fd, &ev, sizeof ev) == sizeof ev) {
@@ -211,7 +260,7 @@ static void wait_local(void)
     sys_close(fd);
 }
 
-static int local_back(int fd, const struct player *p, int back)
+static int local_back(int fd, struct player *p, int back)
 {
     struct nn_input_event ev;
     while (sys_read(fd, &ev, sizeof ev) == sizeof ev) {
@@ -225,7 +274,7 @@ static int local_back(int fd, const struct player *p, int back)
 
 /* Poll Back while a local frame is on screen, including the last frame.
  * The shell/piped player still sleeps straight to its deadline. */
-static int wait_frame(uint32_t due, int input, const struct player *p, int back)
+static int wait_frame(uint32_t due, int input, struct player *p, int back)
 {
     for (;;) {
         if (input >= 0 && local_back(input, p, back)) return 1;
@@ -327,6 +376,8 @@ static int run(struct player *p, const char *path, int loop, int wait, int verbo
     if (sound && p->tone) {
         p->snd = sys_open("/dev/tone", O_WRONLY);
         if (p->snd < 0) printf("play: /dev/tone: %s; playing without sound\n", errstr(p->snd));
+        p->volume = p->level = 100;                      /* as /dev/tone opens */
+        if (choose_octaves(p)) { printf("play: %s: cannot rewind\n", path); return 1; }
     } else if (sound && info.audio_rate == AUDIO_RATE) {
         p->snd = sys_open("/dev/adpcm", O_WRONLY);
         if (p->snd < 0) printf("play: /dev/adpcm: %s; playing without sound\n", errstr(p->snd));
@@ -338,6 +389,7 @@ static int run(struct player *p, const char *path, int loop, int wait, int verbo
 
     /* Each frame is decoded first (queueing the sound that comes before it),
      * then shown at its time: sound written while waiting keeps playing. */
+    int skipped = 0, row = 0;                         /* row: skipped since the last one drawn */
     int shown = 0, late = 0, pass = 0, r;             /* pass: frames since the start or a rewind */
     int live = !info.frame_ms && !info.frame_frac;   /* no time per frame: show each at once */
     int back = hold && !local_still;
@@ -365,18 +417,27 @@ static int run(struct player *p, const char *path, int loop, int wait, int verbo
         if (!gray && (r = update_tone(p))) break;
         if (early < 0 && shown && !live) {
             ++late;
-            if (early < -500) due = sys_uptime();   /* far behind (slow drive): don't race to catch up */
+            if (early < -500) { due = sys_uptime(); early = 0; }   /* far behind (slow drive): don't race to catch up */
         }
+        /* Nearer the next frame's time than its own: only its sound is still of
+         * use. Four grays need 32 ms to scan, so a frame drawn late makes the
+         * next one later, and the melody with it. The last frame stays up. */
+        int behind = shown && !live && early * 2 < -(int32_t)info.frame_ms &&
+                     row < SKIP_MAX && (uint32_t)pass + 1 != info.frames;
         frac += info.frame_frac;
         due += info.frame_ms + (frac >> 8);
         frac &= 0xffu;
-        if (gray) {
+        if (behind) {
+            if ((r = update_tone(p))) break;
+            ++skipped;
+        } else if (gray) {
             r = gray_frame(gray, p, due, input, 0, back);
             if (r) { if (r > 0) { r = 0; stopped = 1; } break; }
         } else if (info.planes == 2) {
             r = spatial_frame(lcd, p);
             if (r) break;
         } else if (sys_write(lcd, p->lo, NNV_FRAME) != (int)NNV_FRAME) { r = DEVICE_IO; break; }
+        row = behind ? row + 1 : 0;
         ++shown;
         ++pass;
     }
@@ -413,7 +474,7 @@ static int run(struct player *p, const char *path, int loop, int wait, int verbo
      * LCD's text redraw could leave the device running dry. */
     close_sound(p);
     if (r == 0 && local_still && !held_gray) *hold = 1;
-    if (verbose) printf("play: %d frames in %u.%03u s, %d late\n", shown, took / 1000u, took % 1000u, late);
+    if (verbose) printf("play: %d frames in %u.%03u s, %d late, %d skipped\n", shown, took / 1000u, took % 1000u, late, skipped);
     if (r == CUT_SHORT) { printf("play: %s: cut short: %d of %u frames\n", path, pass, info.frames); return 1; }
     if (r == DEVICE_IO) { printf("play: %s: display or audio write failed\n", path); return 1; }
     if (r < 0) { printf("play: %s: damaged after %d frames\n", path, shown); return 1; }

@@ -106,7 +106,8 @@ Put it in `sdk/examples/` (or build it from the current directory with
   the method the system uses; `examples/graysync.c`, `grayfreq.c`,
   `lcdphase.c` and `lcdpwm.c` are the LCD experiments that led to it
   (`sys_lcdmode`). See [LCD grayscale](../docs/GRAYSCALE.md).
-- `examples/tone.c` plays a sequence of notes through `/dev/tone`.
+- `examples/tone.c` plays a sequence of notes through `/dev/tone`;
+  `examples/tune.c` plays the tones `tools/tunecheck.py` measures in a recording.
 - `examples/pickdemo.c` and `examples/inputdemo.c` call `/bin/picker` and
   `/bin/textinput` as child programs (see the sections above).
 - `examples/primes.c` counts primes with a heap sieve; `examples/upper.c`

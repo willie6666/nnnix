@@ -5,7 +5,7 @@
  * keypad 4 or 5) for as long as the note lasts. Notes may glide from one
  * pitch to another. The mouse's up-down motion moves the pitch freely; Up/Down
  * (or W/S, keypad 2/8) step a semitone each press and repeat while held. Esc,
- * q or keypad 1 stop.
+ * q or keypad 1 stop. In auto play the song plays itself.
  *
  *   slide [OPTIONS]                the menu: the folders and songs in /etc/slide
  *   slide [OPTIONS] DIR            choose a song from the .nns files in DIR
@@ -13,12 +13,15 @@
  *   -q  no sound      -v  volume 0-10 (0: silent); also - and =, keypad 3 and 9, the wheel
  *   -x  scroll speed 1-10 (4): 30 40 50 60 70 80 90 100 120 150% of the chart's;
  *       also keypad 7 (faster, round to 1) and [ ], on every screen
- *   -k  start with the knob on: the board's VR1 sets the pitch (keypad 6 or F2
- *       turn it on and off on every screen); -r turns it the other way
+ *   -k  start with the knob on: the board's VR1 sets the pitch; -r turns it
+ *       the other way
+ *   -a  start with auto play on: the song plays itself. Keypad 6 or
+ *       F2 go through knob off, knob on and auto play, also during a song
  *   -w  the sound: direct square pulse saw triangle sine soft (direct; the
  *       others are synthesized, and this buzzer plays them quietly unless loud)
  *   -s  mouse sensitivity, 1/64 semitone per count (4)
- *   -o  octaves the buzzer plays above the chart (1; 0-2)
+ *   -o  octaves the buzzer plays above the chart (3; 0-3); Up/Down (keypad 2/8)
+ *       on a song's title screen
  *
  * The menu (four-level gray, like the launcher): the folders and songs kept
  * in /etc/slide, a path a line (without it, /home as Internal and /usb as USB
@@ -35,6 +38,7 @@
  *
  * Charts come from tools/mkslide.py, which documents the .nns format. The
  * buzzer plays the pitch you blow through /dev/tone, set when it changes. */
+#include "buzzer.h"
 #include "game.h"
 #include "../lib/fmt.h"
 #include "../lib/stdio.h"
@@ -94,8 +98,12 @@ static uint8_t stage[8 * NOTE_BYTES];
 static unsigned stage_at, stage_n;
 static int read_error;
 
-static int snd = -1, sound = 1, no_audio, octave = 1;
+/* Low notes seem out of tune on this buzzer (buzzer.h). Recorded with Bad
+ * Apple, a quarter of the sound had the note's own name one octave above
+ * the chart, two fifths two above, and three quarters three above. */
+static int snd = -1, sound = 1, no_audio, octave = 3;
 static uint32_t sounding;             /* the frequency set, 1/100 Hz; 0 silent */
+static unsigned level;                /* the volume set */
 static int volume = 0, wave = NN_WAVE_DIRECT;       /* silent until turned up */
 static const char *const wave_names[NN_WAVES] = { "direct", "square", "pulse", "saw", "triangle", "sine", "soft" };
 /* Volume steps 0-10 as /dev/tone's 0-100: with the direct wave (on for
@@ -110,7 +118,9 @@ static int sens = 4;
 #define KNOB_HI 4055
 #define KNOB_SEMIS 14
 #define KNOB_TAKEOVER 64                /* ADC counts from the last manual pitch edit */
-static int knob_on, knob_reverse;
+enum { KNOB_OFF, KNOB_ON, AUTO };
+static int control, knob_reverse;       /* what sets the pitch, besides the mouse and keys */
+static const char *const control_names[3] = { "KNOB OFF", "KNOB ON", "AUTO PLAY" };
 
 /* The cursor (1/64 semitone) for the knob's position. */
 static int knob_pitch(int v)
@@ -120,11 +130,11 @@ static int knob_pitch(int v)
     return (v - KNOB_LO) * (2 * KNOB_SEMIS * 64) / (KNOB_HI - KNOB_LO) - KNOB_SEMIS * 64;
 }
 
-/* Keypad 6 / F2: the knob on or off; 1 when it changed. */
+/* Keypad 6 / F2: the knob off, on, or auto play; 1 when it changed. */
 static int knob_keys(unsigned pressed)
 {
     if (!(pressed & GAME_KNOB)) return 0;
-    knob_on = !knob_on;
+    control = (control + 1) % 3;
     return 1;
 }
 
@@ -325,15 +335,11 @@ static void draw_cursor(int p, int blowing)
 
 /* --- sound ---------------------------------------------------------------- */
 
-/* C4 ... C5 in 1/100 Hz. */
-static const uint32_t c4_octave[13] = { 26163, 27718, 29366, 31113, 32963, 34923, 36999,
-                                        39200, 41530, 44000, 46616, 49388, 52325 };
-
 static uint32_t centihertz(int p16)
 {
     int semis = (p16 + 384) >> 4, frac = (p16 + 384) & 15;      /* semitones from C2 */
     int oct = semis / 12 - 2 + octave, n = semis % 12;
-    uint32_t f = c4_octave[n] + ((c4_octave[n + 1] - c4_octave[n]) * (uint32_t)frac >> 4);
+    uint32_t f = buzzer_c4[n] + ((buzzer_c4[n + 1] - buzzer_c4[n]) * (uint32_t)frac >> 4);
     return oct >= 0 ? f << oct : f >> -oct;
 }
 
@@ -343,6 +349,14 @@ static int put(uint32_t w)
     return sys_write(snd, b, 4);
 }
 
+/* The volume for a note of f, 0 none: the direct wave's evened out. */
+static void set_level(uint32_t f)
+{
+    unsigned v = loudness[volume];
+    if (f && wave == NN_WAVE_DIRECT) v = buzzer_level(f, v);
+    if (v != level && put(NN_TONE_VOLUME(v)) == 4) level = v;
+}
+
 static void sound_start(void)
 {
     if (!sound) return;
@@ -350,7 +364,8 @@ static void sound_start(void)
     if (snd < 0) { sound = 0; no_audio = 1; return; }          /* told at the end */
     sounding = 0;
     put(NN_TONE_WAVE(wave));         /* an older firmware has neither: its square wave, loud */
-    put(NN_TONE_VOLUME(loudness[volume]));
+    level = loudness[volume];
+    put(NN_TONE_VOLUME(level));
 }
 
 /* The pitch while blowing, else silence; written only when it changes. */
@@ -359,7 +374,17 @@ static void sound_set(int p16, int blowing)
     if (snd < 0) return;
     uint32_t f = blowing ? centihertz(p16) : 0;
     if (f == sounding) return;
+    if (f) set_level(f);
     if (put(f) == 4) sounding = f;
+}
+
+/* Up/Down on the title screen: an octave; 1 when it changed. */
+static int octave_keys(unsigned pressed)
+{
+    int o = octave + ((pressed & GAME_UP) != 0) - ((pressed & GAME_DOWN) != 0);
+    if (o == octave || o < 0 || o > 3) return 0;
+    octave = o;
+    return 1;
 }
 
 /* The volume keys: one step each; 1 when it changed. */
@@ -369,14 +394,14 @@ static int volume_keys(unsigned pressed)
     v = v < 0 ? 0 : v > 10 ? 10 : v;
     if (v == volume) return 0;
     volume = v;
-    if (snd >= 0) put(NN_TONE_VOLUME(loudness[volume]));
+    if (snd >= 0) set_level(sounding);
     return 1;
 }
 
 static void next_wave(void)
 {
     wave = (wave + 1) % NN_WAVES;
-    if (snd >= 0) put(NN_TONE_WAVE(wave));
+    if (snd >= 0) { put(NN_TONE_WAVE(wave)); set_level(sounding); }
 }
 
 static void sound_stop(void)
@@ -389,7 +414,7 @@ static void sound_stop(void)
 
 /* --- a song --------------------------------------------------------------- */
 
-struct result { uint32_t score, percent_sum; unsigned hits, judged, combo, best_combo; int stopped; };
+struct result { uint32_t score, percent_sum; unsigned hits, judged, combo, best_combo; int stopped, assisted; };
 
 static const char *judge(struct note *n, struct result *r, unsigned *label_ms, uint32_t now)
 {
@@ -498,7 +523,8 @@ static void slide_input(const struct nn_input_event *e, unsigned action, uint32_
     int step = e->value ? (action & GAME_UP ? 64 : action & GAME_DOWN ? -64 : 0) : 0;
     int toggle = e->value && (action & GAME_KNOB);
     int knob = -1;
-    if (e->type == NN_INPUT_KNOB && knob_on) {
+    if (control == AUTO && !toggle) return;
+    if (e->type == NN_INPUT_KNOB && control == KNOB_ON) {
         knob = game_knob();
         int ref = live.knob_ref;
         if (ref == -2) { live.knob_ref = (int16_t)knob; return; }
@@ -510,9 +536,13 @@ static void slide_input(const struct nn_input_event *e, unsigned action, uint32_
     if (e->type == NN_INPUT_MOUSE) live.buttons = e->code;
     if (move) manual_pitch(live.pitch - move * sens);
     if (step) { step_pitch(step); live.repeat_at = at + KEY_DELAY; }
-    if (toggle && knob_keys(action) && knob_on) {
-        live.knob_ref = -1;
-        knob = game_knob();
+    if (toggle && knob_keys(action)) {
+        edge = 1;                                       /* after auto play: what is held now */
+        live.buttons = (uint8_t)game_mouse_buttons();
+        if (control == KNOB_ON) {
+            live.knob_ref = -1;
+            knob = game_knob();
+        }
     }
     if (knob >= 0) { live.knob_ref = -1; live.pitch = knob_pitch(knob); }
     if (edge) {
@@ -520,6 +550,51 @@ static void slide_input(const struct nn_input_event *e, unsigned action, uint32_
         if (!(held & BLOW)) live.armed = 1;
         live.blowing = live.armed && (held & BLOW) != 0;
     }
+}
+
+/* Auto play: the cursor on the latest note that has begun, blowing while it
+ * lasts; between notes it moves to the next one. */
+SCREEN static void auto_play(int32_t t)
+{
+    const struct note *on = 0, *next = 0;
+    for (unsigned i = 0; i < win_n && !next; ++i) {
+        const struct note *n = &win[ring(win_first + i)];
+        if ((int32_t)n->start > t) next = n;
+        else if ((int32_t)n->start + n->len > t) on = n;
+    }
+    live.result->assisted = 1;
+    live.blowing = on != 0;
+    if (on) {
+        live.pitch = pitch_at(on, (int)(t - (int32_t)on->start)) * 4;
+        /* The same pitch again right after: a short breath between them. */
+        int32_t end = (int32_t)on->start + on->len;
+        if (next && next->p0 == on->p1 && (int32_t)next->start - end < 20 && end - t <= 25 && on->len > 60)
+            live.blowing = 0;
+    } else if (next) {
+        int d = next->p0 * 4 - live.pitch;
+        live.pitch += d > 24 ? 24 : d < -24 ? -24 : d;
+    }
+}
+
+/* Show the frame, then keep the pitch and the sound going until AT: a glide
+ * moves, and a note starts, within some 4 ms rather than at the next frame. */
+SCREEN static void play_until(uint32_t at)
+{
+    uint32_t now = sys_uptime();
+    game_show_until(now);
+    do {
+        game_poll();
+        now = sys_uptime();
+        if (control == AUTO) {
+            int32_t t = (int32_t)(now - live.epoch);
+            score_until(t);
+            auto_play(t);
+        }
+        sound_set(live.pitch >> 2, live.blowing);
+        int32_t left = (int32_t)(at - now);
+        if (left <= 0) break;
+        sys_sleep(left < 4 ? (uint32_t)left : 4u);
+    } while (1);
 }
 
 SCREEN static void play(struct result *r)
@@ -538,7 +613,7 @@ SCREEN static void play(struct result *r)
     live.armed = !(game_held() & BLOW);
     live.buttons = (uint8_t)game_mouse_buttons();
     live.knob_ref = -1;
-    if (knob_on && game_knob() >= 0) live.pitch = knob_pitch(game_knob());
+    if (control == KNOB_ON && game_knob() >= 0) live.pitch = knob_pitch(game_knob());
     game_watch(slide_input);
     for (;;) {
         unsigned pressed = game_pressed(), held = game_held();
@@ -555,8 +630,7 @@ SCREEN static void play(struct result *r)
         int step = held & GAME_UP ? 64 : held & GAME_DOWN ? -64 : 0;
         if (step && (int32_t)(now - live.repeat_at) >= 0) live.repeat_at += KEY_REPEAT;
         else step = 0;
-        if (step) step_pitch(step);
-        sound_set(live.pitch >> 2, live.blowing);
+        if (step && control != AUTO) step_pitch(step);
         while (win_n && (judged_slots >> win_first & 1u) && (int32_t)(win[win_first].start + win[win_first].len) < t - chart.behind) {
             win_first = ring(win_first + 1);
             win_n--;
@@ -580,11 +654,12 @@ SCREEN static void play(struct result *r)
             nn_snprintf(line, sizeof line, "SPEED %d", speed);
             game_text(-1, 0, line);
         } else if ((int32_t)(knob_until - now) > 0) {
-            game_text(-1, 0, knob_on ? "KNOB ON" : "KNOB OFF");
-        } else if (t < -500) game_text(-1, 0, "READY");
+            game_text(-1, 0, control_names[control]);
+        } else if (control == AUTO) game_text(-1, 0, "AUTO");
+        else if (t < -500) game_text(-1, 0, "READY");
         else if (live.label && (int32_t)(live.label_until - now) > 0) game_text(-1, 0, live.label);
         if (t > (int32_t)chart.length + 1000 && loaded == chart.count && r->judged == loaded) break;
-        game_show_until(frame_at += FRAME_MS);
+        play_until(frame_at += FRAME_MS);
         if ((int32_t)(sys_uptime() - frame_at) > 200) frame_at = sys_uptime();    /* fell behind: no rush */
     }
     game_watch(0);
@@ -612,9 +687,10 @@ SCREEN static int title_screen(void)
         uint32_t s = chart.length / 1000u;
         nn_snprintf(line, sizeof line, "%u NOTES  %u:%02u", chart.count, s / 60u, s % 60u);
         game_text(-1, 14, line);
-        game_text(-1, 24, "MOUSE, UP/DOWN: PITCH");
-        game_text(-1, 31, "CLICK, SPACE: BLOW");
-        nn_snprintf(line, sizeof line, "VOL %d  SPEED %d  KNOB %s", volume, speed, knob_on ? "ON" : "OFF");
+        game_text(-1, 24, "MOUSE: PITCH  CLICK, SPACE: BLOW");
+        nn_snprintf(line, sizeof line, "UP/DOWN: OCTAVE +%d", octave);
+        game_text(-1, 31, line);
+        nn_snprintf(line, sizeof line, "VOL %d  SPEED %d  %s", volume, speed, control_names[control]);
         game_text(-1, 40, line);
         game_text(-1, 47, "SPACE OR CLICK: START");
         game_text(-1, 54, from_menu ? "ESC: BACK  -/=: VOLUME" : "ESC: QUIT  -/=: VOLUME");
@@ -622,7 +698,7 @@ SCREEN static int title_screen(void)
         unsigned pr = game_pressed();
         if (pr & GAME_QUIT) { sound_set(0, 0); return 0; }
         if (pr & GAME_A) { sound_set(0, 0); return 1; }
-        if (volume_keys(pr)) { sound_set(0, 1); beep_until = sys_uptime() + 150u; }     /* middle C */
+        if (volume_keys(pr) | octave_keys(pr)) { sound_set(0, 1); beep_until = sys_uptime() + 150u; }   /* middle C */
         speed_keys(pr);                                    /* shown on the next frame */
         knob_keys(pr);
         if (beep_until && (int32_t)(sys_uptime() - beep_until) >= 0) { sound_set(0, 0); beep_until = 0; }
@@ -635,7 +711,7 @@ SCREEN static int results(const struct result *r, int from_list)
     char line[32];
     game_clear();
     game_text(-1, 1, chart.title);
-    game_big(-1, 9, r->stopped ? "STOPPED" : grade(r));
+    game_big(-1, 9, r->stopped ? "STOPPED" : r->assisted ? "AUTO" : grade(r));
     nn_snprintf(line, sizeof line, "SCORE %u", r->score);
     game_text(-1, 20, line);
     nn_snprintf(line, sizeof line, "HIT %u OF %u", r->hits, chart.count);
@@ -1010,7 +1086,7 @@ SCREEN static int choose(unsigned *selected_entry, int find_error)
             note_until = now + 1000u;
         }
         if (knob_keys(pressed)) {
-            strcpy(note, knob_on ? "KNOB ON" : "KNOB OFF");
+            strcpy(note, control_names[control]);
             note_until = now + 1000u;
         }
         if (pressed & (GAME_LEFT | GAME_RIGHT)) {
@@ -1235,7 +1311,7 @@ SCREEN static int sources(void)
         uint32_t now = sys_uptime();
         if (volume_keys(pressed)) { nn_snprintf(note, sizeof note, "VOL %d", volume); note_until = now + 1000u; }
         if (speed_keys(pressed)) { nn_snprintf(note, sizeof note, "SPEED %d", speed); note_until = now + 1000u; }
-        if (knob_keys(pressed)) say(knob_on ? "KNOB ON" : "KNOB OFF", 1000u);
+        if (knob_keys(pressed)) say(control_names[control], 1000u);
         if (confirm) {
             if (pressed & GAME_A) {
                 conf_remove(sel);
@@ -1322,7 +1398,7 @@ static int number(const char *s, int lo, int hi, int *out)
 SCREEN static void report(const struct result *r)
 {
     printf("slide: %s: score %u, %s, %u of %u notes, best combo %u, volume %d, speed %d\n", chart.title, r->score,
-           r->stopped ? "stopped" : grade(r), r->hits, chart.count, r->best_combo, volume, speed);
+           r->stopped ? "stopped" : r->assisted ? "auto" : grade(r), r->hits, chart.count, r->best_combo, volume, speed);
 }
 
 SCREEN static int play_chart(struct result *r, int from_list)
@@ -1346,13 +1422,14 @@ int cmd_slide(int argc, char **argv)
         if (opt[0] != '-' || !opt[1] || opt[2]) { bad = 1; break; }
         switch (opt[1]) {
         case 'q': sound = 0; continue;
-        case 'k': knob_on = 1; continue;
+        case 'k': control = KNOB_ON; continue;
+        case 'a': control = AUTO; continue;
         case 'r': knob_reverse = 1; continue;
         }
         if (++i == argc) { bad = 1; break; }
         switch (opt[1]) {
         case 's': bad = number(argv[i], 1, 64, &sens); break;
-        case 'o': bad = number(argv[i], 0, 2, &octave); break;
+        case 'o': bad = number(argv[i], 0, 3, &octave); break;
         case 'v': bad = number(argv[i], 0, 10, &volume); break;
         case 'x': bad = number(argv[i], 1, 10, &speed); break;
         case 'w':
@@ -1363,7 +1440,7 @@ int cmd_slide(int argc, char **argv)
         }
     }
     if (bad) {
-        printf("usage: slide [-q] [-k] [-r] [-v VOLUME 0-10] [-x SPEED 1-10]\n"
+        printf("usage: slide [-q] [-a] [-k] [-r] [-v VOLUME 0-10] [-x SPEED 1-10]\n"
                "             [-w direct|square|pulse|saw|triangle|sine|soft] [-s SENS 1-64] [-o OCTAVES 0-2]\n"
                "             [FILE.nns | DIR]\n");
         return 2;

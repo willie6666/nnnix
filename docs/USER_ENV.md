@@ -659,7 +659,7 @@ change a setting. The pointer hides when a key is pressed.
 
 | Tile | Actions |
 | --- | --- |
-| Games | Launch Slide (its own menu of folders and songs), Snake, Tetris, Flappy or Vox (the list scrolls to its fifth row; Vox opens a server connection screen). Slide starts at volume 7 (keypad 3/9 change it) with VR1 setting the pitch (keypad 6 toggles it). Use 1 to leave a game or go back through Slide's screens. SW_INT stops the running game. |
+| Games | Launch Slide (its own menu of folders and songs), Snake, Tetris, Flappy or Vox (the list scrolls to its fifth row; Vox opens a server connection screen). Slide starts at volume 7 (keypad 3/9 change it) with VR1 setting the pitch (keypad 6: auto play, then VR1 off, then on again). Use 1 to leave a game or go back through Slide's screens. SW_INT stops the running game. |
 | Apps | Video Player opens a mouse- and keypad-friendly library of `.nnv` files and folders (each lists only its own videos). The default source is `/usb/video` if present, otherwise `/usb`; add sources or remove links without deleting the media. **File Manager** starts at `/`; open `usb`, then `video` or `slide`. It opens `.nnv` in Video Player and `.nns` in Slide, returning to the same folder afterward. It also opens `.txt` in the graphical text editor. Press 7 or click **NEW** to create a file or folder in the current directory; existing names are not overwritten. Highlight a file and press 6 or click **DEL**, then confirm permanent deletion. Folders cannot be deleted here. On USB, use FAT 8.3 names. Stopwatch uses 5 to start/pause and 9 to reset. Key tester highlights the last key pressed, including 1, so use SW_INT to go back. |
 | Console | Open `nsh`. At the local prompt, 5 opens text entry and 9 submits the line. Enter on a USB keyboard opens Console. Type `exit` or press SW_INT at an empty prompt to return. |
 | Network | Select IP and use 4/6 for addresses, MAC and lease details. DHCP requests a lease. Set static IP edits the IP, mask, gateway and DNS. Services toggles Telnet and HTTP. Only enable them on a trusted LAN. |
@@ -1188,14 +1188,16 @@ straight away. A song scrolls its melody
 from right to left. Hold the pitch cursor
 on each note while it crosses the dotted line at the left, and blow for as
 long as the note lasts; some notes glide from one pitch to another. The
-buzzer plays what you blow through `/dev/tone` (below), an octave above the
-chart by default.
+buzzer plays what you blow through `/dev/tone` (below), three octaves above the
+chart by default; Up/Down (keypad 2 / 8) on a song's title screen change that.
+Lower is less shrill but sounds out of tune: below about 1400 Hz this buzzer
+hardly sounds a note's own frequency, only its harmonics.
 
 | | mouse | keyboard | keypad |
 | --- | --- | --- | --- |
 | pitch | move up and down | Up/Down or W/S: a semitone a press, repeating while held | 2 / 8 |
 | blow | a button held | Space, Enter, Left/Right, A/D held | 4 or 5 held |
-| knob VR1 sets the pitch: on / off | | F2 | 6 |
+| next of knob off, knob on (VR1 sets the pitch), auto play | | F2 | 6 |
 | volume | the wheel | - and = (and the keypad's - +) | 9 / 3 |
 | stop the song, then quit | | Esc, q | 1 |
 
@@ -1203,13 +1205,16 @@ The dotted rows mark C3, C4 and C5, two pixels a semitone. A note scores
 by the share of it blown within 3/4 of a semitone (PERFECT 90%, NICE 75%,
 OK 60%, else MISS); notes of 60% or more build a combo worth up to twice
 the points. The grade is from the average share: S 90, A 80, B 70, C 60,
-D 50. Options: `-q` silent, `-v 0-10` volume (0, silent: turn it up with the volume keys; the title screen beeps each
+D 50. In auto play the song plays itself, and its result says AUTO in place of
+a grade; keypad 6 or F2 changes to it and back at any time, also during a
+song (in the song list only F2: 6 is Find there). Options: `-a` auto play from the start, `-q` silent, `-v 0-10` volume (0, silent: turn it up with the volume keys; the title screen beeps each
 change and the end reports the last one), `-x 1-10` scroll speed (4), `-k` the knob on from the start, `-r` the knob
 turned the other way, `-w WAVE` the sound (`direct`; the
 waves of `/dev/tone` below), `-s 1-64` mouse sensitivity (1/64 semitone per
-count, 4), `-o 0-2` octaves above the chart (1). The volume steps are /dev/tone
+count, 4), `-o 0-3` octaves above the chart (3). The volume steps are /dev/tone
 volumes 0 12 20 28 36 45 54 64 75 87 100, meant to sound about equally apart
-with the direct wave; `sh /home/vol.sh` on the board plays steps 1-10.
+with the direct wave, where each note's is adjusted (`bin/buzzer.h`) so that they
+sound about equally loud: the buzzer resonates at 2.8-3.1 kHz; `sh /home/vol.sh` on the board plays steps 1-10.
 
 Charts come from trombone-game `.tmb` files on the computer: JSON ones (custom
 charts and the Tootmaker's) and the game's own `trackdata.tmb` (.NET
@@ -1356,6 +1361,13 @@ come as one quoted argument, because the shell takes at most 11:
 tone 523 300 659 300 784 300 1047 600
 tone -w soft -v 40 "659 230 0 20 659 230 0 20 698 250 784 500"
 ```
+
+`tune [-v 0-100] [-n]` (`sdk/examples/tune.c`) checks the tuning. It counts
+down 3 seconds to start a recorder (a phone next to the buzzer), then plays
+notes from slide's pitch table for about 30 seconds. On the computer,
+`python3 tools/tunecheck.py RECORDING` prints how many cents each note is off,
+how much it wanders and how strong its harmonics are. The notes come from the
+chip's internal oscillator, which may be off by about 1% (17 cents), all notes alike.
 
 ## Firmware updates
 

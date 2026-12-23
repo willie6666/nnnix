@@ -6,6 +6,7 @@ draws what it should (run by `make host-test`)."""
 import importlib.util
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -25,10 +26,13 @@ def check(ok, what):
         print(f'test_games: FAILED: {what}', file=sys.stderr)
 
 
-def run(game, *steps, args=(), audio=None):
+def run(game, *steps, args=(), audio=None, octave=1):
     """The game's output and its screenshots ({ms: rows of '0'/'1'}); with
     audio a dict, also the sound it wrote: /dev/audio's ('samples' bytes,
-    'writes' [(ms, n)]) and /dev/tone's ('tones': lines "MS CENTIHERTZ", "MS close")."""
+    'writes' [(ms, n)]) and /dev/tone's ('tones': lines "MS CENTIHERTZ", "MS close").
+    slide plays octave octaves above the chart; None leaves its default."""
+    if game == 'slide' and octave is not None and '-o' not in args:
+        args = ['-o', str(octave), *args]
     with tempfile.TemporaryDirectory() as d:
         extra = ['--', *args] if args else []
         r = subprocess.run([BUILD / f'sim_{game}', '-o', d, *steps, *extra], capture_output=True, text=True, timeout=60)
@@ -123,6 +127,11 @@ def near(f, want):
     return f is not None and abs(f - want) <= 3      # 1/100 Hz: the table's rounding
 
 
+def same(got, want):
+    """The same notes, each within a quarter of a cent."""
+    return len(got) == len(want) and all(abs(g - w) <= w * 0.00015 for g, w in zip(got, want))
+
+
 def tone_at(tones, ms):
     """The frequency (1/100 Hz) sounding at ms: the last word written before it."""
     f = None
@@ -200,6 +209,26 @@ check(near(tone_at(tones, 550), 52325) and tone_at(tones, 700) == 0, f'slide bee
 check(dark(shots[700], 0, 38, 128, 46) > 20 and dark(shots[2700], 40, 0, 90, 6) > 10,
       'slide shows the volume on the title and while playing')
 check(', volume 8' in out, f'slide reports the volume it ended with (10 stays 10): {out!r}')
+# Three octaves above the chart unless told otherwise; Down and Up on the
+# title screen change it, with a beep, from 0 to 3.
+sound = {}
+rc, out, _ = run('slide', '300:up', '600:down', '1000:pad8', '1600:pad2', '2200:space', '10700:q',
+                 args=['-a', '-v', '7', str(chart)], octave=None, audio=sound)
+tones = tones_of(sound)
+check(rc == 0 and tone_at(tones, 500) in (None, 0) and
+      same([f for _, f in tones if f], [104650, 52325, 104650, 104650, 209300, 88000]),
+      f'slide: the title screen sets the octave: {tones}')
+sound = {}
+run('slide', '1000:space', '9500:q', args=['-a', '-v', '7', str(chart)], octave=None, audio=sound)
+check(same([f for _, f in tones_of(sound) if f], [209300, 418600, 176000]),
+      f'slide plays three octaves up by default: {tones_of(sound)}')
+# The direct wave's volume evens out the buzzer: less for F7 (2.8 kHz, where it
+# resonates) than for D8, both at volume 7; other waves are left alone.
+for wave, evened in (('direct', True), ('square', False)):
+    sound = {}
+    run('slide', '1000:space', '9500:q', args=['-a', '-v', '7', '-w', wave, str(chart)], octave=None, audio=sound)
+    levels = [v for _, v in tones_of(sound, 'volume')]
+    check((len(set(levels[1:])) == 3) if evened else levels == [64], f'slide -w {wave}: volume by note: {levels}')
 # With -o 0, blowing while the mouse goes down a semitone a frame: C4, then F#3 (185 Hz).
 sound = {}
 run('slide', '1000:space', '3300:+mouse', *(f'{3400 + 25 * i}:dy=16' for i in range(6)), '3700:-mouse',
@@ -207,6 +236,23 @@ run('slide', '1000:space', '3300:+mouse', *(f'{3400 + 25 * i}:dy=16' for i in ra
 tones = tones_of(sound)
 check(near(tone_at(tones, 3350), 26163) and near(tone_at(tones, 3650), 18500) and tones[0][0] >= 3300,
       f'slide follows the mouse down, no sound from the start key: {tones}')
+
+# Auto play from the start: every note at its pitch and time, the keys and
+# the mouse ignored. Then switched on with keypad 6 during a song (from knob
+# off: on, then auto), and off again, which is silent until blown.
+sound = {}
+rc, out, _ = run('slide', '1000:space', '3000:dy=90', '3700:+mouse', '3900:-mouse', '9500:q',
+                 args=['-a', '-v', '7', str(chart)], audio=sound)
+tones = tones_of(sound)
+check(rc == 0 and ', auto, 3 of 3 notes,' in out, f'slide plays itself: {out!r}')
+starts = [at for (at, f), (_, before) in zip(tones[1:], tones) if f and not before]
+check([near(tone_at(tones, at), f) for at, f in ((3800, 52325), (4300, 52325), (5100, 104650), (6700, 44000))] == [True] * 4
+      and tone_at(tones, 4750) == 0 and len(tones) < 12, f'slide: auto play at the right pitches: {tones}')
+check(len(starts) >= 2 and abs(starts[1] - starts[0] - 1500) <= 6, f'slide: auto play in time: {starts}')
+rc, out, _ = run('slide', '1000:space', '2000:pad6', '2300:pad6', '4000:pad6', '9500:q', args=['-v', '7', str(chart)], audio=sound)
+tones = tones_of(sound)
+check(rc == 0 and ', auto, 0 of 3 notes,' in out and near(tone_at(tones, 3900), 52325)
+      and all(not f for at, f in tones if at > 4100), f'slide: auto play on and off in a song: {out!r} {tones}')
 
 # The keyboard alone: Space blows, Up steps a semitone a press. The second
 # note of this chart is two semitones above middle C.
@@ -792,7 +838,7 @@ rc, out, _ = knob_run('2000:pad6')
 check(', 2 of 3 notes,' in out, f'slide: keypad 6 turns the knob on: {out!r}')
 rc, out, _ = knob_run('2000:f2')
 check(', 2 of 3 notes,' in out, f'slide: F2 turns the knob on: {out!r}')
-rc, out, _ = knob_run('2000:pad6', args=['-k'])
+rc, out, _ = knob_run('2000:pad6', '2100:pad6', args=['-k'])
 check(', 1 of 3 notes,' in out, f'slide: keypad 6 turns the knob off again: {out!r}')
 rc, out, _ = run('slide', '1000:space', '1100:knob=2047', '3300:+space', '4700:-space', '4800:knob=327',
                  '4900:+space', '5700:-space', '9500:esc', args=['-q', '-k', '-r', str(chart)])
@@ -809,11 +855,12 @@ check(rc == 0 and 'score 230, C, 2 of 3 notes' in out and near(tone_at(tones_of(
 
 # A late first sample establishes a baseline, rather than stealing pitch.
 # A deliberate turn then owns the cursor, a keyboard step wins it back, and
-# explicitly toggling VR1 off and back on can restore its current position.
+# explicitly toggling VR1 off (past auto play, which moves the pitch) and back
+# on can restore its current position. What is blown goes on sounding.
 sound = {}
 rc, out, _ = run('slide', '1000:space', '1700:+space', '1750:dy=-16', '1900:knob=2048',
                  '2010:knob=2088', '2160:knob=3768', '2280:up', '2390:knob=3783',
-                 '2550:f2', '2700:knob=2048', '2900:pad6', '3200:-space', '6000:esc', '7500:esc',
+                 '2550:f2', '2560:f2', '2700:knob=2048', '2900:pad6', '3200:-space', '6000:esc', '7500:esc',
                  args=['-k', str(chart)], audio=sound)
 tones = tones_of(sound)
 manual = tone_at(tones, 1850)
@@ -824,7 +871,7 @@ check(rc == 0 and near(manual, 55437) and tone_at(tones, 2110) == manual,
 check(turned is not None and turned > 95000 and keyboard is not None and keyboard > turned and
       tone_at(tones, 2480) == keyboard,
       f'slide -k: deliberate knob movement, then keyboard input, retakes pitch: {tones}')
-check(tone_at(tones, 2800) == keyboard and near(tone_at(tones, 3000), 52325),
+check(tone_at(tones, 2620) and tone_at(tones, 2800) == tone_at(tones, 2620) and near(tone_at(tones, 3000), 52325),
       f'slide -k: disabled VR1 stays ignored; enabling it restores its pitch: {tones}')
 
 rc, out, _ = run('slide', '1000:space', '3300:+pad6', '4700:-pad6', '9500:esc', args=['-q', str(chart)])
@@ -845,7 +892,7 @@ rc, out, shots = run('slide', '300:shot', '440:wheel=-4', '600:shot', '700:pad3'
                      '800:enter', '1000:esc', '1850:esc', '2250:esc', args=[str(many)], audio=sound)
 check(dark(shots[600], 126, 7, 128, 49) > 0 and shots[300][7:49] != shots[600][7:49],
       'slide songs: wheel moves the visible list and thumb')
-check('slide: Song 0:' in out and [v for _, v in tones_of(sound, 'volume')] == [0, 12],
+check('slide: Song 0:' in out and ', volume 1,' in out and tones_of(sound, 'volume')[0] == (0, 0),
       f'slide songs: wheel does not move selection or adjust volume: {out!r}, {sound}')
 
 # Measure firmware-compiled frames on the deepest application-side paths.

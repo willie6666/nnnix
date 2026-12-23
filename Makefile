@@ -30,8 +30,8 @@ CFLAGS  = --target=arm-none-eabi -mcpu=cortex-m0 -mthumb $(OPT) -g \
           -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs
 LDFLAGS = -nostdlib -fuse-ld=lld -Wl,-T,arch/nuc140/link.ld,--gc-sections,-Map,$(@:.elf=.map)
 
-SRCS = $(wildcard arch/nuc140/*.c kernel/*.c drivers/*.c lib/*.c net/*.c fs/*.c user/*.c) third_party/littlefs/lfs.c
-OBJS = $(SRCS:%.c=build/%.o)
+SRCS = $(wildcard arch/nuc140/*.c kernel/*.c drivers/*.c lib/*.c net/*.c fs/*.c user/*.c) build/lfs/lfs.c
+OBJS = $(patsubst %.c,build/%.o,$(SRCS:build/%=%))
 
 .PHONY: all flash status test host-test size clean sdk boot programs fonts
 all: build/nnnix.bin programs
@@ -41,9 +41,13 @@ build/%.o: %.c $(BUILD_RULES) build/.arm-config
 	@mkdir -p $(dir $@)
 	$(CLANG) $(CFLAGS) -MMD -MP -c $< -o $@
 
-# Upstream code is kept unmodified, so its warnings are not errors here.
-build/third_party/littlefs/lfs.o: third_party/littlefs/lfs.c $(BUILD_RULES) build/.arm-config
+# Upstream code is kept unmodified, so its warnings are not errors here. The
+# build compiles a copy with our fixed configuration as constants.
+LFS_C = build/lfs/lfs.c
+$(LFS_C): third_party/littlefs/lfs.c fs/lfs_const.sed
 	@mkdir -p $(dir $@)
+	sed -E -f fs/lfs_const.sed $< > $@.tmp && mv $@.tmp $@
+build/lfs/lfs.o: $(LFS_C) $(BUILD_RULES) build/.arm-config
 	$(CLANG) $(CFLAGS) -Wno-error -w -MMD -MP -c $< -o $@
 
 # Both profiles use LTO where possible, while entry/flash/runtime
@@ -74,8 +78,12 @@ $(addprefix build/,kernel/tty.o kernel/ledit.o lib/fmt.o): CFLAGS += -fno-jump-t
 $(addprefix build/,fs/usbfs.o lib/fmt.o): CFLAGS += -fno-inline-functions
 $(addprefix build/compact/,kernel/tty.o kernel/ledit.o lib/fmt.o): CFLAGS += -fno-jump-tables
 $(addprefix build/compact/,fs/usbfs.o lib/fmt.o): CFLAGS += -fno-inline-functions
-build/compact/third_party/littlefs/lfs.o: CFLAGS += -w
-$(COMPACT_LTO): build/compact/%.o: %.c build/.arm-config build/compact/.diag $(BUILD_RULES)
+build/compact/lfs/lfs.o: CFLAGS += -w
+COMPACT_DEPS = build/.arm-config build/compact/.diag $(BUILD_RULES)
+$(filter-out build/compact/lfs/lfs.o,$(COMPACT_LTO)): build/compact/%.o: %.c $(COMPACT_DEPS)
+	@mkdir -p $(@D)
+	$(CLANG) $(CFLAGS) $(COMPACT_DEFS) -flto -MMD -MP -c $< -o $@
+build/compact/lfs/lfs.o: $(LFS_C) $(COMPACT_DEPS)
 	@mkdir -p $(@D)
 	$(CLANG) $(CFLAGS) $(COMPACT_DEFS) -flto -MMD -MP -c $< -o $@
 
@@ -83,7 +91,7 @@ build/compact/nnnix.elf build/nnnix.elf: LDFLAGS += -Wl,--icf=safe
 # Standard keeps larger applications in APROM XIP. Promote suitable
 # constants into Thumb literal pools to free pages without removing services.
 ifeq ($(COMPACT_DIAG),0)
-build/compact/nnnix.elf: LDFLAGS += -Wl,-mllvm,-arm-promote-constant,-mllvm,-arm-promote-constant-max-size=128
+build/compact/nnnix.elf: LDFLAGS += -Wl,-mllvm,-arm-promote-constant,-mllvm,-arm-promote-constant-max-size=512,-mllvm,-arm-promote-constant-max-total=4096
 endif
 build/compact/nnnix.elf: $(COMPACT_OBJS)
 build/nnnix.elf: $(OBJS)
@@ -642,19 +650,19 @@ build/host/test_xip: tests/host/test_xip.c kernel/xip.c
 build/host/test_ed: tests/host/test_ed.c bin/edcore.c lib/fmt.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
-build/host/test_ed_save: tests/host/test_ed_save.c bin/ed.c bin/edcore.c lib/fmt.c lib/string.c lib/stdio.c fs/vfs.c fs/rootfs.c fs/lfs_port.c third_party/littlefs/lfs.c lib/savefile.h
+build/host/test_ed_save: tests/host/test_ed_save.c bin/ed.c bin/edcore.c lib/fmt.c lib/string.c lib/stdio.c fs/vfs.c fs/rootfs.c fs/lfs_port.c $(LFS_C) lib/savefile.h
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -Wno-unused-function -g -DNNNIX_HOST $(LFS_HOST) -fno-builtin -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-parameter -g -DNNNIX_HOST $(LFS_HOST) -fno-builtin -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_boot: tests/host/test_boot.c boot/update.c boot/wait.h
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 LFS_HOST = -DLFS_CONFIG=lfs_port.h -DLFS_NAME_MAX=31 -Ifs -Ithird_party/littlefs
-build/host/test_rootfs: tests/host/test_rootfs.c fs/rootfs.c fs/lfs_port.c third_party/littlefs/lfs.c
+build/host/test_rootfs: tests/host/test_rootfs.c fs/rootfs.c fs/lfs_port.c $(LFS_C)
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -g -DNNNIX_HOST $(LFS_HOST) -fsanitize=undefined -fno-sanitize-recover=undefined -c tests/host/test_rootfs.c -o $@.t.o
 	$(HOSTCC) -std=c11 -w -g -DNNNIX_HOST $(LFS_HOST) -fsanitize=undefined -fno-sanitize-recover=undefined -Dlfs_fs_size=test_counted_fs_size -c fs/rootfs.c -o $@.r.o
 	$(HOSTCC) -std=c11 -w -g -DNNNIX_HOST $(LFS_HOST) -fsanitize=undefined -fno-sanitize-recover=undefined -c fs/lfs_port.c -o $@.p.o
-	$(HOSTCC) -std=c11 -w -g -DNNNIX_HOST $(LFS_HOST) -fsanitize=undefined -fno-sanitize-recover=undefined -c third_party/littlefs/lfs.c -o $@.l.o
+	$(HOSTCC) -std=c11 -w -g -DNNNIX_HOST $(LFS_HOST) -fsanitize=undefined -fno-sanitize-recover=undefined -c $(LFS_C) -o $@.l.o
 	$(HOSTCC) -fsanitize=undefined $@.t.o $@.r.o $@.p.o $@.l.o -o $@
 build/host/test_usbfs: tests/host/test_usbfs.c fs/usbfs.c
 	@mkdir -p $(dir $@)

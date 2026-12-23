@@ -9,6 +9,7 @@ unsigned shell_stack_size(void) { return NSH_NXE_STACK; }
 #include "cmds.h"
 #include "../kernel/exec.h"
 #include "../kernel/klog.h"
+#include "../lib/savefile.h"
 #include "../lib/stdio.h"
 #include "../lib/string.h"
 #include "../lib/sys.h"
@@ -26,14 +27,41 @@ void shell_boot(void *arg)
     boot_done = 1;
 }
 
+/* Only asks: the kernel log (console) reports the address. Without /etc/rc the board
+ * still has its built-in one, so HTTP recovery on a LAN needs this. */
+static int rescue_dhcp(int argc, char **argv)
+{
+    (void)argc; (void)argv;
+    struct nn_netcfg c;
+    int e = sys_netcfg(&c, NN_NET_DHCP);
+    if (e < 0) printf("dhcp: %s\n", errstr(e));
+    return e < 0;
+}
+
+/* cp SOURCE FILE. Staged beside FILE and renamed over it, so a failed copy, a
+ * directory on either side or SOURCE itself leaves what was there. */
+static int rescue_cp(int argc, char **argv)
+{
+    if (argc != 3) { printf("usage: cp SOURCE FILE\n"); return 1; }
+    char temp[NN_PATH_MAX];
+    int in = sys_open(argv[1], O_RDONLY), e = in;
+    if (in >= 0) {
+        e = nn_save_open(argv[2], temp);
+        if (e >= 0) e = nn_save_finish(e, argv[2], temp, nn_copy_fd(in, e));
+        sys_close(in);
+    }
+    if (e < 0) printf("cp: %s\n", errstr(e));
+    return e < 0;
+}
+
+/* What restoring /bin/nsh takes, no more: each command here is firmware the
+ * NXE shell already has a copy of. */
 static const struct {
     const char *name;
     int (*fn)(int, char **);
 } commands[] = {
-    { "ls", cmd_ls }, { "cat", cmd_cat }, { "cp", cmd_cp }, { "mv", cmd_mv },
-    { "rm", cmd_rm }, { "mkdir", cmd_mkdir }, { "rmdir", cmd_rmdir },
-    { "touch", cmd_touch }, { "pwd", cmd_pwd }, { "cd", cmd_cd }, { "df", cmd_df },
-    { "ifconfig", cmd_ifconfig }, { "dhcp", cmd_dhcp }, { "service", cmd_service },
+    { "ls", cmd_ls }, { "cp", rescue_cp }, { "rm", cmd_rm }, { "mkdir", cmd_mkdir },
+    { "dhcp", rescue_dhcp }, { "service", cmd_service },
 };
 
 static void help(void)

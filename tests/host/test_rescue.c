@@ -5,10 +5,10 @@
 #include <stdarg.h>
 #include <string.h>
 
-static int runner_result, program_status, boot, runs, calls, line;
+static int runner_result, program_status, boot, runs, calls, line, copy_error, closed;
 static const char *const input[] = {
     "  cp\t/usb/NSH.NXE /bin/nsh\r\n", " dhcp\n",
-    "touch a b c d e f g h\r\n", "quit\n", "exit\r\n"
+    "rm a b c d e f g h\r\n", "quit\n", "exit\r\n"
 };
 
 int exec_shell(int for_boot, int *status)
@@ -21,6 +21,34 @@ int exec_shell(int for_boot, int *status)
 
 intptr_t host_syscall(int op, intptr_t a, intptr_t b, intptr_t c)
 {
+    if (op == SYS_NETCFG) {
+        CHECK_EQ_INT(b, NN_NET_DHCP);
+        ++calls;
+        return 0;
+    }
+    /* cp: SOURCE is 3; a staging file beside FILE is 4, and only a whole
+     * copy is renamed over FILE. */
+    if (op == SYS_OPEN && !strcmp((const char *)a, "/usb/NSH.NXE")) { CHECK_EQ_INT(b, O_RDONLY); return 3; }
+    if (op == SYS_OPEN) {
+        CHECK(!strncmp((const char *)a, "/bin/.nn", 8));
+        CHECK(b & O_EXCL);
+        return 4;
+    }
+    if (op == SYS_GETPID) return 7;
+    if (op == SYS_CLOSE) { closed |= 1 << a; return 0; }
+    if (op == SYS_RENAME) {
+        CHECK_EQ_INT(copy_error, 0);
+        CHECK_EQ_INT(closed, 1 << 4);
+        CHECK(!strcmp((const char *)b, "/bin/nsh"));
+        ++calls;
+        return 0;
+    }
+    if (op == SYS_UNLINK) {
+        CHECK(copy_error);
+        CHECK(!strncmp((const char *)a, "/bin/.nn", 8));
+        ++calls;
+        return 0;
+    }
     CHECK_EQ_INT(op, SYS_READ);
     CHECK_EQ_INT(a, 0);
     CHECK((uint32_t)c & NN_READ_PROMPT);
@@ -34,36 +62,18 @@ intptr_t host_syscall(int op, intptr_t a, intptr_t b, intptr_t c)
 void kprintf(const char *fmt, ...) { (void)fmt; }
 const char *errstr(int e) { (void)e; return "test failure"; }
 
-int cmd_cp(int argc, char **argv)
+int nn_copy_fd(int in, int out)
 {
-    CHECK_EQ_INT(argc, 3);
-    CHECK(!strcmp(argv[1], "/usb/NSH.NXE"));
-    CHECK(!strcmp(argv[2], "/bin/nsh"));
-    CHECK(!argv[3]);
-    ++calls;
-    return 0;
-}
-int cmd_dhcp(int argc, char **argv)
-{
-    CHECK_EQ_INT(argc, 1);
-    CHECK(!strcmp(argv[0], "dhcp"));
-    ++calls;
-    return 0;
+    CHECK_EQ_INT(in, 3);
+    CHECK_EQ_INT(out, 4);
+    return copy_error;
 }
 
 #define UNUSED_CMD(n) int cmd_##n(int argc, char **argv) \
     { (void)argc; (void)argv; CHECK(0); return 1; }
 UNUSED_CMD(ls)
-UNUSED_CMD(cat)
-UNUSED_CMD(mv)
 UNUSED_CMD(rm)
 UNUSED_CMD(mkdir)
-UNUSED_CMD(rmdir)
-UNUSED_CMD(touch)
-UNUSED_CMD(pwd)
-UNUSED_CMD(cd)
-UNUSED_CMD(df)
-UNUSED_CMD(ifconfig)
 UNUSED_CMD(service)
 
 int main(void)
@@ -87,10 +97,12 @@ int main(void)
     static const int errors[] = { SYS_ENOENT, SYS_ENOEXEC, SYS_ENOMEM };
     for (unsigned i = 0; i < sizeof errors / sizeof errors[0]; ++i) {
         runner_result = errors[i];
-        calls = line = 0;
+        calls = line = closed = 0;
+        copy_error = i == 1 ? SYS_EIO : 0;
         shell_session();
         CHECK_EQ_INT(boot, 0);
-        CHECK_EQ_INT(calls, 2);
+        CHECK_EQ_INT(calls, 2);          /* one rename or unlink, one dhcp */
+        CHECK_EQ_INT(closed, 1 << 3 | 1 << 4);
         CHECK_EQ_INT(line, 6);
     }
     CHECK_EQ_INT(runs, 6);

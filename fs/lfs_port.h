@@ -55,6 +55,34 @@ static inline uint32_t lfs_tobe32(uint32_t a) { return lfs_frombe32(a); }
 
 uint32_t lfs_crc(uint32_t crc, const void *buffer, size_t size);
 
+/* The one configuration, as constants for the build's copy of lfs.c
+ * (fs/lfs_const.sed). fs/rootfs.c owns the buffers. */
+#define LFS_CFG_read_size 16u
+#define LFS_CFG_prog_size 16u
+#define LFS_CFG_block_size 4096u                     /* SPIFLASH_SECTOR */
+#define LFS_CFG_cache_size 64u
+#define LFS_CFG_lookahead_size 16u
+#define LFS_CFG_block_cycles 500
+#define LFS_CFG_compact_thresh 0u                    /* 0: the littlefs defaults */
+#define LFS_CFG_metadata_max 0u
+#define LFS_CFG_inline_max 0u
+#define LFS_CFG_name_max 0u
+#define LFS_CFG_file_max 0u
+#define LFS_CFG_attr_max 0u
+#define LFS_FILE_ATTRS 0u                            /* no per-open attributes */
+extern uint8_t lfs_read_cache[LFS_CFG_cache_size], lfs_prog_cache[LFS_CFG_cache_size];
+extern uint8_t lfs_lookahead[LFS_CFG_lookahead_size];
+#define LFS_CFG_read_buffer lfs_read_cache
+#define LFS_CFG_prog_buffer lfs_prog_cache
+#define LFS_CFG_lookahead_buffer lfs_lookahead
+int lfs_port_read(uint32_t block, uint32_t off, void *buffer, uint32_t size);
+int lfs_port_prog(uint32_t block, uint32_t off, const void *buffer, uint32_t size);
+int lfs_port_erase(uint32_t block);
+#define LFS_CFG_read(c, ...) lfs_port_read(__VA_ARGS__)
+#define LFS_CFG_prog(c, ...) lfs_port_prog(__VA_ARGS__)
+#define LFS_CFG_erase(c, block) lfs_port_erase(block)
+#define LFS_CFG_sync(c) 0                            /* every program and erase is waited for */
+
 /* All buffers are supplied statically or per open file by nnnix. */
 static inline void *lfs_malloc(size_t size) { (void)size; return NULL; }
 static inline void lfs_free(void *p) { (void)p; }

@@ -183,7 +183,8 @@ static void bind_lease(const struct reply *r)
     close_socket();
     memcpy(d.server, r->server, 4);
     d.state = NN_DHCP_BOUND;
-    kprintf("dhcp: lease %u s\n", d.lease);
+    const uint8_t *ip = r->yiaddr;
+    kprintf("dhcp: lease %u s, %u.%u.%u.%u\n", d.lease, ip[0], ip[1], ip[2], ip[3]);
 }
 
 __attribute__((noinline)) static void handle(const struct reply *r)

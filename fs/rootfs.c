@@ -10,23 +10,13 @@
 #include "../kernel/kmem.h"
 #include "../lib/string.h"
 
-#define CACHE 64u
-
-int lfs_port_read(const struct lfs_config *c, lfs_block_t block, lfs_off_t off, void *buffer, lfs_size_t size);
-int lfs_port_prog(const struct lfs_config *c, lfs_block_t block, lfs_off_t off, const void *buffer, lfs_size_t size);
-int lfs_port_erase(const struct lfs_config *c, lfs_block_t block);
-int lfs_port_sync(const struct lfs_config *c);
+#define CACHE LFS_CFG_cache_size
 
 static lfs_t lfs;
-static uint8_t read_cache[CACHE], prog_cache[CACHE], lookahead[16];
+uint8_t lfs_read_cache[CACHE], lfs_prog_cache[CACHE], lfs_lookahead[LFS_CFG_lookahead_size];
 static int mounted;
 static int legacy;                   /* made before the update area existed: covers the whole flash */
-static struct lfs_config cfg = {
-    .read = lfs_port_read, .prog = lfs_port_prog, .erase = lfs_port_erase, .sync = lfs_port_sync,
-    .read_size = 16, .prog_size = 16, .block_size = SPIFLASH_SECTOR,
-    .cache_size = CACHE, .lookahead_size = sizeof lookahead, .block_cycles = 500,
-    .read_buffer = read_cache, .prog_buffer = prog_cache, .lookahead_buffer = lookahead,
-};
+static struct lfs_config cfg;        /* only block_count; the rest are constants (lfs_port.h) */
 
 /* An open file or directory; the per-file cache follows the littlefs state.
  * A directory's block ends after `d` (rfs_open): only dir and d are used. */
@@ -372,7 +362,7 @@ static int rfs_statfs(struct mount *m, struct nn_statfs *s)
     if (!mounted) return SYS_ENODEV;
     lfs_ssize_t used = lfs_fs_size(&lfs);
     if (used < 0) return (int)used;
-    s->block_size = cfg.block_size;
+    s->block_size = SPIFLASH_SECTOR;
     s->blocks = lfs.block_count;                     /* cfg.block_count is 0 for a legacy layout */
     s->free_blocks = lfs.block_count - (uint32_t)used;
     return 0;

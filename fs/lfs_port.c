@@ -20,24 +20,19 @@ uint32_t lfs_crc(uint32_t crc, const void *buffer, size_t size)
     return crc;
 }
 
-int lfs_port_read(const struct lfs_config *c, lfs_block_t block, lfs_off_t off, void *buffer, lfs_size_t size)
+_Static_assert(LFS_CFG_block_size == SPIFLASH_SECTOR, "a littlefs block is a flash sector");
+
+int lfs_port_read(uint32_t block, uint32_t off, void *buffer, uint32_t size)
 {
-    if (spiflash_read(block * c->block_size + off, buffer, size)) return LFS_ERR_IO;
-    return LFS_ERR_OK;
+    return spiflash_read(block * SPIFLASH_SECTOR + off, buffer, size) ? LFS_ERR_IO : LFS_ERR_OK;
 }
 
-int lfs_port_prog(const struct lfs_config *c, lfs_block_t block, lfs_off_t off, const void *buffer, lfs_size_t size)
+int lfs_port_prog(uint32_t block, uint32_t off, const void *buffer, uint32_t size)
 {
-    return spiflash_program(block * c->block_size + off, buffer, size) ? LFS_ERR_IO : LFS_ERR_OK;
+    return spiflash_program(block * SPIFLASH_SECTOR + off, buffer, size) ? LFS_ERR_IO : LFS_ERR_OK;
 }
 
-int lfs_port_erase(const struct lfs_config *c, lfs_block_t block)
+int lfs_port_erase(uint32_t block)
 {
-    return spiflash_erase_sector(block * c->block_size) ? LFS_ERR_IO : LFS_ERR_OK;
-}
-
-int lfs_port_sync(const struct lfs_config *c)
-{
-    (void)c;
-    return LFS_ERR_OK;
+    return spiflash_erase_sector(block * SPIFLASH_SECTOR) ? LFS_ERR_IO : LFS_ERR_OK;
 }

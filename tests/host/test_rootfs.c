@@ -160,19 +160,10 @@ static int big_blank_boot(void)
     return check_failures;
 }
 
-int lfs_port_read(const struct lfs_config *c, lfs_block_t block, lfs_off_t off, void *buffer, lfs_size_t size);
-int lfs_port_prog(const struct lfs_config *c, lfs_block_t block, lfs_off_t off, const void *buffer, lfs_size_t size);
-int lfs_port_erase(const struct lfs_config *c, lfs_block_t block);
-int lfs_port_sync(const struct lfs_config *c);
-
 /* A file system as older firmware made it: the whole flash. */
 static int make_legacy(void)
 {
-    static uint8_t rc[64], pc[64], la[16];
-    struct lfs_config c = { .read = lfs_port_read, .prog = lfs_port_prog, .erase = lfs_port_erase,
-        .sync = lfs_port_sync, .read_size = 16, .prog_size = 16, .block_size = SPIFLASH_SECTOR,
-        .block_count = flash_size / SPIFLASH_SECTOR, .cache_size = 64, .lookahead_size = 16, .block_cycles = 500,
-        .read_buffer = rc, .prog_buffer = pc, .lookahead_buffer = la };
+    struct lfs_config c = { .block_count = flash_size / SPIFLASH_SECTOR };   /* the rest: fs/lfs_port.h */
     lfs_t l;
     CHECK_EQ_INT(lfs_format(&l, &c), 0);
     CHECK_EQ_INT(lfs_mount(&l, &c), 0);

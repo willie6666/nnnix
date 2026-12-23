@@ -127,12 +127,15 @@ writes until the matching firmware has booted.
 ### Recovering the shell
 
 If Standard cannot start `/bin/nsh`, the basic `rescue$` prompt is not
-the full shell: no variables, quoting, redirection or scripts. With a
+the full shell: no variables, quoting, redirection or scripts, and only
+`ls`, `cp`, `rm`, `mkdir`, `dhcp`, `service`, `help` and `exit`. With a
 prepared USB drive, copy `nsh.nxe` to the drive as `NSH.NXE`, then type
 `mkdir /bin` and `cp /usb/NSH.NXE /bin/nsh` in rescue. Exit and reopen
 Console (or reconnect) to use the full shell; reboot to run the boot
 script. From rescue, `service httpd start` is available if `/bin/httpd2`
-is intact. If HTTP is reachable and `/bin` exists, another option is
+is intact. The boot script has not run, so the board has its built-in
+address; `dhcp` asks for one on the LAN and the console log shows it.
+If HTTP is reachable and `/bin` exists, another option is
 `python3 tools/nncp.py --host BOARD_IP put build/bin/nsh.nxe /bin/nsh`.
 If neither recovery route is available, flash Diagnostic and repeat the
 normal install. Do not format littlefs just to restore the shell.

@@ -172,7 +172,8 @@ def connection_failures(folder):
         if sys.platform == 'darwin':   # a bound, non-listening port stalls on macOS
             closed.close()
         fail('Check server IP/port', '', 400, port)
-    fail('No Ethernet link', '', 400, NNNIX_SIM_LINK_DOWN='1')
+        # The same port: the usual one may have a real server on this computer.
+        fail('No Ethernet link', '', 400, port, NNNIX_SIM_LINK_DOWN='1')
     fail('TCP timed out', '', 5400, NNNIX_SIM_TCP_STALL='1')
     fail('Cancelled', '150:+pad1', 400, NNNIX_SIM_TCP_STALL='1')
 

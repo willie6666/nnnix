@@ -103,8 +103,8 @@ def server_form(folder):
     def keyboard(port):
         # No config. Attempt an invalid IPv4, then fix the last octet.
         # Tab to the port, replace its default, and confirm.
-        steps = keys(100, ['1', '2', '7', 'dot', '0', 'dot', '0', 'dot', '9', '9', '9', 'enter',
-                           'bs', 'bs', 'bs', '1', 'tab', *(['bs'] * 5), *str(port), 'enter'])
+        steps = keys(100, ['1', 'a', '2', '7', 'dot', '0', 'dot', '0', 'dot', '9', '9', '9', 'enter',
+                           'bs', 'bs', 'bs', '1', 'tab', *(['bs'] * 5), 'dot', 'q', *str(port), 'enter'])
         return steps + ' 4000:esc', [], 'nnnix'
 
     assert run(folder, join(), '', setup=keyboard)
@@ -192,6 +192,9 @@ def remembered_endpoint(folder):
         closed.bind(('127.0.0.1', 0))
         other.bind(('127.0.0.1', 0))
         port, new = closed.getsockname()[1], other.getsockname()[1]
+        if sys.platform == 'darwin':   # a bound, non-listening port stalls on macOS
+            closed.close()
+            other.close()
         conf.write_text('127.0.0.1 25565 willow\n')
         run_form(enter_port(port) + ' 1700:shot 1800:esc')
         expect_status(folder, 1700, 'Check server IP/port')
@@ -227,6 +230,8 @@ def retry_connection(folder):
     with socket.socket() as closed:
         closed.bind(('127.0.0.1', 0))
         bad_port = str(closed.getsockname()[1])
+        if sys.platform == 'darwin':
+            closed.close()
         conf.write_text(f'127.0.0.1 {bad_port} willow\n')
 
         def repair(port):

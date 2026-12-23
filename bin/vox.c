@@ -14,6 +14,7 @@
  * E pack, T chat, 1..9 select or swap.
  * See docs/USER_ENV.md for the rest of the controls. */
 #include "game.h"
+#include "textedit.h"
 #include "vox_dig.h"
 #include "vox_proto.h"
 #include "vox_render.h"
@@ -1239,7 +1240,7 @@ static int server_edit(char ip[17], char port[7], struct nn_sockaddr *addr, cons
             char *s = field ? port : ip;
             unsigned len = (unsigned)strlen(s);
             if (c == '\b' && len) s[len - 1] = 0;
-            else if (((c >= '0' && c <= '9') || (!field && c == '.')) && len <= (field ? 5u : 15u)) {
+            else if (textedit_accept(field ? TE_NUMBER : TE_IPV4, c) && len <= (field ? 5u : 15u)) {
                 s[len] = (char)c;
                 s[len + 1] = 0;
             }

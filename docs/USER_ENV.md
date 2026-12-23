@@ -994,6 +994,27 @@ A selection prints its absolute path without opening or changing the file.
 Cancelling prints nothing. Programs can use the
 [SDK pipe protocol](../sdk/README.md#choosing-a-file-or-folder).
 
+### textinput: enter text with the board keypad
+
+```sh
+textinput -t "player"       # English letters and digits
+textinput -n 25565          # decimal digits
+textinput -i 172.31.252.1   # IPv4 address
+```
+
+In letter mode, tap the same key repeatedly to cycle through its letters.
+For example, tap 2 twice to get B; wait briefly or tap 1 to commit it
+before pressing 2 again. When no letter is pending, tapping 1 inserts a
+space. In digit mode, tap 1–9 for digits and hold 2 for zero. In IPv4 mode,
+hold 3 for a dot. Hold 1 and release to open the action menu; 2 deletes,
+5 confirms and 9 cancels. In text mode, menu key 3 switches between lowercase,
+uppercase and digits. A USB keyboard works too: Enter confirms, Escape
+cancels and Backspace deletes.
+
+On confirmation the editor writes the text plus a NUL byte to stdout.
+See [the SDK example](../sdk/README.md#entering-text-with-the-board-keypad)
+if calling it from another program.
+
 ### slide: a melody game for a slide instrument
 
 `slide` opens its menu of folders and songs; `slide DIR` lists the charts in

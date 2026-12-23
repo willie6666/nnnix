@@ -218,6 +218,17 @@ static uint32_t real_ms(void) { return real_base + (uint32_t)((real_us() - real_
  * the real clock instead, so a busy wait (vox's gray) does not run the
  * simulated time ahead of the server's. */
 static uint32_t sub_us;
+#ifdef SIM_CLOCK
+/* clock: the board's time starts at $NNNIX_SIM_TIME; ntpdate answers after
+ * 300 ms and sets it to $NNNIX_SIM_NTP, or fails without one. */
+static uint32_t clock_base, ntp_at;
+static int clock_known;
+static uint32_t sim_time(void)
+{
+    if (!clock_known) { const char *t = getenv("NNNIX_SIM_TIME"); clock_base = t ? (uint32_t)strtoul(t, 0, 10) : 0; clock_known = 1; }
+    return clock_base + now / 1000u;
+}
+#endif
 #if defined(VOX_INPUT) || defined(SIM_VOX_SETUP)
 int nn_interrupted(void) { return 0; }
 #endif
@@ -378,8 +389,30 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         if (b != NN_NET_GET) return SYS_EINVAL;
         memset((void *)a, 0, sizeof(struct nn_netcfg));
         ((struct nn_netcfg *)a)->link = getenv("NNNIX_SIM_LINK_DOWN") ? 0 : 1;
+        ((struct nn_netcfg *)a)->ip[0] = 10;
         return 0;
     case SYS_DUP2: return b;
+#ifdef SIM_CLOCK
+    case SYS_TIME: return (intptr_t)sim_time();
+    case SYS_GETPID: return 18;
+    case SYS_KILL: return a == 45 && ntp_at ? 0 : SYS_ESRCH;
+    case SYS_EXEC: {
+        const struct nn_exec *ex = (const struct nn_exec *)a;
+        if (ntp_at || strcmp(ex->path, "/bin/ntpdate") || ex->argc != 2 || ex->fd_out != 18) return SYS_EINVAL;
+        fprintf(stderr, "ntpdate %s at %u\n", ex->argv[1], (unsigned)now);
+        ntp_at = now + 300;
+        return 45;
+    }
+    case SYS_WAIT: {
+        if (a != 45 || !ntp_at) return SYS_ECHILD;
+        if (now < ntp_at && (uint32_t)c != NN_FOREVER) return 0;
+        const char *t = getenv("NNNIX_SIM_NTP");
+        ntp_at = 0;
+        if (t) { clock_base = (uint32_t)strtoul(t, 0, 10) - now / 1000u; clock_known = 1; }
+        if (b) *(int *)b = !t;
+        return 45;
+    }
+#endif
 #ifdef SIM_VIDEO_PARENT
     case SYS_GETPID: return 18;
 #endif
@@ -415,6 +448,9 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
             if (!tone) { perror(path); exit(2); }
             return FD_TONE;
         }
+#ifdef SIM_CLOCK
+        if (!strcmp((const char *)a, "/dev/null")) return 18;
+#endif
         if (!strncmp((const char *)a, "/dev/", 5)) return SYS_ENOENT;
         const char *hp = host_path((const char *)a, path, sizeof path);
         struct stat st;

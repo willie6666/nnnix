@@ -404,6 +404,30 @@ with a 2 s timeout, and steps the clock; it does not slew it. It takes only an
 answer from that server's port 123 that gives back the request's transmit time
 (a server's reply, NTP version 3 or 4, stratum 1-15).
 
+To set the clock at every boot, put this in `/etc/rc` in place of a plain
+`dhcp`. It runs in the foreground because a script's background jobs end with
+it; without a lease `ntpdate` is skipped and boot takes no longer than before:
+
+```
+if dhcp; then
+  ntpdate pool.ntp.org
+fi
+```
+
+### Clock
+
+`clock` (**Apps > Clock**, or `launch clock`) shows the date, weekday and time.
+While it is open it runs `/bin/ntpdate pool.ntp.org` at the start and every
+hour, tries again after a minute if there was no answer, and waits for a
+network if there is none. The bottom line tells the zone and when the time was
+last set. Dashes mean that nothing has set the time since power-up.
+
+| Key | Keypad | |
+|---|---|---|
+| Left, Right | 4, 6 | time zone, an hour at a time, saved in `/etc/tz` |
+| Space, Enter | 5 | set the time from the network now |
+| Esc, q | 1 | leave |
+
 ## Network
 
 ```
@@ -660,7 +684,7 @@ change a setting. The pointer hides when a key is pressed.
 | Tile | Actions |
 | --- | --- |
 | Games | Launch Slide (its own menu of folders and songs), Snake, Tetris, Flappy or Vox (the list scrolls to its fifth row; Vox opens a server connection screen). Slide starts at volume 7 (keypad 3/9 change it) with VR1 setting the pitch (keypad 6: auto play, then VR1 off, then on again). Use 1 to leave a game or go back through Slide's screens. SW_INT stops the running game. |
-| Apps | Video Player opens a mouse- and keypad-friendly library of `.nnv` files and folders (each lists only its own videos). The default source is `/usb/video` if present, otherwise `/usb`; add sources or remove links without deleting the media. **File Manager** starts at `/`; open `usb`, then `video` or `slide`. It opens `.nnv` in Video Player and `.nns` in Slide, returning to the same folder afterward. It also opens `.txt` in the graphical text editor. Press 7 or click **NEW** to create a file or folder in the current directory; existing names are not overwritten. Highlight a file and press 6 or click **DEL**, then confirm permanent deletion. Folders cannot be deleted here. On USB, use FAT 8.3 names. Stopwatch uses 5 to start/pause and 9 to reset. Key tester highlights the last key pressed, including 1, so use SW_INT to go back. |
+| Apps | Video Player opens a mouse- and keypad-friendly library of `.nnv` files and folders (each lists only its own videos). The default source is `/usb/video` if present, otherwise `/usb`; add sources or remove links without deleting the media. **File Manager** starts at `/`; open `usb`, then `video` or `slide`. It opens `.nnv` in Video Player and `.nns` in Slide, returning to the same folder afterward. It also opens `.txt` in the graphical text editor. Press 7 or click **NEW** to create a file or folder in the current directory; existing names are not overwritten. Highlight a file and press 6 or click **DEL**, then confirm permanent deletion. Folders cannot be deleted here. On USB, use FAT 8.3 names. Stopwatch uses 5 to start/pause and 9 to reset. Key tester highlights the last key pressed, including 1, so use SW_INT to go back. **Clock**, the fifth entry, shows the date and time ([below](#clock)). |
 | Console | Open `nsh`. At the local prompt, 5 opens text entry and 9 submits the line. Enter on a USB keyboard opens Console. Type `exit` or press SW_INT at an empty prompt to return. |
 | Network | Select IP and use 4/6 for addresses, MAC and lease details. DHCP requests a lease. Set static IP edits the IP, mask, gateway and DNS. Services toggles Telnet and HTTP. Only enable them on a trusted LAN. |
 | Devices | View module responses. Press 5 for the expected pins and 4/6 to change devices. |
@@ -835,7 +859,7 @@ programs, built from `bin/` and `user/` by `make standard` or
 | Shell (Standard) | `nsh` |
 | Files and text | `mkfile`, `sum`, `wc`, `head` (also `tail`), `grep`, `hexdump`, `ed`, `edit`, `picker`, `textinput` |
 | System and network | `date`, `sysctl`, `netstat`, `nc`, `ntpdate`, `host`, `ping`, `wget`, `remote` |
-| Media and games | `play`, `snake`, `tetris`, `flappy`, `slide`, `vox`, `voxsetup` |
+| Media and games | `play`, `snake`, `tetris`, `flappy`, `slide`, `vox`, `voxsetup`, `clock` |
 | Services (Standard, loaded by the firmware) | `telnetio`, `httpd2`, `menuui` |
 
 Install them all at once. On an existing board, do this before flashing,

@@ -87,7 +87,7 @@ pid name prio state stack_used stack_size cpu_ms
 - Shell `nsh`: built in `help echo printf ps free uptime dmesg uname sleep clear reboot exit ls cat cp mv rm mkdir rmdir
   touch pwd cd df mkfs fwupdate ifconfig dhcp service test [ true false inc launch`. Loadable programs in `/bin`
   include `mkfile sum sysctl netstat nc ntpdate date wc head tail grep hexdump ed edit play wget host ping remote
-  picker textinput snake tetris flappy slide vox`. Both support shell redirection `< > >>`.
+  picker textinput snake tetris flappy slide vox clock`. Both support shell redirection `< > >>`.
 - M5 shell: quotes/escapes, per-session variables (`set`, `unset`, `env`, `$NAME`, `${NAME}`, `$?`),
   `sh`/`source` scripts and optional `/etc/rc` at boot; streaming `wc head tail grep hexdump`
 - Script control flow: `if`/`elif`/`else`, `while`, `break`/`continue`, string/integer/file

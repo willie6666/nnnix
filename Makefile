@@ -159,7 +159,7 @@ status: build/nnnix.bin
 # Install the NXE files into /bin on littlefs before scripts need them.
 MOVED = mkfile sum sysctl netstat nc ntpdate date
 # /bin/head serves both head and tail; nsh preserves the invocation name.
-PROGRAMS = nsh play ed edit wc head grep hexdump wget host snake tetris flappy slide picker textinput remote ping vox voxsetup $(MOVED)
+PROGRAMS = nsh play ed edit wc head grep hexdump wget host snake tetris flappy slide picker textinput remote ping vox voxsetup clock $(MOVED)
 PROG_SRCS_nsh = user/nsh.c user/shparse.c user/shflow.c user/shtest.c user/shprintf.c
 PROG_SRCS_play = bin/play.c bin/video_browser.c
 PROG_SRCS_remote = bin/remote.c
@@ -182,6 +182,7 @@ PROG_SRCS_date = lib/time.c
 PROG_SRCS_snake = bin/snake.c bin/game.c
 PROG_SRCS_tetris = bin/tetris.c bin/game.c
 PROG_SRCS_flappy = bin/flappy.c bin/game.c
+PROG_SRCS_clock = bin/clock.c bin/game.c
 PROG_SRCS_slide = bin/slide.c
 PROG_SRCS_picker = bin/picker.c
 PROG_SRCS_textinput = bin/textinput.c bin/textedit.c
@@ -248,7 +249,7 @@ build/prog/textinput_game.o: bin/game.c $(BUILD_RULES) build/.prog-config
 # With LLVM 21 these commands each release a 512-byte XIP page. Limit -Oz to
 # their objects: e.g. sum is smaller with the normal -Os. game.o is shared
 # by Flappy, Snake and Tetris; Tetris also shrinks, but stays in the same slot.
-SMALL_PROG_OBJS = ed edcore flappy snake game wget url ping lib/time
+SMALL_PROG_OBJS = ed edcore flappy snake clock game wget url ping lib/time
 $(addsuffix .o,$(addprefix build/prog/,$(SMALL_PROG_OBJS))): PROG_CFLAGS += -Oz
 # Keep LCD apps within the XIP budgets. In particular, Diagnostic still has
 # to fit each standalone file app after growing the resident firmware.
@@ -565,13 +566,14 @@ build/host/test_scrollback: tests/host/test_scrollback.c kernel/scrollback.c
 build/host/test_url: tests/host/test_url.c bin/url.c lib/string.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fno-builtin -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
-GAMES = snake tetris flappy slide picker play edit
+GAMES = snake tetris flappy slide picker play edit clock
+build/host/sim_clock: lib/time.c
 build/host/sim_edit: bin/usbedit.c
 build/host/sim_slide: bin/picker.c
 build/host/sim_play: bin/picker.c bin/video_browser.c
 build/host/sim_%: tests/host/game_sim.c bin/%.c bin/game.c lib/fmt.c drivers/font3x5.c drivers/font5x7.c sdk/include/nngray4.h
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -O1 -g -D_DEFAULT_SOURCE -DNNNIX_HOST -DGAME=cmd_$* $(if $(filter slide play,$*),-DSIM_SLIDE_PARENT) $(if $(filter play,$*),-DSIM_VIDEO_PARENT) $(if $(filter slide picker play edit,$*),-DSLIDE_FRAME_HEAP) -iquote sdk/include -iquote lib -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -O1 -g -D_DEFAULT_SOURCE -DNNNIX_HOST -DGAME=cmd_$* $(if $(filter slide play,$*),-DSIM_SLIDE_PARENT) $(if $(filter play,$*),-DSIM_VIDEO_PARENT) $(if $(filter clock,$*),-DSIM_CLOCK) $(if $(filter slide picker play edit,$*),-DSLIDE_FRAME_HEAP) -iquote sdk/include -iquote lib -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/sim_tune: tests/host/game_sim.c sdk/examples/tune.c lib/fmt.c drivers/font3x5.c drivers/font5x7.c sdk/include/nngray4.h
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -O1 -g -DNNNIX_HOST -Dmain=cmd_tune -iquote sdk/include -iquote lib -Isdk/include -Ilib -c sdk/examples/tune.c -o build/host/tune.o

@@ -28,16 +28,17 @@ enum { HOME, GAMES, APPS, SHELL, NETWORK, DEVICES, SYSTEM,
        TIMER, KEYS, DETAILS, STATIC_IP, CONFIRM, PINS, ABOUT, SERVICES };
 #ifndef NNNIX_MENU_NXE
 /* Slide from the launcher: audible (slide itself starts silent) and, with
- * no mouse or keyboard attached, VR1 setting the pitch (keypad 6 toggles).
+ * no mouse or keyboard attached, VR1 setting the pitch (keypad 6 changes it).
  * Slide opens its own menu of folders and songs, kept in /etc/slide. */
 static uint8_t slide_knob = 1;
 /* Games: five rows, four shown at a time. Vox opens its server screen, a
- * program of its own, which then starts /bin/vox. */
+ * program of its own, which then starts /bin/vox. Apps has five rows too. */
 static const char *const games[] = { "/bin/slide", "/bin/snake", "/bin/tetris", "/bin/flappy", "/bin/voxsetup" };
 
 static const char *menu_program(const struct menu *m)
 {
-    return m->page == APPS ? (m->row == 3 ? "/bin/picker" : "/bin/play") : games[m->row];
+    return m->page != APPS ? games[m->row] :
+           m->row == 4 ? "/bin/clock" : m->row == 3 ? "/bin/picker" : "/bin/play";
 }
 
 void menu_worker(void *arg)
@@ -53,7 +54,7 @@ int menu_finish_load(const struct menu *m)
     int argc = 1;
     if (m->page == APPS) {
         if (m->row == 3) { argv[1] = "--open"; argv[2] = "/"; argc = 3; }
-        else argv[0] = "play-browser";
+        else if (!m->row) argv[0] = "play-browser";
     }
     else if (!m->row) argc = 3 + slide_knob;
     struct nn_exec req = { file, argv, argc, -1, -1 };
@@ -75,7 +76,7 @@ __attribute__((noinline)) static unsigned wrap(unsigned i, int dir, unsigned n)
 
 static unsigned entries(unsigned page)
 {
-    return page == GAMES ? 5 : 4;
+    return page == GAMES || page == APPS ? 5 : 4;
 }
 
 int menu_key(struct menu *m, int k)
@@ -147,13 +148,13 @@ int menu_key(struct menu *m, int k)
         }
         if (k != 5) break;
         m->field = 0;
-        if (m->page == GAMES) {
-            if (r >= m->first && r < m->first + 4u) return MENU_LOAD;
+        if (r < m->first || r >= m->first + 4u) {
             m->first = r == 4;         /* keyboard confirm first brings a hidden selection back */
             break;
         }
+        if (m->page == GAMES) return MENU_LOAD;
         if (m->page == APPS) {
-            if (r == 0 || r == 3) return MENU_LOAD;
+            if (r == 0 || r >= 3) return MENU_LOAD;
             m->page = r == 1 ? TIMER : KEYS;
             m->running = m->last_key = 0;
             m->timer.elapsed = 0;
@@ -179,8 +180,7 @@ static void hover(struct menu *m)
     if (y < 12 || y >= 56) return;
     if (m->page == HOME) { m->tile = (uint8_t)(x / 43 + 3 * (y >= 34)); return; }
     if (m->page > SYSTEM || m->page == SHELL) return;
-    int first = m->page == GAMES ? m->first : 0;
-    if ((unsigned)(first + i) < entries(m->page)) m->row = (uint8_t)(first + i);
+    if (m->first + (unsigned)i < entries(m->page)) m->row = (uint8_t)(m->first + (unsigned)i);
 }
 
 int menu_mouse(struct menu *m, int b, int dx, int dy, int wheel)
@@ -191,7 +191,7 @@ int menu_mouse(struct menu *m, int b, int dx, int dy, int wheel)
     m->buttons = (uint8_t)b;
     if (wheel && !pressed) {
         if (dx || dy) m->pointer = 1;
-        if (m->page == GAMES && !m->busy && !m->error) m->first = wheel < 0;
+        if (entries(m->page) == 5 && !m->busy && !m->error) m->first = wheel < 0;
         return 0;
     }
     m->pointer = 1;
@@ -595,21 +595,19 @@ size_t menu_render(const struct menu *m, uint8_t *pixels, uint8_t *hi, char *tex
     case GAMES: case APPS: {
         static const char *const list[][5] = {
             { "Slide", "Snake", "Tetris", "Flappy", "Vox" },
-            { "Video Player", "Stopwatch", "Key tester", "File Manager" }
+            { "Video Player", "Stopwatch", "Key tester", "File Manager", "Clock" }
         };
         static const char *const info[][5] = {
             { ".nns", "Arcade", "Blocks", "Arcade", "MC 1.8" },
-            { ".nnv", "Timer", "1-9", "Open" }
+            { ".nnv", "Timer", "1-9", "Open", "NTP" }
         };
-        int i = m->page == APPS, first = i ? 0 : m->first;
+        int i = m->page == APPS, first = m->first;
         header(c, tiles[m->tile], "QUICK START");
         for (int j = 0; j < 4; j++) row(c, j, first + j == (int)r, list[i][first + j], info[i][first + j]);
-        if (!i) {                     /* five games, four rows: a scroll bar */
-            c->ink = LIGHT;
-            box(c, 126, 12, 2, 44, 0);
-            c->ink = DARK;
-            box(c, 126, 12 + 9*first, 2, 35, 0);
-        }
+        c->ink = LIGHT;               /* five entries, four rows: a scroll bar */
+        box(c, 126, 12, 2, 44, 0);
+        c->ink = DARK;
+        box(c, 126, 12 + 9*first, 2, 35, 0);
         break;
     }
     case TIMER: {
@@ -728,7 +726,7 @@ size_t menu_render(const struct menu *m, uint8_t *pixels, uint8_t *hi, char *tex
     if (menu_image.block && !ui_loader)
         return ((menu_overlay_entry)(void *)menu_image.entry)(&menu_api, m, pixels, hi, text, size);
     struct canvas c = { { pixels, hi }, text, size, BLACK };
-    static const char *const quick[] = { "Video Player", "Stopwatch", "Key tester", "File Manager" };
+    static const char *const quick[] = { "Video Player", "Stopwatch", "Key tester", "File Manager", "Clock" };
     static const char *const roots[] = { "Games", "Apps", "Console", "Network", "Devices", "System" };
     clear(&c);
     header(&c, "nnnix", m->busy ? "PLEASE WAIT" : "RECOVERY");
@@ -737,7 +735,7 @@ size_t menu_render(const struct menu *m, uint8_t *pixels, uint8_t *hi, char *tex
         nn_snprintf(s, sizeof s, "Error %d", m->error);
         row(&c, 1, 0, s, 0);
     } else if (m->page == GAMES || m->page == APPS) {
-        for (unsigned i = 0, r = m->page == GAMES ? m->first : 0; i < 4; ++i, ++r)
+        for (unsigned i = 0, r = m->first; i < 4; ++i, ++r)
             row(&c, i, r == m->row, m->page == APPS ? quick[r] : r == 4 ? "vox" : games[r] + 5, 0);
     } else {
         row(&c, 0, 1, roots[m->tile], 0);

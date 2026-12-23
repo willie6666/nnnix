@@ -143,7 +143,7 @@ static void test_wheel(void)
     CHECK_EQ_INT(m.row, 1);
     CHECK_EQ_INT(menu_mouse(&m, 0, 0, 0, 9), 0);
     CHECK_EQ_INT(m.first, 0);
-    const unsigned pages[] = {HOME, APPS, STATIC_IP, SERVICES, TIMER, KEYS};
+    const unsigned pages[] = {HOME, NETWORK, STATIC_IP, SERVICES, TIMER, KEYS};
     for (unsigned i = 0; i < sizeof pages / sizeof pages[0]; ++i) {
         m = (struct menu){ .page = pages[i], .row = 1, .field = 1, .px = 200, .py = 60 };
         struct menu before = m;
@@ -304,6 +304,19 @@ int main(void)
     CHECK_EQ_INT(menu_finish_load(&m), 0);
     CHECK(!strcmp(launch_path, "/bin/picker"));
     CHECK_EQ_INT(launch_argc, 3);
+    menu_key(&m, 8);                  /* the fifth app: the list scrolls */
+    CHECK_EQ_INT(m.first, 1);
+    screen("Clock");
+    CHECK_EQ_INT(menu_key(&m, 5), MENU_LOAD);
+    CHECK_EQ_INT(menu_finish_load(&m), 0);
+    CHECK(!strcmp(launch_path, "/bin/clock"));
+    CHECK_EQ_INT(launch_argc, 1);
+    CHECK_EQ_INT(menu_mouse(&m, 0, 0, 0, 1), 0);
+    CHECK_EQ_INT(m.first, 0);
+    CHECK_EQ_INT(menu_key(&m, 5), MENU_IDLE);   /* shows it again before opening it */
+    CHECK_EQ_INT(m.first, 1);
+    menu_key(&m, 8);
+    CHECK_EQ_INT(m.row + m.first, 0);
     /* The mouse: the pointer selects what it is over, clicks and the wheel
      * stand for keys. */
     memset(&m, 0, sizeof m);

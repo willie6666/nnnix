@@ -90,6 +90,44 @@ _, _, let_go = run('tetris', '1000:+left', '1100:-left', '1700:shot', '1800:q')
 check(alone[1700] == both[1700] and alone[1700] != let_go[1700], 'tetris: letting a go leaves Left held')
 
 # Quit at once, from the keypad too.
+# Clock: 2026-12-23 13:25:50 UTC is a Wednesday, 21:25:50 in Taipei.
+def clock(*steps, ntp=None, at=0, tz=None, **env):
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d) / 'root'
+        (root / 'etc').mkdir(parents=True)
+        if tz:
+            (root / 'etc/tz').write_text(tz)
+        env = {**os.environ, 'NNNIX_SIM_ROOT': str(root), 'NNNIX_SIM_TIME': str(at), **env}
+        if ntp:
+            env['NNNIX_SIM_NTP'] = str(ntp)
+        r = subprocess.run([BUILD / 'sim_clock', '-o', d, *steps], capture_output=True, text=True, timeout=60, env=env)
+        shots = {int(p.stem): [l for l in p.read_text().split('\n')[2:] if l] for p in Path(d).glob('*.pbm')}
+        saved = (root / 'etc/tz').read_text() if (root / 'etc/tz').exists() else None
+        left = [p.name for p in (root / 'etc').iterdir() if p.name != 'tz']
+    return r.returncode, r.stderr, shots, saved, left
+
+
+NOW = 1798032350
+rc, log, shots, saved, left = clock('200:shot', '7050:shot', '7200:pad1', ntp=NOW, tz='+8\n')
+check(rc == 0 and log == 'ntpdate pool.ntp.org at 0\n', f'clock asks the network once at the start: {rc} {log!r}')
+check(dark(shots[200], 1, 13, 45, 27) == 0, 'clock shows no time before it knows one')
+rc, _, known, _, _ = clock('6050:shot', '6200:q', at=NOW + 1, tz='+8\n')
+check(known[6050][:55] == shots[7050][:55], 'clock shows the time from the network in the local zone')
+rc, _, utc, _, _ = clock('6050:shot', '6200:q', at=NOW + 1)
+check(utc[6050][13:48] != known[6050][13:48], 'clock without /etc/tz shows UTC')
+rc, _, moved, saved, left = clock('500:pad6', '6050:shot', '6200:q', at=NOW + 1, tz='+7\n')
+check(moved[6050][:55] == known[6050][:55] and saved == '+08:00\n' and not left, f'clock moves and saves the zone: {saved!r} {left}')
+rc, _, _, saved, _ = clock(*[f'{300 + 100 * i}:pad4' for i in range(30)], '5000:q', at=NOW, tz='-03:30\n')
+check(saved == '-11:30\n', f'clock keeps half hours and stops at the last zone: {saved!r}')
+rc, log, _, _, _ = clock('70000:pad5', '71000:q', at=NOW)
+check(re.findall(r'at (\d+)', log)[0] == '0' and len(log.splitlines()) == 3, f'clock tries again after a minute, and when told to: {log!r}')
+rc, log, _, _, _ = clock('9000:q', NNNIX_SIM_LINK_DOWN='1')
+check(rc == 0 and log == '', 'clock runs without a network')
+rc, log, _, _, _ = clock('100:q', ntp=NOW)
+check(rc == 0, 'clock ends while it asks')
+rc, log, _, _, _ = clock('3650000:q', ntp=NOW)
+check(len(log.splitlines()) == 2, f'clock asks again after an hour: {log!r}')
+
 for game, key in (('tetris', 'pad1'), ('snake', 'q'), ('flappy', 'esc')):
     rc, out, _ = run(game, f'200:{key}')
     ended = int(out.split('sim: ended at ')[1].split()[0]) if 'sim: ended at ' in out else 99999

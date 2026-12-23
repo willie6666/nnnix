@@ -30,7 +30,7 @@ installer) and `build/mcserver/paper-1.8.8-445.jar` from PaperMC's
 download API (`fill.papermc.io`); check both against their published
 SHA-256. Starting
 the first time needs `MC_EULA=yes` to accept the Minecraft EULA. The
-script writes these settings once:
+script writes these settings once (`server.properties`, except the last two):
 
 ```
 online-mode=false                 # no Mojang login, no encryption
@@ -38,8 +38,18 @@ network-compression-threshold=-1  # no zlib on any packet
 level-type=DEFAULT                # the normal terrain generator
 view-distance=3                   # 7x7 columns
 gamemode=0, difficulty=1          # survival, Easy
-spawn-animals=false, spawn-monsters=false, spawn-npcs=false
+spawn-animals=true, spawn-monsters=true, spawn-npcs=false
+bukkit.yml: spawn-limits monsters 20
+spigot.yml: entity-tracking-range animals 16, monsters 16
 ```
+
+The last two lines are for Vox's four mob slots. A mob that finds them full
+is not drawn until the server announces it again, but it can still attack;
+fewer monsters, announced only within 16 blocks, make that rare. A server
+set up by an older version of the script keeps its files: change the values
+there by hand while it is stopped. Creepers blow holes in the world; `cmd
+'gamerule mobGriefing false'` prevents that, and `cmd 'difficulty peaceful'`
+removes the monsters.
 
 `cmd` types a console command through a named pipe that only the user
 can write, for example `tools/mcserver.sh cmd 'gamemode survival nnnix'`.

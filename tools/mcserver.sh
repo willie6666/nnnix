@@ -34,8 +34,7 @@ setup() {
         echo 'eula=true' > "$RUN/eula.txt"
     fi
     [ -f "$RUN/server.properties" ] && return
-    # Development settings: offline, no packet compression, a small view,
-    # nothing that floods the client with entities.
+    # Development settings: offline, no packet compression, a small view.
     cat > "$RUN/server.properties" <<EOF
 online-mode=false
 network-compression-threshold=-1
@@ -49,14 +48,28 @@ max-players=4
 gamemode=0
 force-gamemode=false
 difficulty=1
-spawn-monsters=false
-spawn-animals=false
+spawn-monsters=true
+spawn-animals=true
 spawn-npcs=false
 pvp=false
 snooper-enabled=false
 motd=nnnix test server
 enable-rcon=false
 enable-query=false
+EOF
+    # The client tracks four mobs and cannot show one it had no room for, even
+    # when it comes close and attacks. So keep monsters few, and announce mobs
+    # only within 16 blocks. The server fills in the other settings.
+    [ -f "$RUN/bukkit.yml" ] || cat > "$RUN/bukkit.yml" <<EOF
+spawn-limits:
+  monsters: 20
+EOF
+    [ -f "$RUN/spigot.yml" ] || cat > "$RUN/spigot.yml" <<EOF
+world-settings:
+  default:
+    entity-tracking-range:
+      animals: 16
+      monsters: 16
 EOF
 }
 

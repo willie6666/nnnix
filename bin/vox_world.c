@@ -12,11 +12,7 @@ static const uint8_t classes[] = {
     0x64, 0x49, 0xff, 0x56, 0x95, 0x56, 0x16, 0x04, 0x94, 0x00, 0x68, 0x55, 0x05, 0x19, 0x19, 0x15,
     0x41, 0x40, 0x14, 0x80, 0x26, 0x55, 0x49, 0x81, 0x55, 0x65, 0x40, 0x15, 0x15, 0x15, 0x59, 0x55,
     0x15, 0xa4, 0x56, 0x00, 0x15, 0x40, 0x95, 0x52, 0x96,
-#ifdef VOX_DETAIL
     0x4a, /* ID 166 is invisible, with near-window collision. */
-#else
-    0x5a,
-#endif
     0x19, 0x25, 0x90, 0x56,
 };
 
@@ -26,7 +22,6 @@ unsigned vw_class(unsigned word)
     return id >= sizeof classes * 4u ? VW_DARK : classes[id >> 2] >> ((id & 3) * 2) & 3u;
 }
 
-#ifdef VOX_DETAIL
 #include "vox_material.h"
 
 _Static_assert(VR_MATERIAL_COUNT < VD_SLAB && VD_LEGACY_END == 255 && VD_DETAIL_END <= 512, "Vox detail code space");
@@ -172,9 +167,7 @@ int vw_detail_move(struct vw *w, int32_t x, int32_t y, int32_t z, int discard)
         for (unsigned i = 0; i < sizeof w->detail_high; ++i) w->detail_high[i] = 0;
         for (unsigned k = 0; k < 8; ++k) {
             w->detail_shape_rows[k] = 0;
-#ifdef VOX_MOB
             w->filled[k] = 0;
-#endif
         }
     } else if (shift) {
         uint8_t retain_z = 0;
@@ -186,14 +179,12 @@ int vw_detail_move(struct vw *w, int32_t x, int32_t y, int32_t z, int discard)
             for (int32_t j = z; j < z + 8; ++j)
                 for (int32_t i = x; i < x + 8; ++i)
                     if (!in_detail(w, i, k, j)) {
-#ifdef VOX_MOB
                         /* Aligned even origins make a 2x2 group wholly
                          * retained or wholly new. Touch its top-left once. */
                         if (!((i | j) & 1)) {
                             unsigned row = (unsigned)(j & 6) * 2u;
                             w->filled[k & 7] &= (uint16_t)~(1u << (row + ((i & 6) >> 1)));
                         }
-#endif
                         detail_set(w, i, k, j, 0);
                     }
     }
@@ -203,7 +194,6 @@ int vw_detail_move(struct vw *w, int32_t x, int32_t y, int32_t z, int discard)
     return shift || discard;
 }
 
-#ifdef VOX_MOB
 unsigned vw_detail_footprints(const struct vw *w, int32_t cx, int32_t cz)
 {
     unsigned x = 0, z = 0;
@@ -219,13 +209,10 @@ void vw_detail_forget(struct vw *w, int32_t cx, int32_t cz)
     unsigned keep = ~vw_detail_footprints(w, cx, cz);
     for (unsigned y = 0; y < 8; ++y) w->filled[y] &= (uint16_t)keep;
 }
-#endif
 
 void vw_detail_clear(struct vw *w, int32_t cx, int32_t cz)
 {
-#ifdef VOX_MOB
     vw_detail_forget(w, cx, cz);
-#endif
     for (int32_t z = w->dz; z < w->dz + 8; ++z)
         for (int32_t x = w->dx; x < w->dx + 8; ++x)
             if ((x >> 4) == cx && (z >> 4) == cz)
@@ -517,8 +504,6 @@ int vw_special_box(unsigned state, unsigned i, int collision, struct vw_box *b)
     return 1;
 }
 
-#endif
-
 static unsigned index_of(int32_t x, int32_t wy, int32_t z)
 {
     return (unsigned)wy << 10 | (unsigned)(z & 31) << 5 | (unsigned)(x & 31);
@@ -528,9 +513,7 @@ static void put(struct vw *w, unsigned i, unsigned cls)
 {
     uint8_t *c = &w->cell[i >> 2];
     unsigned s = (i & 3) * 2;
-#ifdef VOX_MOB
     if (cls) w->coarse_nonempty |= (uint16_t)(1u << (i >> 10));
-#endif
     *c = (uint8_t)((*c & ~(3u << s)) | cls << s);
 }
 
@@ -556,9 +539,7 @@ static int32_t bottom(int32_t y)
 void vw_reset(struct vw *w, int32_t x, int32_t y, int32_t z)
 {
     w->yb = bottom(y);
-#ifdef VOX_MOB
     w->coarse_nonempty = 0;
-#endif
     w->ox = (x - 12) & ~7;
     w->oz = (z - 12) & ~7;
     clear(w, w->ox, w->ox + VW_W, w->oz, w->oz + VW_W, 0);
@@ -601,23 +582,17 @@ void vw_layer(struct vw *w, int32_t cx, int32_t cz, int32_t y, uint8_t layer[64]
     if (z0 < w->oz) z0 = w->oz;
     if (x1 > w->ox + VW_W) x1 = w->ox + VW_W;
     if (z1 > w->oz + VW_W) z1 = w->oz + VW_W;
-#ifdef VOX_MOB
     unsigned nonempty = 0;
-#endif
     for (int32_t z = z0; z < z1; ++z)
         for (int32_t x = x0; x < x1; x += 4) {
             uint8_t *c = &w->cell[index_of(x, wy, z) >> 2], *l = &layer[(z & 15) << 2 | (x & 15) >> 2];
             if (out) *l = *c;
             else {
                 *c = *l;
-#ifdef VOX_MOB
                 nonempty |= *l;
-#endif
             }
         }
-#ifdef VOX_MOB
     if (nonempty) w->coarse_nonempty |= (uint16_t)(1u << (unsigned)wy);
-#endif
 }
 
 _Static_assert((VW_W & (VW_W - 1)) == 0, "coarse X/Z bounds require power of two");
@@ -660,32 +635,21 @@ void vw_blocks(struct vw *w, int32_t cx, int32_t cz, unsigned sy, unsigned index
     for (; count; --count, ++index, le += 2) {
         int32_t wy = base + (int32_t)(index >> 8);
         if ((uint32_t)wy >= VW_H) continue;
-#ifdef VOX_DETAIL
         int32_t x = cx * 16 + (int32_t)(index & 15), z = cz * 16 + (int32_t)(index >> 4 & 15);
         unsigned word = (unsigned)le[0] | (unsigned)le[1] << 8;
         if (((uint32_t)(x - w->ox) | (uint32_t)(z - w->oz)) < VW_W)
             put(w, index_of(x, wy, z), vw_class(word));
         vw_detail_put(w, x, wy + w->yb, z, word);
-#else
-        unsigned x = index & 15, z = index >> 4 & 15, cls = vw_class((unsigned)le[0] | (unsigned)le[1] << 8);
-        if ((uint32_t)(wx0 + (int32_t)x) < VW_W && (uint32_t)(wz0 + (int32_t)z) < VW_W)
-            put(w, index_of(cx * 16 + (int32_t)x, wy, cz * 16 + (int32_t)z), cls);
-#endif
     }
 }
 
-#ifdef VOX_MOB
 uint32_t vw_ray_first(const int32_t eye[3], const struct vw_ray *r, int a);
 __attribute__((noinline)) uint32_t vw_ray_first(const int32_t eye[3], const struct vw_ray *r, int a)
-#else
-static inline int32_t first(const int32_t eye[3], const struct vw_ray *r, int a)
-#endif
 {
     int32_t f = (eye[a] & 4095) >> 4;
     return !r->d[a] ? INT32_MAX : (int32_t)((uint32_t)(r->d[a] > 0 ? 256 - f : f) * (uint32_t)r->inv[a] >> 8);
 }
 
-#ifdef VOX_DETAIL
 /* The same approximate inverse as DDA. A plane farther from the
  * eye along one axis than 16 world blocks cannot be hit inside our
  * near LOD (<7 blocks of ray travel, direction at most 2 per axis). */
@@ -696,7 +660,6 @@ static int32_t plane_t(int32_t delta, int32_t d, int32_t inv)
     return (delta < 0) != (d < 0) ? -t : t;
 }
 
-#ifdef VOX_MOB
 /* Camera-relative AABBs are prepared once, not per pixel. */
 static int32_t mob_bounds[VW_MOB_MAX][5];
 unsigned vw_mob_active;
@@ -718,8 +681,6 @@ void vw_mob_frame(unsigned slot, const int32_t pos[3], const int32_t eye[3],
     vw_mob_active |= 1u << slot;
 }
 
-#endif
-
 /* Intersect a model box (in sixteenths), bounded by the current
  * DDA cell. Keep first actual surface; the outgoing cell face is exclusive. */
 __attribute__((noinline))
@@ -729,9 +690,7 @@ static int cast_box(const int32_t eye[3], const struct vw_ray *r, struct vw_hit 
     /* An eye inside the box already hit it, even when a nearby exit
      * rounds down to t=0 in fixed-point. */
     if (!h->t
-#ifdef VOX_MOB
         && lo
-#endif
     ) {
         unsigned a;
         for (a = 0; a < 3; ++a) {
@@ -744,7 +703,6 @@ static int cast_box(const int32_t eye[3], const struct vw_ray *r, struct vw_hit 
     unsigned axis = h->axis;
     int step = h->step;
     for (unsigned a = 0; a < 3; ++a) {
-#ifdef VOX_MOB
         int32_t p, q, d = r->d[a];
         if (!lo) {
             p = eye[a]; q = p + eye[a == 1 ? 4 : 3];
@@ -752,10 +710,6 @@ static int cast_box(const int32_t eye[3], const struct vw_ray *r, struct vw_hit 
             int32_t local = eye[a] - h->b[a] * 4096;
             p = lo[a] * 256 - local; q = hi[a] * 256 - local;
         }
-#else
-        int32_t local = eye[a] - h->b[a] * 4096, d = r->d[a];
-        int32_t p = lo[a] * 256 - local, q = hi[a] * 256 - local;
-#endif
         if (!d) {
             if (p > 0 || q <= 0) return 0;
             continue;
@@ -772,7 +726,6 @@ static int cast_box(const int32_t eye[3], const struct vw_ray *r, struct vw_hit 
     return 1;
 }
 
-#ifdef VOX_MOB
 /* A null block model makes cast_box use a camera-relative mob box.
  * Keep the closest visible intersection across every tracked slot. */
 unsigned vw_mob_cast(const struct vw_ray *r, int32_t limit)
@@ -787,7 +740,6 @@ unsigned vw_mob_cast(const struct vw_ray *r, int32_t limit)
     }
     return hit;
 }
-#endif
 
 /* These binary stencils don't depend on which grayscale tile is cached.
  * Ladder rails are columns 1 and 6, with two full rungs. Vines have a
@@ -880,16 +832,12 @@ static int cast_detail(const struct vw *w, const int32_t eye[3], const struct vw
     return cast_special(w, eye, r, h, d, end);
 }
 
-#endif
-
-#ifdef VOX_DETAIL
 static inline __attribute__((always_inline)) unsigned glass_code(unsigned d)
 {
     if (d == VD_ID_166) return 4;
     if (d == VD_PANE || d == vr_material_code(20)) return 1;
     return d == VD_TINT_PANE || d == vr_material_code(95) ? 2 : 0;
 }
-#endif
 
 /* A ray crossing cells of the coarse window. x and z are at the top of
  * their words, where they wrap like the window's addressing does; row is the
@@ -971,33 +919,20 @@ static unsigned walk_air(struct walk *k)
 
 /* Keep each axis's next crossing in a register in the hot loop. Ties
  * still prefer Z, then Y, then X, including at block corners. */
-#if defined(VOX_MOB)
 int vw_cast_shaded(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h, unsigned glass_mask)
-#elif defined(VOX_DETAIL)
-int vw_cast_render(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h, unsigned glass_mask)
-#else
-int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h)
-#endif
 {
     uint32_t tx, ty, tz;
-#ifdef VOX_MOB
     if (glass_mask & VW_RENDER_PRECAST) {
         const struct vw_render_ray *prepared = (const struct vw_render_ray *)(const void *)r;
         tx = prepared->crossings[0]; ty = prepared->crossings[1]; tz = prepared->crossings[2];
     } else {
         tx = vw_ray_first(eye, r, 0); ty = vw_ray_first(eye, r, 1); tz = vw_ray_first(eye, r, 2);
     }
-#else
-    tx = first(eye, r, 0); ty = first(eye, r, 1); tz = first(eye, r, 2);
-#endif
     int32_t x = eye[0] >> 12, y = (eye[1] >> 12) - w->yb, z = eye[2] >> 12;
     int sx = r->d[0] > 0 ? 1 : -1, sy = r->d[1] > 0 ? 1 : -1, sz = r->d[2] > 0 ? 1 : -1;
-#ifdef VOX_DETAIL
     unsigned flags = (glass_mask & (VD_SELECT_FLAG | VW_RENDER_CUTOUT)) << 6;
     if (
-#ifdef VOX_MOB
         !(glass_mask & VW_RENDER_SKIP_ORIGIN) &&
-#endif
         (uint32_t)y < VW_H && ((uint32_t)(x - w->ox) | (uint32_t)(z - w->oz)) < VW_W) {
         unsigned detail = vw_detail_at(w, x, y + w->yb, z);
         if (vw_is_shape(detail) && !(glass_mask & glass_code(detail))) {
@@ -1006,19 +941,13 @@ int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, st
             if (tz < end) end = tz;
             *h = (struct vw_hit){ { x, y + w->yb, z }, 0, 1, (uint8_t)(cls ? cls : VW_LIGHT), (int8_t)sy };
             if (cast_detail(w, eye, r, h, detail | flags, end)) {
-#ifdef VOX_MOB
                 return (int)detail + 1;
-#else
-                return 1;
-#endif
             }
         }
     }
-#endif
     unsigned cls;
     uint32_t t;
     int a, step;
-#ifdef VOX_DETAIL
     unsigned shape;
     int model;
     t = 0;
@@ -1026,16 +955,11 @@ walk:
     /* Near, a cell of air may still hold a shape: walk only in the layers
      * without any, and stop before the next one with some. */
     if (t >= (7u << 12) || !w->detail_shape_rows[(unsigned)(y + w->yb) & 7u])
-#endif
     if ((uint32_t)y < VW_H && ((uint32_t)(x - w->ox) | (uint32_t)(z - w->oz)) < VW_W) {
         if (sy > 0 && y >= r->top) return 0;
         /* The first crossing that needs a closer look: out of the window, up
          * to top, below the lowest layer, or past tmax. */
-#ifdef VOX_DETAIL
         static struct walk k;                   /* off the stack: a stair's models nest deep below here */
-#else
-        struct walk k;
-#endif
         k.inv_x = (uint32_t)r->inv[0]; k.inv_y = (uint32_t)r->inv[1]; k.inv_z = (uint32_t)r->inv[2];
         k.end = (uint32_t)r->tmax + 1u;
         uint32_t out = tx + (uint32_t)(sx > 0 ? w->ox + VW_W - 1 - x : x - w->ox) * k.inv_x;
@@ -1044,7 +968,6 @@ walk:
         if (out < k.end) k.end = out;
         out = ty + (uint32_t)(sy > 0 ? r->top - 1 - y : y) * k.inv_y;
         if (out < k.end) k.end = out;
-#ifdef VOX_DETAIL
         if (t < (7u << 12)) {
             out = ty;
             for (int32_t wy = y + w->yb; out < k.end; out += k.inv_y) {
@@ -1052,7 +975,6 @@ walk:
                 if (w->detail_shape_rows[(unsigned)wy & 7u]) { k.end = out; break; }
             }
         }
-#endif
         k.t[0] = tx; k.t[1] = ty; k.t[2] = tz;
         k.x = (uint32_t)x << WALK_SHIFT;
         k.z = (uint32_t)z << WALK_SHIFT;
@@ -1092,7 +1014,6 @@ walk:
             unsigned i = index_of(x, y, z);
             cls = w->cell[i >> 2] >> ((i & 3) * 2) & 3u;
         }
-#ifdef VOX_DETAIL
 solid:
         shape = 0;
         if (t < (7u << 12) && y >= 0) {
@@ -1109,10 +1030,6 @@ solid:
         }
         if (shape && (glass_mask & glass_code(shape))) continue;
         if (!cls) cls = VW_LIGHT;
-#else
-        if (!cls) continue;
-solid:
-#endif
         h->b[0] = x;
         h->b[1] = y + w->yb;
         h->b[2] = z;
@@ -1120,35 +1037,21 @@ solid:
         h->axis = (uint8_t)a;
         h->step = (int8_t)step;
         h->cls = (uint8_t)cls;
-#ifdef VOX_DETAIL
         if (model) {
             uint32_t end = tx < ty ? tx : ty;
             if (tz < end) end = tz;
             if (!cast_detail(w, eye, r, h, shape | flags, end)) continue;
         }
-#endif
-#ifdef VOX_MOB
         return (int)shape + 1;
-#else
-        return 1;
-#endif
     }
 }
 
-#ifdef VOX_MOB
 int vw_cast_render(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h, unsigned glass_mask)
 {
     return vw_cast_shaded(w, eye, r, h, glass_mask) != 0;
 }
-#endif
 
-#ifdef VOX_DETAIL
 int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h)
 {
-#ifdef VOX_MOB
     return vw_cast_shaded(w, eye, r, h, VD_SELECT_FLAG) != 0;
-#else
-    return vw_cast_render(w, eye, r, h, VD_SELECT_FLAG);
-#endif
 }
-#endif

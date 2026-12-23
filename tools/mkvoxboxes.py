@@ -14,7 +14,7 @@ TABLE = ROOT / 'bin/vox_extra_boxes.inc'
 
 def compile_probe(cc, dest, reference):
     extra = ['-DVOX_EXTRA_BOX_REFERENCE'] if reference else []
-    subprocess.run([*shlex.split(cc), '-std=c11', '-O2', '-DVOX_DETAIL', *extra,
+    subprocess.run([*shlex.split(cc), '-std=c11', '-O2', *extra,
                     'tools/vox_box_dump.c', 'bin/vox_world.c', 'bin/vox_render.c', '-o', dest], cwd=ROOT, check=True)
 
 

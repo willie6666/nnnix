@@ -27,8 +27,9 @@ diagnostic transfer benchmarks, the raw SPI flash dump, scheduler demos,
 fault-injection commands, minute-by-minute driver counters and audio ISR
 timing traces. Playback, timeouts, error reporting, and `/proc/meminfo` remain
 available in both profiles. Standard's larger XIP region fits Vox. It also fits
-Slide and its separate picker while both programs are loaded.
-`make standard` checks both cases. Slot sizes include alignment and headers.
+Slide and its separate picker while both programs are loaded. Vox nearly
+fills it, so its address form is a separate program that ends first.
+`make standard` checks these cases. Slot sizes include alignment and headers.
 A slot that fits does not guarantee enough run-time RAM: start from the
 launcher or use `launch PROGRAM` to free the shell's RAM. The
 `size-standard` target reports the combined Slide and picker XIP footprint. When updating an older

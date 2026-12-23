@@ -63,7 +63,7 @@ const char *errstr(int e) { (void)e; return "error"; }
 static struct step { uint32_t at; uint8_t type, code, down, shot; int8_t dy; char ch; uint16_t knob; int8_t dx; } steps[STEPS];
 static DIR *dirp;
 static FILE *files[FILES], *audio, *audio_log, *tone;
-#ifdef VOX_MOB
+#ifdef VOX_INPUT
 #include "../../lib/gray4_masks.h"
 static FILE *lcd_trace;
 static struct nn_lcdscan *lcd_scan;
@@ -82,8 +82,7 @@ static int sock = -1;                 /* a real TCP connection; while open, time
 #ifdef SIM_SLIDE_PARENT
 extern int cmd_picker(int, char **);
 #endif
-#ifdef SIM_VOX_EXTERNAL
-#include "../../bin/game.h"
+#ifdef SIM_VOX_SETUP
 extern int cmd_textinput(int, char **);
 static int editor_status = -1;
 #endif
@@ -93,7 +92,7 @@ static int video_status = -1, input_block;
 static int lcd_open, input_open, edit_child;
 static const char *edit_pipe_result;
 static size_t edit_pipe_left;
-#if defined(SIM_SLIDE_PARENT) || defined(SIM_VOX_EXTERNAL)
+#if defined(SIM_SLIDE_PARENT) || defined(SIM_VOX_SETUP)
 static int picker_active, picker_argc, search_child;
 static char *picker_argv[13];
 static uint8_t result_pipe[128];
@@ -131,14 +130,14 @@ static void shot(uint32_t at)
 static void advance(uint32_t ms)
 {
     now += ms ? ms : 1u;
-#ifdef VOX_MOB
+#ifdef VOX_INPUT
     if (lcd_scan) scan_advance(now);
 #endif
     while (next_step < nsteps && steps[next_step].shot && steps[next_step].at <= now) shot(steps[next_step++].at);
     if (now > limit) { printf("sim: still running at %u ms\n", (unsigned)now); exit(1); }
 }
 
-#ifdef VOX_MOB
+#ifdef VOX_INPUT
 static void scan_advance(uint32_t to)
 {
     while (next_scan <= to * 1000u) {
@@ -193,7 +192,7 @@ static const char *host_path(const char *p, char *buf, size_t size)
     return buf;
 }
 
-#ifdef VOX_DETAIL
+#ifdef VOX_INPUT
 static FILE *model_file;
 static unsigned model_opens, model_reads;
 #endif
@@ -322,9 +321,19 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
 #ifdef SIM_VOX_SETUP
     case SYS_LAUNCH: {
         const struct nn_exec *r = (const struct nn_exec *)a;
-        if (lcd_open || input_open || tone || strcmp(r->path, "/bin/voxmob") ||
+        if (lcd_open || input_open || tone || strcmp(r->path, "/bin/vox") ||
             r->argc != 4 || r->fd_in != -1 || r->fd_out != -1) return SYS_EINVAL;
         fprintf(stderr, "launch %s %s %s %s\n", r->path, r->argv[1], r->argv[2], r->argv[3]);
+        return 0;
+    }
+#endif
+#ifdef VOX_INPUT
+    case SYS_LAUNCH: {                   /* vox without an address: its form takes over */
+        const struct nn_exec *r = (const struct nn_exec *)a;
+        if (lcd_open || input_open || r->argc != 1 || strcmp(r->argv[0], "voxsetup") ||
+            r->fd_in != -1 || r->fd_out != -1) return SYS_EINVAL;
+        if (getenv("NNNIX_SIM_NO_LAUNCH")) return SYS_EINVAL;   /* as from a remote shell */
+        fprintf(stderr, "launch %s\n", r->path);
         return 0;
     }
 #endif
@@ -424,11 +433,11 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         const char *mode = (b & O_ACCMODE) == O_RDONLY ? "rb" : b & O_APPEND ? "ab"
                          : b & O_TRUNC || !there ? ((b & O_ACCMODE) == O_RDWR ? "w+b" : "wb") : "r+b";
         files[slot] = fopen(hp, mode);
-#ifdef VOX_MOB
+#ifdef VOX_INPUT
         column_file[slot] = !strncmp((const char *)a, "/home/.vox-detail/", sizeof "/home/.vox-detail/" - 1) ||
             !strncmp((const char *)a, "/.nnvoxc", sizeof "/.nnvoxc" - 1) || !strcmp((const char *)a, "/.nnvoxa");
 #endif
-#ifdef VOX_DETAIL
+#ifdef VOX_INPUT
         if (files[slot] && !strcmp((const char *)a, "/usr/share/vox/models.vxm")) {
             model_file = files[slot];
             ++model_opens;
@@ -556,7 +565,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         strcpy((char *)a, cwd);
         return (intptr_t)strlen(cwd);
     }
-#ifdef VOX_MOB
+#ifdef VOX_INPUT
     case SYS_LCDSCAN:
         if (!getenv("NNNIX_SIM_VOX_LCD_IRQ")) return SYS_ENOSYS;
         lcd_scan = (struct nn_lcdscan *)a;
@@ -571,7 +580,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         return getenv("NNNIX_SIM_NO_ALLOC") || (limit && a > atol(limit)) ? 0 : (intptr_t)malloc((size_t)a);
     }
     case SYS_FREE: free((void *)a); return 0;
-#if defined(SIM_SLIDE_PARENT) || defined(SIM_VOX_EXTERNAL)
+#if defined(SIM_SLIDE_PARENT) || defined(SIM_VOX_SETUP)
     case SYS_PIPE: {
         int *p = (int *)a;
         p[0] = 31; p[1] = 32;
@@ -588,17 +597,11 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
 #ifdef SIM_VIDEO_PARENT
         video_status = -1;
 #endif
-#ifdef SIM_VOX_EXTERNAL
 #ifdef SIM_VOX_SETUP
         if (!search_child || ex->argc != 8 || strcmp(ex->argv[0], "textinput") ||
             strcmp(ex->argv[2], "-l") || strcmp(ex->argv[4], "-m") || strcmp(ex->argv[6], "--"))
             return SYS_EINVAL;
         fprintf(stderr, "editor %s %s %s\n", ex->argv[1], ex->argv[3], ex->argv[5]);
-#else
-        if (!search_child || ex->argc != 6 || strcmp(ex->argv[0],"textinput") ||
-            (strcmp(ex->argv[1], "-p") && strcmp(ex->argv[1], "-i")) ||
-            strcmp(ex->argv[2], "-l") || strcmp(ex->argv[4], "--")) return SYS_EINVAL;
-#endif
         editor_status = -1;
 #endif
         picker_argc = ex->argc;
@@ -612,7 +615,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         if (video_status < 0) return SYS_ECHILD;
         *(int *)b = video_status;
         return 42;
-#elif defined(SIM_VOX_EXTERNAL)
+#elif defined(SIM_VOX_SETUP)
         if (editor_status < 0) return SYS_ECHILD;
         *(int *)b = editor_status;
         editor_status = -1;
@@ -644,13 +647,13 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
     case SYS_CLOSE:
         if (a == FD_LCD) {
             lcd_open = 0;
-#ifdef VOX_MOB
+#ifdef VOX_INPUT
             lcd_scan = 0;
 #endif
         }
         if (a == FD_INPUT) input_open = 0;
         if (file_of(a)) {
-#ifdef VOX_DETAIL
+#ifdef VOX_INPUT
             if (file_of(a) == model_file) model_file = 0;
 #endif
             fclose(files[a - FD_FILE]); files[a - FD_FILE] = 0;
@@ -665,7 +668,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         if (!file_of(a) || fseek(file_of(a), (long)b, (int)c)) return SYS_EINVAL;
         return (intptr_t)ftell(file_of(a));
     case SYS_WRITE:
-#if defined(SIM_SLIDE_PARENT) || defined(SIM_VOX_EXTERNAL)
+#if defined(SIM_SLIDE_PARENT) || defined(SIM_VOX_SETUP)
         if (a == 1 && picker_active) {
             if ((size_t)c > sizeof result_pipe - pipe_used) return SYS_EIO;
             memcpy(result_pipe + pipe_used, (void *)b, (size_t)c);
@@ -686,7 +689,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
             return c;
         }
         if (a == FD_LCD) {
-#ifdef VOX_MOB
+#ifdef VOX_INPUT
             if (lcd_trace && !lcd_pos) fprintf(lcd_trace, "%u lcd\n", now);
 #endif
             const uint8_t *src = (const uint8_t *)b;
@@ -701,7 +704,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
             return c;
         }
         if (a == FD_SOCK) {
-#ifdef VOX_MOB
+#ifdef VOX_INPUT
             /* Fail the selected outgoing position+look write before it reaches
              * the socket. Later writes can succeed, like a transient failure. */
             const uint8_t *wire = (const uint8_t *)b;
@@ -742,7 +745,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         fwrite((const void *)b, 1, (size_t)c, a == 2 ? stderr : stdout);
         return c;
     case SYS_READ: {
-#if defined(SIM_SLIDE_PARENT) || defined(SIM_VOX_EXTERNAL)
+#if defined(SIM_SLIDE_PARENT) || defined(SIM_VOX_SETUP)
         if (a == 31) {
 #ifdef SIM_VIDEO_PARENT
             if (video_status < 0) {
@@ -750,12 +753,11 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
                 video_status = cmd_picker(picker_argc, picker_argv);
                 picker_active = 0;
             }
-#elif defined(SIM_VOX_EXTERNAL)
+#elif defined(SIM_VOX_SETUP)
             /* The hardware child executes concurrently with this blocking
              * read. In the simulator run the real command synchronously. */
             if (editor_status < 0) {
                 picker_active = 1;
-                game_typing(0);
                 editor_status = cmd_textinput(picker_argc, picker_argv);
                 picker_active = 0;
             }
@@ -768,7 +770,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
         }
 #endif
         if (file_of(a)) {
-#ifdef VOX_MOB
+#ifdef VOX_INPUT
             if (lcd_trace && column_file[a - FD_FILE]) {
                 fprintf(lcd_trace, "%u read\n", now);
                 if (lcd_scan) {
@@ -780,7 +782,7 @@ intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
                 } else usleep(4000);       /* prior cooperative-path check */
             }
 #endif
-#ifdef VOX_DETAIL
+#ifdef VOX_INPUT
             if (file_of(a) == model_file) ++model_reads;
 #endif
             return (intptr_t)fread((void *)b, 1, (size_t)c, file_of(a));
@@ -912,14 +914,14 @@ int main(int argc, char **argv)
     int n = 1;
     for (i = game_args; i < argc && n < 31; ++i) args[n++] = argv[i];
     args[n] = 0;
-#ifdef VOX_MOB
+#ifdef VOX_INPUT
     if (getenv("NNNIX_SIM_VOX_LCD_TRACE")) lcd_trace = fopen_in_dir("vox-lcd-trace");
 #endif
     int rc = GAME(n, args);
-#ifdef VOX_MOB
+#ifdef VOX_INPUT
     if (lcd_trace) fclose(lcd_trace);
 #endif
-#ifdef VOX_DETAIL
+#ifdef VOX_INPUT
     if (getenv("NNNIX_SIM_MODEL_IO")) {
         FILE *f = fopen_in_dir("model-io.txt");
         if (!f) return 2;

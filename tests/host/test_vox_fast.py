@@ -7,7 +7,8 @@ from pathlib import Path
 from struct import pack, unpack_from
 
 import test_vox_client as wire
-from test_vox_detail_sim import ORIGIN, neighbours, scene
+from test_vox_client import ORIGIN, neighbours
+from test_vox_detail_sim import scene
 from test_vox_mob_sim import COW, label_matches, read_frame, spawn
 
 
@@ -19,7 +20,7 @@ def main(root):
         def args(port):
             return steps + ' 1120:esc', ['-f', '127.0.0.1', str(port), 'vox'], 'vox'
 
-        return d, wire.run(d, data, '', setup=args, executable='sim_voxmob')
+        return d, wire.run(d, data, '', setup=args)
 
     mob = spawn(z=11)
     d, frames = run('aimed', scene([]) + mob, '720:shot 810:+mouse 812:-mouse')
@@ -45,7 +46,7 @@ def main(root):
     column = wire.packet(0x21, pack('>ii?H', 0, 1, True, 1)
                          + wire.string(blocks + bytes(4096 + 256)))
     data = scene([], player_z=10.5, near=False) + column + neighbours([c for c in ORIGIN if c != (0, 1)])
-    frames = wire.run(walk, data, '', setup=args, executable='sim_voxmob',
+    frames = wire.run(walk, data, '', setup=args,
                       env={**os.environ, 'NNNIX_SIM_VOX_LCD_TRACE': '1'})
     positions = [unpack_from('>d', f, 17)[0] for f in frames if f[:1] == b'\x06']
     assert max(positions) > 13, positions
@@ -67,7 +68,7 @@ def main(root):
     timed.mkdir()
     def irq_args(port):
         return '900:+w 2400:-w 2900:esc', ['-f', '127.0.0.1', str(port), 'vox'], 'vox'
-    frames = wire.run(timed, data, '', setup=irq_args, executable='sim_voxmob',
+    frames = wire.run(timed, data, '', setup=irq_args,
                       env={**os.environ, 'NNNIX_SIM_VOX_LCD_TRACE': '1',
                            'NNNIX_SIM_VOX_LCD_IRQ': '1'})
     positions = [unpack_from('>d', f, 17)[0] for f in frames if f[:1] == b'\x06']

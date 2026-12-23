@@ -20,8 +20,7 @@ python3 tools/nnupdate.py --host BOARD_IP --vox-atlas terrain.vxt
 ```
 
 This verifies the transferred bytes and does not flash or reboot the board.
-The original `vox` does not read the atlas. The experimental `voxdetail`
-client recognizes [75 block IDs and 73 additional visual states](../bin/vox_material.h),
+Vox recognizes [75 block IDs and 73 additional visual states](../bin/vox_material.h),
 including wood, colored wool, stained clay, ores, bookshelves and quartz.
 It also assigns representative tiles to geometry families such as fences,
 doors, panes, plants and mounted signs, and distinguishes water from lava.
@@ -95,33 +94,15 @@ A tile is eight little-endian 16-bit row words, top row first. The leftmost
 pixel occupies bits 0–1 of each row. For instance `01230123` is stored as
 the two bytes `e4 e4`. Neither format describes per-face, animated, or
 transparent materials: geometry and collision are separate.
-Voxdetail uses one representative tile for tallgrass (VXT2 key `31:1`)
+Vox uses one representative tile for tallgrass (VXT2 key `31:1`)
 and one for the shared crop model (mature wheat, `59:7`). VXT1 still
 uses the corresponding ID-only tiles.
 
-## Run the experiment
+## Shapes near the player
 
-The original Games > Vox entry and its connection form are unchanged.
-Build the experimental client explicitly:
-
-```sh
-make voxdetail
-# Check the linked ARM stack reservation (LLVM llvm-readelf on PATH):
-make test-voxdetail-stack
-```
-
-Install the experimental client separately on a Standard system, not over
-`/bin/vox`:
-
-```sh
-python3 tools/nncp.py --host BOARD_IP put build/experimental/voxdetail.nxe /bin/voxdetail
-```
-
-Run it with `launch voxdetail IP [PORT [PLAYER]]` to release the Console's
-memory.
-This experimental client skips the interactive endpoint form. Without
-arguments it can reuse the regular Vox saved IP and port, with the player
-name from `/etc/vox` or its default.
+[Installing vox](USER_ENV.md#installing-vox) needs neither the atlas nor the
+other optional files. Check the linked ARM stack reservation with
+`make test-vox-stack` (LLVM `llvm-readelf` on PATH).
 
 Use the optional [VXM1 model table](VOX_MODELS.md) to change supported
 small-block geometry independently of the terrain atlas.
@@ -210,7 +191,7 @@ existing nine-bit cache and the same atlas tile per model family.
 Capture real 128×64 output of these scenes on a host after building the sim:
 
 ```sh
-make build/host/sim_voxdetail
+make build/host/sim_vox
 python3 tests/host/vox_orientation_gallery.py /tmp/vox-gallery
 ```
 
@@ -223,35 +204,32 @@ texels to another vine face or a background block; occupied texels retain the no
 does not depend on gray values or on a VXT tile being loaded. Custom packs
 can replace color tiles but cannot replace these two built-in masks.
 Holes do not change aiming, selection or climbing. Signs remain opaque,
-and glass keeps its existing checkerboard transparency. The ordinary Vox
-client and far terrain are unchanged.
+and glass keeps its existing checkerboard transparency. Far terrain is
+unchanged.
 
 Use `tests/host/vox_cutout_gallery.py` with the host simulator to photograph
 a striped wall behind the vine, ladder and sign. `--checkout` can select a
 prebuilt baseline simulator for side-by-side comparison.
 
-The experimental client uses a separate disposable column cache at
-`/home/.vox-detail`. It backfills the detail window in small reads outside
+Vox keeps a disposable column cache in flash: coarse columns in the shared
+`/.nnvoxa` (columns of one section) or `/.nnvoxc*`, and the exact codes of
+the blocks in `/.nnvoxd` (288 bytes a layer: nine for eight blocks). It
+backfills the detail window in small reads outside
 ray traversal; drawing and turning do not read one tile or block at a
-time. Coarse and enhanced files share the header check and layer replay,
-without dropping the paired reads of coarse data. Enhanced layers are now
-352 bytes (eight packed 9-bit model codes and two coarse bytes per group);
-old experimental cache records are not reused. The cache is rebuilt from
-the server each session, not migrated. The experimental
-renderer uses 97 reciprocal knots instead of 225 and retains the same
-0.03% plus one-unit error test across all ray directions. The estimated extra flash cost of supplemental terrain data is capped at 480 KiB, and only admits supplemental sections with more than 1,152 KiB
+time. The cache is rebuilt from the server each session. The renderer
+uses 97 reciprocal knots, within 0.03% plus one unit across all ray
+directions. The estimated flash cost of the detail files is capped at
+480 KiB, and they are only kept with more than 1,120 KiB
 initially free. This conservative threshold leaves room for coarse data
 and littlefs overhead; it is an estimate, not a storage reservation.
-Block changes invalidate stale supplemental data. Cache slots check full chunk
+Block changes invalidate stale detail. Cache slots check full chunk
 coordinates, including after a long teleport. Replacing the same chunk can
-reuse its old detail budget. Ordinary Vox uses its own
-`/home/.vox-v2` cache with the same coordinate identity check; neither
-on-disk format has changed for this fix.
+reuse its old detail budget.
 
 Run the host integration test without a board:
 
 ```sh
-make build/host/sim_voxdetail
+make build/host/sim_vox
 python3 tests/host/test_vox_detail_sim.py
 ```
 
@@ -267,30 +245,17 @@ run `python3 tools/mkvoxclass.py` and commit `bin/vox_classify_table.inc`.
 The generator needs a host C compiler (`--cc`), not a Minecraft JAR. Its
 `--check` mode reproduces the table and compares all 65,536 wire words
 against the compiled board lookup on the host. Only the lookup is linked into
-`voxdetail`. There is no lookup file to install and no per-block flash I/O.
+`vox`. There is no lookup file to install and no per-block flash I/O.
 
-### Optional multi-mob client
+### Mobs
 
-`make voxmob` builds `build/experimental/voxmob.nxe` plus the separate
-644-byte `build/experimental/mobs.vmb` catalogue. The experiment does not
-replace `vox` or `voxdetail`. Its terrain, inventory, controls and optional
-atlas are the same as the detailed client. The profiling autopilot (`-a`)
-and detailed exit timing report remain in `voxdetail`, not `voxmob`.
-
-Install the NXE as `/bin/voxmob` and the catalogue as
-`/usr/share/vox/mobs.vmb`. For example, to install both on an already
-matching Standard firmware:
+The names and sizes of the mobs are in a separate 644-byte catalogue,
+`build/mobs.vmb` (`tools/mkvoxmob.py`), installed as `/usr/share/vox/mobs.vmb`:
 
 ```sh
-make voxmob
-python3 tools/nnsize.py --programs build/experimental --require voxmob build/compact/nnnix.bin
-python3 tools/nnupdate.py --host BOARD_IP --bin build/experimental --vox-mobs build/experimental/mobs.vmb
+make build/mobs.vmb
+python3 tools/nnupdate.py --host BOARD_IP --vox-mobs build/mobs.vmb
 ```
-
-Launch from the local console with `launch voxmob [IP [PORT [NAME]]]` so
-the launcher can release the shell and pause the idle network services. The
-server must speak Minecraft Java 1.8.x protocol 47 in offline mode, with
-compression disabled. Diagnostic firmware does not have enough XIP.
 
 The catalogue covers all 32 vanilla `Spawn Mob` type IDs (50–68, 90–101,
 and 120), with their base dimensions from the [official Java 1.8.9 client
@@ -316,7 +281,7 @@ slime size, wither skeleton and elder guardian), the Dragon's moving parts,
 and non-mob packets such as players, armor stands, projectiles and items
 are not separately represented.
 
-For simulator-only checks, build `build/host/sim_voxmob` and run
+For simulator-only checks, build `build/host/sim_vox` and run
 `python3 tests/host/test_vox_mobs_sim.py` and
 `python3 tests/host/test_vox_mob_transport.py`. The ARM XIP and stack checks
 do not establish real-board stack high-water or LCD frame rates.

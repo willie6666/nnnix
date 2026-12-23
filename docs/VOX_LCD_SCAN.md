@@ -41,7 +41,8 @@ The scan uses TIMER1 HCLK, separate from the audio timer, per the
   plus header and page alignment), leaving 512 B alongside Telnet's
   1,024 B slot. The HTTP worker must have quiesced before launch.
   Since the firmware was shrunk (2026-12-23), Standard offers 43,520 B
-  and VoxMob occupies 38,912 B, leaving 3,584 B alongside that slot.
+  and VoxMob, since renamed `vox`, occupies 38,912 B, leaving 3,584 B
+  alongside that slot.
   The page erase counts below are from before that change.
 - The full menu overlay and Vox cannot both stay cached in APROM at
   these sizes. The host XIP test confirms 13 page erases returning to

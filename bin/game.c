@@ -12,7 +12,7 @@
 extern const struct nn_lib *__nn_lib;    /* sdk/crt0.c: the fonts are the firmware's */
 
 #define GAME_FB_SIZE (GAME_W * GAME_H / 8)
-#if defined(SLIDE_FRAME_HEAP) || defined(SIM_VOX_EXTERNAL)
+#ifdef SLIDE_FRAME_HEAP
 static uint8_t *fb;                    /* released while Slide waits for its picker */
 #else
 static uint8_t fb[GAME_FB_SIZE];
@@ -29,21 +29,18 @@ static int mouse_dx, mouse_dy;        /* motion since game_mouse_dx()/dy() were 
 static int menu_mouse, menu_wheel, menu_click;
 #endif
 static int any;                       /* some key or keypad key was pressed (game_over) */
-#ifndef VOX_DETAIL_INPUT
+#ifndef VOX_INPUT
 static int typing;
 #endif
 static int knob = -1;
 #ifdef VOX_INPUT
-#ifndef VOX_DETAIL_INPUT
-static uint8_t edit_pad;
-#endif
 static char typed[32];
 #else
 static char typed[8];
 #endif
 static unsigned typed_n;
 static uint32_t seed;
-#if !defined(VOX_INPUT) || defined(SIM_VOX_EXTERNAL)
+#ifndef VOX_INPUT
 static void (*watch)(const struct nn_input_event *, unsigned, uint32_t);
 void game_watch(void (*fn)(const struct nn_input_event *, unsigned, uint32_t)) { watch = fn; }
 #define WATCH(e, a) do { if (watch) watch((e), (a), sys_uptime()); } while (0)
@@ -90,17 +87,6 @@ int game_open(const char *name)
 #undef GAME_OPEN_REPORT
 
 int game_lcd_fd(void) { return lcd; }
-#ifdef SIM_VOX_EXTERNAL
-/* Vox draws by page. Allocate the shared editor's full frame only while
- * editing an address, not during startup, connect or gameplay. */
-int game_editor_frame(int on)
-{
-    if (on) return (fb = sys_alloc(GAME_FB_SIZE)) ? 0 : -1;
-    sys_free(fb);
-    fb = 0;
-    return 0;
-}
-#endif
 
 
 void game_close(void)
@@ -129,7 +115,7 @@ static unsigned pad_action(unsigned code) { return code < 10 ? pad[code] : 0; }
 
 static unsigned key_action(unsigned code)
 {
-#ifdef VOX_DETAIL_INPUT
+#ifdef VOX_INPUT
     /* Two USB usage codes per byte; zero is unbound, otherwise bit+1.
      * The endpoint editor is a separate program, so this map is fixed. */
 #define KBIT(a) ((a) ? __builtin_ctz((unsigned)(a)) + 1u : 0u)
@@ -155,24 +141,12 @@ static unsigned key_action(unsigned code)
     switch (code) {
     case NN_KEY_UP: case NN_KEY_A + 'w' - 'a': return GAME_UP;
     case NN_KEY_DOWN: case NN_KEY_A + 's' - 'a': return GAME_DOWN;
-#ifdef VOX_INPUT
-    case 0x3c: return GAME_QUIETER; /* USB HID F3: Vox quality */
-    case NN_KEY_LEFT: return GAME_LEFT;
-    case NN_KEY_RIGHT: return GAME_RIGHT;
-    case NN_KEY_A: return GAME_SLOWER;              /* vox: A and D step aside, as [ and ] */
-    case NN_KEY_A + 'd' - 'a': return GAME_FASTER;
-#else
     case NN_KEY_LEFT: case NN_KEY_A: return GAME_LEFT;
     case NN_KEY_RIGHT: case NN_KEY_A + 'd' - 'a': return GAME_RIGHT;
-#endif
-#ifdef VOX_INPUT
-    case NN_KEY_SPACE: return GAME_A;               /* vox: Enter sends chat, not a jump */
-#else
     case NN_KEY_SPACE: case NN_KEY_ENTER: return GAME_A;
     case NN_KEY_ESC: case NN_KEY_A + 'q' - 'a': return GAME_QUIT;
     case 0x2d: case 0x56: return GAME_QUIETER;      /* - and the keypad's - */
     case NN_KEY_F1 + 1: return GAME_KNOB;            /* F2 */
-#endif
     case 0x2e: case 0x57: return GAME_LOUDER;       /* = (+) and the keypad's + */
     case 0x4e: return GAME_PAGE;                     /* Page Down */
     case 0x30: return GAME_FASTER;                   /* ] */
@@ -215,10 +189,6 @@ void game_poll(void)
 #ifdef VOX_INPUT
                 if (e->value && typed_n < sizeof typed) {
                     char c = e->ch;
-#ifndef VOX_DETAIL_INPUT
-                    if (typing == GAME_TYPE_SERVER && e->code == NN_KEY_UP) c = '\v';
-                    if (typing == GAME_TYPE_SERVER && e->code == NN_KEY_DOWN) c = '\t';
-#endif
                     if (c) typed[typed_n++] = c;
                 }
 #else
@@ -231,19 +201,6 @@ void game_poll(void)
                 if (e->value) keys_down[e->code >> 3] |= (uint8_t)(1u << (e->code & 7));
                 else keys_down[e->code >> 3] &= (uint8_t)~(1u << (e->code & 7));
             } else if (e->type == NN_INPUT_PAD && e->code <= 9) {
-#if defined(VOX_INPUT) && !defined(VOX_DETAIL_INPUT)
-                if (typing == GAME_TYPE_SERVER && e->code) {
-                    unsigned k = e->code;
-                    /* A pad release in the form navigates or opens the
-                     * editor; it is never passed as a digit to the editor. */
-                    if (!e->value && edit_pad == k && typed_n < sizeof typed) {
-                        typed[typed_n++] = k == 1 || k == 9 ? 27 : k == 2 ? '\v' :
-                                           k == 8 ? '\t' : k == 5 ? '\r' : '0';
-                        edit_pad = 0;
-                    } else if (e->value) edit_pad = (uint8_t)k;
-                    continue;
-                }
-#endif
                 a = pad_action(e->code);
                 if (e->value) pad_down |= (uint16_t)(1u << e->code);
                 else pad_down &= (uint16_t)~(1u << e->code);
@@ -293,16 +250,11 @@ unsigned game_held(void) { return held_actions(); }
 
 void game_typing(int on)
 {
-#ifdef VOX_DETAIL_INPUT
-    (void)on;   /* the separate launcher owns address/name editing */
+#ifdef VOX_INPUT
+    (void)on;   /* every key's character is kept; voxsetup owns the address form */
+    pressed &= ~(GAME_MOUSE_LEFT | GAME_MOUSE_RIGHT);
 #else
     typing = on;
-#ifdef VOX_INPUT
-    edit_pad = 0;
-#endif
-#endif
-#ifdef VOX_INPUT
-    pressed &= ~(GAME_MOUSE_LEFT | GAME_MOUSE_RIGHT);
 #endif
     typed_n = 0;
 }

@@ -1,322 +1,353 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+/* bin/vox_store.c over a small file system in memory: the shared file of
+ * one-section columns, files of their own, the detail files and their space
+ * budget, identities, and what is left after errors. */
 #include "check.h"
 #include <string.h>
 #include "../../bin/vox_store.h"
 #include "../../lib/sys.h"
 
-#ifdef VOX_DETAIL
-#define DIR "/home/.vox-detail/"
-#define TEST_HEAD 3
-#define TEST_FILE_SIZE (3u + 3u * 16u * 352u)
-#else
-#define DIR "/home/.vox-v2/"
-#define TEST_HEAD 2
-#define TEST_FILE_SIZE 2050u
-#endif
-static struct file { uint8_t bytes[TEST_FILE_SIZE]; unsigned size, at; int present; } files[66];
-#define IN 64
-#define OUT 65
-static int fail_read, fail_rename, low_space;
-static unsigned rename_calls, read_seeks, free_blocks = 300;
+#define ARENA "/.nnvoxa"
+#define REWRITE "/.nnvoxc-q"
+#define HEAD 3u
+#define COARSE(n) (HEAD + (n) * 1024u)
+#define DETAIL(n) (HEAD + (n) * 16u * 288u)
 
-static int path_id(const char *path)
+static struct file { char path[24]; uint8_t bytes[140 * 1027]; unsigned size; } files[140];
+static struct { struct file *f; unsigned at; int append; } fds[4];
+static int fail_read, fail_rename, keep_arena;
+static unsigned free_blocks = 480, writes;
+static uint8_t *scratch;
+
+static struct file *find(const char *path)
 {
-    if (strncmp(path, DIR, sizeof DIR - 1)) return -1;
-    path += sizeof DIR - 1;
-    if (!strcmp(path, "rx")) return IN;
-    if (!strcmp(path, "new")) return OUT;
-    if (path[0] < '0' || path[0] >= '0' + IN || path[1]) return -1;   /* '0' to 'o' */
-    return path[0] - '0';
+    for (unsigned i = 0; i < sizeof files / sizeof *files; ++i)
+        if (!strcmp(files[i].path, path)) return &files[i];
+    return 0;
+}
+
+static unsigned stored(const char *prefix)
+{
+    unsigned n = 0;
+    for (unsigned i = 0; i < sizeof files / sizeof *files; ++i)
+        n += files[i].path[0] && !strncmp(files[i].path, prefix, strlen(prefix));
+    return n;
 }
 
 intptr_t host_syscall(int n, intptr_t a, intptr_t b, intptr_t c)
 {
-    struct file *f = a >= 3 && a < 3 + (intptr_t)(sizeof files / sizeof *files) ? &files[a - 3] : 0;
+    unsigned d = (unsigned)a - 3u;
+    struct file *f = d < 4 ? fds[d].f : 0;
     switch (n) {
     case SYS_MKDIR: return 0;
     case SYS_STATFS:
-        *(struct nn_statfs *)b = (struct nn_statfs){ 4096, 480, low_space ? 8 : free_blocks };
+        *(struct nn_statfs *)b = (struct nn_statfs){ 4096, 480, free_blocks };
         return 0;
     case SYS_OPEN: {
-        int i = path_id((const char *)a);
-        if (i < 0) return SYS_ENOENT;
-        f = &files[i];
-        if ((b & O_ACCMODE) == O_WRONLY && b & O_CREAT) {
+        const char *path = (const char *)a;
+        CHECK(strlen(path) < sizeof f->path);
+        f = find(path);
+        if (!f) {
+            if (!(b & O_CREAT)) return SYS_ENOENT;
+            f = find("");
+            CHECK(f != 0);
+            if (!f) return SYS_ENOSPC;
+            strcpy(f->path, path);
             f->size = 0;
-            f->present = 1;
         }
-        if (!f->present) return SYS_ENOENT;
-        f->at = 0;
-        return i + 3;
+        if (b & O_TRUNC) f->size = 0;
+        for (d = 0; d < 4; ++d)
+            if (!fds[d].f) {
+                fds[d].f = f;
+                fds[d].at = 0;
+                fds[d].append = (b & O_APPEND) != 0;
+                return (intptr_t)d + 3;
+            }
+        CHECK(0);                                /* a leaked file */
+        return SYS_EMFILE;
     }
     case SYS_LSEEK:
-        if (c == SEEK_SET) ++read_seeks;
-        f->at = c == SEEK_END ? f->size + (unsigned)b : (unsigned)b;
-        return f->at;
+        if (!f) return SYS_EBADF;
+        fds[d].at = c == SEEK_END ? f->size + (unsigned)b : (unsigned)b;
+        return fds[d].at;
     case SYS_READ: {
-        if (fail_read && f->at > 0) return SYS_EIO;
-        unsigned k = f->size - f->at;
+        if (!f) return SYS_EBADF;
+        if (fail_read && fds[d].at > 0) return SYS_EIO;
+        unsigned k = fds[d].at < f->size ? f->size - fds[d].at : 0;
         if (k > (unsigned)c) k = (unsigned)c;
-        memcpy((void *)b, f->bytes + f->at, k);
-        f->at += k;
+        memcpy((void *)b, f->bytes + fds[d].at, k);
+        fds[d].at += k;
         return k;
     }
     case SYS_WRITE:
-        if (!f || !f->present || f->at + (unsigned)c > sizeof f->bytes) return SYS_EIO;
-        memcpy(f->bytes + f->at, (const void *)b, (size_t)c);
-        f->at += (unsigned)c;
-        f->size = f->at;
+        if (!f) return SYS_EBADF;
+        if (fds[d].append) fds[d].at = f->size;
+        if (fds[d].at + (unsigned)c > sizeof f->bytes) return SYS_ENOSPC;
+        memcpy(f->bytes + fds[d].at, (const void *)b, (size_t)c);
+        fds[d].at += (unsigned)c;
+        if (f->size < fds[d].at) f->size = fds[d].at;
+        ++writes;
         return c;
-    case SYS_CLOSE: return 0;
+    case SYS_CLOSE:
+        CHECK(f != 0);
+        if (f) fds[d].f = 0;
+        return 0;
     case SYS_RENAME: {
-        int src = path_id((const char *)a), dst = path_id((const char *)b);
-        if (src < IN || dst < 0 || dst >= IN) return SYS_EIO;
-        ++rename_calls;
-        if (fail_rename || !files[src].present) return SYS_EIO;
-        files[dst] = files[src];
-        files[src].present = 0;
+        struct file *from = find((const char *)a), *to = find((const char *)b);
+        if (fail_rename || !from) return SYS_EIO;
+        if (to) to->path[0] = 0;
+        strcpy(from->path, (const char *)b);
         return 0;
     }
-    case SYS_UNLINK: {
-        int i = path_id((const char *)a);
-        CHECK(i >= 0);
-        if (i < 0 || !files[i].present) return SYS_ENOENT;
-        files[i].present = 0;
+    case SYS_UNLINK:
+        f = find((const char *)a);
+        if (!f) return SYS_ENOENT;
+        if (keep_arena && !strcmp(f->path, ARENA)) return SYS_EIO;
+        f->path[0] = 0;
         return 0;
-    }
     default:
         CHECK(0);
         return SYS_EINVAL;
     }
 }
 
-static void receive(struct vw *w, uint8_t *buf, int cx, int cz, unsigned count)
+/* The display runs here, and draws in the file buffer. */
+void vox_refresh(void) { if (scratch) memset(scratch, 0xff, 128); }
+
+static void column(struct vw *w, uint8_t *buf, int cx, int cz, unsigned mask, unsigned count,
+                   unsigned (*word)(unsigned i))
 {
-    uint8_t blocks[128];                        /* one section of stone */
-    for (unsigned i = 0; i < sizeof blocks; i += 2) { blocks[i] = 16; blocks[i + 1] = 0; }
-    vs_column(cx, cz, 1, 1);
+    uint8_t le[128];
+    vs_column(cx, cz, mask, 1);
     vs_flush(w, buf);
-    for (unsigned i = 0; i < count; i += 64) {
-        vs_blocks(cx, cz, blocks, 64);
+    /* The first pieces leave a part of a group and nearly a full buffer. */
+    for (unsigned i = 0; i < count;) {
+        unsigned n = i == 0 ? 47 : i == 111 ? 1 : 64;
+        if (n > count - i) n = count - i;
+        for (unsigned j = 0; j < n; ++j) {
+            unsigned v = word(i + j);
+            le[2 * j] = (uint8_t)v;
+            le[2 * j + 1] = (uint8_t)(v >> 8);
+        }
+        vs_blocks(cx, cz, le, n);
         vs_flush(w, buf);
+        i += n;
     }
 }
 
-static unsigned slices;
-static struct vw *loading;
-static uint8_t *scratch;
-static void between(void)
+static unsigned stone(unsigned i) { (void)i; return 1u << 4; }
+static unsigned stone_then_grass(unsigned i) { return i < 4096 ? 1u << 4 : 2u << 4; }
+static unsigned grass(unsigned i) { (void)i; return 2u << 4; }
+static unsigned mixed(unsigned i)
 {
-    if (loading) {
-        CHECK_EQ_INT(vw_get(loading, 8, 6, 8), VW_DARK);
-        memset(scratch, 0xff, 128);          /* LCD may overwrite the file buffer */
-    }
-    ++slices;
-}
-
-#ifdef VOX_DETAIL
-static unsigned mixed_word(unsigned i)
-{
-    static const unsigned types[] = {60u << 4, 1u << 4, 8u << 4, 0};
+    static const unsigned types[] = { 60u << 4, 1u << 4, 8u << 4, 0 };
     unsigned x = i & 15, z = i >> 4 & 15, y = i >> 8 & 15;
     return types[(x + x / 4 + 3 * z + y) & 3];
 }
 
-static void mixed_column(struct vw *w, uint8_t buf[128], unsigned mask)
+static void receive(struct vw *w, uint8_t *buf, int cx, int cz) { column(w, buf, cx, cz, 1, 4096, stone); }
+
+static unsigned slices;
+static struct vw *loading;
+static void between(void)
 {
-    uint8_t words[128];
-    unsigned cells = (mask == 5 ? 2 : 3) * 4096u;
-    vs_column(0, 0, mask, 1);
-    vs_flush(w, buf);
-    /* Leave a partial group and 58 staged bytes (header + five groups),
-     * then feed the maximum 64 words. Pauses emulate the receive loop. */
-    for (unsigned i = 0; i < cells;) {
-        unsigned count = i == 0 ? 47 : i == 111 ? 1 : 64;
-        if (count > cells - i) count = cells - i;
-        for (unsigned j = 0; j < count; ++j) {
-            unsigned word = mixed_word(i + j);
-            words[2 * j] = (uint8_t)word;
-            words[2 * j + 1] = (uint8_t)(word >> 8);
-        }
-        vs_blocks(0, 0, words, count);
-        vs_flush(w, buf);
-        i += count;
+    if (loading) {
+        CHECK_EQ_INT(vw_get(loading, 8, 6, 8), VW_DARK);
+        vox_refresh();
     }
+    ++slices;
+}
+#define LOAD(x, z) vs_load(&w, VW_ALL, buf, (x), (z), between)
+
+static void start(unsigned blocks)
+{
+    free_blocks = blocks;
+    vs_init();
 }
 
-static void check_detail_format(void)
+static void near_blocks(struct vw *w, uint8_t *buf, int good)
 {
-    struct vw w;
+    vs_detail_recenter();
+    for (unsigned i = 0; i < 40; ++i) vs_detail_pull(w, buf);
+    unsigned wrong = 0;
+    for (int32_t y = w->dy; y < w->dy + 8; ++y)
+        for (int32_t z = w->dz; z < w->dz + 8; ++z)
+            for (int32_t x = w->dx; x < w->dx + 8; ++x)
+                wrong += vw_detail_at(w, x, y, z) !=
+                         (good ? vw_detail_code(mixed((unsigned)((y & 15) * 256 + z * 16 + x))) : 0u);
+    CHECK_EQ_INT(wrong, 0);
+}
+
+static void check_detail(void)
+{
+    static struct vw w;
     uint8_t buf[128];
-    vw_reset(&w, 8, 38, 8);                 /* section 2, after a gap in the mask */
+    scratch = buf;
+    start(480);
+    vw_reset(&w, 8, 38, 8);                         /* section 2, after a gap in the mask */
     vw_detail_move(&w, 8, 38, 8, 1);
-    vs_init();
-    mixed_column(&w, buf, 5);
-    CHECK(files[0].present);
-    CHECK_EQ_INT(files[0].size, 3 + 2 * 16 * 352);
-    CHECK_EQ_INT(files[0].bytes[2], 3);
-    CHECK(vs_load(&w, VW_ALL, buf, 0, 0, between));
+    column(&w, buf, 0, 0, 5, 8192, mixed);
+    struct file *coarse = find("/.nnvoxc00"), *detail = find("/.nnvoxd/d00");
+    CHECK(coarse && detail);
+    if (!coarse || !detail) return;
+    CHECK_EQ_INT(coarse->size, COARSE(2));
+    CHECK_EQ_INT(coarse->bytes[2], 0);
+    CHECK_EQ_INT(detail->size, DETAIL(2));
+    CHECK_EQ_INT(detail->bytes[2], 6);
+    CHECK(LOAD(0, 0));
     for (unsigned z = 0; z < 16; ++z)
         for (unsigned x = 0; x < 16; ++x)
-            CHECK_EQ_INT(vw_get(&w, x, 38, z), vw_class(mixed_word(6 * 256 + 16 * z + x)));
-    unsigned farmland = vw_detail_code(60u << 4);
-    CHECK(farmland > 255);
-    vs_detail_recenter();
-    for (unsigned i = 0; i < 32; ++i) vs_detail_pull(&w, buf);
-    for (int32_t y = w.dy; y < w.dy + 8; ++y)
-        for (int32_t z = w.dz; z < w.dz + 8; ++z)
-            for (int32_t x = w.dx; x < w.dx + 8; ++x)
-                CHECK_EQ_INT(vw_detail_at(&w, x, y, z),
-                             vw_detail_code(mixed_word((unsigned)((y & 15) * 256 + z * 16 + x))));
+            CHECK_EQ_INT(vw_get(&w, x, 38, z), vw_class(mixed(6 * 256 + 16 * z + x)));
+    CHECK(vw_detail_code(60u << 4) > 255);          /* farmland: the ninth bit is kept too */
+    near_blocks(&w, buf, 1);
 
-    /* A retired format or damaged detail read cannot resurrect a tile. */
-    files[0].bytes[2] = 2;
-    CHECK(!vs_load(&w, VW_ALL, buf, 0, 0, between));
-    vs_detail_recenter();
-    vs_detail_pull(&w, buf);
-    for (int32_t y = w.dy; y < w.dy + 8; ++y)
-        for (int32_t z = w.dz; z < w.dz + 8; ++z)
-            for (int32_t x = w.dx; x < w.dx + 8; ++x)
-                CHECK_EQ_INT(vw_detail_at(&w, x, y, z), 0);
-
-    /* Refreshing the same column at the limit can reuse its allocation.
-     * Repeat the refresh while not looking at the column, then move back. */
-    free_blocks = 282;                       /* reserve 280 + two extra blocks */
-    vs_init();
-    mixed_column(&w, buf, 5);
-    CHECK_EQ_INT(files[0].bytes[2], 3);
-    vw_reset(&w, 300, 38, 300);
-    mixed_column(&w, buf, 5);
-    CHECK_EQ_INT(files[0].size, 3 + 2 * 16 * 352);
-    CHECK_EQ_INT(files[0].bytes[2], 3);
-    vw_reset(&w, 8, 38, 8);
-    CHECK(vs_load(&w, VW_ALL, buf, 0, 0, between));
+    /* A damaged detail file gives no shapes; the coarse column still loads. */
+    detail->bytes[2] = 5;
     vw_detail_move(&w, 8, 38, 8, 1);
-    vs_detail_recenter();
-    for (unsigned i = 0; i < 32; ++i) vs_detail_pull(&w, buf);
-    CHECK_EQ_INT(vw_detail_at(&w, 8, 38, 8), vw_detail_code(60u << 4));
-    receive(&w, buf, 0, 1, 4096);
-    CHECK_EQ_INT(files[1].size, 3 + 16 * 64);
-    CHECK_EQ_INT(files[1].bytes[2], 0);
+    near_blocks(&w, buf, 0);
+    CHECK(LOAD(0, 0));
+    detail->bytes[2] = 6;
+    near_blocks(&w, buf, 0);                        /* and is not trusted again */
 
-    /* A successful dirty save downgrades the enhanced entry to coarse.
-     * Its old charge must be available even if it was marked stale. */
+    /* Two sections of detail need three blocks above the reserve of 280. */
+    start(282);
+    column(&w, buf, 0, 0, 5, 8192, mixed);
+    CHECK_EQ_INT(stored("/.nnvoxd/"), 0);
+    CHECK(LOAD(0, 0));
+    start(283);
+    column(&w, buf, 0, 0, 5, 8192, mixed);
+    CHECK_EQ_INT(stored("/.nnvoxd/"), 1);
+    /* The same column again uses its own allowance, here or far away. */
+    vw_reset(&w, 300, 38, 300);
+    column(&w, buf, 0, 0, 5, 8192, mixed);
+    CHECK_EQ_INT(stored("/.nnvoxd/"), 1);
+    vw_reset(&w, 8, 38, 8);
+    vw_detail_move(&w, 8, 38, 8, 1);
+    CHECK(LOAD(0, 0));
+    near_blocks(&w, buf, 1);
+    receive(&w, buf, 0, 1);                         /* nothing left for this one */
+    CHECK_EQ_INT(stored("/.nnvoxd/"), 1);
+    CHECK(vs_cached(0, 1));
+
+    /* A column written back has no detail; its allowance is free again,
+     * even if the detail was marked stale before. */
     vs_detail_drop(0, 0);
     vs_dirty(&w, 8, 8);
     vs_save(&w, buf);
-    CHECK_EQ_INT(files[0].bytes[2], 0);
-    receive(&w, buf, 0, 1, 4096);
-    CHECK_EQ_INT(files[1].bytes[2], 3);
+    CHECK_EQ_INT(stored("/.nnvoxd/"), 0);
+    CHECK(LOAD(0, 0));
+    receive(&w, buf, 0, 1);
+    CHECK(find("/.nnvoxd/d01") != 0);
 
-    /* Three enhanced sections need four extra physical blocks, not three.
-     * Below that budget, the same column still feeds the complete coarse cache. */
-    free_blocks = 283;                       /* reserve 280 + three free blocks */
-    vs_init();
-    mixed_column(&w, buf, 7);
-    CHECK(files[0].present);
-    CHECK_EQ_INT(files[0].size, 3 + 3 * 16 * 64);
-    CHECK_EQ_INT(files[0].bytes[2], 0);
-    CHECK(vs_load(&w, VW_ALL, buf, 0, 0, between));
+    /* Three sections need four blocks: only the coarse column fits. */
+    start(283);
+    CHECK_EQ_INT(stored("/"), 0);                   /* a new game starts empty */
+    column(&w, buf, 0, 0, 7, 3 * 4096, mixed);
+    CHECK_EQ_INT(stored("/.nnvoxd/"), 0);
+    coarse = find("/.nnvoxc00");
+    CHECK(coarse && coarse->size == COARSE(3));
+    CHECK(LOAD(0, 0));
 }
-#endif
 
 int main(void)
 {
-    struct vw w;
+    static struct vw w;
     uint8_t buf[128];
-    vw_reset(&w, 8, 6, 8);
-    vs_init();
-    receive(&w, buf, 0, 0, 4096);
-    loading = &w;
     scratch = buf;
-    CHECK(vs_load(&w, VW_ALL, buf, 0, 0, between));
+    vw_reset(&w, 8, 6, 8);
+    start(480);
+    receive(&w, buf, 0, 0);
+    struct file *arena = find(ARENA);
+    CHECK(arena && arena->size == COARSE(1));       /* one section: in the shared file */
+    CHECK_EQ_INT(stored("/.nnvoxc"), 0);
+    if (!arena) return check_summary("test_vox_store");
+    loading = &w;
+    CHECK(LOAD(0, 0));
     CHECK_EQ_INT(slices, 8);
     loading = 0;
     CHECK_EQ_INT(vw_get(&w, 8, 6, 8), VW_DARK);
-    struct file *old = files;
+
     /* The window starts on an odd layer, straddling y=16. Exercise
      * either section missing, both present, and neither in the window. */
     for (unsigned mask = 1; mask <= 4; ++mask) {
         vw_reset(&w, 8, 15, 8);
-        old->bytes[0] = mask;
-#ifdef VOX_DETAIL
-        old->bytes[2] = 0;                   /* a coarse column */
-#endif
-        old->size = TEST_HEAD + (mask == 3 ? 2048 : 1024);
-        memset(old->bytes + TEST_HEAD, mask & 1 ? 0x55 : 0xaa, 1024);
-        memset(old->bytes + TEST_HEAD + 1024, 0xaa, 1024);
-        read_seeks = 0;
-        CHECK(vs_load(&w, VW_ALL, buf, 0, 0, between));
-        CHECK_EQ_INT(read_seeks, mask != 4);
+        column(&w, buf, 0, 0, mask, mask == 3 ? 8192 : 4096, mask == 3 ? stone_then_grass : mask == 2 ? grass : stone);
+        CHECK_EQ_INT(find("/.nnvoxc00") != 0, mask == 3);
+        vw_reset(&w, 8, 15, 8);
+        CHECK(LOAD(0, 0));
         for (int y = 11; y < 23; ++y)
-            CHECK_EQ_INT(vw_get(&w, 8, y, 8), y < 16 ? mask & 1 : mask & 2);
+            CHECK_EQ_INT(vw_get(&w, 8, y, 8), y < 16 ? (mask & 1 ? VW_DARK : VW_AIR) : mask & 2 ? VW_LIGHT : VW_AIR);
     }
+
     vw_reset(&w, 8, 6, 8);
-    old->bytes[0] = 1;
-    old->size = TEST_HEAD + 1024;
-    memset(old->bytes + TEST_HEAD, 0x55, 1024);
-    old->size--;
-    CHECK(!vs_load(&w, VW_ALL, buf, 0, 0, between));
-    old->size++;
+    receive(&w, buf, 0, 0);
+    arena = find(ARENA);
+    arena->size--;                                  /* a short shared file */
+    CHECK(!LOAD(0, 0));
+    arena->size++;
     fail_read = 1;
-    CHECK(!vs_load(&w, VW_ALL, buf, 0, 0, between));
+    CHECK(!LOAD(0, 0));
+    CHECK_EQ_INT(vw_get(&w, 8, 6, 8), VW_AIR);      /* never half a column */
     fail_read = 0;
 
+    /* A changed column leaves the shared file for one of its own. */
+    CHECK(LOAD(0, 0));
     vw_set(&w, 8, 6, 8, VW_AIR);
     vs_dirty(&w, 8, 8);
     vs_save(&w, buf);
-    CHECK(vs_load(&w, VW_ALL, buf, 0, 0, between));
+    CHECK(find("/.nnvoxc00") != 0);
+    vw_set(&w, 8, 6, 8, VW_LIQUID);
+    CHECK(LOAD(0, 0));
     CHECK_EQ_INT(vw_get(&w, 8, 6, 8), VW_AIR);
+    CHECK_EQ_INT(vw_get(&w, 9, 6, 8), VW_DARK);
 
     vw_set(&w, 8, 6, 8, VW_LIGHT);
     vs_dirty(&w, 8, 8);
     fail_rename = 1;
     vs_save(&w, buf);
-    CHECK(old->present && !files[OUT].present);
-    CHECK(!vs_load(&w, VW_ALL, buf, 0, 0, between));           /* never resurrect stale blocks */
+    CHECK(!find(REWRITE));
+    CHECK(!LOAD(0, 0));                             /* never resurrect stale blocks */
     CHECK_EQ_INT(vw_get(&w, 8, 6, 8), VW_LIGHT);
-
     vs_flush(&w, buf);
-    CHECK(!old->present);                         /* failed writeback scheduled deletion */
+    CHECK(!find("/.nnvoxc00"));                     /* failed writeback scheduled deletion */
     fail_rename = 0;
-    receive(&w, buf, 0, 0, 4096);
-    CHECK(vs_load(&w, VW_ALL, buf, 0, 0, between));
-    receive(&w, buf, 0, 0, 64);
-    CHECK(!old->present && files[IN].present);      /* the superseded file goes */
-    CHECK(!vs_load(&w, VW_ALL, buf, 0, 0, between));           /* refreshing a known column */
+
+    receive(&w, buf, 0, 0);
+    CHECK(LOAD(0, 0));
+    column(&w, buf, 0, 0, 1, 64, stone);            /* only begun */
+    CHECK(!LOAD(0, 0));                             /* refreshing a known column */
     vs_reset();                                     /* change dimension mid-flight */
     vs_flush(&w, buf);
-    CHECK(!vs_load(&w, VW_ALL, buf, 0, 0, between));
-    receive(&w, buf, 0, 0, 4096);
-    CHECK(vs_load(&w, VW_ALL, buf, 0, 0, between));
-    vs_unload(8, 0);                                 /* aliases slot 0, but not its identity */
-    CHECK(vs_load(&w, VW_ALL, buf, 0, 0, between));
-    receive(&w, buf, 4, 0, 4096);                    /* 4 apart: no longer the same slot */
-    CHECK(vs_load(&w, VW_ALL, buf, 0, 0, between));
-    receive(&w, buf, 8, 0, 4096);
-    CHECK(!vs_load(&w, VW_ALL, buf, 0, 0, between));
+    CHECK(!LOAD(0, 0));
+    receive(&w, buf, 0, 0);
+    CHECK(LOAD(0, 0));
+    vs_unload(8, 0);                                /* aliases slot 0, but not its identity */
+    CHECK(LOAD(0, 0));
+    receive(&w, buf, 4, 0);                         /* 4 apart: not the same slot */
+    CHECK(LOAD(0, 0));
+    receive(&w, buf, 8, 0);
+    CHECK(!LOAD(0, 0));
     vw_reset(&w, 136, 6, 8);
-    CHECK(vs_load(&w, VW_ALL, buf, 8, 0, between));
+    CHECK(LOAD(8, 0));
     /* After a long teleport the old column may still be cached. A
      * matching slot is not evidence that the destination is ready. */
     int far = 8 + 1024;
     vw_reset(&w, far * 16 + 8, 6, 8);
-    CHECK(!vs_load(&w, VW_ALL, buf, far, 0, between));
+    CHECK(!LOAD(far, 0));
     CHECK_EQ_INT(vw_get(&w, far * 16 + 8, 6, 8), VW_AIR);
     vw_reset(&w, 136, 6, -1024 * 16 + 8);
-    CHECK(!vs_load(&w, VW_ALL, buf, 8, -1024, between));
+    CHECK(!LOAD(8, -1024));
     /* A late leave notification from either view must not evict the other. */
     vs_unload(far, 0);
     vw_reset(&w, 136, 6, 8);
-    CHECK(vs_load(&w, VW_ALL, buf, 8, 0, between));
-    receive(&w, buf, far, 0, 4096);
+    CHECK(LOAD(8, 0));
+    receive(&w, buf, far, 0);
     vs_unload(8, 0);
     vw_reset(&w, far * 16 + 8, 6, 8);
-    CHECK(vs_load(&w, VW_ALL, buf, far, 0, between));
+    CHECK(LOAD(far, 0));
     vs_unload(far, 0);
-    CHECK(!vs_load(&w, VW_ALL, buf, far, 0, between));
+    CHECK(!LOAD(far, 0));
     vs_flush(&w, buf);
-    CHECK(!files[0].present);
 
     /* These signed 16-bit extremes have the same two low triplets.
      * A late unload for *either* coordinate must not remove the other. */
@@ -324,17 +355,16 @@ int main(void)
     for (unsigned k = 0; k < sizeof edge / sizeof *edge; ++k) {
         int x = edge[k][0], z = edge[k][1];
         vw_reset(&w, x * 16 + 8, 6, z * 16 + 8);
-        receive(&w, buf, x, z, 4096);
+        receive(&w, buf, x, z);
         for (unsigned j = 0; j < sizeof edge / sizeof *edge; ++j) {
             if (j == k) continue;
             vw_reset(&w, edge[j][0] * 16 + 8, 6, edge[j][1] * 16 + 8);
-            CHECK(!vs_load(&w, VW_ALL, buf, edge[j][0], edge[j][1], between));
+            CHECK(!LOAD(edge[j][0], edge[j][1]));
             vs_unload(edge[j][0], edge[j][1]);
         }
         vw_reset(&w, x * 16 + 8, 6, z * 16 + 8);
-        CHECK(vs_load(&w, VW_ALL, buf, x, z, between));
+        CHECK(LOAD(x, z));
     }
-
     /* Last published (0,7) remains live. Toggle each of the thirteen
      * stored coordinate bits on one axis at a time, preserving the slot.
      * A missing bit would make that late unload discard our column. */
@@ -342,46 +372,55 @@ int main(void)
         int delta = b == 15 ? -32768 : 1 << b;
         vs_unload(delta, 7);
         vs_unload(0, 7 + delta);
-        CHECK(vs_load(&w, VW_ALL, buf, 0, 7, between));
+        CHECK(LOAD(0, 7));
     }
 
-    /* The server's 7 by 7 view, nearest first or not: every column stays. */
-    vs_reset();
-    vs_flush(&w, buf);
-    for (int z = 3; z >= -3; --z)
-        for (int x = -3; x <= 3; ++x) receive(&w, buf, x, z, 4096);
-    unsigned stored = 0;
-    for (unsigned i = 0; i < IN; ++i) stored += files[i].present;
-    CHECK_EQ_INT(stored, 49);
-    CHECK(!files[IN].present && !files[OUT].present);
-    for (int z = -1; z <= 1; ++z)
-        for (int x = -1; x <= 1; ++x) {
+    /* The server's 7 by 7 view, nearest first or not: every column stays.
+     * Three times over, the shared file is full: files of their own follow. */
+    start(480);
+    for (int round = 0; round < 3; ++round) {
+        for (int z = 3; z >= -3; --z)
+            for (int x = -3; x <= 3; ++x) receive(&w, buf, x, z);
+        unsigned cached = 0;
+        for (int z = -3; z <= 3; ++z)
+            for (int x = -3; x <= 3; ++x) cached += (unsigned)vs_cached(x, z);
+        CHECK_EQ_INT(cached, 49);
+        CHECK_EQ_INT(stored("/.nnvoxc"), round < 2 ? 0 : 3 * 49 - 128);
+    }
+    CHECK_EQ_INT(find(ARENA)->size, 128 * COARSE(1));
+    for (int z = -3; z <= 3; ++z)
+        for (int x = -3; x <= 3; ++x) {
             vw_reset(&w, x * 16 + 8, 6, z * 16 + 8);
-            CHECK(vs_load(&w, VW_ALL, buf, x, z, between));
+            CHECK(LOAD(x, z));
+            CHECK_EQ_INT(vw_get(&w, x * 16 + 8, 6, z * 16 + 8), VW_DARK);
         }
-    vw_reset(&w, 3 * 16 + 8, 6, -3 * 16 + 8);
-    CHECK(vs_load(&w, VW_ALL, buf, 3, -3, between));
-    vs_unload(3, -3);                                /* out of view: its file goes */
+    vs_unload(3, -3);                               /* out of view: its file goes */
     vs_flush(&w, buf);
-    CHECK(!files[3 * 8 + 5].present);
-    CHECK(!vs_load(&w, VW_ALL, buf, 3, -3, between));
+    CHECK(!find("/.nnvoxc35"));
+    CHECK(!vs_cached(3, -3));
     vs_reset();                                     /* a new dimension removes the rest */
     vs_flush(&w, buf);
-    stored = 0;
-    for (unsigned i = 0; i < IN; ++i) stored += files[i].present;
-    CHECK_EQ_INT(stored, 0);
-#ifdef VOX_DETAIL
-    check_detail_format();
-#endif
-    low_space = 1;
-    vs_init();
-    unsigned before = rename_calls;
-    receive(&w, buf, 4, 0, 4096);
-    CHECK_EQ_INT(rename_calls, before);
-    CHECK(!vs_load(&w, VW_ALL, buf, 4, 0, between));
-#ifdef VOX_DETAIL
-    return check_summary("test_vox_detail_store");
-#else
+    CHECK_EQ_INT(stored("/.nnvoxc") + stored("/.nnvoxd/"), 0);
+
+    /* An old shared file that cannot be removed is not used. */
+    keep_arena = 1;
+    start(480);
+    unsigned size = find(ARENA)->size;
+    vw_reset(&w, 8, 6, 8);
+    receive(&w, buf, 0, 0);
+    CHECK(LOAD(0, 0));
+    CHECK(find("/.nnvoxc00") != 0);
+    CHECK_EQ_INT(find(ARENA)->size, size);
+    keep_arena = 0;
+
+    check_detail();
+
+    start(8);                                       /* a nearly full flash: keep nothing */
+    writes = 0;
+    vw_reset(&w, 72, 6, 8);
+    receive(&w, buf, 4, 0);
+    CHECK_EQ_INT(writes, 0);
+    CHECK(!LOAD(4, 0));
+    for (unsigned d = 0; d < 4; ++d) CHECK(!fds[d].f);
     return check_summary("test_vox_store");
-#endif
 }

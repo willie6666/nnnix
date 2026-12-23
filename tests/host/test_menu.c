@@ -229,6 +229,7 @@ int main(void)
     CHECK_EQ_INT(m.row, 1);
     press("888");                     /* the fifth game: the list scrolls */
     screen("Vox");
+    CHECK(!strcmp(menu_program(&m), "/bin/voxsetup"));   /* which then starts vox */
     screen("MC 1.8");
     CHECK_EQ_INT(press("5"), MENU_LOAD);
     CHECK_EQ_INT(m.row, 4);

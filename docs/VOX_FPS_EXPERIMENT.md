@@ -1,4 +1,7 @@
-# VoxMob frame-time experiment
+# Vox frame-time experiment
+
+This was measured when the version with mobs was a separate program, VoxMob;
+it has since replaced the plain `vox`.
 
 Goal: preserve the original framebuffer samples, near material/shape details,
 gray phase cadence and aim results. On the NUC140 use fixed default quality
@@ -38,9 +41,8 @@ benchmark image that omits UI code or uses benchmark quotas.
 Local build and regressions:
 
 ```sh
-gmake voxmob test-voxmob-stack test-voxdetail-stack
-gmake build/host/sim_voxmob build/host/test_vox_detail_store
-build/host/test_vox_detail_store
+gmake test-vox-stack build/host/sim_vox build/host/test_vox_store
+build/host/test_vox_store
 python3 tests/host/test_vox_fast.py
 python3 tests/host/test_vox_mob_transport.py
 ```

@@ -31,8 +31,9 @@ enum { HOME, GAMES, APPS, SHELL, NETWORK, DEVICES, SYSTEM,
  * no mouse or keyboard attached, VR1 setting the pitch (keypad 6 toggles).
  * Slide opens its own menu of folders and songs, kept in /etc/slide. */
 static uint8_t slide_knob = 1;
-/* Games: five rows, four shown at a time. Vox opens its own server screen. */
-static const char *const games[] = { "/bin/slide", "/bin/snake", "/bin/tetris", "/bin/flappy", "/bin/vox" };
+/* Games: five rows, four shown at a time. Vox opens its server screen, a
+ * program of its own, which then starts /bin/vox. */
+static const char *const games[] = { "/bin/slide", "/bin/snake", "/bin/tetris", "/bin/flappy", "/bin/voxsetup" };
 
 static const char *menu_program(const struct menu *m)
 {
@@ -737,7 +738,7 @@ size_t menu_render(const struct menu *m, uint8_t *pixels, uint8_t *hi, char *tex
         row(&c, 1, 0, s, 0);
     } else if (m->page == GAMES || m->page == APPS) {
         for (unsigned i = 0, r = m->page == GAMES ? m->first : 0; i < 4; ++i, ++r)
-            row(&c, i, r == m->row, m->page == GAMES ? games[r] + 5 : quick[r], 0);
+            row(&c, i, r == m->row, m->page == APPS ? quick[r] : r == 4 ? "vox" : games[r] + 5, 0);
     } else {
         row(&c, 0, 1, roots[m->tile], 0);
         row(&c, 1, 0, "Install /bin/menuui", 0);

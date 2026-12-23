@@ -93,35 +93,24 @@ with tempfile.TemporaryDirectory() as tmp:
     check(r.returncode != 0 and b'more bytes of XIP' in r.stderr,
           'a required group that only fits individually fails')
 
-# A legacy build has only installed programs; the optional detail image gets
-# its own resource rows, including byte-level text growth within the same page.
+# Every program has its slot, SRAM and stack; vox, which nearly fills its
+# slot, has the exact text size too.
 with tempfile.TemporaryDirectory() as tmp:
     build = Path(tmp)
     (build / 'bin').mkdir()
-    (build / 'bin' / 'vox.nxe').write_bytes(nxe)
+    (build / 'bin' / 'edit.nxe').write_bytes(nxe)
     base = nnbudget.program_budgets(build)
-    (build / 'experimental').mkdir()
-    detail, _ = mknxe.convert(elf, 1280)
-    (build / 'experimental' / 'voxdetail.nxe').write_bytes(detail)
+    check(base == {'edit XIP slot': slot, 'edit static SRAM': f[4] + f[5], 'edit stack reservation': 1024},
+          'program resources')
+    big, _ = mknxe.convert(elf, 1280)
+    (build / 'bin' / 'vox.nxe').write_bytes(big)
     current = nnbudget.program_budgets(build)
-    check(current == {**base, 'experimental/voxdetail text': f[3],
-                      'experimental/voxdetail XIP slot': slot,
-                      'experimental/voxdetail static SRAM': f[4] + f[5],
-                      'experimental/voxdetail stack reservation': 1280}, 'experimental NXE resources')
-    check('experimental/voxdetail text' not in base, 'optional image absent in old baseline')
-    check('| experimental/voxdetail stack reservation | 1,280 | new |' in nnbudget.report(current, base),
-          'legacy baseline comparison')
-    (build / 'experimental' / 'voxdetail.nxe').write_bytes(nxe)
-    check('| experimental/voxdetail stack reservation | 1,024 | -256 |'
-          in nnbudget.report(nnbudget.program_budgets(build), current), 'existing baseline comparison')
-
-    (build / 'experimental' / 'voxmob.nxe').write_bytes(detail)
-    mob = nnbudget.program_budgets(build)
-    check(mob['experimental/voxmob text'] == f[3] and
-          mob['experimental/voxmob XIP slot'] == slot and
-          mob['experimental/voxmob static SRAM'] == f[4] + f[5] and
-          mob['experimental/voxmob stack reservation'] == 1280,
-          'separate optional mob image resources')
+    check(current == {**base, 'vox text': f[3], 'vox XIP slot': slot, 'vox static SRAM': f[4] + f[5],
+                      'vox stack reservation': 1280}, 'vox resources')
+    check('| vox stack reservation | 1,280 | new |' in nnbudget.report(current, base), 'comparison without it')
+    (build / 'bin' / 'vox.nxe').write_bytes(nxe)
+    check('| vox stack reservation | 1,024 | -256 |' in nnbudget.report(nnbudget.program_budgets(build), current),
+          'existing baseline comparison')
 
 print(f'test_mknxe: {checks} checks, {failures} failed')
 sys.exit(1 if failures else 0)

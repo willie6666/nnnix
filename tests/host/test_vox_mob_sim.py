@@ -11,8 +11,8 @@ import tempfile
 import zlib
 
 import test_vox_client as harness
-from test_vox_client import Buf, packet, position_word, string, varint
-from test_vox_detail_sim import first_target, neighbours, ORIGIN, scene
+from test_vox_client import Buf, neighbours, ORIGIN, packet, position_word, string, varint
+from test_vox_detail_sim import first_target, scene
 
 
 # Deliberately not a single-byte entity ID.
@@ -110,7 +110,7 @@ def attack_tests(root):
         folder = root / name
         folder.mkdir()
         if focused is not None: steps = '720:shot ' + steps
-        frames = harness.run(folder, data, steps + ' 1600:esc', executable='sim_voxmob',
+        frames = harness.run(folder, data, steps + ' 1600:esc',
                              env={**os.environ, 'NNNIX_SIM_ROOT': str(folder)})
         assert [f for f in frames if f[:1] == b'\x02'] == list(hits), (name, frames)
         assert first_target(frames) == dig, (name, frames)
@@ -147,7 +147,7 @@ def attack_tests(root):
     case('attack_chat_no_leak', land + close, '600:t ' + tap + ' 1000:esc')
     frames = case('attack_right_click', land + close, '760:mouse2')
     assert any(f.startswith(b'\x08' + far) for f in frames), frames
-    print('voxmob: 18 attack cases verified over protocol-47 loopback')
+    print('vox mobs: 18 attack cases verified over protocol-47 loopback')
 
 
 def join_ui_tests(root):
@@ -163,8 +163,7 @@ def join_ui_tests(root):
     ):
         folder = root / name
         folder.mkdir()
-        frames = harness.run(folder, data, f'300:shot {late}:shot {late + 100}:esc',
-                             executable='sim_voxmob')
+        frames = harness.run(folder, data, f'300:shot {late}:shot {late + 100}:esc')
         waiting = read_frame(folder / '000300.pbm')
         assert set(waiting[41*W:]) == {48}, name
         final = read_frame(folder / f'{late:06}.pbm')
@@ -186,7 +185,7 @@ def main(root, gallery=None):
     def take(name, data, expected, before_shots=''):
         folder = root / name
         folder.mkdir()
-        frames = harness.run(folder, data, before_shots + STEPS, executable='sim_voxmob',
+        frames = harness.run(folder, data, before_shots + STEPS,
                              env={**os.environ, 'NNNIX_SIM_ROOT': str(folder)})
         assert any(f and f[0] in (4, 6) for f in frames), (name, 'not in world')
         phases = [read_frame(folder / f'{ms:06}.pbm') for ms in TIMES]
@@ -259,7 +258,7 @@ def main(root, gallery=None):
     for _ in range(2):
         stream.take(stream.varint())
     late('respawn', respawn + land[stream.i:], False)
-    print('voxmob: verified HUD glyphs, visible/off-axis/occluded body, movement, '
+    print('vox mobs: verified HUD glyphs, visible/off-axis/occluded body, movement, '
           'teleport, destroy, respawn and slot reuse over protocol-47 loopback')
 
 
@@ -270,7 +269,7 @@ if __name__ == '__main__':
     args = parser.parse_args()
     if args.checkout:
         harness.ROOT = args.checkout.resolve()
-    with tempfile.TemporaryDirectory(prefix='voxmob-') as tmp:
+    with tempfile.TemporaryDirectory(prefix='vox-mob-') as tmp:
         def part(name, run, *extra):
             folder = Path(tmp) / name
             folder.mkdir()

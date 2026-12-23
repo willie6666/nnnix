@@ -57,7 +57,7 @@ def main(root, workers=2):
             target.write_bytes(catalogue)
         env = {**os.environ, 'NNNIX_SIM_ROOT': str(folder)}
         env.pop('NNNIX_SIM_VOX_FAIL_POSE_WRITE', None)
-        frames = harness.run(folder, data, steps, env=env, executable='sim_voxmob')
+        frames = harness.run(folder, data, steps, env=env)
         assert any(f[:1] == b'\x06' for f in frames), (name, 'no initial pose')
         assert [f for f in frames if f[:1] == b'\x02'] == [
             b'\x02' + varint(eid) + b'\x01' for eid in hits], (name, frames)
@@ -143,7 +143,7 @@ def main(root, workers=2):
                       for y in range(20, 48) for x in range(x0, x1))
         assert changed >= 100, (x0, x1, changed)
 
-    print(f'voxmob: {len(TYPES)} stock mob types, 12 targeting, 5 catalogue fallback and simultaneous rendering cases passed')
+    print(f'vox mobs: {len(TYPES)} stock mob types, 12 targeting, 5 catalogue fallback and simultaneous rendering cases passed')
 
 
 if __name__ == '__main__':

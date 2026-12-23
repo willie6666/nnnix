@@ -32,21 +32,13 @@ enum { VW_AIR, VW_DARK, VW_LIGHT, VW_LIQUID };
 
 struct vw {
     int32_t ox, oz, yb;                  /* the window's lowest x, z (multiples of 8) and y */
-#ifdef VOX_DETAIL
     int32_t dx, dy, dz;                  /* hot bounds, stay in immediate load range */
     uint8_t detail_shape_rows[8];        /* Y row -> bits of Z that may hold an air-class shape */
-#ifdef VOX_MOB
     uint16_t coarse_nonempty;           /* bit of packed coarse layer, conservative */
-#endif
-#endif
     uint8_t cell[VW_W * VW_W * VW_H / 4] __attribute__((aligned(4)));   /* vr_begin reads words */
-#ifdef VOX_DETAIL
     uint8_t detail_high[64];             /* one high bit per near cell */
     uint8_t detail[512];                 /* rolling 8³ detail codes, zero = coarse fallback */
-#ifdef VOX_MOB
     uint16_t filled[8];                  /* complete 2×2 footprints per physical Y */
-#endif
-#endif
 };
 
 /* A ray: direction (Q12, any length), inverse lengths (vw_inv of each), and
@@ -76,7 +68,6 @@ void vw_set(struct vw *w, int32_t x, int32_t y, int32_t z, unsigned cls);
 void vw_column(struct vw *w, int32_t cx, int32_t cz, int ground);
 void vw_blocks(struct vw *w, int32_t cx, int32_t cz, unsigned sy, unsigned index, const uint8_t *le, unsigned count);
 
-#ifdef VOX_DETAIL
 enum { VD_STONE = 1, VD_DIRT, VD_PLANK, VD_LOG };
 enum {
     VD_SLAB = 151, VD_UPPER, VD_STAIR,
@@ -108,11 +99,9 @@ void vw_detail_put(struct vw *w, int32_t x, int32_t y, int32_t z, unsigned word)
 unsigned vw_detail_code(unsigned word);
 void vw_detail_store(struct vw *w, int32_t x, int32_t y, int32_t z, unsigned code);
 int vw_detail_move(struct vw *w, int32_t x, int32_t y, int32_t z, int discard);
-#ifdef VOX_MOB
 static inline unsigned vw_detail_zrow(int32_t z) { return 15u << ((unsigned)(z & 6) * 2u); }
 unsigned vw_detail_footprints(const struct vw *w, int32_t cx, int32_t cz);
 void vw_detail_forget(struct vw *w, int32_t cx, int32_t cz);
-#endif
 void vw_detail_clear(struct vw *w, int32_t cx, int32_t cz);
 unsigned vw_shape(unsigned detail);      /* unjoined 2×2×2 occupancy; bit = x + 2*z + 4*y */
 unsigned vw_stair_shape_at(const struct vw *w, int32_t x, int32_t y, int32_t z, unsigned d);
@@ -126,17 +115,13 @@ int vw_models_validate(const uint8_t *p);
 unsigned vw_special_state(const struct vw *w, int32_t x, int32_t y, int32_t z, unsigned d);
 int vw_special_box(unsigned state, unsigned index, int collision, struct vw_box *box);
 unsigned vw_step_word(unsigned word);
-#endif
 
 int32_t vw_inv(int32_t d);
 int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h);
-#ifdef VOX_DETAIL
 /* Render flags: 1 skips clear glass, 2 skips stained glass, 4 skips barriers. Aiming uses vw_cast. */
 #define VW_RENDER_CUTOUT 8u  /* skip empty vine/ladder pixels, not used for aiming */
 int vw_cast_render(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h, unsigned glass_mask);
-#endif
 
-#ifdef VOX_MOB
 /* Same hit as vw_cast_render; returns 0 for a miss, 1 + material code for a hit. */
 int vw_cast_shaded(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, struct vw_hit *h, unsigned glass_mask);
 struct vw_render_ray { struct vw_ray ray; uint32_t crossings[3]; };
@@ -148,6 +133,5 @@ extern unsigned vw_mob_active;
 /* Size is Q8, body coordinates Q5. Front-most hit is (slot+1)<<2 | shade. */
 void vw_mob_frame(unsigned slot, const int32_t pos[3], const int32_t eye[3], unsigned width, unsigned height);
 unsigned vw_mob_cast(const struct vw_ray *r, int32_t limit);
-#endif
 
 #endif

@@ -1,5 +1,7 @@
-vox [-a SECONDS] [IP [PORT [NAME]]]
+vox [-q] [IP [PORT [NAME]]]
 
-Minecraft 1.8 client. Without arguments, enter the server IPv4 address and port on the LCD. Connect remembers valid entries, even if the server is unreachable. /etc/vox supplies defaults and the player name.
-Pad: 2/8 pick a row, 5 opens the editor or Connect, 9 goes back. You can also click IPv4 or Port. Both fields run /bin/textinput, the standard nine-key editor, including cursor editing. Tap 1-9, hold 2 for 0 or 3 for dot (IPv4), hold 1 for 2 DEL / 5 OK / 9 Cancel. Keyboard: arrows/Tab, Enter, Esc.
-Use launch vox to free the shell RAM. The full game fits in the Standard firmware's XIP space.
+Minecraft 1.8 client. Without an address, /bin/voxsetup asks for the server IPv4 address, port and player name on the LCD, remembers them and starts the game. /etc/vox supplies defaults, and is used directly when voxsetup is not installed.
+-q starts with the finer picture (F3 switches).
+Form: 2/8 pick a row, 5 opens the editor or Connect, 1 goes back. You can also click a field. The fields run /bin/textinput, the standard nine-key editor. Tap 1-9, hold 2 for 0 or 3 for dot (IPv4), hold 1 for 2 DEL / 5 OK / 9 Cancel. Keyboard: arrows, Enter, Esc.
+Game: point at an animal or monster within three blocks to see its name; mine (3 or left click) attacks it.
+Start it from Games or with launch vox: the game needs the shell's RAM and program flash. It fits in the Standard firmware only.

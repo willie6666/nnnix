@@ -7,7 +7,7 @@
 #   make size-standard / size-diagnostic      section sizes and firmware/NXE XIP capacity
 #   make test       flash Diagnostic firmware + on-target tests (needs sudo for the test netns)
 #   make host-test  unit tests that run on the build machine
-#   make test-voxdetail-stack  check a deep ARM render path (LLVM readelf)
+#   make test-vox-stack  check vox's deepest ARM call paths (LLVM readelf)
 # Legacy: bare make and all still build Diagnostic. compact still builds
 # Standard; flash/status/size and their existing compact variants still work.
 
@@ -113,12 +113,12 @@ status-standard: status-compact
 status-diagnostic: status
 size-standard: build/compact/nnnix.bin programs
 	$(SIZE) -A build/compact/nnnix.elf
-	$(PYTHON) tools/nnsize.py --group remote,wget --group play,wget --group slide,picker --group play,picker --group picker,textinput --group picker,edit,textinput --group slide,textinput --group remote,textinput --group nsh,textinput --group vox,textinput $<
+	$(PYTHON) tools/nnsize.py --group remote,wget --group play,wget --group slide,picker --group play,picker --group picker,textinput --group picker,edit,textinput --group slide,textinput --group remote,textinput --group nsh,textinput --group voxsetup,textinput --group vox,telnetio $<
 size-diagnostic: size
 
 .PHONY: compact flash-compact status-compact
 compact: build/compact/nnnix.bin programs
-	$(PYTHON) tools/nnsize.py --require vox --require textinput --require-group slide,picker --require-group play,picker --require-group picker,textinput --require-group picker,edit,textinput --require-group slide,textinput --require-group remote,textinput --require-group nsh,textinput --require-group vox,textinput --require-group telnetio,nsh,httpd2 --require-group menuui,nsh,telnetio,httpd2 --require-edge telnetio,1024 --require-edge httpd2,4096 --require-edge nsh,shell $<
+	$(PYTHON) tools/nnsize.py --require vox --require textinput --require-group slide,picker --require-group play,picker --require-group picker,textinput --require-group picker,edit,textinput --require-group slide,textinput --require-group remote,textinput --require-group nsh,textinput --require-group voxsetup,textinput --require-group vox,telnetio --require-group telnetio,nsh,httpd2 --require-group menuui,nsh,telnetio,httpd2 --require-edge telnetio,1024 --require-edge httpd2,4096 --require-edge nsh,shell $<
 flash-compact: build/compact/nnnix.bin compact
 	$(PYTHON) tools/flash.py $<
 status-compact: build/compact/nnnix.bin
@@ -191,7 +191,7 @@ PROG_CONFIG := $(call nnnix_quote,$(CLANG)) $(call nnnix_quote,$(PROG_CFLAGS)) $
 build/.prog-config: FORCE
 	$(call nnnix_stamp,$(PROG_CONFIG),$(call nnnix_tool,$(CLANG)); $(call nnnix_tool,ld.lld))
 
-programs: $(PROGRAMS:%=build/bin/%.nxe) build/bin/telnetio.nxe build/bin/httpd2.nxe build/bin/menuui.nxe
+programs: $(PROGRAMS:%=build/bin/%.nxe) build/bin/telnetio.nxe build/bin/httpd2.nxe build/bin/menuui.nxe build/mobs.vmb
 	@rm -f build/bin/tail.nxe build/bin/httpio.nxe build/bin/httpd.nxe  # retired generated artifact; never touch the board
 # Private, stateless Telnet transport. Callback code is called from native
 # TTYs without an r9 switch, so this image must have no writable globals.
@@ -254,60 +254,39 @@ build/prog/slide.o build/prog/textinput.o build/prog/textedit.o: PROG_CFLAGS += 
 build/bin/textinput.elf: PROG_LDFLAGS += -Wl,--icf=safe
 build/prog/textedit.o build/prog/textinput.o: PROG_CFLAGS += -fno-jump-tables
 build/prog/slide.o build/prog/picker.o build/prog/textinput.o build/prog/textedit.o: Makefile
-# Keep Vox alongside textinput in Standard XIP. Leave RAM accesses RWPI,
-# but let mknxe encode absolute read-only references as text relocations:
-# fewer instructions at use sites, paid for in the NXE's relocation table.
-VOX_SMALL = build/prog/vox.o build/prog/vox_proto.o build/prog/vox_store.o build/prog/vox_world.o build/prog/vox_render.o
-$(VOX_SMALL): PROG_CFLAGS += -Oz -fno-ropi
-$(VOX_SMALL): Makefile
-build/bin/vox.elf: PROG_LDFLAGS += -Wl,--icf=safe
-build/bin/vox.elf: build/prog/vox_game.o Makefile
-# The optional experiment shares gameplay code but uses /etc/vox or explicit
-# CLI arguments instead of pinning the full game alongside the text editor.
-VOX_DETAIL_OBJS = $(VOX_SMALL:build/prog/%.o=build/prog/detail_%.o)
+# Vox nearly fills Standard's program flash, so its address form is a program
+# of its own (voxsetup). Leave RAM accesses RWPI, but let mknxe encode
+# absolute read-only references as text relocations: fewer instructions at use
+# sites, paid for in the NXE's relocation table. Thumb literal pools keep the
+# renderer small as well.
+VOX_OBJS = $(addprefix build/prog/,vox.o vox_proto.o vox_store.o vox_world.o vox_render.o)
+$(VOX_OBJS): PROG_CFLAGS += -Oz -fno-ropi -fstack-size-section -mllvm -arm-promote-constant -mllvm -arm-promote-constant-max-size=128
+$(VOX_OBJS): Makefile
+build/prog/vox_proto.o: PROG_CFLAGS += -fno-jump-tables
+# Its own startup and input objects, with the frame sizes test-vox-stack reads.
+VOX_RUNTIME_OBJS := build/prog/vox_game.o build/prog/main_vox.o build/prog/vox_crt0.o
+build/prog/vox_game.o: bin/game.c $(BUILD_RULES) build/.prog-config
+	@mkdir -p $(@D)
+	$(CLANG) $(PROG_CFLAGS) -DVOX_INPUT -Oz -MMD -MP -c $< -o $@
+build/prog/main_vox.o: PROG_CFLAGS += -fstack-size-section
+build/prog/vox_crt0.o: sdk/crt0.c sdk/include/nnnix.h $(BUILD_RULES) build/.prog-config
+	@mkdir -p $(@D)
+	$(CLANG) $(PROG_CFLAGS) -fstack-size-section -MMD -MP -c $< -o $@
+build/bin/vox.elf: $(VOX_OBJS) $(VOX_RUNTIME_OBJS) sdk/nxe.ld $(BUILD_RULES)
+	@mkdir -p $(@D)
+	$(CLANG) $(PROG_CFLAGS) $(PROG_LDFLAGS) -Wl,--icf=safe $(VOX_OBJS) $(VOX_RUNTIME_OBJS) -o $@
 # Near stair/fence rays retain the DDA and model frames at the same time.
 # Allow for the Cortex-M0 task switch and its 128-byte red zone as well.
-VOX_DETAIL_STACK = 1280
-# voxmob is a separate opt-in image of the complete detailed client.
-VOX_MOB_OBJS = $(VOX_SMALL:build/prog/%.o=build/prog/mob_%.o)
-VOX_EXPERIMENTS := voxdetail voxmob
-.PHONY: $(VOX_EXPERIMENTS) $(VOX_EXPERIMENTS:%=test-%-stack)
-$(VOX_EXPERIMENTS): %: build/experimental/%.nxe
-voxmob: build/experimental/mobs.vmb
-build/experimental/mobs.vmb: tools/mkvoxmob.py
+VOX_STACK = 1280
+build/bin/vox.nxe: build/bin/vox.elf tools/mknxe.py $(BUILD_RULES)
+	$(PYTHON) tools/mknxe.py --stack $(VOX_STACK) $< $@
+.PHONY: test-vox-stack
+test-vox-stack: build/bin/vox.nxe
+	$(PYTHON) tests/host/test_vox_stack.py "$(READELF)" build/bin/vox.elf $<
+# The animals' shapes and names, installed with nnupdate.py --vox-mobs.
+build/mobs.vmb: tools/mkvoxmob.py
 	@mkdir -p $(@D)
 	$(PYTHON) $< $@
-$(VOX_EXPERIMENTS:%=test-%-stack): test-%-stack: build/experimental/%.nxe build/experimental/%.elf
-	$(PYTHON) tests/host/test_voxdetail_stack.py "$(READELF)" $(word 2,$^) $<
-build/experimental/voxdetail.elf: $(VOX_DETAIL_OBJS)
-build/experimental/voxmob.elf: $(VOX_MOB_OBJS)
-# Only the ordinary legacy Vox image edits its endpoint inside the game.
-# Detailed images use the shared external setup program.
-build/prog/vox_detail_game.o: bin/game.c $(BUILD_RULES) build/.prog-config
-	@mkdir -p $(@D)
-	$(CLANG) $(PROG_CFLAGS) -DVOX_INPUT -DVOX_DETAIL_INPUT -Oz -MMD -MP -c $< -o $@
-VOX_RUNTIME_OBJS := build/prog/vox_detail_game.o build/prog/main_voxdetail.o build/prog/detail_crt0.o
-$(VOX_EXPERIMENTS:%=build/experimental/%.elf): $(VOX_RUNTIME_OBJS) sdk/nxe.ld $(BUILD_RULES)
-	@mkdir -p $(dir $@)
-	$(CLANG) $(PROG_CFLAGS) $(PROG_LDFLAGS) -Wl,--icf=safe $(filter $(VOX_DETAIL_OBJS) $(VOX_MOB_OBJS),$^) $(VOX_RUNTIME_OBJS) -o $@
-$(VOX_EXPERIMENTS:%=build/experimental/%.nxe): build/experimental/%.nxe: build/experimental/%.elf tools/mknxe.py $(BUILD_RULES)
-	$(PYTHON) tools/mknxe.py --stack $(VOX_DETAIL_STACK) $< $@
-.SECONDARY: $(VOX_EXPERIMENTS:%=build/experimental/%.elf)
-$(VOX_DETAIL_OBJS): build/prog/detail_%.o: bin/%.c
-$(VOX_MOB_OBJS): build/prog/mob_%.o: bin/%.c
-# Thumb literal pools keep the faster renderer in the original XIP span.
-$(VOX_MOB_OBJS): PROG_CFLAGS += -DVOX_MOB -mllvm -arm-promote-constant -mllvm -arm-promote-constant-max-size=128
-build/prog/mob_vox_proto.o: PROG_CFLAGS += -fno-jump-tables
-$(VOX_DETAIL_OBJS) $(VOX_MOB_OBJS): Makefile build/.prog-config
-	@mkdir -p $(dir $@)
-	$(CLANG) $(PROG_CFLAGS) -Oz -fno-ropi -fstack-size-section -DVOX_DETAIL -Dcmd_vox=cmd_voxdetail -MMD -MP -c $(filter %.c,$^) -o $@
-build/prog/main_voxdetail.o: PROG_CFLAGS += -fstack-size-section
-build/prog/detail_crt0.o: sdk/crt0.c sdk/include/nnnix.h $(BUILD_RULES) build/.prog-config
-	@mkdir -p $(dir $@)
-	$(CLANG) $(PROG_CFLAGS) -fstack-size-section -MMD -MP -c $< -o $@
-build/prog/vox_game.o: bin/game.c Makefile build/.prog-config
-	@mkdir -p $(@D)
-	$(CLANG) $(PROG_CFLAGS) -DVOX_INPUT -Oz -fno-ropi -fno-jump-tables -MMD -MP -c $< -o $@
 build/prog/%.o: bin/%.c $(BUILD_RULES) build/.prog-config
 	@mkdir -p $(dir $@)
 	$(CLANG) $(PROG_CFLAGS) -MMD -MP -c $< -o $@
@@ -392,7 +371,7 @@ HOST_TESTS += build/host/test_lcd build/host/test_lcdmode build/host/test_rtc
 HOST_TESTS += build/host/test_lcdphase build/host/test_graysync build/host/test_grayshow
 HOST_TESTS += build/host/test_grayfreq build/host/test_menu build/host/test_menu_lifecycle build/host/test_play
 HOST_TESTS += build/host/test_textinput build/host/test_rescue
-HOST_TESTS += build/host/test_vox_mob_bounds build/host/test_vox_mob_proto build/host/test_vox_proto build/host/test_vox_world build/host/test_vox_store build/host/test_vox_detail_store build/host/test_vox_detail
+HOST_TESTS += build/host/test_vox_mob_bounds build/host/test_vox_mob_proto build/host/test_vox_proto build/host/test_vox_world build/host/test_vox_store build/host/test_vox_detail
 HOST_TESTS += build/host/test_sync build/host/test_fwupdate build/host/test_httpd build/host/test_httpd_overlay
 HOST_TESTS += build/host/test_exec build/host/test_console_gray build/host/test_ed_save build/host/test_spiflash
 
@@ -421,25 +400,23 @@ build/host/test_textinput: tests/host/test_textinput.c bin/textinput.c bin/texte
 build/host/test_vox_world: tests/host/test_vox_world.c bin/vox_world.c bin/vox_render.c bin/vox_proto.c
 	@mkdir -p build/host
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined,address -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
-build/host/test_vox_detail build/host/test_vox_detail_store build/host/sim_voxdetail build/host/sim_voxmob: bin/vox_models.inc bin/vox_classify_table.inc bin/vox_extra_boxes.inc
+VOX_TABLES = bin/vox_models.inc bin/vox_classify_table.inc bin/vox_extra_boxes.inc
+build/host/test_vox_world build/host/test_vox_detail build/host/test_vox_store build/host/test_vox_mob_bounds build/host/sim_vox: $(VOX_TABLES)
 build/host/test_vox_detail: tests/host/test_vox_detail.c bin/vox_world.c bin/vox_render.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -DVOX_DETAIL -fsanitize=undefined,address -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined,address -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 
-build/host/test_vox_store: tests/host/test_vox_store.c bin/vox_store.c bin/vox_world.c lib/fmt.c
+build/host/test_vox_store: tests/host/test_vox_store.c bin/vox_store.c bin/vox_world.c bin/vox_render.c lib/fmt.c
 	@mkdir -p build/host
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined,address -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
-build/host/test_vox_detail_store: tests/host/test_vox_store.c bin/vox_store.c bin/vox_world.c bin/vox_render.c lib/fmt.c bin/vox_models.inc
-	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -DVOX_DETAIL -fsanitize=undefined,address -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 
-build/host/test_vox_mob_bounds: tests/host/test_vox_mob_bounds.c bin/vox_world.c bin/vox_models.inc bin/vox_classify_table.inc bin/vox_extra_boxes.inc
+build/host/test_vox_mob_bounds: tests/host/test_vox_mob_bounds.c bin/vox_world.c
 	@mkdir -p $(@D)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -DNNNIX_HOST -DVOX_MOB -DVOX_DETAIL -iquote sdk/include -iquote lib -ffunction-sections -fdata-sections -fsanitize=undefined -fno-sanitize-recover=undefined $(HOST_GC) $(filter %.c,$^) -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -DNNNIX_HOST -iquote sdk/include -iquote lib -ffunction-sections -fdata-sections -fsanitize=undefined -fno-sanitize-recover=undefined $(HOST_GC) $(filter %.c,$^) -o $@
 
 build/host/test_vox_mob_proto: tests/host/test_vox_mob_proto.c bin/vox_proto.c bin/vox_proto.h
 	@mkdir -p $(@D)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -DVOX_MOB -fsanitize=undefined,address -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined,address -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 
 build/host/test_vox_proto: tests/host/test_vox_proto.c bin/vox_proto.c bin/vox_proto.h | host-vox-fixtures
 	@mkdir -p build/host
@@ -588,19 +565,13 @@ build/host/sim_%: tests/host/game_sim.c bin/%.c bin/game.c lib/fmt.c drivers/fon
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -O1 -g -D_DEFAULT_SOURCE -DNNNIX_HOST -DGAME=cmd_$* $(if $(filter slide play,$*),-DSIM_SLIDE_PARENT) $(if $(filter play,$*),-DSIM_VIDEO_PARENT) $(if $(filter slide picker play edit,$*),-DSLIDE_FRAME_HEAP) -iquote sdk/include -iquote lib -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 # vox in the simulator, with a real connection: build/host/sim_vox -o DIR STEPS -- IP PORT NAME
-VOX_SIM_SRCS := tests/host/game_sim.c bin/vox.c bin/vox_proto.c bin/vox_world.c bin/vox_store.c bin/vox_render.c bin/game.c lib/fmt.c drivers/font3x5.c drivers/font5x7.c sdk/include/nngray4.h
-# Explicit test entry point for the argument-driven detailed Vox build.
-build/host/sim_voxdetail build/host/sim_voxmob: $(VOX_SIM_SRCS) $(BUILD_RULES) build/.host-config
+build/host/sim_vox: tests/host/game_sim.c bin/vox.c bin/vox_proto.c bin/vox_world.c bin/vox_store.c bin/vox_render.c bin/game.c lib/fmt.c drivers/font3x5.c drivers/font5x7.c sdk/include/nngray4.h
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -O1 -g -D_DEFAULT_SOURCE -DNNNIX_HOST -DVOX_INPUT -DVOX_DETAIL_INPUT -DVOX_DETAIL $(if $(filter %/sim_voxmob,$@),-DVOX_MOB) -DGAME=cmd_vox -iquote sdk/include -iquote lib -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
-
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -O1 -g -D_DEFAULT_SOURCE -DNNNIX_HOST -DVOX_INPUT -DGAME=cmd_vox -iquote sdk/include -iquote lib -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/sim_voxsetup: tests/host/game_sim.c bin/game.c bin/voxsetup.c bin/textinput.c bin/textedit.c lib/fmt.c drivers/font3x5.c drivers/font5x7.c $(HOST_HEADERS) build/.host-config
 	@mkdir -p $(@D)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -O1 -g -D_DEFAULT_SOURCE -DNNNIX_HOST -DSIM_VOX_EXTERNAL -DSIM_VOX_SETUP -DSLIDE_FRAME_HEAP -DGAME=cmd_voxsetup -iquote sdk/include -iquote lib -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -O1 -g -D_DEFAULT_SOURCE -DNNNIX_HOST -DSIM_VOX_SETUP -DSLIDE_FRAME_HEAP -DGAME=cmd_voxsetup -iquote sdk/include -iquote lib -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 
-build/host/sim_vox: $(VOX_SIM_SRCS) bin/textinput.c bin/textedit.c
-	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -O1 -g -D_DEFAULT_SOURCE -DNNNIX_HOST -DVOX_INPUT -DSIM_VOX_EXTERNAL -DGAME=cmd_vox -iquote sdk/include -iquote lib -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_inputev: tests/host/test_inputev.c kernel/inputev.c drivers/hidkey.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
@@ -708,7 +679,7 @@ build/host/test_audio: tests/host/test_audio.c drivers/audioring.h lib/nnv.h | h
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $< -o $@
 # Also cross-build the seven SPI-installed tools so their NXE links are tested.
-HOST_BINS = $(HOST_TESTS) build/bin/wget.elf $(MOVED:%=build/bin/%.nxe) $(GAMES:%=build/host/sim_%) build/host/sim_nsh build/host/sim_textutil build/host/sim_vox build/host/sim_voxdetail build/host/sim_voxmob build/host/sim_voxsetup
+HOST_BINS = $(HOST_TESTS) build/bin/wget.elf $(MOVED:%=build/bin/%.nxe) $(GAMES:%=build/host/sim_%) build/host/sim_nsh build/host/sim_textutil build/host/sim_vox build/host/sim_voxsetup
 # One target per test, so make -j runs independent ones side by side:
 #   make -j8 host-test            everything
 #   make check-test_games         one of them
@@ -757,7 +728,7 @@ check-capture:
 # Track project headers conservatively rather than relying on incomplete lists
 # in these recipes. A header edit now invalidates host binaries as well as ARM.
 HOST_HEADERS := $(wildcard arch/nuc140/*.h bin/*.h boot/*.h drivers/*.h fs/*.h kernel/*.h lib/*.h net/*.h sdk/include/*.h third_party/littlefs/*.h user/*.h tests/host/*.h)
-$(HOST_TESTS) $(GAMES:%=build/host/sim_%) build/host/sim_nsh build/host/sim_textutil build/host/sim_vox build/host/sim_voxdetail build/host/sim_voxmob build/host/sim_voxsetup: $(HOST_HEADERS) $(BUILD_RULES) build/.host-config
+$(HOST_TESTS) $(GAMES:%=build/host/sim_%) build/host/sim_nsh build/host/sim_textutil build/host/sim_vox build/host/sim_voxsetup: $(HOST_HEADERS) $(BUILD_RULES) build/.host-config
 
 
 size: build/nnnix.bin programs

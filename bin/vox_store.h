@@ -1,13 +1,15 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* vox's columns in flash: every column the server sends is kept in a file
- * of its own in a bounded /home/.vox-v2 cache, so the window can move up,
- * down and aside onto ground it was not over when the column came: the
+/* vox's columns in flash: every column the server sends is kept in a bounded
+ * cache, so the window can move up, down and aside onto ground it was not over when the column came: the
  * server sends a column once while it is in view. Slots are keyed in RAM
  * and discarded at a connection or dimension boundary.
  *
- * A file: the section mask (2 bytes, little-endian), then each section the
- * mask has, lowest first, as 1024 bytes: 16 layers y of 64 bytes, laid out
- * as vw_layer's. Blocks changed in the window (by the player, or the
+ * A column: the section mask (2 bytes, little-endian), the format (0), then
+ * each section the mask has, lowest first, as 1024 bytes: 16 layers y of 64
+ * bytes, laid out as vw_layer's. A column of one section is a record of the
+ * shared /.nnvoxa, which only grows; the others, and those written back, are
+ * files /.nnvoxc00 to 77. Where space allows, /.nnvoxd/d00 to d77 hold the
+ * exact shapes for the blocks near the player (9 bytes for 8 blocks). Blocks changed in the window (by the player, or the
  * server's block changes) are written back when it moves; changes the
  * server sends for ground outside the window are not kept.
  *
@@ -20,14 +22,10 @@
 #include "vox_world.h"
 
 void vs_init(void);                     /* clear fixed slots and check startup capacity */
-#ifdef VOX_DETAIL
 void vs_detail_drop(int32_t cx, int32_t cz);
 void vs_detail_recenter(void);
 void vs_detail_pull(struct vw *w, uint8_t *buf);
-#endif
-#ifdef VOX_DETAIL
 int vs_cached(int32_t cx, int32_t cz);   /* complete, published column */
-#endif
 void vs_reset(void);                    /* new dimension, no file syscalls */
 void vs_column(int32_t cx, int32_t cz, unsigned mask, int ground);
 void vs_blocks(int32_t cx, int32_t cz, const uint8_t *le, unsigned count);

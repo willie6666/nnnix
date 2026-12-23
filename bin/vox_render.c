@@ -46,7 +46,6 @@ static const uint16_t texture[5][8] = {
 };
 
 uint8_t vr_frame;
-#ifdef VOX_DETAIL
 uint8_t vr_atlas_ok;
 static struct {
     uint8_t tile[VR_ATLAS_WARM + VR_ATLAS_COOL][VR_ATLAS_BYTES];
@@ -167,14 +166,10 @@ static const uint8_t *atlas_tile(unsigned code)
     if (!atlas.request) atlas.request = (uint8_t)code;
     return 0;
 }
-#endif
 
 /* The tone of a face where the ray hits it, 0 (white) to 6 (black). */
-static unsigned shade(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, const struct vw_hit *h
-#ifdef VOX_MOB
-                      , unsigned detail
-#endif
-                      )
+static unsigned shade(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, const struct vw_hit *h,
+                      unsigned detail)
 {
     unsigned a = h->axis;
     int32_t t = h->t, lv = level[h->cls - 1][a], fr[2];
@@ -199,11 +194,7 @@ static unsigned shade(const struct vw *w, const int32_t eye[3], const struct vw_
              * on a top, from z. */
             unsigned row = (unsigned)(a == 2 ? fr[1] : fr[0]) >> 9, col = (unsigned)(a == 2 ? fr[0] : fr[1]) >> 9, k;
             if (a != 1) row = 7 - row;
-#ifdef VOX_DETAIL
             unsigned tone;
-#ifndef VOX_MOB
-            unsigned detail = vw_detail_at(w, h->b[0], h->b[1], h->b[2]);
-#endif
             unsigned n = detail - VD_EXTRA_STATE;
             if (a == 1 && n < 16) {                 /* inverse of the diode geometry rotation */
                 if (n & 1) { unsigned r0 = row; row = 7 - col; col = r0; }
@@ -218,12 +209,10 @@ static unsigned shade(const struct vw *w, const int32_t eye[3], const struct vw_
                     goto powered_tone;
                 }
             }
-#endif
             if (h->cls == VW_DARK) k = T_STONE;
             else if (h->cls == VW_LIQUID) { k = T_WATER; col = (col + vr_frame) & 7; }
             else if (vw_get(w, h->b[0], h->b[1] + 1, h->b[2]) != VW_AIR) k = T_PLANK;
             else k = a == 1 ? T_GRASS : T_SIDE;
-#ifdef VOX_DETAIL
             tone = 2 * (texture[k][row] >> (2 * col) & 3) + (a == 2);
 powered_tone:
             /* Neither a legacy tile nor the built-in fallback on a cold
@@ -232,9 +221,6 @@ powered_tone:
                 detail == VD_ID_94 || detail == VD_ID_150 ||
                 (n < 16 && (n & 4))) tone >>= 1;
             return tone;
-#else
-            return 2 * (texture[k][row] >> (2 * col) & 3) + (a == 2);
-#endif
         }
     } else if (t > (14 << 12)) {
         lv -= (t - (14 << 12)) >> 13;                   /* fog: a level lighter every 2 blocks from 14 */
@@ -243,7 +229,6 @@ powered_tone:
     return (unsigned)(lv * 6 + 8) >> 4;
 }
 
-#ifdef VOX_DETAIL
 /* Reciprocal curvature falls as k rises. Double the knot spacing at each
  * power of two, keeping the same accuracy bound with 256 fewer table bytes.
  * q represents normalized k in Q6; all three interpolants use Q8 weights. */
@@ -277,39 +262,6 @@ int32_t vr_inv(int32_t d)
     v -= ((v - vr_detail_recip[k + 1]) * f + 128) >> 8;
     return (int32_t)((v + (shift == 0)) << shift >> 1);
 }
-#else
-/* 2^20 / k for k = 32..256 (tools: round(2**20 / k)). */
-static const uint16_t recip[225] = {
-    32768, 31775, 30840, 29959, 29127, 28340, 27594, 26887, 26214, 25575, 24966, 24385, 23831, 23302, 22795,
-    22310, 21845, 21400, 20972, 20560, 20165, 19784, 19418, 19065, 18725, 18396, 18079, 17772, 17476, 17190,
-    16913, 16644, 16384, 16132, 15888, 15650, 15420, 15197, 14980, 14769, 14564, 14364, 14170, 13981, 13797,
-    13618, 13443, 13273, 13107, 12945, 12788, 12633, 12483, 12336, 12193, 12053, 11916, 11782, 11651, 11523,
-    11398, 11275, 11155, 11038, 10923, 10810, 10700, 10592, 10486, 10382, 10280, 10180, 10082, 9986, 9892,
-    9800, 9709, 9620, 9533, 9447, 9362, 9279, 9198, 9118, 9039, 8962, 8886, 8812, 8738, 8666,
-    8595, 8525, 8456, 8389, 8322, 8257, 8192, 8128, 8066, 8004, 7944, 7884, 7825, 7767, 7710,
-    7654, 7598, 7544, 7490, 7437, 7384, 7333, 7282, 7232, 7182, 7133, 7085, 7037, 6991, 6944,
-    6899, 6853, 6809, 6765, 6722, 6679, 6637, 6595, 6554, 6513, 6473, 6433, 6394, 6355, 6317,
-    6279, 6242, 6205, 6168, 6132, 6096, 6061, 6026, 5992, 5958, 5924, 5891, 5858, 5825, 5793,
-    5761, 5730, 5699, 5668, 5638, 5607, 5578, 5548, 5519, 5490, 5461, 5433, 5405, 5377, 5350,
-    5323, 5296, 5269, 5243, 5217, 5191, 5165, 5140, 5115, 5090, 5066, 5041, 5017, 4993, 4970,
-    4946, 4923, 4900, 4877, 4855, 4832, 4810, 4788, 4766, 4745, 4723, 4702, 4681, 4660, 4640,
-    4619, 4599, 4579, 4559, 4539, 4520, 4500, 4481, 4462, 4443, 4424, 4406, 4387, 4369, 4351,
-    4333, 4315, 4297, 4280, 4263, 4245, 4228, 4211, 4194, 4178, 4161, 4145, 4128, 4112, 4096,
-};
-
-int32_t vr_inv(int32_t d)
-{
-    uint32_t a = d < 0 ? 0u - (uint32_t)d : (uint32_t)d, k, f;
-    if (a - 16u >= 8192u - 16u) return a < 5 ? 1 << 22 : (int32_t)((1u << 24) / a);
-    if (a < 128) return (int32_t)recip[2 * a - 32] << 5;
-    if (a < 1024) {
-        k = (a >> 2) - 32; f = a & 3;
-        return (int32_t)(recip[k] * (4 - f) + recip[k + 1] * f);
-    }
-    k = (a >> 5) - 32; f = a & 31;
-    return (int32_t)((recip[k] * (32 - f) + recip[k + 1] * f + 32) >> 6);
-}
-#endif
 
 /* For aiming, level views and vertical steps we need the exact floor.
  * Correct the table estimate with 32-bit products. The fallback in vr_inv
@@ -341,19 +293,13 @@ static struct {
     const struct vw *w;
     const int32_t *eye;
     uint8_t *lo, *hi;
-#ifdef VOX_MOB
     int32_t top, start, s, c, fx, fz;
     uint8_t skip_eye;
     int32_t dy[8], inv_row[8];
     int16_t row_x[8], row_z[8]; /* projected Q12, bounded by +/-6112 */
-#else
-    int32_t top, start, s, c, fx, fz, hy[8], dy[8], inv_row[8];
-#endif
 } pg;
 
-#ifdef VOX_MOB
 uint8_t vr_sample;
-#endif
 
 void vr_begin(const struct vw *w, const int32_t eye[3], unsigned yaw, int32_t pitch)
 {
@@ -362,7 +308,6 @@ void vr_begin(const struct vw *w, const int32_t eye[3], unsigned yaw, int32_t pi
     pg.c = vr_sin((unsigned)pitch + 16384u);
     pg.w = w;
     pg.eye = eye;
-#ifdef VOX_MOB
     /* The occupancy masks already say which layers can hold a block, and
      * which near rows hold a shape standing in air (a torch, a rail). */
     int32_t top = VW_H, near = w->dy + 8;
@@ -370,30 +315,8 @@ void vr_begin(const struct vw *w, const int32_t eye[3], unsigned yaw, int32_t pi
     while (near > w->dy && !w->detail_shape_rows[(near - 1) & 7]) --near;
     near = near > w->dy ? near - w->yb : 0;
     pg.top = near > VW_H ? VW_H : near > top ? near : top;
-#else
-    /* Scan packed layers backwards. Recomputing from the cells also handles
-     * removals, window shifts and flash reloads without update bookkeeping. */
-    unsigned end = sizeof w->cell;
-    while (end) {
-        uint32_t word;
-        __builtin_memcpy(&word, __builtin_assume_aligned(w->cell + end - sizeof word, 4), sizeof word);
-        if (word) break;
-        end -= sizeof word;
-    }
-    enum { LAYER_BYTES = VW_W * VW_W / 4 };
-    pg.top = (end + LAYER_BYTES - 1) / LAYER_BYTES;
-#ifdef VOX_DETAIL
-    /* Near shapes such as torches may stand in air above the last coarse
-     * layer. Keep every row the near cells can cover. */
-    int32_t near = w->dy + 8 - w->yb;
-    if (near > VW_H) near = VW_H;
-    if (pg.top < near) pg.top = near;
-#endif
-#endif
-#ifdef VOX_MOB
     pg.skip_eye = vw_is_shape(vw_detail_at(w, eye[0] >> 12, eye[1] >> 12, eye[2] >> 12))
                     ? 0 : VW_RENDER_SKIP_ORIGIN;
-#endif
 }
 
 void vr_start(uint8_t lo[64], uint8_t hi[64], int page)
@@ -403,36 +326,24 @@ void vr_start(uint8_t lo[64], uint8_t hi[64], int page)
      * cosine c and sine s. So row y has a horizontal length hy = c - v s and
      * a height c v + s; u is 90 degrees across, v about 53 down. */
     int32_t s = pg.s, c = pg.c;
-#ifdef VOX_MOB
     int32_t fx = pg.fx, fz = pg.fz;
-#endif
     pg.lo = lo;
     pg.hi = hi;
     pg.start = 0;
     for (int y = 0; y < 8; ++y) {
         int32_t v = (63 - (page * 8 + y) * 2) * 32;
-#ifdef VOX_MOB
         if (vr_sample) { if (y & 1) continue; v -= 32; }
-#endif
-#ifdef VOX_MOB
         if (s) {
             int32_t hy = c - (v * s >> 12);
             pg.row_x[y] = (int16_t)(fx * hy >> 12);
             pg.row_z[y] = (int16_t)(fz * hy >> 12);
         }
-#else
-        pg.hy[y] = c - (v * s >> 12);
-#endif
         pg.dy[y] = s + (v * c >> 12);
         /* Pitch stays within a quarter turn, so sky rows form a prefix. */
         if (pg.dy[y] >= 0 && (pg.eye[1] >> 12) - pg.w->yb >= pg.top
-#ifdef VOX_MOB
             && !vw_mob_active           /* a mob may stand against the sky */
-#endif
            ) pg.start = y + 1
-#ifdef VOX_MOB
                         + vr_sample     /* stay on the sampled rows */
-#endif
                         ;
         else pg.inv_row[y] = vw_inv(pg.dy[y]);
     }
@@ -440,19 +351,14 @@ void vr_start(uint8_t lo[64], uint8_t hi[64], int page)
 
 void vr_column(int x)
 {
-#ifdef VOX_MOB
     struct vw_render_ray prepared;
 #define r prepared.ray
 #define CROSS(a) prepared.crossings[a] = vw_ray_first(pg.eye, &r, a)
-#else
-    struct vw_ray r;
-#endif
     struct vw_hit h;
     int32_t u = (4 * x - 126) * 32, fx = pg.fx, fz = pg.fz;   /* the middle of screen columns 2x and 2x + 1 */
     unsigned l = 0, m = 0;
     r.tmax = TMAX;
     r.top = pg.top;
-#ifdef VOX_MOB
     unsigned y_step = vr_sample ? 2u : 1u;
     if (!pg.s) {
         r.d[0] = fx - (u * fz >> 12);
@@ -464,10 +370,6 @@ void vr_column(int x)
     unsigned y0 = (unsigned)pg.start;
     /* World/collision casts use their own rays. Here one ray shades a pair. */
     for (unsigned y = y0; y < 8; y += y_step) {
-#else
-    for (int y = pg.start; y < 8; ++y) {
-#endif
-#ifdef VOX_MOB
         /* Horizontal offsets depend on the column; vr_start prepared the
          * forward contribution once per row, not once per ray. */
         if (pg.s) {
@@ -477,75 +379,36 @@ void vr_column(int x)
             r.inv[2] = vr_inv(r.d[2]);
             CROSS(0); CROSS(2);
         }
-#else
-        if (pg.s) {                                     /* pitched: every pixel */
-            r.d[0] = (fx * pg.hy[y] >> 12) - (u * fz >> 12);
-            r.d[2] = (fz * pg.hy[y] >> 12) + (u * fx >> 12);
-            r.inv[0] = vr_inv(r.d[0]);
-            r.inv[2] = vr_inv(r.d[2]);
-        } else if (y == pg.start) {                      /* level: hy is c, the same in a column */
-            r.d[0] = fx - (u * fz >> 12);
-            r.d[2] = fz + (u * fx >> 12);
-            r.inv[0] = vw_inv(r.d[0]);
-            r.inv[2] = vw_inv(r.d[2]);
-        }
-#endif
         r.d[1] = pg.dy[y];
         r.inv[1] = pg.inv_row[y];
-#ifdef VOX_DETAIL
-#ifdef VOX_MOB
         unsigned gx = (unsigned)x;
         unsigned checker = (gx ^ (y >> (y_step == 2))) & 1u;
-#else
-        unsigned gx = (unsigned)x, checker = (x ^ y) & 1u;
-#endif
         /* Spatial stipple, independent of the LCD's grayscale phases.
          * In each 2x2 ray group, keep one ray on clear glass and two on
          * tinted glass. The other rays continue to the background. */
         unsigned glass_mask = VW_RENDER_CUTOUT | 4u | (checker ? 3u : gx & 1u);
-#ifdef VOX_MOB
         CROSS(1);
         int terrain = vw_cast_shaded(pg.w, pg.eye, &r, &h, glass_mask | pg.skip_eye | VW_RENDER_PRECAST);
 #undef CROSS
         unsigned mob = vw_mob_active ? vw_mob_cast(&r, terrain ? h.t : r.tmax) & 3u : 0;
         if (!terrain && !mob) continue;
-#else
-        if (!vw_cast_render(pg.w, pg.eye, &r, &h, glass_mask)) continue;
-#endif
-#else
-        if (!vw_cast(pg.w, pg.eye, &r, &h)) continue;
-#endif
         /* Seven tones: the four levels and, between two of them, a
          * checkerboard of both. */
         unsigned v =
-#ifdef VOX_MOB
             mob ? mob :
-#endif
-            (shade(pg.w, pg.eye, &r, &h
-#ifdef VOX_MOB
-                   , (unsigned)terrain - 1
-#endif
-                   ) +
-#ifdef VOX_DETAIL
+            (shade(pg.w, pg.eye, &r, &h, (unsigned)terrain - 1) +
              checker
-#else
-             ((x ^ y) & 1)
-#endif
              ) >> 1;
         if (v > 3) v = 3;                               /* tone 7: a black texel on a z side, or past 6 by fog */
         l |= (v & 1u) << y;
         m |= (v >> 1) << y;
     }
-#ifdef VOX_MOB
     if (vr_sample) { l |= l << 1; m |= m << 1; }
-#endif
     pg.lo[x] = (uint8_t)l;
     pg.hi[x] = (uint8_t)m;
 }
 
-#ifdef VOX_MOB
 #undef r
-#endif
 void vr_page(uint8_t lo[64], uint8_t hi[64], int page, const struct vw *w, const int32_t eye[3], unsigned yaw,
              int32_t pitch)
 {

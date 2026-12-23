@@ -1,6 +1,6 @@
 # Vox compact model table (VXM1)
 
-Voxdetail's small, single-box models share a packed table. The built-in table
+Vox's small, single-box models share a packed table. The built-in table
 preserves their default geometry; no file is needed to use these models.
 An optional `/usr/share/vox/models.vxm` file overrides the table at startup.
 It is read once, not while drawing, aiming or testing collision. A validated
@@ -34,7 +34,7 @@ For example, moving just the standing torch's bounds:
 Both corners are XYZ in sixteenths of a block. The upper corner is exclusive.
 Each component must be an integer, with `0 <= lower < upper <= 16`.
 The exact names appear in the record list below and in the generator.
-The format changes only Voxdetail's local model approximation. A server still
+The format changes only Vox's local model approximation. A server still
 controls the actual block state, placement and movement rules. In particular,
 changing the size of a bed, chest, or other solid model can change *local*
 collision prediction without changing the server's collision rules.

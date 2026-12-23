@@ -28,6 +28,6 @@ int main(void)
     assert((vw_mob_cast(&ray, ray.tmax) >> 2) == 3u);
     assert(!vw_mob_cast(&ray, 2 * 4096));
 
-    puts("voxmob bounds: extreme world deltas and fractional local ray passed");
+    puts("vox mob bounds: extreme world deltas and fractional local ray passed");
     return 0;
 }

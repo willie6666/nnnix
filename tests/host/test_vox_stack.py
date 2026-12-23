@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Check a lower bound on the ARM task stack; not a whole-program proof.
 
-Build and run with `make test-voxdetail-stack` using the ARM LLVM toolchain.
+Build and run with `make test-vox-stack` using the ARM LLVM toolchain.
 The linked stack sizes cover the stair ray, not other routes or syscalls.
 """
 import re
@@ -17,8 +17,8 @@ from mknxe import validate_nxe  # noqa: E402
 # Source path for a ray hitting a stair in the near window. Keep this list
 # aligned with the live calls; missing symbols require reviewing the path.
 STAIR_RAY = (
-    '_start', 'main', 'cmd_voxdetail', 'finish_session', 'vr_column',
-    'vw_cast_render', 'cast_detail', 'cast_special', 'vw_special_state',
+    '_start', 'main', 'cmd_vox', 'finish_session', 'vr_column',
+    'vw_cast_shaded', 'cast_detail', 'cast_special', 'vw_special_state',
     'vw_stair_shape_at', 'detail_along', 'vw_detail_at', 'in_detail',
 )
 
@@ -40,26 +40,24 @@ def main(readelf, elf, nxe):
                 frames[name] = max(int(match[1]), frames.get(name, 0))
 
     paths = {'stair ray': STAIR_RAY}
-    if Path(nxe).stem == 'voxmob':
-        paths['stair ray'] = (*STAIR_RAY[:5], 'vw_cast_shaded', *STAIR_RAY[6:])
-        # The same stair can be selected from use(), whose own stack
-        # and vw_cast wrapper differ from the rendering path.
-        paths['attack obstruction ray'] = (*STAIR_RAY[:4], 'use', 'vw_cast', 'vw_cast_shaded', *STAIR_RAY[6:])
-        paths['attack mob ray'] = (*STAIR_RAY[:4], 'use', 'vw_mob_cast', 'cast_box', 'plane_t')
-        paths['attack pose encoding'] = (*STAIR_RAY[:4], 'use', 'send_move', 'put_real', 'put_be', 'put')
-        paths['attack send (user frames)'] = (*STAIR_RAY[:4], 'use', 'send_move', 'send')
-        paths['mob ray'] = (*STAIR_RAY[:5], 'vw_mob_cast', 'cast_box', 'plane_t')
-        # Cache maintenance may now refresh the display from nested file
-        # loops. Account for the larger menu page rather than only terrain.
-        show = ('vox_refresh', 'ui_page', 'panel')
-        paths['gray during cache reload'] = (*STAIR_RAY[:4], 'follow', 'vs_load', 'load', *show)
-        paths['gray during cache writeback'] = (*STAIR_RAY[:4], 'follow', 'vs_save', 'save', *show)
-        # A valid entity packet performs bounded fixed reads, no event callback.
-        # be32 / want are parallel leaves, not nested frames.
-        paths['mob packet (position)'] = (*STAIR_RAY[:4], 'vp_feed', 'step', 'be32')
-        paths['mob packet (eviction)'] = (*STAIR_RAY[:4], 'vp_feed', 'step', 'mob_distance')
-        paths['mob asset (user frames)'] = (*STAIR_RAY[:4], 'mobs_frame', 'load_mob')
-        paths['mob packet (read)'] = (*STAIR_RAY[:4], 'vp_feed', 'step', 'want')
+    # The same stair can be selected from use(), whose own stack
+    # and vw_cast wrapper differ from the rendering path.
+    paths['attack obstruction ray'] = (*STAIR_RAY[:4], 'use', 'vw_cast', *STAIR_RAY[5:])
+    paths['attack mob ray'] = (*STAIR_RAY[:4], 'use', 'vw_mob_cast', 'cast_box', 'plane_t')
+    paths['attack pose encoding'] = (*STAIR_RAY[:4], 'use', 'send_move', 'put_real', 'put_be', 'put')
+    paths['attack send (user frames)'] = (*STAIR_RAY[:4], 'use', 'send_move', 'send')
+    paths['mob ray'] = (*STAIR_RAY[:5], 'vw_mob_cast', 'cast_box', 'plane_t')
+    # Cache maintenance may now refresh the display from nested file
+    # loops. Account for the larger menu page rather than only terrain.
+    show = ('vox_refresh', 'ui_page', 'panel')
+    paths['gray during cache reload'] = (*STAIR_RAY[:4], 'follow', 'vs_load', 'load', *show)
+    paths['gray during cache writeback'] = (*STAIR_RAY[:4], 'follow', 'vs_save', 'save', *show)
+    # A valid entity packet performs bounded fixed reads, no event callback.
+    # be32 / want are parallel leaves, not nested frames.
+    paths['mob packet (position)'] = (*STAIR_RAY[:4], 'vp_feed', 'step', 'be32')
+    paths['mob packet (eviction)'] = (*STAIR_RAY[:4], 'vp_feed', 'step', 'mob_distance')
+    paths['mob asset (user frames)'] = (*STAIR_RAY[:4], 'mobs_frame', 'load_mob')
+    paths['mob packet (read)'] = (*STAIR_RAY[:4], 'vp_feed', 'step', 'want')
     missing = set.union(*(set(path) for path in paths.values())) - frames.keys()
     if missing:
         raise SystemExit('Recheck the compiled stack paths; missing: ' + ', '.join(sorted(missing)))

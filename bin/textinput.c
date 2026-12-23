@@ -198,10 +198,6 @@ static int textinput_edit(char *value, unsigned cap, unsigned mode, const char *
     mouse = buttons = 0;
     mx = 112; my = 3;
     result = invalid = 0;
-#if defined(SIM_VOX_EXTERNAL) && !defined(SIM_VOX_SETUP)
-    if (game_editor_frame(1)) return -1;
-    sys_lseek(game_lcd_fd(), 0, SEEK_SET);
-#endif
     struct nngray4 *gray = sys_alloc(sizeof *gray);
     if (gray && nngray4_start(gray, game_lcd_fd()) < 0) { sys_free(gray); gray = 0; }
     gray_mouse = gray != 0;
@@ -228,9 +224,6 @@ static int textinput_edit(char *value, unsigned cap, unsigned mode, const char *
     if (gray) { nngray4_stop(gray); sys_free(gray); }
     gray_mouse = 0;
     game_watch(0);
-#if defined(SIM_VOX_EXTERNAL) && !defined(SIM_VOX_SETUP)
-    game_editor_frame(0);
-#endif
     return result;
 }
 

@@ -302,6 +302,19 @@ class Update(unittest.TestCase):
                 shell.send.assert_not_called()
         self.assertIn('restore /bin/nsh via nncp.py or USB', self.log.getvalue())
 
+    def test_vox_replaces_its_retired_names(self):
+        for name in ('vox', 'voxmob', 'voxdetail'):
+            self.board.path(f'/bin/{name}').write_bytes(nxe())
+        (self.bins / 'wc.nxe').write_bytes(nxe())
+        with self.target():
+            self.assertEqual(self.run_cli('--bin', self.bins), 0, self.log.getvalue())
+            self.assertTrue(self.board.path('/bin/voxmob').exists())    # no new vox came: keep it
+            (self.bins / 'vox.nxe').write_bytes(nxe())
+            self.assertEqual(self.run_cli('--bin', self.bins), 0, self.log.getvalue())
+        self.assertTrue(self.board.path('/bin/vox').exists())
+        self.assertFalse(self.board.path('/bin/voxmob').exists())
+        self.assertFalse(self.board.path('/bin/voxdetail').exists())
+
     def test_reports_upload_failure(self):
         (self.help_dir / 'test.txt').write_text('test')
         self.board.put_error = 500

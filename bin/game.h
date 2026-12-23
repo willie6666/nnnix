@@ -23,9 +23,6 @@ enum { GAME_LEFT = 1, GAME_RIGHT = 2, GAME_UP = 4, GAME_DOWN = 8, GAME_A = 16, G
 
 int  game_open(const char *name);    /* /dev/input and /dev/lcd: 0, or 1 (said why) */
 void game_close(void);
-#ifdef SIM_VOX_EXTERNAL
-int  game_editor_frame(int on);    /* simulator shares a game instance with the child */
-#endif
 int  game_lcd_fd(void);             /* borrowed for a custom display renderer */
 
 /* Input: game_poll reads what has come; pressed returns the actions pressed
@@ -55,7 +52,6 @@ void game_pad_map(unsigned key, unsigned action);
 /* Typing: while on, letters and digits are text, not actions (so W A S D
  * and q type), and game_typed returns what was typed since the last call:
  * those characters, '\b' for Backspace and '\t' for Tab. */
-enum { GAME_TYPE_SERVER = 3 };  /* Vox server form, not the field editor */
 void game_typing(int on);
 int  game_typed(char *out, int max);
 /* Show the picture, then wait until `at` (sys_uptime ms) reading the keys;

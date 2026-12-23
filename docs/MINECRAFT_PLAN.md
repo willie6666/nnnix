@@ -14,8 +14,10 @@ Use `make standard` to build Vox and check that its slot fits, or
 the 2026-12-14 run used 105,136 B of firmware and fit its 22,016 B Vox slot
 into 25,600 B of XIP, with 3,584 B left. Data and BSS were 5,176 B, plus a
 1,024 B task stack. These measurements describe that build, not the current one.
-`make flash-standard` installs Standard firmware. Install the new NXE separately
-using `python3 tools/nncp.py --host BOARD_IP put build/bin/vox.nxe /bin/vox`.
+`make flash-standard` installs Standard firmware. The game's programs are
+[installed separately](USER_ENV.md#installing-vox). The autopilot (`vox -a`), the
+timing report and the `/home/.vox-v2` files mentioned below belong to the
+plain client that the present one, with detailed blocks and mobs, replaced.
 
 Window 0 uses a 36-entry array of five-byte stacks. A streaming NBT
 skipper shares scratch storage with the chat and bulk readers and caps
@@ -419,7 +421,10 @@ python3 tools/voxbench.py 192.168.2.214 build/mc/capture.bin
 
 The tool clears the heap low-water mark and starts Vox via Telnet `launch`.
 It accepts the board's connection on a temporary local port, sends the saved
-server stream and discards player actions. Vox clears its usual temporary
+server stream and discards player actions. The player stands still. After
+`--seconds` it closes the connection and divides the frames Vox logged by
+the time since the stream was sent. The capture must have all 49 columns.
+Vox clears its usual temporary
 column cache and appends to `/home/vox.log`. Keep other sessions closed.
 
 A 615,887-byte superflat capture with 49 columns and 24 seconds of autopilot

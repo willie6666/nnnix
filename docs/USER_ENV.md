@@ -925,56 +925,44 @@ PBM pictures.
 
 ### vox: a Minecraft 1.8 client
 
-For the experimental mob build, install the Vox setup image (voxsetup.nxe)
-as /bin/vox, the game as /bin/voxmob, and the shared editor as /bin/textinput.
-Games → Vox opens setup: select IPv4, port or name to open the common editor,
-then choose Connect. Setup exits before starting Vox, so the two images do
-not occupy XIP together. This requires firmware with foreground handoff.
-
-With the test server's view-distance=3, Vox holds the startup screen until
-all 49 chunks in the initial 7×7 view arrive. A stalled or missing chunk
-fails the load instead of revealing an incomplete view. The persistent
-Minecraft world remains on the server and is streamed as the player moves.
-
-The mob build defaults to fixed 2×2 LCD sampling, including when walking
-or turning. F3 switches to the original 2×1 sampling; press it again to
-return to 2×2. Sampling only affects the image, not aim, collisions, entities
-or packet handling. Add -q before the address in a launch command to start
-with 2×1 sampling.
-
 `vox` joins a Minecraft Java Edition 1.8.x server (protocol 47) and shows
 the world in 3D on the LCD. The server must be in offline mode with
 compression off; `tools/mcserver.sh` runs such a server on a computer
 (docs/MINECRAFT_PLAN.md: Paper 1.8.8, the default terrain, survival mode on Easy).
 Use Standard: run `make standard`, then follow the [installation order](OPERATIONS.md#installing-or-inspecting).
 Stage the shell and service images from the working firmware or Diagnostic
-before switching to Standard; install the Vox NXE from the same build. Existing worlds
+before switching to Standard; install the Vox programs from the same build
+([below](#installing-vox)). Existing worlds
 retain their settings. Use `gamemode survival nnnix` on the server console
 while the player is online if an existing player is still in creative mode.
 
 Open **Games > Vox** in the launcher, or run `launch vox` from the shell,
-to enter the server's IPv4 address and TCP port on the LCD. When you press
-**Connect** with a valid address and port, Vox remembers them for the next
+to enter the server's IPv4 address, TCP port and the player's name on the LCD.
+When you press **Connect** with valid values, they are remembered for the next
 launch, even if the connection fails. Cancelling or entering an invalid
-address does not change the saved endpoint. Direct command-line connections
+value does not change what is saved. Direct command-line connections
 do not change it either.
 
-Without a saved endpoint, Vox uses the first line of `/etc/vox`
-(`IP [PORT [NAME]]`) or port `25565` and player name `nnnix` by default.
-The form saves only the IP and port in `/home/.vox-server`, leaving
-`/etc/vox` and its player name alone. Delete `/home/.vox-server` to return
-to the defaults. If connecting fails, the form shows the error and keeps the
-fields available to retry or edit.
+The form is a program of its own, `/bin/voxsetup`: it and the game do not fit
+in program flash together, so it ends before it starts `/bin/vox`. If
+connecting fails, the LCD shows the error for a moment and Vox ends; open it
+again to retry with the same values or to edit them.
+
+Without saved values, the form uses the first line of `/etc/vox`
+(`IP [PORT [NAME]]`), or port `25565` and player name `nnnix`.
+It saves the IP and port in `/home/.vox-server` and the name in
+`/home/.vox-name`, and leaves `/etc/vox` alone. Delete these two files to
+return to the defaults.
 
 | Action | Keyboard | Board keypad |
 | --- | --- | --- |
-| Select a row | Tab, Up/Down | 2/8 |
-| Open IPv4 or Port editor | Enter on the field, or click the field | 5 on the field |
+| Select a row | Up/Down | 2/8 |
+| Open the IPv4, port or name editor | Enter on the field, or click the field | 5 on the field |
 | Enter a character | Type digits or dots in the editor | Tap 1–9; hold 2 for 0, 3 for a dot in IPv4 |
 | Move the cursor or delete repeatedly | Arrow keys, Backspace, Delete | Hold 1, then 8 (EDIT), or 2 to delete |
 | Keep or discard the draft | Enter or Esc | Hold 1, then 5 or 9 |
 | Connect | Enter on Connect, or click Connect | 5 on Connect |
-| Leave the form | Esc | 9 (tap 1 to interrupt a connection in progress) |
+| Leave the form | Esc, or right-click | 1 (also interrupts a connection in progress) |
 
 The fields launch the same `/bin/textinput` [nine-key editor](#textinput-enter-text-with-the-board-keypad) as Console, including its cursor controls and grayscale. A keypad number used to open a field never enters that number. Edits take
 effect only on confirmation. The pad recognizes a hold after 500 ms and
@@ -983,14 +971,31 @@ applies it on release.
 From a shell you can also specify the server directly and skip the screen:
 
 ```sh
-vox 192.168.2.224
-vox 192.168.2.224 25566
-vox 192.168.2.224 25566 nnnix
-vox -a 30 192.168.2.224   # run the autopilot for 30 seconds
+launch vox 192.168.2.224
+launch vox 192.168.2.224 25566
+launch vox 192.168.2.224 25566 nnnix
+launch vox -q 192.168.2.224      # start with the finer picture (F3)
 ```
 
-`vox -a SECONDS` without an address uses `/etc/vox` directly, without showing
-the editor.
+`launch` ends the shell first; the game does not fit in program flash beside
+it. When `/bin/voxsetup` is not installed, Vox without an address uses
+`/etc/vox`.
+
+With the test server's view-distance=3, Vox holds the startup screen until
+all 49 chunks in the initial 7×7 view arrive. A stalled or missing chunk
+fails the load instead of revealing an incomplete view. The persistent
+Minecraft world remains on the server and is streamed as the player moves.
+
+The view uses fixed 2×2 LCD sampling, including when walking
+or turning. F3 switches to finer 2×1 sampling; press it again to
+return to 2×2. Sampling only affects the image, not aim, collisions, entities
+or packet handling.
+
+Blocks near the player have their own shapes and textures: slabs, stairs,
+fences, doors, glass, torches, redstone and more
+([terrain, atlas and mobs](VOX_TERRAIN_ATLAS.md)). Animals and monsters are
+drawn as gray boxes of the right size, at most four at a time. Point at one
+within three blocks and its name appears; mine or left-click attacks it.
 
 | | keypad | keyboard |
 | --- | --- | --- |
@@ -998,7 +1003,7 @@ the editor.
 | turn left, right | 4, 6 | left, right |
 | step left, right | | A, D (or [ and ]) |
 | jump or respawn | 5 | Space |
-| mine the block at the cross | hold 3 | hold = or left mouse |
+| mine the block, or attack the mob, at the cross | hold 3 | hold = or left mouse |
 | place or use the held item | 1 | Page Down or right mouse |
 | next slot | 9 | mouse wheel in either direction |
 | select a slot | | 1 to 9 |
@@ -1020,8 +1025,8 @@ from a particular build.
 
 There is no auto-jump: a block one high takes a jump (Space or 5). Blocks at
 most half a block high are walked onto, as in 1.8: bottom slabs, stairs the
-right way up, beds, cakes and daylight sensors. vox's window holds these as
-whole blocks, so the first time the player walks into one it asks the
+right way up, beds, cakes and daylight sensors. Where vox only has a
+whole block for one of these, the first time the player walks into one it asks the
 server what it is (a dig abort, which the server answers with the block)
 and steps up a moment later; it remembers the last one asked about.
 
@@ -1039,8 +1044,8 @@ with a wooden pickaxe 1.15 s; five times longer in the air. It does not know
 Efficiency or Haste: with those it still takes the time without them.
 A one-byte write to `/dev/seg` starts such a bar: the time in 64 ms, 0 clears it.
 
-The top line shows the mode (S or C), active slot, item, count, HP, food
-and frame rate. The bottom line shows nine abbreviated items, with the
+The top line shows the held item, or the mob at the cross, then the frame
+rate and the mode (S or C). The bottom line shows nine abbreviated items, with the
 selected slot inverted. E opens the 27 backpack slots above the nine
 hotbar slots. The footer shows the cursor item's name, numeric ID and
 count. Esc returns to play. The server controls health, hunger, block
@@ -1052,42 +1057,54 @@ during play. The first 320 bytes of each JSON component are read. The
 client extracts text and plain arguments, omits styling and translation
 keys, and substitutes ? for characters outside the LCD font.
 
-Each run adds two lines to `/home/vox.log`. The first gives the exit reason,
-KiB received, columns, 3D frames, total session time and FPS. Total time
-includes joining. FPS counts only time spent on 3D frames, excluding
-loading screens, menus and the death screen. The HUD updates every eight
-3D frames.
-
-The second line gives average and maximum 3D frame times in milliseconds,
-then session totals. `draw` measures rendering, `net` includes the column
-file writes in `files`, and `moves` gives the number of window moves and
-their combined time, including writeback. `gray` includes LCD writes and
-scheduled waits, which overlap the other timings. `late` counts missed
-gray deadlines that restarted the phase schedule with a view on screen.
-See [measurements](MINECRAFT_PLAN.md#memory-budget-after-phase-7) for the
-recorded join benchmark.
+Each run adds a line to `/home/vox.log`: why it ended, how many of the 49
+chunks had come, the 3D frames drawn, and `gray late`, the missed gray
+deadlines that restarted the phase schedule with a view on screen. To measure
+the frame rate, see [measurements](MINECRAFT_PLAN.md#memory-budget-after-phase-7).
+The HUD updates every eight 3D frames.
 
 It draws only the blocks around the player: a 32 by 32 window, 12 blocks
 high. Beyond the window the picture ends at the horizon.
-Vox keeps a bounded terrain cache in `/home/.vox-v2`: the 7 by 7 columns
-the server has in view (1 KiB per section, so about 49 KiB on a superflat
-world and at most 784 KiB) plus staging files. Columns the server unloads
+Vox keeps a bounded terrain cache in `/.nnvoxa`, `/.nnvoxc*` and `/.nnvoxd`:
+the 7 by 7 columns the server has in view (1 KiB per section, so about 49 KiB
+on a superflat world and at most 784 KiB), the exact shapes for blocks near
+the player where there is space (at most 480 KiB more), and staging files.
+Columns the server unloads
 are removed. A new connection or dimension starts with an empty cache. When there is too little free flash
 at launch, it plays without keeping columns. Moving the window can pause
 briefly while it loads the next columns. A failed save invalidates that
-column rather than loading its older blocks later. Old versions used
-`/home/.vox`; that directory is no longer read or modified by Vox.
-Run `make size-standard` for the built Vox slot and static RAM sizes. The
-default task stack is 1,024 B, in addition to the program data and OS overhead. Use Games > Vox or
+column rather than loading its older blocks later. Earlier versions used
+`/home/.vox-v2` and `/home/.vox-detail`; the form removes these caches when it
+starts a game. The still older `/home/.vox` is not read or modified.
+Run `make size-standard` for the built Vox slot and static RAM sizes. Its
+task stack is 1,280 B, in addition to the program data and OS overhead. Use Games > Vox or
 `launch vox` to release the shell's memory. The client handles the backpack,
 crafting tables, furnaces and supported container windows, including large
-chests. The host integration suite covers furnaces and large chests. Entity
-rendering is still out of scope. Item metadata is read, and nested NBT tags
-are skipped; the server keeps the full stack.
+chests. The host integration suite covers furnaces and large chests. Other
+players, items on the ground and projectiles are not drawn. Item metadata is
+read, and nested NBT tags are skipped; the server keeps the full stack.
 
-An opt-in [near-terrain experiment](VOX_TERRAIN_ATLAS.md#run-the-experiment)
-tests more detailed models, glass, torches, redstone states and separate
-grayscale atlases without changing the standard Vox launcher or connection form.
+#### Installing vox
+
+`make standard` builds the programs and `build/mobs.vmb`, the names and sizes
+of the mobs (without it they are all drawn alike). With Standard running:
+
+```sh
+python3 tools/nnupdate.py --host BOARD_IP --bin build/bin --vox-mobs build/mobs.vmb
+```
+
+This installs all programs and removes `/bin/voxmob` and `/bin/voxdetail`,
+the names under which this version of Vox was tried before it replaced the
+plain one. To copy the game alone, install all three of its programs:
+
+```sh
+python3 tools/nncp.py --host BOARD_IP put build/bin/vox.nxe /bin/vox
+python3 tools/nncp.py --host BOARD_IP put build/bin/voxsetup.nxe /bin/voxsetup
+python3 tools/nncp.py --host BOARD_IP put build/bin/textinput.nxe /bin/textinput
+```
+
+The launcher of an older firmware starts `/bin/vox`, which opens the form
+itself, so either can be updated first.
 
 ### picker: select a file or folder
 

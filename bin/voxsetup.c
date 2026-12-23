@@ -156,18 +156,37 @@ static const char *edit(unsigned i)
     return 0;
 }
 
+/* Earlier versions of vox kept their columns in these folders: files "0" to
+ * "o", and two being written. Nothing reads them now, and they take room
+ * from the new cache: remove them, once. */
+static void drop_old_cache(void)
+{
+    static const char *const dirs[] = { "/home/.vox-v2", "/home/.vox-detail" };
+    char path[32];
+    struct nn_stat st;
+    for (unsigned d = 0; d < 2; ++d) {
+        if (sys_stat(dirs[d], &st)) continue;
+        for (int c = '0' - 2; c <= 'o'; ++c) {
+            char one[2] = { (char)c, 0 };
+            nn_snprintf(path, sizeof path, "%s/%s", dirs[d], c >= '0' ? one : c & 1 ? "rx" : "new");
+            sys_unlink(path);
+        }
+        sys_unlink(dirs[d]);             /* refused if anything else is there */
+    }
+}
+
 static int start(int argc, char **argv)
 {
-    struct nn_exec req = { "/bin/voxmob", argv, argc, -1, -1 };
+    struct nn_exec req = { "/bin/vox", argv, argc, -1, -1 };
     int rc = sys_launch(&req);
-    if (rc < 0) printf("vox: could not hand off to voxmob (%d)\n", rc);
+    if (rc < 0) printf("vox: could not start /bin/vox (%d)\n", rc);
     return rc < 0;
 }
 
 /* Keep these data pointers in the runtime stack, not in a text literal. */
 __attribute__((noinline)) int voxsetup_connect(char form[][17])
 {
-    char *a[] = { "voxmob", form[0], form[1], form[2], 0 };
+    char *a[] = { "vox", form[0], form[1], form[2], 0 };
     return start(4, a);
 }
 
@@ -210,6 +229,7 @@ int cmd_voxsetup(int argc, char **argv)
                     error = "COULD NOT SAVE";
                 } else {
                     close_form();
+                    drop_old_cache();
                     return voxsetup_connect(value);
                 }
             } else {

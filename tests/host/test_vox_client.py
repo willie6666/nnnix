@@ -16,6 +16,20 @@ sys.path.insert(0, str(ROOT / 'tools'))
 from mcprobe import Buf, packet, position_word, string, varint  # noqa: E402
 
 
+# The rest of the 7 by 7 view: the game starts when all of it has come.
+ORIGIN = [(x, z) for x in range(-3, 4) for z in range(-3, 4) if (x, z) != (0, 0)]
+
+
+def neighbours(cores=ORIGIN):
+    wire = b''
+    for at in range(0, len(cores), 10):
+        packset = cores[at:at + 10]
+        wire += packet(0x26, b'\1' + varint(len(packset))
+                       + b''.join(pack('>iiH', x, z, 0) for x, z in packset)
+                       + bytes(256 * len(packset)))
+    return wire
+
+
 def join(step=False):
     stream = packet(2, string('0' * 36) + string('vox'))
     stream += packet(1, pack('>iBbBB', 1, 0, 0, 1, 4) + string('flat') + b'\0')
@@ -37,11 +51,10 @@ def join(step=False):
     slots[37] = pack('>HBHB', 5, 12, 0, 0)
     stream += packet(0x30, pack('>BH', 0, 45) + b''.join(slots))
     stream += packet(2, string('{"extra":[{"text":"Hello world"}],"text":""}') + b'\0')
-    return stream
+    return stream + neighbours()
 
 
-def run(folder, data, steps, block=3 << 4, ack=False, setup=None, env=None, executable="sim_vox",
-        *, expected_rc=0):
+def run(folder, data, steps, block=3 << 4, ack=False, setup=None, env=None, *, expected_rc=0):
     with socket.socket() as server:
         server.bind(('127.0.0.1', 0))
         server.settimeout(5)
@@ -50,7 +63,7 @@ def run(folder, data, steps, block=3 << 4, ack=False, setup=None, env=None, exec
         game_args = ['127.0.0.1', str(port), 'vox']
         if setup:
             steps, game_args, name = setup(port)
-        args = [str(ROOT / 'build/host' / executable), '-o', str(folder), *steps.split(), '--', *game_args]
+        args = [str(ROOT / 'build/host/sim_vox'), '-o', str(folder), *steps.split(), '--', *game_args]
         proc = subprocess.Popen(args, stdout=subprocess.PIPE, env=env)
         try:
             conn, _ = server.accept()
@@ -94,104 +107,6 @@ def run(folder, data, steps, block=3 << 4, ack=False, setup=None, env=None, exec
     return frames[2:]   # handshake and login
 
 
-def server_form(folder):
-    conf = folder / 'vox.conf'
-    sim = [str(ROOT / 'build/host/sim_vox'), '-o', str(folder)]
-
-    def keys(at, values):
-        return ' '.join(f'{at + 80*i}:{k}' for i, k in enumerate(values))
-
-    def keyboard(port):
-        # No config. Attempt an invalid IPv4, then fix the last octet.
-        # Tab to the port, replace its default, and confirm.
-        steps = keys(100, ['enter', '1', 'a', '2', '7', 'dot', '0', 'dot', '0', 'dot', '9', '9', '9', 'enter',
-                           'bs', 'bs', 'bs', '1', 'enter', 'tab', 'enter', *(['bs'] * 5), 'dot', 'q', *str(port), 'enter', 'tab', 'enter'])
-        return steps + ' 4000:esc', [], 'nnnix'
-
-    assert run(folder, join(), '', setup=keyboard)
-    (folder / 'home/.vox-server').unlink()       # exercise the config-only prefill below
-
-    def keypad(at, commands):
-        steps = []
-        for cmd in commands:
-            k = cmd[-1]
-            if cmd.startswith('hold'):
-                steps.extend((f'{at}:+pad{k}', f'{at + 550}:-pad{k}'))
-                at += 670
-            else:
-                steps.append(f'{at}:pad{k}')
-                at += 90
-        return ' '.join(steps), at
-
-    def pad(port):
-        # No valid configured IP: type the entire address from the board pad,
-        # select the port, deliberately correct its last digit and connect.
-        p = str(port)
-        conf.write_text(f'bad {p[:-1]}{(int(p[-1]) + 1) % 10} willow\n')
-        commands = ['3', '1', '2', '7', 'hold3', 'hold2', 'hold3', 'hold2', 'hold3', '1',
-                    'hold1', '5', '8', '5', 'hold1', '2', '1', p[-1] if p[-1] != '0' else 'hold2', 'hold1', '5', '8', '5']
-        steps, end = keypad(100, commands)
-        return steps + f' {end + 1000}:esc', [], 'willow'
-
-    assert run(folder, join(), '', setup=pad)
-
-    def automatic(port):
-        conf.write_text(f'127.0.0.1\t{port} willow\r\n')
-        return '', ['-a', '1'], 'willow'
-
-    assert run(folder, join(), '', setup=automatic)
-
-    def no_connect(steps, args, rc=0):
-        result = subprocess.run([*sim, *steps.split(), '--', *args], capture_output=True, timeout=3)
-        assert result.returncode == rc, (result.stdout, result.stderr)
-
-    # A prefill never connects unless the user confirms. Invalid ports,
-    # including an overlong number whose prefix is valid, stay in the form.
-    with socket.socket() as server:
-        server.bind(('127.0.0.1', 0))
-        server.listen()
-        server.setblocking(False)
-        p = server.getsockname()[1]
-        before = f'127.0.0.1 {p} willow\n'
-        conf.write_text(before)
-        cancel, _ = keypad(130, ['hold1', '9'])
-        no_connect('100:shot ' + cancel, [])
-        rest = keys(160, [*(['bs'] * len(str(p))), '0', 'enter', 'bs',
-                          '6', '5', '5', '3', '6', 'enter', *(['bs'] * 5), '1', '2', '3', '4', '5', '6', 'enter'])
-        no_connect('60:up 100:enter ' + rest + ' 2600:shot 2700:esc 2800:esc', [])
-        try:
-            server.accept()[0].close()
-        except BlockingIOError:
-            pass
-        else:
-            raise AssertionError('socket opened before a valid confirmation')
-        assert conf.read_text() == before
-        assert (folder / '000100.pbm').read_bytes() != (folder / '002600.pbm').read_bytes()
-
-    # A digit opens the field editor without modifying it. Cancelling a
-    # typed change restores exactly the original displayed IP and port.
-    no_connect('100:shot 200:dy=-24 230:shot 280:+pad7 310:-pad7 410:shot 450:pad4 580:shot '
-               '650:esc 740:shot 840:esc', [])
-    rows = [(folder / f'{ms:06}.pbm').read_text().splitlines()[2:]
-            for ms in (100, 230, 410, 580, 740)]
-    assert rows[0][7].count('1') > 100, 'missing inverse title strip'
-    assert rows[1][:8] != rows[2][:8], 'digit did not open another screen'
-    assert rows[2][8:22] != rows[3][8:22], 'the draft did not change'
-    assert rows[1][8:24] == rows[4][8:24], 'cancellation changed a field'
-    no_connect('100:shot 200:dy=-24 260:mouse 410:shot 460:esc 600:esc', [])
-    mouse = (folder / '000410.pbm').read_text().splitlines()[2:]
-    assert mouse[8:22] == rows[2][8:22], 'opening with a number inserted it into the draft'
-
-    no_connect('200:dy=-24 260:+mouse 261:-mouse 410:shot 460:esc 600:esc', [])
-    tap = (folder / '000410.pbm').read_text().splitlines()[2:]
-    assert tap[:22] == mouse[:22], 'batched mouse press/release lost the click'
-
-    conf.unlink()
-    no_connect('', ['-a', '1'], 2)
-    for port in ('0', '65536', '12xyz'):
-        no_connect('', ['127.0.0.1', port], 2)
-
-
 def expect_status(folder, when, text):
     # The menu status is centered on LCD page 3; verify its rendered glyphs.
     table = (ROOT / 'drivers/font3x5.c').read_text()
@@ -204,143 +119,82 @@ def expect_status(folder, when, text):
         assert rows[25+y] == '0'*left + line + '0'*(128-left-len(line)), (text, rows[25+y])
 
 
-def remembered_endpoint(folder):
-    conf = folder / 'vox.conf'
-    saved = folder / 'home/.vox-server'
-    staging = saved.with_name('.vox-tmp')
+def no_address(folder):
+    """Without an address the form takes over; where it cannot, /etc/vox."""
+    sim = [str(ROOT / 'build/host/sim_vox'), '-o', str(folder)]
+    env = dict(os.environ, NNNIX_SIM_ROOT=str(folder))
+
+    def play(*args, rc=0, **extra):
+        got = subprocess.run([*sim, '--', *args], env=dict(env, **extra), capture_output=True, timeout=5)
+        assert got.returncode == rc, (got.stdout, got.stderr)
+        return got
+
+    assert b'vox [-q] [IP [PORT [NAME]]]' in play(rc=2).stdout          # neither is there
+    (folder / 'bin').mkdir()
+    (folder / 'bin/voxsetup').touch()
+    assert b'launch /bin/voxsetup' in play().stderr
+    assert b'vox [-q]' in play(rc=2, NNNIX_SIM_NO_LAUNCH='1').stdout
+
+    def configured(port):
+        (folder / 'vox.conf').write_text(f'127.0.0.1\t{port} willow\r\n')
+        return '650:esc', [], 'willow'
+
+    assert run(folder, join(), '', setup=configured, env=dict(env, NNNIX_SIM_NO_LAUNCH='1'))
+    for args in (('127.0.0.1', '0'), ('127.0.0.1', '65536'), ('127.0.0.1', '12xyz'), ('127.0.0.999', '25565'),
+                 ('127.0.0.1', '25565', 'no-dash'), ('127.0.0.1', '25565', 'seventeen_letters'),
+                 ('127.0.0.1', '25565', 'vox', 'more')):
+        assert b'vox [-q]' in play(*args, rc=2).stdout, args
+
+
+def connection_failures(folder):
+    """Says what is wrong on the LCD, and ends."""
     sim = [str(ROOT / 'build/host/sim_vox'), '-o', str(folder)]
 
-    def run_form(steps, args=(), env=None, rc=0):
-        result = subprocess.run([*sim, *steps.split(), '--', *args], env=env,
-                                capture_output=True, timeout=4)
-        assert result.returncode == rc, (result.stdout, result.stderr)
+    def fail(text, steps, when, port='25565', **env):
+        got = subprocess.run([*sim, *steps.split(), f'{when}:shot', '--', '127.0.0.1', port],
+                             env=dict(os.environ, **env), capture_output=True, timeout=8)
+        assert got.returncode == 1 and text.encode() in got.stdout, (got.stdout, got.stderr)
+        expect_status(folder, when, text)
 
-    def enter_port(port, existing='25565'):
-        keys = ['up', 'enter', *(['bs'] * len(existing)), *str(port), 'enter', 'down', 'enter']
-        return ' '.join(f'{200 + i*80}:{key}' for i, key in enumerate(keys))
-
-    def page(when):
-        return (folder / f'{when:06}.pbm').read_text().splitlines()[10:26]
-
-    with socket.socket() as closed, socket.socket() as other:
-        closed.bind(('127.0.0.1', 0))
-        other.bind(('127.0.0.1', 0))
-        port, new = closed.getsockname()[1], other.getsockname()[1]
-        if sys.platform == 'darwin':   # a bound, non-listening port stalls on macOS
-            closed.close()
-            other.close()
-        conf.write_text('127.0.0.1 25565 willow\n')
-        run_form(enter_port(port) + ' 1700:shot 1800:esc')
-        expect_status(folder, 1700, 'Check server IP/port')
-        value = f'127.0.0.1 {port}\n'.encode()
-        assert saved.read_bytes() == value and not staging.exists()
-        old = saved.stat()
-        conf.write_text(f'127.0.0.2 {new} willow\n')       # defaults must not override saved endpoint
-        run_form('100:shot 200:enter 400:shot 500:esc')
-        expect_status(folder, 400, 'Check server IP/port')
-        assert saved.stat().st_ino == old.st_ino and saved.stat().st_mtime_ns == old.st_mtime_ns
-        assert page(100) == page(1700), 'next form did not prefill the last submitted endpoint'
-
-        run_form('100:up 160:enter 200:bs 300:esc 450:esc')
-        run_form('100:up 200:2 260:2 300:enter 500:esc 600:esc')
-        run_form('', ['127.0.0.1', str(new)], rc=1)
-        assert saved.read_bytes() == value and saved.stat().st_mtime_ns == old.st_mtime_ns
-
-        env = dict(os.environ, NNNIX_SIM_NO_VOX_RENAME='1')
-        run_form(enter_port(new, str(port)) + ' 1700:shot 1800:esc', env=env)
-        expect_status(folder, 1700, 'Check server IP/port')  # storage error still allows dialing
-        assert saved.read_bytes() == value and not staging.exists()
-
-        remembered = page(100)
-        saved.write_bytes(b'127.0.')   # incomplete state; display /etc/vox defaults
-        run_form('600:shot 700:esc')
-        assert page(600) != remembered and saved.read_bytes() == b'127.0.'
-
-
-def retry_connection(folder):
-    conf = folder / 'vox.conf'
-    sim = [str(ROOT / 'build/host/sim_vox'), '-o', str(folder)]
     # Bound without listening: a deterministic quick TCP failure on loopback.
     with socket.socket() as closed:
         closed.bind(('127.0.0.1', 0))
-        bad_port = str(closed.getsockname()[1])
-        if sys.platform == 'darwin':
+        port = str(closed.getsockname()[1])
+        if sys.platform == 'darwin':   # a bound, non-listening port stalls on macOS
             closed.close()
-        conf.write_text(f'127.0.0.1 {bad_port} willow\n')
-
-        def repair(port):
-            edits = ['up', 'enter', *(['bs'] * len(bad_port)), *str(port), 'enter', 'down', 'enter']
-            steps = '100:shot 200:enter 320:shot ' + ' '.join(f'{440 + 80*i}:{k}' for i, k in enumerate(edits))
-            return steps + ' 2200:esc', [], 'willow'
-
-        assert run(folder, join(), '', setup=repair)
-        expect_status(folder, 320, 'Check server IP/port')
-        original = (folder / '000100.pbm').read_text().splitlines()
-        retried = (folder / '000320.pbm').read_text().splitlines()
-        assert original[10:26] == retried[10:26]   # IP and port untouched
-
-        def fail(env_key, steps):
-            got = subprocess.run([*sim, *steps.split()], env=dict(os.environ, **{env_key: '1'}),
-                                 capture_output=True, timeout=8)
-            assert got.returncode == 0, (got.stdout, got.stderr)
-
-        fail('NNNIX_SIM_LINK_DOWN', '200:enter 320:shot 400:+pad1 950:-pad1 1050:pad9')
-        expect_status(folder, 320, 'No Ethernet link')
-        fail('NNNIX_SIM_TCP_STALL', '200:enter 5400:shot 5550:esc')
-        expect_status(folder, 5400, 'TCP timed out')
-        fail('NNNIX_SIM_TCP_STALL', '200:enter 350:pad1 460:shot 550:esc')
-        expect_status(folder, 460, 'Cancelled')
+        fail('Check server IP/port', '', 400, port)
+    fail('No Ethernet link', '', 400, NNNIX_SIM_LINK_DOWN='1')
+    fail('TCP timed out', '', 5400, NNNIX_SIM_TCP_STALL='1')
+    fail('Cancelled', '150:+pad1', 400, NNNIX_SIM_TCP_STALL='1')
 
 
 def workspace_oom(folder):
-    sim = [str(ROOT / 'build/host/sim_vox'), '-o', str(folder)]
-    env = dict(os.environ, NNNIX_SIM_NO_ALLOC='1')
-    # The menu/form is available even when no workspace can be reserved.
-    cancelled = subprocess.run([*sim, '100:shot', '200:esc'], env=env, capture_output=True, timeout=3)
-    assert cancelled.returncode == 0 and (folder / '000100.pbm').exists(), cancelled.stdout
     # The actual socket connects, but Vox must close it without sending a
     # handshake when allocation fails. Thus callbacks can never see NULL.
     with socket.socket() as server:
         server.bind(('127.0.0.1', 0))
         server.listen()
         server.settimeout(3)
-        args = [*sim, '--', '127.0.0.1', str(server.getsockname()[1])]
-        with subprocess.Popen(args, env=env, stdout=subprocess.PIPE) as proc:
+        args = [str(ROOT / 'build/host/sim_vox'), '-o', str(folder), '900:shot', '--',
+                '127.0.0.1', str(server.getsockname()[1])]
+        with subprocess.Popen(args, env=dict(os.environ, NNNIX_SIM_NO_ALLOC='1'), stdout=subprocess.PIPE) as proc:
             try:
                 conn, _ = server.accept()
                 with conn:
                     conn.settimeout(3)
                     assert conn.recv(1) == b''
-                out, _ = proc.communicate(timeout=3)
+                out, _ = proc.communicate(timeout=5)
                 assert proc.returncode == 1 and b'not enough RAM for the view' in out, out
-            finally:
-                if proc.poll() is None:
-                    proc.kill()
-
-        (folder / 'vox.conf').write_text(f'127.0.0.1 {server.getsockname()[1]}\n')
-        with subprocess.Popen([*sim, '200:enter', '350:shot', '450:esc'], env=env, stdout=subprocess.PIPE) as proc:
-            try:
-                conn, _ = server.accept()
-                with conn:
-                    conn.settimeout(3)
-                    assert conn.recv(1) == b''
-                out, _ = proc.communicate(timeout=3)
-                assert proc.returncode == 0, out
-                expect_status(folder, 350, 'not enough RAM for the view')
+                expect_status(folder, 900, 'not enough RAM for the view')
             finally:
                 if proc.poll() is None:
                     proc.kill()
 
 
 def main():
-    with tempfile.TemporaryDirectory() as path:
-        remembered_endpoint(Path(path))
-    with tempfile.TemporaryDirectory() as path:
-        retry_connection(Path(path))
-    with tempfile.TemporaryDirectory() as path:
-        workspace_oom(Path(path))
-    with tempfile.TemporaryDirectory() as path:
-        server_form(Path(path))
+    for case in (no_address, connection_failures, workspace_oom):
+        with tempfile.TemporaryDirectory() as path:
+            case(Path(path))
     with tempfile.TemporaryDirectory() as path:
         folder = Path(path)
         # ACK the actual click, instead of guessing its time from wall clock.
@@ -381,8 +235,7 @@ def main():
         # A death screen alone contributes no 3D frames.
         run(folder, join() + death, '330:esc')
         report = (folder / 'home/vox.log').read_text().splitlines()
-        assert '0 frames,' in report[-2] and '0.0 FPS' in report[-2], report
-        assert 'ms avg 0 max 0 draw 0' in report[-1], report
+        assert report[-1] == 'vox: ended; 49/49 chunks; 0 frames; gray late 0', report
         # The column header precedes the blocks by several simulation ticks.
         # During this gap gravity must not carry the player through missing ground.
         data = join()
@@ -401,7 +254,7 @@ def main():
         got = heights(join(True), '600:+w 650:+space 1800:-w 1850:-space 1900:esc')
         assert 5.0 in got, got                   # jumped onto it (and walked off its far side)
         got = heights(join(True), '600:+w 1800:-w 1900:esc', 44 << 4)
-        assert 5.0 in got and max(got) == 5, got     # a slab: walked onto it, no jump
+        assert 4.5 in got and max(got) == 4.5, got   # a slab: walked onto it, no jump
         frames = run(folder, join(), '600:+d 900:-d 1000:esc')
         xs = [unpack_from('>d', f, 1)[0] for f in frames if f[0] == 6]
         assert xs[0] == 8.5 and min(xs) < 8, xs   # facing +z, right is -x
@@ -428,7 +281,7 @@ def main():
         clicks = [f for f in frames if f[0] == 0x0e]
         assert [unpack_from('>BhBhB', f, 1) for f in clicks] == [(2, 0, 0, 1, 0), (2, 81, 0, 2, 0)], clicks
         assert b'\x0d\x02' in frames
-    print('test_vox_client: saved endpoint, connection failures and retry, workspace OOM, server form, survival, display, swap, use, mining, chat, respawn, furnace and chest passed')
+    print('test_vox_client: no address, connection failures, workspace OOM, survival, display, swap, use, mining, chat, respawn, furnace and chest passed')
 
 
 if __name__ == '__main__':

@@ -39,16 +39,12 @@ def measure(build, size, nm):
 
 def program_budgets(build):
     result = {}
-    programs = sorted((build / 'bin').glob('*.nxe'))
-    experiments = build / 'experimental'
-    programs.extend(sorted(experiments.glob('*.nxe')))  # Optional; older builds lack this directory.
-    for program in programs:
+    for program in sorted((build / 'bin').glob('*.nxe')):
         name = program.stem
         if name == 'lcd':  # retired; see nnsize.py
             continue
         text, ram, stack = validate_nxe(program.read_bytes(), native=name if name in NATIVE_IMAGES else None)
-        if program.parent == experiments:
-            name = f'experimental/{name}'
+        if name == 'vox':
             result[f'{name} text'] = text  # Page rounding can hide a near-full slot.
         result[f'{name} XIP slot'] = (text + 32 + 511) & ~511
         result[f'{name} static SRAM'] = ram

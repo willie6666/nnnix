@@ -16,7 +16,7 @@ TABLE = ROOT / 'bin/vox_classify_table.inc'
 def probe(cc, directory, reference):
     exe = Path(directory) / ('reference' if reference else 'packed')
     args = ['-DVOX_CLASSIFIER_REFERENCE'] if reference else []
-    subprocess.run([*shlex.split(cc), '-std=c11', '-O1', '-DVOX_DETAIL', *args,
+    subprocess.run([*shlex.split(cc), '-std=c11', '-O1', *args,
                     'tools/vox_classify_dump.c', 'bin/vox_world.c', 'bin/vox_render.c', '-o', exe], cwd=ROOT, check=True)
     return list(struct.unpack('<65537H', subprocess.check_output([exe])))
 

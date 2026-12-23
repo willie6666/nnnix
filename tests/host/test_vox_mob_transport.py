@@ -29,7 +29,7 @@ def main(root):
             env['NNNIX_SIM_VOX_FAIL_POSE_WRITE'] = '2'
         else:
             env.pop('NNNIX_SIM_VOX_FAIL_POSE_WRITE', None)
-        return run(folder, stream, steps, executable='sim_voxmob', env=env,
+        return run(folder, stream, steps, env=env,
                    expected_rc=1 if fault else 0)
 
     normal = play('current_pose')
@@ -44,9 +44,9 @@ def main(root):
     # Still receives the initial server teleport ACK, but it must not receive
     # an attack after the second pose write returned an error.
     assert failed == normal[:action-1], failed
-    print('voxmob: exact current attack pose and failed pose write verified')
+    print('vox mobs: exact current attack pose and failed pose write verified')
 
 
 if __name__ == '__main__':
-    with tempfile.TemporaryDirectory(prefix='voxmob-transport-') as tmp:
+    with tempfile.TemporaryDirectory(prefix='vox-mob-transport-') as tmp:
         main(Path(tmp))

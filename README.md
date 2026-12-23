@@ -77,7 +77,7 @@ pid name prio state stack_used stack_size cpu_ms
   files; `fontdemo` displays WenQuanYi Bitmap Song 12×12 text on the LCD
   ([API, font conversion and demo](docs/FONTS.md)).
 - `textinput`: a reusable phone-style editor for English, digits and IPv4 using the nine onboard keys ([usage](docs/USER_ENV.md#textinput-enter-text-with-the-board-keypad), [SDK example](sdk/examples/inputdemo.c))
-- `vox`: a Minecraft 1.8 survival client for the **Standard firmware**. It joins a server on the computer (offline mode, no compression), draws the blocks around the player in 3D on the LCD, and supports mining, a 36-slot inventory including nine hotbar slots, and keyboard chat ([usage](docs/USER_ENV.md#vox-a-minecraft-18-client), [plan and measurements](docs/MINECRAFT_PLAN.md))
+- `vox`: a Minecraft 1.8 survival client for the **Standard firmware**. It joins a server on the computer (offline mode, no compression), draws the blocks around the player in 3D on the LCD with the animals and monsters among them, and supports mining, fighting, a 36-slot inventory including nine hotbar slots, and keyboard chat ([usage](docs/USER_ENV.md#vox-a-minecraft-18-client), [plan and measurements](docs/MINECRAFT_PLAN.md))
 - LCD grayscale experiments: `graydemo` compares three-phase patterns,
   `graycal` adjusts intermediate shades, and `lcdpwm` tests global pixel
   switching ([measurements, controls and visual limitations](docs/GRAYSCALE.md)).
@@ -268,7 +268,7 @@ scheduler demos and fault injection. It disables TCP diagnostics on port 5000
 by default. Use `make flash-diagnostic` for the full diagnostic feature set.
 See [profile names, legacy commands and the Standard diagnostics opt-in](docs/OPERATIONS.md#standard-and-diagnostic-firmware).
 Firmware flashing leaves the programs on the SPI filesystem intact.
-Update Vox separately with `python3 tools/nncp.py --host BOARD_IP put build/bin/vox.nxe /bin/vox`.
+Vox is three programs and a data file: see [installing vox](docs/USER_ENV.md#installing-vox).
 
 All status commands **reboot the board** and require the matching local build.
 The optional command uses the default LCD console, types one line (up to 63 bytes)

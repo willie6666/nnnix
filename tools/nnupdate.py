@@ -130,7 +130,13 @@ def install_programs(ns, host, programs):
     t = open_shell(ns, host)
     try:
         t.cmd('mkdir /bin', timeout=FS_WRITE_TIMEOUT)        # an error if it is there already
-        t.cmd('rm /bin/lcd', timeout=FS_WRITE_TIMEOUT)        # retired; do not leave an old command installed
+        # Retired; do not leave an old command installed. The mob version of
+        # vox was /bin/voxmob before it became /bin/vox.
+        retired = ['/bin/lcd']
+        if 'vox' in (name for name, _ in programs):
+            retired += ['/bin/voxmob', '/bin/voxdetail']
+        for path in retired:
+            t.cmd(f'rm {path}', timeout=FS_WRITE_TIMEOUT)
         t.send('exit\r\n')
         t.wait_closed()
     finally:

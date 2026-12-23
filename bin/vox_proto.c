@@ -73,7 +73,6 @@ static void event(struct vp *p, uint8_t type, int32_t a, int32_t b, int32_t c, i
 __attribute__((noinline)) static void event2(struct vp *p, uint8_t type, int32_t a, int32_t b)
 { event(p, type, a, b, 0, 0); }
 
-#ifdef VOX_MOB
 static struct vp_mob *mob_find(struct vp *p, uint32_t key)
 {
     for (unsigned i = 0; i < VP_MOB_MAX; ++i)
@@ -105,7 +104,6 @@ static struct vp_mob *mob_slot(struct vp *p, const int32_t pos[3])
     }
     return m;
 }
-#endif
 
 /* want() and step() out of line: inlined into vp_feed they cost about 360
  * bytes more (spills of its big frame); the stack stays the same. */
@@ -300,7 +298,6 @@ __attribute__((noinline)) static void step(struct vp *p)
         p->sink->event(p->sink->ctx, &e);
         break;
     }
-#ifdef VOX_MOB
     case 0x13:                                          /* Destroy Entities: count, ids (all VarInts) */
         if (!p->step) { p->step = 1; want(p, RD_VARINT, 0); return; }
         if (p->step == 1) {
@@ -353,7 +350,6 @@ __attribute__((noinline)) static void step(struct vp *p)
     done_mob:
         break;
     }
-#endif
     case 0x2f: case 0x30: inventory(p); return;
     case 0x00:                                          /* Keep Alive */
         if (!p->step++) { want(p, RD_VARINT, 0); return; }
@@ -362,9 +358,7 @@ __attribute__((noinline)) static void step(struct vp *p)
     case 0x01:                                          /* Join Game: int eid, u8 mode, i8 dim */
     case 0x07:                                          /* Respawn: int dim, u8 difficulty, u8 mode */
         if (!p->step++) { want(p, RD_FIELD, 6); return; }
-#ifdef VOX_MOB
         for (unsigned i = 0; i < VP_MOB_MAX; ++i) p->mob[i].key = 0;
-#endif
         if (p->pid == 0x01) {
             p->sky = (int8_t)f[5] == 0;
             event(p, VP_JOIN, (int32_t)be32(f), f[4], (int8_t)f[5], 0);

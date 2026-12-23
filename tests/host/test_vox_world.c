@@ -250,7 +250,7 @@ static void pictures(void)
     unsigned level = picture("level", ex, ey, ez, 0, 0, 0x9269ef9bu);
     unsigned down = picture("down", ex, ey, ez, 0, -6600, 0x24442289u);         /* 36 degrees */
     unsigned up = picture("up", ex, ey, ez, 0, 8000, 0x907a7e15u);              /* 44 degrees */
-    picture("turned", ex, ey, ez, 0xe000, -3000, 0x9e6dc8edu);
+    picture("turned", ex, ey, ez, 0xe000, -3000, 0xe12476d2u);
     picture("diagonal", ex, ey, ez, 0x2000, -1500, 0x083b98a5u);
     unsigned floor = picture("floor", ex, ey, ez, 0x1000, -16128, 0x2bef45e4u);           /* straight down */
     unsigned sky = picture("sky", ex, ey, ez, 0x1000, 16128, 0x1f116dc5u);                /* straight up */

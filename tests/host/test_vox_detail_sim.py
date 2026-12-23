@@ -8,25 +8,8 @@ import tempfile
 from pathlib import Path
 from struct import pack, pack_into, unpack_from
 
-from functools import partial
-
-from test_vox_client import packet, position_word, run, string, varint
+from test_vox_client import neighbours, packet, position_word, run, string, varint
 from mkvoxmodel import compile_models
-
-run = partial(run, executable="sim_voxdetail")
-
-
-ORIGIN = [(x, z) for x in range(-3, 4) for z in range(-3, 4) if (x, z) != (0, 0)]
-
-
-def neighbours(cores=ORIGIN):
-    wire = b''
-    for at in range(0, len(cores), 10):
-        packset = cores[at:at + 10]
-        wire += packet(0x26, b'\1' + varint(len(packset))
-                       + b''.join(pack('>iiH', x, z, 0) for x, z in packset)
-                       + bytes(256 * len(packset)))
-    return wire
 
 
 def scene(cells, player_x=8.5, player_z=8.5, yaw=0, near=True):
@@ -423,14 +406,12 @@ def teleport_column_identity(folder):
     unload_old = packet(0x21, pack('>ii?H', 0, 0, True, 0) + string(b''))
     teleport = packet(8, pack('>dddffb', dx + 8.5, 4.0, 8.5, 0, 0, 0))
     initial = scene([(8, 5, 10, 16)])
-    for executable in ('sim_vox', 'sim_voxdetail'):
-        for terrain, expected in ((b'', None),
-                                  (destination + unload_old, position_word(dx + 8, 5, 11))):
-            # The old and new wall positions differ. The old column can also
-            # unload after the new one arrives without evicting the destination.
-            frames = run(folder, (initial, teleport + terrain),
-                         '1200:+equal 1500:-equal 1630:esc', executable=executable)
-            assert first_target(frames) == expected, (executable, first_target(frames), expected)
+    for terrain, expected in ((b'', None),
+                              (destination + unload_old, position_word(dx + 8, 5, 11))):
+        # The old and new wall positions differ. The old column can also
+        # unload after the new one arrives without evicting the destination.
+        frames = run(folder, (initial, teleport + terrain), '1200:+equal 1500:-equal 1630:esc')
+        assert first_target(frames) == expected, (first_target(frames), expected)
 
 
 def reload_higher_section(folder):

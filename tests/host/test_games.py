@@ -714,6 +714,48 @@ r = edit_cmd('100:pad7', '220:pad9', '350:pad7', '500:pad9', '650:esc')
 check((r.returncode, edit_doc.read_bytes()) == (0, b'three\n'),
       f'GUI editor can save twice with the guard of its own committed version: {r}')
 
+# 3 adds a blank line above the selected one, 6 below it, 7 deletes the line;
+# a new line is selected, so what is typed goes there.
+def edited(before, *steps, **settings):
+    edit_doc.write_bytes(before)
+    r = edit_cmd(*steps, **settings)
+    return r.returncode, edit_doc.read_bytes()
+
+
+three = b'one\ntwo\nthree\n'
+typed = dict(NNNIX_SIM_EDIT_INITIAL='', NNNIX_SIM_EDIT_RESULT='new')
+for key in ('pad6', '6'):
+    for downs, want in ((0, b'one\nnew\ntwo\nthree\n'), (1, b'one\ntwo\nnew\nthree\n'),
+                        (2, b'one\ntwo\nthree\nnew\n')):
+        got = edited(three, *(f'{100 + 60 * i}:down' for i in range(downs)), f'300:{key}', '450:enter',
+                     '800:pad9', '950:esc', **typed)
+        check(got == (0, want), f'GUI editor adds a line below line {downs + 1} with {key}: {got}')
+got = edited(three, '100:down', '300:pad3', '450:enter', '800:pad9', '950:esc', **typed)
+check(got == (0, b'one\nnew\ntwo\nthree\n'), f'GUI editor adds a line above the selected one: {got}')
+got = edited(b'last', '100:pad6', '250:enter', '600:pad9', '750:esc', **typed)
+check(got == (0, b'last\nnew'), f'GUI editor adds below a last line without a newline: {got}')
+got = edited(b'', '100:pad6', '250:enter', '600:pad9', '750:esc', **typed)
+check(got == (0, b'\nnew'), f'GUI editor adds a line to an empty file: {got}')
+got = edited(three, '100:down', '160:down', '300:pad7', '450:pad6', '600:pad9', '750:esc')
+check(got == (0, b'one\ntwo\n\n'), f'GUI editor deletes the last line and adds one below the line before: {got}')
+got = edited(three, *(f'{100 + 60 * i}:pad6' for i in range(6)), '600:enter', '950:pad9', '1100:esc', **typed)
+check(got == (0, b'one\n' + b'\n' * 5 + b'new\ntwo\nthree\n'), f'GUI editor follows lines added below the screen: {got}')
+for full in (b'x' * 63 + b'\n') * 16, b'x' * 63 + b'\n' + (b'x' * 63 + b'\n') * 14 + b'x' * 64:
+    got = edited(full, '100:pad6', '200:pad3', '300:pad9', '450:esc')
+    check(got == (0, full), f'GUI editor does not add a line to a full file: {got[0]}, {len(got[1])}')
+for key in ('right', 'd'):
+    got = edited(three, f'100:{key}', '250:pad9', '400:esc')
+    check(got == (0, three), f'GUI editor: {key} adds no line: {got}')
+# The bottom bar, clicked in the middle of each label.
+def aim(x):                                  # from the left edge, in quarter pixels
+    return [f'{340 + 60 * i}:dx={min(127, 4 * x - 127 * i)}' for i in range((4 * x + 126) // 127)]
+
+
+for x, what, want in ((9, '3+UP', b'\none\ntwo\nthree\n'), (33, '6+DOWN', b'one\n\ntwo\nthree\n'),
+                      (60, '7 DEL', b'two\nthree\n')):
+    got = edited(three, '100:dy=127', '160:dx=-127', '220:dx=-127', '280:dx=-127', *aim(x), '600:mouse', '800:pad9', '950:esc')
+    check(got == (0, want), f'GUI editor: clicking {what}: {got}')
+
 edit_doc.write_bytes(b'broken\x00tail')
 r = edit_cmd('100:pad9', '220:esc')
 check((r.returncode, edit_doc.read_bytes()) == (2, b'broken\x00tail'),

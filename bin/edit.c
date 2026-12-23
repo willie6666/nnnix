@@ -134,17 +134,22 @@ __attribute__((noinline)) static int edit_line(unsigned from, unsigned to)
     return 1;
 }
 
-/* USB keyboard digit keys and the board's keypad use different events. */
+/* USB keyboard digit keys and the board's keypad use different events. The
+ * keypad's 6 is GAME_RIGHT, as the arrow and D are, which must not add lines:
+ * a line below has an action of its own, which only the two 6 keys give. */
+#define ADD_BELOW GAME_BAG
 static unsigned usb_shortcuts;
 static void edit_key(const struct nn_input_event *ev, unsigned action, uint32_t at)
 {
     (void)action;
     (void)at;
-    if (ev->type != NN_INPUT_KEY || !ev->value) return;
+    if (!ev->value) return;
     unsigned code = ev->code;
+    if (ev->type == NN_INPUT_PAD && code == 6) usb_shortcuts |= ADD_BELOW;
+    if (ev->type != NN_INPUT_KEY) return;
     unsigned digit = code >= NN_KEY_1 && code < NN_KEY_1 + 9 ? code - NN_KEY_1 + 1 :
                      code >= 0x59 && code <= 0x61 ? code - 0x59 + 1 : 0;
-    static const uint16_t actions[10] = { 0, GAME_QUIT, GAME_UP, GAME_LOUDER, 0, GAME_A, 0,
+    static const uint16_t actions[10] = { 0, GAME_QUIT, GAME_UP, GAME_LOUDER, 0, GAME_A, ADD_BELOW,
                                           GAME_FASTER, GAME_DOWN, GAME_QUIETER };
     usb_shortcuts |= actions[digit];
 }
@@ -153,7 +158,7 @@ static void edit_key(const struct nn_input_event *ev, unsigned action, uint32_t 
 static unsigned footer_action(void)
 {
     unsigned x = (unsigned)mx / 4u;
-    return x < 32 ? GAME_LOUDER : x < 64 ? GAME_FASTER : x < 96 ? GAME_QUIETER : GAME_QUIT;
+    return x < 19 ? GAME_LOUDER : x < 48 ? ADD_BELOW : x < 73 ? GAME_FASTER : x < 102 ? GAME_QUIETER : GAME_QUIT;
 }
 
 int cmd_edit(int argc, char **argv)
@@ -228,14 +233,16 @@ int cmd_edit(int argc, char **argv)
             if (e == 2) return 2;
             if (e == 1) dirty = 1;
             note = e < 0 ? "LINE EDIT FAILED" : "";
-        } else if (pressed & GAME_LOUDER) {
+        } else if (pressed & (GAME_LOUDER | ADD_BELOW)) {   /* a blank line, then selected */
             if (len + final_lf == DOC_MAX) note = "FILE FULL";
             else {
                 unsigned at = line_offset(row);
+                if (pressed & ADD_BELOW) { at = line_end(at); ++row; }
                 memmove(doc + at + 1, doc + at, len - at);
                 ++len;
                 doc[at] = '\n';
                 dirty = 1; note = ""; ++rows;
+                top = follow_row(top, row, 4);
             }
         } else if (pressed & GAME_FASTER) {
             unsigned a = line_offset(row), b = line_end(a);
@@ -287,10 +294,11 @@ save:
             game_text(90, 58, "9 SAVE");
         } else {
             menu_footer("");
-            game_text(3, 58, "3+LINE");
-            game_text(35, 58, "7-ROW");
-            game_text(66, 58, "9 SAVE");
-            game_text(98, 58, "1 EXIT");
+            game_text(1, 58, "3+UP");
+            game_text(22, 58, "6+DOWN");
+            game_text(51, 58, "7 DEL");
+            game_text(76, 58, "9 SAVE");
+            game_text(105, 58, "1 EXIT");
         }
         gray_show();
     }

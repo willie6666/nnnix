@@ -692,10 +692,12 @@ change a setting. The pointer hides when a key is pressed.
 
 The graphical editor accepts printable ASCII with LF line endings, up to 1 KiB and
 95 columns per line. Use 2/8 or the wheel to move, 5 or click a line to edit using
-the keypad editor, 3 to insert a blank line, 7 to remove the selected line from
-the draft, 9 to save, or 1 to exit. These actions also appear in the mouse footer.
+the keypad editor, 3 to insert a blank line above the selected one, 6 to insert
+one below it, 7 to delete the selected line, 9 to save, or 1 to exit. A new
+line is selected, ready for 5. These actions also appear in the mouse footer.
 Unsaved changes require confirmation before discarding. Saves replace internal
-littlefs files atomically; USB text files open for viewing only.
+littlefs files atomically; USB text files are replaced through a recovery
+journal, `/home/.usbedit`.
 
 In the static IP editor, **4/6** move between octets. **2/8** add or subtract one,
 and **3/9** add or subtract ten. Press **5** to review, then **5** again to apply.

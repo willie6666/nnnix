@@ -16,6 +16,7 @@ volatile uint32_t *host_reg(uint32_t addr);
 #endif
 
 #define SPI3_BASE 0x40134000u
+#if LCD_SCAN
 #define SCAN_IRQ   BIT(9)
 #define TMR1_TCSR  REG(0x40010020u)
 #define TMR1_TCMPR REG(0x40010024u)
@@ -27,8 +28,11 @@ volatile uint32_t *host_reg(uint32_t addr);
 static struct nn_lcdscan *volatile scan_desc;
 static const uint8_t (*scan_planes)[2][64];
 static uint8_t scan_phase;
-static volatile uint32_t scan_count, scan_late, scan_gap;
-static uint32_t scan_previous;
+#define scanning() (scan_desc != 0)
+#else
+#define scanning() 0
+#define lcd_scan(scan) ((void)0)
+#endif
 
 #define DIVIDER   7u                 /* 50.19 MHz / 16 = 3.1 MHz */
 
@@ -94,7 +98,7 @@ void lcd_fast_spi(void) { SPI_DIVIDER(SPI3_BASE) = 1u; }
 
 void lcd_clear(void)
 {
-    if (scan_desc) lcd_scan(0);
+    if (scanning()) lcd_scan(0);
     SPI_DIVIDER(SPI3_BASE) = DIVIDER;               /* a gray program may have left it faster (nngray4.h) */
     if (ensure_panel()) return;
     cs(1);
@@ -110,7 +114,7 @@ void lcd_clear(void)
 int lcd_set_mode(unsigned mode)
 {
     if (mode > 7) return -1;
-    if (scan_desc) lcd_scan(0);
+    if (scanning()) lcd_scan(0);
     if (ensure_panel()) return -1;
     if (mode == mode_cache) return 0;
     cs(1);
@@ -172,11 +176,17 @@ static int write_bytes(uint32_t off, const uint8_t *p, uint32_t n)
  * UART/audio/SysTick continue normally. The ISR only calls write_bytes. */
 int lcd_bytes(uint32_t off, const uint8_t *p, uint32_t n)
 {
-    if (scan_desc) NVIC_ICER = SCAN_IRQ;
+#if LCD_SCAN
+    if (scanning()) NVIC_ICER = SCAN_IRQ;
     int result = write_bytes(off, p, n);
-    if (scan_desc) NVIC_ISER = SCAN_IRQ;
+    if (scanning()) NVIC_ISER = SCAN_IRQ;
     return result;
+#else
+    return write_bytes(off, p, n);
+#endif
 }
+
+#if LCD_SCAN
 
 /* Bind only stable SRAM (no flash/MMIO addresses); the console releases it
  * before the owner's memory can be freed. Clock register writes are outside
@@ -201,7 +211,6 @@ int lcd_scan(struct nn_lcdscan *scan)
     scan_planes = scan->planes;
     scan_phase = 0;
     scan->phase = 0xff;
-    scan_previous = scan_count = scan_late = scan_gap = 0;
     regs_unlock();
     CLK_APBCLK |= BIT(3);                     /* TIMER1 only */
     CLK_CLKSEL1 = (CLK_CLKSEL1 & ~(7u << 12)) | (2u << 12);
@@ -217,21 +226,13 @@ int lcd_scan(struct nn_lcdscan *scan)
 
 void TMR1_IRQHandler(void)
 {
-    uint32_t late = TMR1_TDR;
     TMR1_TISR = 1;
     struct nn_lcdscan *desc = scan_desc;
     if (!desc) return;
     unsigned phase = scan_phase, mask = desc->pages;
     scan_phase = phase == NNGRAY4_PHASES - 1 ? 0 : phase + 1;
     desc->phase = (uint8_t)phase;
-    if (!mask) { scan_previous = 0; return; }
-#ifndef NNNIX_HOST
-    uint32_t now = jiffies, gap = now - scan_previous;
-    if (scan_previous && gap > scan_gap) scan_gap = gap;
-    scan_previous = now;
-#endif
-    ++scan_count;
-    if (late > HCLK_HZ / 2000u) ++scan_late;
+    if (!mask) return;
     uint8_t row[128];
     for (unsigned p = 1; p < 7; ++p) {
         if (!(mask & (1u << p))) continue;
@@ -241,3 +242,4 @@ void TMR1_IRQHandler(void)
         if (write_bytes(p * 128u, row, 128)) return;
     }
 }
+#endif

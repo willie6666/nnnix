@@ -424,15 +424,21 @@ int console_lcd_mode(unsigned mode)
     return e;
 }
 
+#if LCD_SCAN
 int console_lcd_scan(struct nn_lcdscan *scan)
 {
     if (!graphics || graphics_owner != task_self()->pid) return SYS_ENODEV;
     return lcd_scan(scan) ? SYS_EINVAL : 0;
 }
+#endif
 
 void console_lcd_owner_exit(uint16_t pid)
 {
+#if LCD_SCAN
     if (graphics_owner == pid) lcd_scan(0);
+#else
+    (void)pid;
+#endif
 }
 
 void console_lcd_release(void)

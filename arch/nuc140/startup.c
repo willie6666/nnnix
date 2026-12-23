@@ -23,7 +23,8 @@ void SysTick_Handler(void);
 void GPAB_IRQHandler(void);
 void UART1_IRQHandler(void);
 void TMR0_IRQHandler(void);
-void TMR1_IRQHandler(void);
+/* Diagnostic has no LCD scan (drivers/lcd.h). */
+__attribute__((weak)) void TMR1_IRQHandler(void) { Default_Handler(); }
 void EINT0_IRQHandler(void);
 
 #define DEFAULT (uintptr_t)Default_Handler

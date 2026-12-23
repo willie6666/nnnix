@@ -8,6 +8,14 @@
  * board maps logical x to controller column 129 - x. The console draws its
  * text itself (kernel/console.c). */
 struct nn_lcdscan;
+/* Only VoxMob uses the timer scan and it does not fit beside the Diagnostic
+ * firmware, which leaves the scan out: SYS_LCDSCAN then answers ENOSYS and
+ * VoxMob scans from its own loop. */
+#if defined(NNNIX_COMPACT) || defined(NNNIX_HOST)
+#define LCD_SCAN 1
+#else
+#define LCD_SCAN 0
+#endif
 int lcd_scan(struct nn_lcdscan *scan);
 void lcd_init(void);
 void lcd_clear(void);

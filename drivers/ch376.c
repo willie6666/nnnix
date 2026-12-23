@@ -112,12 +112,30 @@ static int set_mode(uint8_t mode)
     return !end() && r == 0x51;
 }
 
-static int set_name(const char *path)
+/* SET_FILE_NAME, then the command that uses it. */
+static uint8_t named(const char *path, uint8_t cmd)
 {
     begin(0x2f);
     while (*path) spi_xfer8((uint8_t)*path++);
     spi_xfer8(0);
-    return end();
+    return end() ? CH376_SPI_ERROR : op(cmd, 0, 0);
+}
+
+static uint32_t le32(const uint8_t v[4])
+{
+    return (uint32_t)v[0] | (uint32_t)v[1] << 8 | (uint32_t)v[2] << 16 | (uint32_t)v[3] << 24;
+}
+
+/* READ_VAR32 */
+static uint8_t read_var32(uint8_t var, uint32_t *out)
+{
+    uint32_t v = 0;
+    begin(0x0c);
+    spi_xfer8(var);
+    delay_us(2);
+    for (unsigned i = 0; i < 4; ++i) v |= (uint32_t)spi_xfer8(0) << (8 * i);
+    *out = v;
+    return end() ? CH376_SPI_ERROR : CH376_OK;
 }
 
 int ch376_present(void)
@@ -149,9 +167,9 @@ int ch376_mount(void)
     return 4;
 }
 
-uint8_t ch376_open(const char *path) { return set_name(path) ? CH376_SPI_ERROR : op(0x32, 0, 0); }
-uint8_t ch376_create(const char *path) { return set_name(path) ? CH376_SPI_ERROR : op(0x34, 0, 0); }
-uint8_t ch376_erase(const char *path) { return set_name(path) ? CH376_SPI_ERROR : op(0x35, 0, 0); }
+uint8_t ch376_open(const char *path) { return named(path, 0x32); }
+uint8_t ch376_create(const char *path) { return named(path, 0x34); }
+uint8_t ch376_erase(const char *path) { return named(path, 0x35); }
 
 uint8_t ch376_close(int update_size)
 {
@@ -212,12 +230,8 @@ uint8_t ch376_zero_size(const char *name)
  * LBA minus one is not the previous sector in a fragmented FAT directory. */
 static uint8_t dir_lba(uint32_t *out)
 {
-    uint32_t v = 0;
-    begin(0x0c);
-    spi_xfer8(0x5c);
-    delay_us(2);
-    for (unsigned i = 0; i < 4; ++i) v |= (uint32_t)spi_xfer8(0) << (8 * i);
-    if (end()) return CH376_SPI_ERROR;
+    uint32_t v;
+    if (read_var32(0x5c, &v) != CH376_OK) return CH376_SPI_ERROR;
     if (!v || v == UINT32_MAX) return CH376_BAD_DATA;
     *out = v;
     return CH376_OK;
@@ -267,8 +281,7 @@ uint8_t ch376_check_parent(uint32_t wanted)
         uint8_t s = op(0x4a, arg, sizeof arg);
         if (s != CH376_OK) return s;
         if (ch376_read_entry(value) != 4) return CH376_BAD_DATA;
-        uint32_t here = (uint32_t)value[0] | (uint32_t)value[1] << 8 |
-                        (uint32_t)value[2] << 16 | (uint32_t)value[3] << 24;
+        uint32_t here = le32(value);
         if (!here || here == UINT32_MAX) break;
         if (here == wanted) return prev ? tail_check(prev) : CH376_OK;
         prev = here;
@@ -312,15 +325,7 @@ uint8_t ch376_rename_open(const char *from, const char *to, uint32_t *sector)
     return dir_save(0, target, sizeof target);        /* preserve cluster, size, attributes */
 }
 
-uint8_t ch376_file_size(uint32_t *size)
-{
-    *size = 0;
-    begin(0x0c);
-    spi_xfer8(0x68);
-    delay_us(2);
-    for (int i = 0; i < 4; ++i) *size |= (uint32_t)spi_xfer8(0) << (8 * i);
-    return end() ? CH376_SPI_ERROR : CH376_OK;
-}
+uint8_t ch376_file_size(uint32_t *size) { return read_var32(0x68, size); }
 
 uint8_t ch376_write(const void *buf, uint32_t len)
 {
@@ -380,11 +385,12 @@ uint8_t ch376_read(void *buf, uint32_t len, uint32_t *got)
 
 uint8_t ch376_byte_locate(uint32_t offset)
 {
-    uint8_t arg[4] = { (uint8_t)offset, (uint8_t)(offset >> 8), (uint8_t)(offset >> 16), (uint8_t)(offset >> 24) };
+    uint8_t arg[4];
+    le32arg(arg, offset);
     return op(0x39, arg, 4);                           /* BYTE_LOCATE */
 }
 
-uint8_t ch376_dir_create(const char *name) { return set_name(name) ? CH376_SPI_ERROR : op(0x40, 0, 0); }
+uint8_t ch376_dir_create(const char *name) { return named(name, 0x40); }
 
 /* FILE_ERASE removes whatever is currently open: open the target itself first.
  * (Opening only its parent directory and naming the target removes the parent.) */
@@ -393,7 +399,7 @@ uint8_t ch376_erase_open(void) { return op(0x35, 0, 0); }
 /* Directory listing: open the directory first, then ch376_enum_first("*"). Each
  * CH376_ENTRY_READY status leaves one 32-byte FAT entry to fetch with
  * ch376_read_entry(); ch376_enum_next() moves on until CH376_MISS_FILE. */
-uint8_t ch376_enum_first(const char *pattern) { return set_name(pattern) ? CH376_SPI_ERROR : op(0x32, 0, 0); }
+uint8_t ch376_enum_first(const char *pattern) { return named(pattern, 0x32); }
 uint8_t ch376_enum_next(void) { return op(0x33, 0, 0); }
 
 int ch376_read_entry(uint8_t entry[32])
@@ -411,13 +417,11 @@ uint8_t ch376_disk_query(uint32_t *total_sectors, uint32_t *free_sectors)
 {
     uint8_t s = op(0x3f, 0, 0);                        /* DISK_QUERY */
     if (s != CH376_OK) return s;
-    uint8_t d[9] = { 0 };
-    begin(0x27);
-    uint32_t n = spi_xfer8(0);
-    for (uint32_t i = 0; i < n; ++i) { uint8_t v = spi_xfer8(0); if (i < sizeof d) d[i] = v; }
-    if (end()) return CH376_SPI_ERROR;
-    if (n != sizeof d) return CH376_BAD_DATA;
-    *total_sectors = d[0] | (uint32_t)d[1] << 8 | (uint32_t)d[2] << 16 | (uint32_t)d[3] << 24;
-    *free_sectors = d[4] | (uint32_t)d[5] << 8 | (uint32_t)d[6] << 16 | (uint32_t)d[7] << 24;
+    uint8_t d[32];                                     /* 9 are used */
+    int n = ch376_read_entry(d);
+    if (n < 0) return CH376_SPI_ERROR;
+    if (n != 9) return CH376_BAD_DATA;
+    *total_sectors = le32(d);
+    *free_sectors = le32(d + 4);
     return CH376_OK;
 }

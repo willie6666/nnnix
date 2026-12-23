@@ -77,9 +77,7 @@ __attribute__((noinline)) static int in_detail(const struct vw *w, int32_t x, in
 static void detail_set(struct vw *w, int32_t x, int32_t y, int32_t z, unsigned code)
 {
     unsigned i = detail_index(x, y, z), bit = 1u << (i & 7);
-#ifdef VOX_MOB
     if (vw_is_shape(code)) w->detail_shape_rows[(unsigned)y & 7u] |= (uint8_t)(1u << ((unsigned)z & 7u));
-#endif
     w->detail[i] = (uint8_t)code;
     w->detail_high[i >> 3] = (uint8_t)((w->detail_high[i >> 3] & ~bit) | (code >= 256 ? bit : 0));
 }
@@ -172,17 +170,18 @@ int vw_detail_move(struct vw *w, int32_t x, int32_t y, int32_t z, int discard)
     if (discard) {
         for (unsigned i = 0; i < sizeof w->detail; ++i) w->detail[i] = 0;
         for (unsigned i = 0; i < sizeof w->detail_high; ++i) w->detail_high[i] = 0;
+        for (unsigned k = 0; k < 8; ++k) {
+            w->detail_shape_rows[k] = 0;
 #ifdef VOX_MOB
-        for (unsigned k = 0; k < 8; ++k) { w->detail_shape_rows[k] = 0; w->filled[k] = 0; }
+            w->filled[k] = 0;
 #endif
+        }
     } else if (shift) {
-#ifdef VOX_MOB
         uint8_t retain_z = 0;
         for (int32_t j = z; j < z + 8; ++j)
             if ((uint32_t)(j - w->dz) < 8) retain_z |= (uint8_t)(1u << ((unsigned)j & 7u));
         for (int32_t k = y; k < y + 8; ++k)
             w->detail_shape_rows[(unsigned)k & 7u] &= (uint32_t)(k - w->dy) < 8 ? retain_z : 0u;
-#endif
         for (int32_t k = y; k < y + 8; ++k)
             for (int32_t j = z; j < z + 8; ++j)
                 for (int32_t i = x; i < x + 8; ++i)
@@ -892,6 +891,84 @@ static inline __attribute__((always_inline)) unsigned glass_code(unsigned d)
 }
 #endif
 
+/* A ray crossing cells of the coarse window. x and z are at the top of
+ * their words, where they wrap like the window's addressing does; row is the
+ * layer y in cell[]. The caller makes sure that no crossing before end leaves
+ * the window, passes tmax or goes above or below its layers. */
+struct walk {
+    uint32_t t[3], x, z;
+    const uint8_t *row;
+    uint32_t inv_x, inv_z, step_x, step_z, end, inv_y;
+    int32_t step_y;
+};
+#define WALK_SHIFT 27                   /* VW_W = 32 */
+#define WALK_END 3u
+_Static_assert(VW_W == 1 << (32 - WALK_SHIFT), "walk wraps at the window's width");
+
+/* Step from block to block through air: the axis of the crossing into the
+ * first other block, and its class << 2; or WALK_END, with the next crossing
+ * at end or later and not taken. This is where a picture's time goes, so the
+ * Cortex-M0 has it by hand: about 17 cycles a block, everything in registers. */
+#if defined(__ARM_ARCH_6M__)
+__attribute__((naked, noinline)) static unsigned walk_air(struct walk *k)
+{
+    /* r0-r2 t[], r3 x, r4 z, r5 row; r8 inv_x, r9 inv_z, r10 step_x,
+     * r11 step_z, r12 end, lr inv_y; [sp] k, [sp, 4] step_y. */
+    __asm volatile(
+        "push {r4-r7, lr}\n"
+        "mov r4, r8\n mov r5, r9\n mov r6, r10\n mov r7, r11\n"
+        "push {r4-r7}\n"
+        "ldr r1, [r0, #48]\n"
+        "push {r0, r1}\n"
+        "mov r7, r0\n"
+        "adds r0, #24\n"
+        "ldmia r0!, {r1-r6}\n"
+        "mov r8, r1\n mov r9, r2\n mov r10, r3\n mov r11, r4\n mov r12, r5\n mov lr, r6\n"
+        "ldmia r7!, {r0-r5}\n"
+        /* Z before Y before X when they cross at once. */
+        "1: cmp r0, r1\n bhs 2f\n"
+        "cmp r0, r2\n bhs 3f\n"
+        "cmp r0, r12\n bhs 8f\n"
+        "add r3, r10\n add r0, r8\n"
+#define WALK_CELL(axis) \
+        "lsrs r6, r4, #24\n lsrs r7, r3, #29\n adds r6, r7\n" \
+        "ldrb r6, [r5, r6]\n cmp r6, #0\n beq 1b\n"           /* four blocks of air */ \
+        "lsls r7, r3, #3\n lsrs r7, #30\n lsls r7, #1\n" \
+        "lsrs r6, r7\n lsls r6, #30\n beq 1b\n" \
+        "movs r7, #" #axis "\n"
+        WALK_CELL(0) "b 9f\n"
+        "2: cmp r1, r2\n bhs 3f\n"
+        "cmp r1, r12\n bhs 8f\n"
+        "ldr r6, [sp, #4]\n adds r5, r6\n add r1, lr\n"
+        WALK_CELL(1) "b 9f\n"
+        "3: cmp r2, r12\n bhs 8f\n"
+        "add r4, r11\n add r2, r9\n"
+        WALK_CELL(2) "b 9f\n"
+#undef WALK_CELL
+        "8: movs r6, #0\n movs r7, #3\n"
+        "9: lsrs r6, #28\n orrs r6, r7\n mov r12, r6\n"
+        "pop {r6, r7}\n"
+        "stmia r6!, {r0-r5}\n"
+        "mov r0, r12\n"
+        "pop {r4-r7}\n"
+        "mov r8, r4\n mov r9, r5\n mov r10, r6\n mov r11, r7\n"
+        "pop {r4-r7, pc}\n");
+}
+#else
+static unsigned walk_air(struct walk *k)
+{
+    for (;;) {
+        unsigned a = k->t[0] < k->t[1] && k->t[0] < k->t[2] ? 0 : k->t[1] < k->t[2] ? 1 : 2;
+        if (k->t[a] >= k->end) return WALK_END;
+        if (a == 0) { k->x += k->step_x; k->t[0] += k->inv_x; }
+        else if (a == 1) { k->row += k->step_y; k->t[1] += k->inv_y; }
+        else { k->z += k->step_z; k->t[2] += k->inv_z; }
+        unsigned cls = k->row[k->z >> 24 | k->x >> 29] >> ((k->x >> 27 & 3) * 2) & 3u;
+        if (cls) return a | cls << 2;
+    }
+}
+#endif
+
 /* Keep each axis's next crossing in a register in the hot loop. Ties
  * still prefer Z, then Y, then X, including at block corners. */
 #if defined(VOX_MOB)
@@ -938,9 +1015,65 @@ int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, st
         }
     }
 #endif
+    unsigned cls;
+    uint32_t t;
+    int a, step;
+#ifdef VOX_DETAIL
+    unsigned shape;
+    int model;
+    t = 0;
+walk:
+    /* Near, a cell of air may still hold a shape: walk only in the layers
+     * without any, and stop before the next one with some. */
+    if (t >= (7u << 12) || !w->detail_shape_rows[(unsigned)(y + w->yb) & 7u])
+#endif
+    if ((uint32_t)y < VW_H && ((uint32_t)(x - w->ox) | (uint32_t)(z - w->oz)) < VW_W) {
+        if (sy > 0 && y >= r->top) return 0;
+        /* The first crossing that needs a closer look: out of the window, up
+         * to top, below the lowest layer, or past tmax. */
+#ifdef VOX_DETAIL
+        static struct walk k;                   /* off the stack: a stair's models nest deep below here */
+#else
+        struct walk k;
+#endif
+        k.inv_x = (uint32_t)r->inv[0]; k.inv_y = (uint32_t)r->inv[1]; k.inv_z = (uint32_t)r->inv[2];
+        k.end = (uint32_t)r->tmax + 1u;
+        uint32_t out = tx + (uint32_t)(sx > 0 ? w->ox + VW_W - 1 - x : x - w->ox) * k.inv_x;
+        if (out < k.end) k.end = out;
+        out = tz + (uint32_t)(sz > 0 ? w->oz + VW_W - 1 - z : z - w->oz) * k.inv_z;
+        if (out < k.end) k.end = out;
+        out = ty + (uint32_t)(sy > 0 ? r->top - 1 - y : y) * k.inv_y;
+        if (out < k.end) k.end = out;
+#ifdef VOX_DETAIL
+        if (t < (7u << 12)) {
+            out = ty;
+            for (int32_t wy = y + w->yb; out < k.end; out += k.inv_y) {
+                wy += sy;
+                if (w->detail_shape_rows[(unsigned)wy & 7u]) { k.end = out; break; }
+            }
+        }
+#endif
+        k.t[0] = tx; k.t[1] = ty; k.t[2] = tz;
+        k.x = (uint32_t)x << WALK_SHIFT;
+        k.z = (uint32_t)z << WALK_SHIFT;
+        k.row = w->cell + y * (VW_W * VW_W / 4);
+        k.step_x = (uint32_t)sx << WALK_SHIFT;
+        k.step_z = (uint32_t)sz << WALK_SHIFT;
+        k.step_y = sy * (VW_W * VW_W / 4);
+        unsigned hit = walk_air(&k);
+        tx = k.t[0]; ty = k.t[1]; tz = k.t[2];
+        x = w->ox + (int32_t)(((k.x >> WALK_SHIFT) - (uint32_t)w->ox) & (VW_W - 1u));
+        z = w->oz + (int32_t)(((k.z >> WALK_SHIFT) - (uint32_t)w->oz) & (VW_W - 1u));
+        y = (int32_t)(k.row - w->cell) / (VW_W * VW_W / 4);
+        if (hit != WALK_END) {
+            a = (int)(hit & 3u);
+            cls = hit >> 2;
+            step = a == 0 ? sx : a == 1 ? sy : sz;
+            t = k.t[a] - (uint32_t)r->inv[a];
+            goto solid;
+        }
+    }
     for (;;) {
-        uint32_t t;
-        int a, step;
         if (tx < ty && tx < tz) {
             t = tx; a = 0; step = sx; x += sx; tx += r->inv[0];
         } else if (ty < tz) {
@@ -954,40 +1087,31 @@ int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, st
             continue;
         }
         if (((uint32_t)(x - w->ox) | (uint32_t)(z - w->oz)) >= VW_W) return 0;
-#ifdef VOX_MOB
-        if (y >= 0 && !(w->coarse_nonempty >> (unsigned)y & 1u) &&
-            (t >= (7u << 12) || !w->detail_shape_rows[(unsigned)(y + w->yb) & 7u]) &&
-            r->inv[0] && r->inv[2]) {
-            /* The whole layer is air. Skip its horizontal crossings up to
-             * the vertical crossing (Z ties happen before Y; X ties after). */
-            if (ty > (uint32_t)r->tmax) return 0;
-            while (tx < ty) { tx += (uint32_t)r->inv[0]; x += sx; }
-            while (tz <= ty) { tz += (uint32_t)r->inv[2]; z += sz; }
-            continue;
-        }
-#endif
-        unsigned cls = VW_DARK;
+        cls = VW_DARK;
         if (y >= 0) {
             unsigned i = index_of(x, y, z);
             cls = w->cell[i >> 2] >> ((i & 3) * 2) & 3u;
         }
 #ifdef VOX_DETAIL
-        unsigned shape = 0;
+solid:
+        shape = 0;
         if (t < (7u << 12) && y >= 0) {
             int32_t wy = y + w->yb;
-#ifdef VOX_MOB
             /* Air with no shape in this row cannot hit. Solid cells still
              * look up all material and geometry data as before. */
             if (cls || (w->detail_shape_rows[(unsigned)wy & 7u] >> ((unsigned)z & 7u) & 1u))
-#endif
                 shape = vw_detail_at(w, x, wy, z);
         }
-        int model = vw_is_shape(shape);
-        if (!cls && !model) continue;
+        model = vw_is_shape(shape);
+        if (!cls && !model) {
+            if (y >= 0 && (t >= (7u << 12) || !w->detail_shape_rows[(unsigned)(y + w->yb) & 7u])) goto walk;
+            continue;
+        }
         if (shape && (glass_mask & glass_code(shape))) continue;
         if (!cls) cls = VW_LIGHT;
 #else
         if (!cls) continue;
+solid:
 #endif
         h->b[0] = x;
         h->b[1] = y + w->yb;

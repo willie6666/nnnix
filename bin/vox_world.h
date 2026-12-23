@@ -34,9 +34,9 @@ struct vw {
     int32_t ox, oz, yb;                  /* the window's lowest x, z (multiples of 8) and y */
 #ifdef VOX_DETAIL
     int32_t dx, dy, dz;                  /* hot bounds, stay in immediate load range */
+    uint8_t detail_shape_rows[8];        /* Y row -> bits of Z that may hold an air-class shape */
 #ifdef VOX_MOB
     uint16_t coarse_nonempty;           /* bit of packed coarse layer, conservative */
-    uint8_t detail_shape_rows[8];        /* Y row -> bits of Z that may hold an air-class shape */
 #endif
 #endif
     uint8_t cell[VW_W * VW_W * VW_H / 4] __attribute__((aligned(4)));   /* vr_begin reads words */

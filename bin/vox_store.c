@@ -498,11 +498,7 @@ void vs_detail_pull(struct vw *w, uint8_t *buf)
         unsigned mask = st.pull_mask, bit = 1u << (y >> 4);
 #else
         int fd = sys_open(
-#ifdef VOX_MOB
-                          detail_name((unsigned)i),
-#else
                           name((unsigned)i),
-#endif
                           O_RDONLY);
         if (fd < 0) {
             if (fd != SYS_EMFILE && fd != SYS_ENOMEM) {
@@ -749,17 +745,7 @@ void vs_flush(struct vw *w, uint8_t *buf)
 static int publish(void)
 {
     unsigned i = slot(st.cx, st.cz);
-#ifdef VOX_MOB
-    if (st.pull_slot == i) pull_close();
-#endif
     if (sys_rename(INCOMING(i), name(i))) return -1;
-#ifdef VOX_MOB
-    if (!st.detail_ok || sys_rename(detail_tmp, detail_name(i))) {
-        if (charged(i)) sys_unlink(detail_name(i));
-        if (st.de_plan) sys_unlink(detail_tmp);
-        st.de_plan = 0;
-    }
-#endif
 #ifdef VOX_DETAIL
     st.de_used -= charged(i);
     st.key[i] = key(st.cx, st.cz) | (KEPT + st.de_plan) |
@@ -782,57 +768,23 @@ void vs_flush(struct vw *w, uint8_t *buf)
         }
     }
     if (!st.active || st.pending) {
-#ifdef VOX_MOB
-        if (st.pending) pull_close();
-        if (st.fd >= 0) {
-            if (sys_close(st.fd)) st.lost = 1;
-            sys_unlink(INCOMING(st.stage_i));
-        }
-#else
         if (st.fd >= 0 && sys_close(st.fd)) st.lost = 1;
-#endif
         st.fd = -1;
-#ifdef VOX_MOB
-        if (st.detail_fd >= 0) { sys_close(st.detail_fd); sys_unlink(detail_tmp); }
-        st.detail_fd = -1;
-        st.detail_ok = 0;
-#endif
         st.pending = 0;
         if (st.active) {
-#ifdef VOX_MOB
-            st.stage_i = (uint8_t)slot(st.cx, st.cz);
-#endif
             st.fd = sys_open(INCOMING(st.stage_i), O_WRONLY | O_CREAT | O_TRUNC);
             if (st.fd < 0) st.lost = 1;
-#ifdef VOX_MOB
-            if (!st.lost && st.de_plan)
-                st.detail_fd = sys_open(detail_tmp, O_WRONLY | O_CREAT | O_TRUNC);
-            st.detail_ok = st.detail_fd >= 0;
-#endif
         }
     }
     if (st.active && (st.n >= LAYER || !st.left)) {
         if (st.fd >= 0 && st.n && sys_write(st.fd, st.out, st.n) != st.n) st.lost = 1;
         st.n = 0;
     }
-#ifdef VOX_MOB
-    if (st.active && st.detail_ok && (st.detail_used >= LAYER || !st.left)) {
-        if (sys_write(st.detail_fd, st.detail_buf, st.detail_used) != st.detail_used) st.detail_ok = 0;
-        st.detail_used = 0;
-    }
-#endif
     if (st.active && !st.left) {
         st.active = 0;
         if (st.fd >= 0 && sys_close(st.fd)) st.lost = 1;
         st.fd = -1;
-#ifdef VOX_MOB
-        if (st.detail_fd >= 0 && sys_close(st.detail_fd)) st.detail_ok = 0;
-        st.detail_fd = -1;
-#endif
         if (!st.lost && publish()) st.lost = 1;
-#ifdef VOX_MOB
-        if (st.lost && st.de_plan) sys_unlink(detail_tmp);
-#endif
         if (st.lost) sys_unlink(INCOMING(st.stage_i));
         else {
             if (st.moved) load(w, st.cx, st.cz, buf);     /* window moved onto it meanwhile */

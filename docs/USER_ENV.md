@@ -997,10 +997,18 @@ during play. The first 320 bytes of each JSON component are read. The
 client extracts text and plain arguments, omits styling and translation
 keys, and substitutes ? for characters outside the LCD font.
 
-Each
-run adds two lines to `/home/vox.log`: why it ended, KiB received, columns,
-frames and the frame rate; then the milliseconds spent drawing, on the
-network, on the column files, and moving the window. A run includes loading time.
+Each run adds two lines to `/home/vox.log`. The first gives the exit reason,
+KiB received, columns, 3D frames, total session time and FPS. Total time
+includes joining. FPS counts only time spent on 3D frames, excluding
+loading screens, menus and the death screen. The HUD updates every eight
+3D frames.
+
+The second line gives average and maximum 3D frame times in milliseconds,
+then session totals. `draw` measures rendering, `net` includes the column
+file writes in `files`, and `moves` gives the number of window moves and
+their combined time, including writeback. `gray` includes LCD writes and
+scheduled waits, which overlap the other timings. `late` counts missed
+gray deadlines that restarted the phase schedule with a view on screen.
 See [measurements](MINECRAFT_PLAN.md#memory-budget-after-phase-7) for the
 recorded join benchmark.
 

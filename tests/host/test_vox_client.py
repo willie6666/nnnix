@@ -357,11 +357,31 @@ def main():
         assert [f[1] for f in frames if f[0] == 7][:3] == [1, 0, 2]
         assert (folder / 'led.bin').read_bytes()[:2] == bytes([750 // 64 + 1, 0])
         assert len({p.read_bytes() for p in folder.glob('*.pbm')}) == 3
+        # A server update must refresh the cached belt even without input.
+        # The selected slot is black in every gray phase, with a white icon.
+        stone = packet(0x2f, pack('>BhHBHB', 0, 36, 1, 3, 0, 0))
+        run(folder, (join(), stone), '250:shot 850:shot 950:esc')
+        for t, icon in [(250, [0] * 5), (850, [126, 66, 74, 66, 126])]:
+            rows = (folder / f'{t:06}.pbm').read_text().splitlines()[2:]
+            assert [sum((rows[56+y][x] == '0') << y for y in range(7))
+                    for x in range(1, 6)] == icon
+        # Down and up can both arrive between frames. Each tap must reach
+        # the correct action once, including right-click splits in the pack.
+        frames = run(folder, join(), '250:+mouse 250:-mouse 410:+mouse2 410:-mouse2 '
+                     '540:pad7 660:+mouse2 660:-mouse2 800:q', ack=True)
+        assert sum(f[:2] == b'\x07\x00' for f in frames) == 1
+        assert sum(f[0] == 8 for f in frames) == 1
+        assert [f[4] for f in frames if f[0] == 0x0e] == [1]
         death = packet(6, pack('>fBf', 0, 4, 0))
         reject = packet(0x32, pack('>BhB', 0, 42, 0))
         frames = run(folder, join() + reject + death, '200:space 410:esc')
         assert (folder / 'seg.txt').read_bytes() == b'0004'
         assert b'\x16\0' in frames and b'\x0f\0\0\x2a\1' in frames
+        # A death screen alone contributes no 3D frames.
+        run(folder, join() + death, '330:esc')
+        report = (folder / 'home/vox.log').read_text().splitlines()
+        assert '0 frames,' in report[-2] and '0.0 FPS' in report[-2], report
+        assert 'ms avg 0 max 0 draw 0' in report[-1], report
         # The column header precedes the blocks by several simulation ticks.
         # During this gap gravity must not carry the player through missing ground.
         data = join()

@@ -32,7 +32,7 @@ static int any;                       /* some key or keypad key was pressed (gam
 static int typing;
 static int knob = -1;
 #ifdef VOX_INPUT
-static uint8_t edit_pad, server_click;
+static uint8_t edit_pad;
 static char typed[32];
 #else
 static char typed[8];
@@ -70,7 +70,9 @@ int game_open(const char *name)
     }
 #endif
 #ifndef TEXTINPUT_EVENTS_ONLY
+#ifndef VOX_INPUT
     seed = sys_uptime() * 2654435761u + 1u;
+#endif
     pressed = 0;
     memset(keys_down, 0, sizeof keys_down);
     pad_down = 0;
@@ -108,18 +110,21 @@ void game_close(void)
     sys_close(in);
 }
 
+#ifdef VOX_INPUT
+/* Vox owns this translation unit and uses a fixed keypad layout. */
+static const uint16_t pad[10] = { 0, GAME_QUIT, GAME_UP, GAME_LOUDER, GAME_LEFT, GAME_A,
+                                  GAME_RIGHT, GAME_BAG, GAME_DOWN, GAME_NEXT };
+#else
 static uint16_t pad[10] = { 0, GAME_QUIT, GAME_UP, GAME_LOUDER, GAME_LEFT, GAME_A, GAME_RIGHT, GAME_FASTER,
                             GAME_DOWN, GAME_QUIETER };
 
-static unsigned pad_action(unsigned code) { return code < 10 ? pad[code] : 0; }
-
 void game_pad_map(unsigned key, unsigned action) { if (key >= 1 && key <= 9) pad[key] = (uint16_t)action; }
+#endif
+
+static unsigned pad_action(unsigned code) { return code < 10 ? pad[code] : 0; }
 
 static unsigned key_action(unsigned code)
 {
-#ifdef VOX_INPUT
-    if (code == NN_KEY_ESC || code == NN_KEY_A + 'q' - 'a') return 0;
-#endif
     if (typing && code >= NN_KEY_A && code < NN_KEY_ENTER) return 0;      /* letters and digits are text */
     switch (code) {
     case NN_KEY_UP: case NN_KEY_A + 'w' - 'a': return GAME_UP;
@@ -137,14 +142,14 @@ static unsigned key_action(unsigned code)
     case NN_KEY_SPACE: return GAME_A;               /* vox: Enter sends chat, not a jump */
 #else
     case NN_KEY_SPACE: case NN_KEY_ENTER: return GAME_A;
-#endif
     case NN_KEY_ESC: case NN_KEY_A + 'q' - 'a': return GAME_QUIT;
-    case 0x2e: case 0x57: return GAME_LOUDER;       /* = (+) and the keypad's + */
     case 0x2d: case 0x56: return GAME_QUIETER;      /* - and the keypad's - */
+    case NN_KEY_F1 + 1: return GAME_KNOB;            /* F2 */
+#endif
+    case 0x2e: case 0x57: return GAME_LOUDER;       /* = (+) and the keypad's + */
     case 0x4e: return GAME_PAGE;                     /* Page Down */
     case 0x30: return GAME_FASTER;                   /* ] */
     case 0x2f: return GAME_SLOWER;                   /* [ */
-    case NN_KEY_F1 + 1: return GAME_KNOB;            /* F2 */
     default: return 0;
     }
 }
@@ -158,7 +163,9 @@ static unsigned held_actions(void)
             if (bits & 1) h |= key_action(i * 8 + k);
     for (unsigned k = 1; k <= 9; ++k)
         if (pad_down >> k & 1) h |= pad_action(k);
+#ifndef VOX_INPUT
     if (mouse_buttons) h |= GAME_A;
+#endif
     return h;
 }
 
@@ -221,7 +228,8 @@ void game_poll(void)
                 mouse_dy += e->dy;
                 mouse_buttons = e->code;
 #ifdef VOX_INPUT
-                server_click |= down & NN_MOUSE_LEFT;
+                /* Latch both edges even if the release is in this poll. */
+                pressed |= (down & (NN_MOUSE_LEFT | NN_MOUSE_RIGHT)) * GAME_MOUSE_LEFT;
                 if ((int8_t)e->value) pressed |= (int8_t)e->value > 0 ? GAME_PREV : GAME_NEXT;
 #else
                 if (menu_mouse) {
@@ -253,20 +261,12 @@ unsigned game_pressed(void)
 
 unsigned game_held(void) { return held_actions(); }
 
-#ifdef VOX_INPUT
-int game_server_click(void)
-{
-    int click = server_click;
-    server_click = 0;
-    return click;
-}
-#endif
-
 void game_typing(int on)
 {
     typing = on;
 #ifdef VOX_INPUT
-    edit_pad = server_click = 0;
+    edit_pad = 0;
+    pressed &= ~(GAME_MOUSE_LEFT | GAME_MOUSE_RIGHT);
 #endif
     typed_n = 0;
 }

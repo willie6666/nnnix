@@ -107,12 +107,25 @@ static inline void nngray4_page(uint8_t *out, const uint8_t *planes, unsigned pa
     }
 }
 
+static inline uint32_t nngray4_subtick(uint32_t elapsed, uint32_t period)
+{
+#ifdef NNGRAY4_FAST_TICKS
+    /* NUC140 at 50.192 MHz. floor(2^22 * 1000 / 50192) is 83565.
+     * The product fits in 32 bits and the estimate is at most one low. */
+    if (period == 50192u) {
+        uint32_t us = (elapsed * 83565u) >> 22;
+        return us + ((us + 1u) * 50192u <= elapsed * 1000u);
+    }
+#endif
+    return elapsed * 1000u / period;
+}
+
 static inline uint32_t nngray4_micros(void)
 {
     uint32_t a, b, ticks;
     do { a = sys_uptime(); ticks = NNGRAY4_REG(0xe000e018u); b = sys_uptime(); } while (a != b);
     uint32_t period = NNGRAY4_REG(0xe000e014u) + 1u;
-    return a * 1000u + (period - 1u - ticks) * 1000u / period;
+    return a * 1000u + nngray4_subtick(period - 1u - ticks, period);
 }
 
 static inline uint32_t nngray4_until(uint32_t deadline)

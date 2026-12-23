@@ -203,3 +203,17 @@ Sizes here (clang 18): vox text 25840 -> 27104, data 36, bss 5332. The
 user's toolchain makes vox about 10% smaller, so about 24.5 KB against the
 25600 B XIP slot; `make compact` on the user's machine is the real check.
 Deepest stack is still about 700 B.
+
+## Frame and LCD work (2026-12-23)
+
+Each 3D frame scans the packed window down to its highest occupied layer.
+This bound shortens upward rays and skips sky rows when the eye is above
+all blocks. A new scan also handles removed blocks and reloaded columns.
+Aiming still uses the full window and exact reciprocal values.
+
+The shared view and chest workspace grows from 768 to 920 bytes during
+play. It now also holds unshaded belt pixels (128 bytes), the hand label
+(16) and FPS text (8). Inventory changes and slot selection invalidate
+the belt and hand together. Each LCD phase still applies its own shading.
+Terrain reloads prioritize the player's column and service the LCD between
+columns. Physics resumes after the requested columns have been processed.

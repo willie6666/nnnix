@@ -364,9 +364,11 @@ The obsolete `/home/.vox` directory is untouched.
   are made in `rx` (no `tx`), the window lost the profile, and the unload
   list is 2 long. A per-pixel division instead of the row table (256 B) was
   tried: 400 ms a frame instead of 200.
-- **Receiving:** 40 ms per frame held the join to 10-40 KiB/s; now up to
-  150 ms per frame while playing and 400 ms while loading. The board takes
-  about 125 KiB/s while it reads.
+- **Receiving:** 40 ms per frame held the join to 10-40 KiB/s. The benchmark
+  below used up to 150 ms per frame while playing and 400 ms while loading.
+  The board took about 125 KiB/s while reading. The current play budget is
+  12 ms, extended to 50 ms if at least 1 KiB is queued. Loading still gets
+  400 ms. The client checks the budget after each read and its processing.
 
 Checked: a script (`checkstore.py`, kept out of the repository) decoded the
 simulator's capture of the stream with `tools/mcprobe.py` and compared

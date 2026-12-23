@@ -6,8 +6,8 @@
  *   vox [-a SECONDS] [IP [PORT [NAME]]]   no args: edit IP and port
  *
  * -a: autopilot, to test without hands: walks, turns, jumps, breaks and
- * places by itself for SECONDS, looking a little down. Each run ends with a
- * line in /home/vox.log (and on the console).
+ * places by itself for SECONDS, looking a little down. Session and 3D frame
+ * statistics go to /home/vox.log and the console.
  *
  * Keypad: 2/8 walk, 4/6 turn, 5 jump/confirm, 3 mine (hold), 1 use,
  * 7 pack, 9 next slot. Keyboard: WASD walk and step aside, arrows turn,
@@ -23,6 +23,7 @@
 #include "../lib/stdio.h"
 #include "../lib/string.h"
 #include "../lib/sys.h"
+#define NNGRAY4_FAST_TICKS
 #include "nngray4.h"
 
 enum { DIG = GAME_LOUDER, PLACE = GAME_PAGE, SIDE_L = GAME_SLOWER, SIDE_R = GAME_FASTER };   /* game.h's keys */
@@ -45,7 +46,7 @@ static unsigned txn;
 static struct {
     int32_t pos[3], vy, pitch;           /* feet, Q12; the look up (+) or down, 1/65536 turn */
     uint16_t yaw;
-    uint8_t placed, ground, on_ground, owe, half, buttons;
+    uint8_t placed, ground, on_ground, owe, half;
     int32_t dimension;
     int32_t step[3];                     /* the last block walked into that vox asked about; half: it is a half one */
     int16_t knob;                        /* VR1 where it last took effect */
@@ -53,6 +54,7 @@ static struct {
     const char *end;                     /* why it ended */
     uint32_t bytes, columns, frames, auto_ms;
     uint32_t draw_ms, net_ms, keep_ms, moves, move_ms;    /* where the time went (keep: the column files) */
+    uint32_t play_ms, slow_ms, gray_ms;
     uint32_t gray_late;                  /* gray phases that came too late, so the cycle started again */
 } me;
 
@@ -83,13 +85,13 @@ static void put_real(int32_t q, int scale, int wide)
     uint32_t m = q < 0 ? 0u - (uint32_t)q : (uint32_t)q, hi = 0, lo = 0;
     if (m) {
         int e = 31;
-        while (!(m >> e)) --e;
+        /* Normalize once, then discard the leading one. */
+        while (!(m >> 31)) { m <<= 1; --e; }
+        m <<= 1;
         if (wide) {
-            hi = (uint32_t)(1023 + e - scale) << 20 | ((e >= 20 ? m >> (e - 20) : m << (20 - e)) & 0xfffffu);
-            lo = e > 20 ? m << (52 - e) : 0;
-        } else {
-            hi = (uint32_t)(127 + e - scale) << 23 | ((e >= 23 ? m >> (e - 23) : m << (23 - e)) & 0x7fffffu);
-        }
+            hi = (uint32_t)(1023 + e - scale) << 20 | (m >> 12);
+            lo = m << 20;
+        } else hi = (uint32_t)(127 + e - scale) << 23 | (m >> 9);
         if (q < 0) hi |= 0x80000000u;
     }
     put_be(hi, 4);
@@ -122,12 +124,17 @@ static struct {
  * 2 bits a pixel (see pump()). A chest's items (cursor 64 on) use the same
  * memory: while a window is open the view is not shown, and it is drawn
  * again before it is. */
-static union { uint8_t view[6][2][64]; struct item box[54]; } *big;
+static struct {
+    union { uint8_t view[6][2][64]; struct item box[54]; };
+    /* Only unshaded ink and text. Allocate after the server editor exits. */
+    uint8_t belt[128];
+    char hand[16], fps[8];
+} *big;
 #define view (big->view)
 static struct {
     uint32_t next;
     uint8_t phase, pages, ui, title;     /* pages: bit i, page i shows the view; ui: a text page; title: the loading screen */
-    uint16_t fps10;
+    uint8_t belt_valid;                  /* cached hand text and item pixels */
 } gray;
 
 __attribute__((noinline)) static struct item *hand(void) { return &ui.slot[36 + ui.selected]; }
@@ -169,7 +176,7 @@ static void put_item(const struct item *s)
 
 /* Collect plain components, including "with" and "extra" text. The LCD
  * font is ASCII. Ignore translation keys, style fields and escape codes. */
-__attribute__((noinline)) static void chat(const char *s, int n)
+static void chat(const char *s, int n)
 {
     char msg[94];
     unsigned pos = 0;
@@ -219,8 +226,10 @@ static void update(int id, const uint8_t *b, unsigned n)
         if (ui.hp > 99) ui.hp = 99;
         ui.food = b[4] > 20 ? 20 : b[4];
         me.owe |= OWE_SEG;
-    } else if (id == 9 && n && b[0] < 9) ui.selected = b[0];
-    else if (id == 0x2b && n >= 5 && b[0] == 3) ui.mode = b[1] == 0x3f && b[2] == 0x80;
+    } else if (id == 9 && n && b[0] < 9) {
+        ui.selected = b[0];
+        gray.belt_valid = 0;
+    } else if (id == 0x2b && n >= 5 && b[0] == 3) ui.mode = b[1] == 0x3f && b[2] == 0x80;
     else if (id == 0x2d && n >= 4 && b[1] < 64 && b[0]) {
         /* Window id, type, title (chat JSON), its own slots. A workbench
          * and a furnace have their own pages; any other box is rows of 9. */
@@ -282,6 +291,8 @@ static void send_move(void)
     send();
 }
 
+static void pump(void);
+
 /* The window moved with the player: what it had written back, what it
  * moves onto loaded (vox_store.h). Called from play() itself: the kernel's
  * file calls take much of the stack (a rename, 300 bytes). After far
@@ -296,7 +307,7 @@ __attribute__((noinline)) static void follow(int teleported)
     unsigned columns = VW_ALL;
     if (m == 2) vw_reset(&world, x, y, z);
     else columns = vw_follow(&world, x, z);
-    int known = vs_load(&world, columns, rx, x >> 4, z >> 4);
+    int known = vs_load(&world, columns, rx, x >> 4, z >> 4, pump);
     if (teleported && m == 2) me.ground = (uint8_t)known;
     me.move_ms += sys_uptime() - t;
     me.moves++;
@@ -304,7 +315,7 @@ __attribute__((noinline)) static void follow(int teleported)
 
 static const char outside_range[] = "Position outside Vox range";
 
-__attribute__((noinline)) static void teleport(const struct vp_event *e)
+static void teleport(const struct vp_event *e)
 {
     int32_t pos[3];
     for (int a = 0; a < 3; ++a)
@@ -403,6 +414,7 @@ static void on_event(void *ctx, const struct vp_event *e)
             else if ((k -= ui.size) < 36) k += 9;
             else break;
         } else if (k > 45) break;
+        gray.belt_valid = 0;
         *at(k) = (struct item){ v[1] >> 8, v[1], v[2], v[3] >> 8, v[3] };
         break;
     }
@@ -533,6 +545,7 @@ static int aim(struct vw_hit *h)
     vr_look(me.yaw, me.pitch, r.d);
     for (int a = 0; a < 3; ++a) r.inv[a] = vw_inv(r.d[a]);
     r.tmax = 5 << 12;
+    r.top = VW_H;
     return vw_cast(&world, eye, &r, h);
 }
 
@@ -594,6 +607,7 @@ __attribute__((noinline)) static void use(unsigned pressed, unsigned held, uint3
 static void select_slot(unsigned k)
 {
     if (ui.dug && ui.selected != k) dig(1);
+    gray.belt_valid = 0;
     ui.selected = k;
     begin(9);
     put_be(k, 2);
@@ -621,6 +635,7 @@ static void click(unsigned button, unsigned mode)
     if (mode) put_be(0xffff, 2);
     else put_item(a);
     send();
+    gray.belt_valid = 0;
     ui.pending = 1;
     ui.blocked = 0;
     if (!k) {
@@ -685,7 +700,7 @@ static void pack_key(unsigned p)
     }
     ui.cursor = k;
     if (p) ui.blocked = 0;
-    if ((p & GAME_A) && (game_mouse_buttons() & NN_MOUSE_RIGHT)) p |= DIG;
+    if (p & GAME_MOUSE_RIGHT) p |= DIG;
     if (p & PLACE) click(ui.selected, 2);
     else if (p & (GAME_A | DIG)) click(!!(p & DIG), 0);
 }
@@ -796,7 +811,7 @@ static const char *label(const struct item *s, char fallback[6])
 
 /* Original miniature 5x7 silhouettes. The other eight pixels hold a
  * two-digit count. Unlisted stacks still show their name/ID on focus. */
-static void cell(unsigned x, unsigned k, unsigned focus)
+static void item_ink(unsigned x, unsigned k)
 {
     static const uint8_t shape[][5] = {
         {62,99,97,99,62}, {126,66,74,66,126}, {10,42,42,42,10},
@@ -805,15 +820,16 @@ static void cell(unsigned x, unsigned k, unsigned focus)
         {6,2,127,2,6}, {127,73,127,73,127}, {62,107,121,107,62},
         {31,7,7,7,31}, {14,62,60,62,14}, {126,14,14,14,126}, {96,124,0,124,96}
     };
-    static const struct { uint16_t id; uint8_t icon; } icons[] = {
-        {1,1},{3,2},{4,4},{5,4},{17,3},{162,3},{18,5},{50,8},{58,10},
-        {260,7},{263,5},{270,9},{274,9},{280,6},{297,11}
+    /* Block/item ID in the upper 12 bits, index into shape in the low four. */
+    static const uint16_t icons[] = {
+        1<<4|1, 3<<4|2, 4<<4|4, 5<<4|4, 17<<4|3, 162<<4|3, 18<<4|5, 50<<4|8, 58<<4|10,
+        260<<4|7, 263<<4|5, 270<<4|9, 274<<4|9, 280<<4|6, 297<<4|11
     };
     struct item *s = at(k);
     if (s->n) {
         unsigned id = item_id(s), icon = 0;
         for (unsigned i = 0; i < sizeof icons / sizeof icons[0]; i++)
-            if (icons[i].id == id) icon = icons[i].icon;
+            if ((icons[i] >> 4) == id) icon = icons[i] & 15;
         if (id >= 298 && id <= 317) icon = 12 + (id-298)%4;
         memcpy(rx+x, shape[icon], 5);
         char t[4];
@@ -822,14 +838,37 @@ static void cell(unsigned x, unsigned k, unsigned focus)
     } else if (k >= 5 && k <= 8) {                      /* an empty armour slot: its outline in gray */
         for (unsigned j = 0; j < 5; ++j) rx[x + 4 + j] = (uint8_t)(shape[12 + k - 5][j] & dots(x + 4 + j, 2));
     }
-    /* A light gray tile; the one chosen black, what is on it white. */
-    shade(x, x + 13, 0x7f, k == focus ? 3 : 1, k == focus);
+}
+
+/* A light gray tile; the one chosen black, what is on it white. */
+static void tile(unsigned x, unsigned selected)
+{
+    shade(x, x + 13, 0x7f, selected ? 3 : 1, selected);
+}
+
+static void cell(unsigned x, unsigned k, unsigned focus)
+{
+    item_ink(x, k);
+    tile(x, k == focus);
 }
 
 static void row(unsigned first, unsigned highlight)
 {
     memset(rx, 0, 128);
     for (unsigned i = 0; i < 9; ++i) cell(1 + 14*i, first+i, highlight);
+}
+
+/* The belt's ink, unlike its shading, is independent of the LCD phase. */
+static void belt(void)
+{
+    if (!gray.belt_valid) {
+        char id[6];
+        nn_snprintf(big->hand, sizeof big->hand, hand()->n ? "%s %u" : "%s", label(hand(), id), (unsigned)hand()->n);
+        memset(rx, 0, 128);
+        for (unsigned i = 0; i < 9; ++i) item_ink(1 + 14*i, 36 + i);
+        memcpy(big->belt, rx, 128);
+        gray.belt_valid = 1;
+    }
 }
 
 /* What is in hand (HAND) or under the cursor, and NOTE at x, white on dark
@@ -937,8 +976,8 @@ __attribute__((noinline)) static void panel(int i)
  * inside the renderer: the LCD write's system call runs on vox's 1 KB stack,
  * and on top of the renderer's frame it overflowed (the board rebooted).
  * The text pages (HUD, belt, menus, the title screen) have gray too: pump()
- * draws them again for each phase (ui_page), so they need no memory of
- * their own. The picture goes out in rx, which is free wherever pump() runs. */
+ * shades them for each phase, reusing the belt ink and HUD labels.
+ * The picture goes out in rx, which is free wherever pump() runs. */
 
 /* The title screen: a sky with the name, what it is doing, then the ground. */
 static void title(int i)
@@ -963,12 +1002,10 @@ static void title(int i)
 static void hud(void)
 {
     static const uint8_t icon[2][5] = { {12, 30, 60, 30, 12}, {32, 28, 30, 14, 12} };   /* a heart, a drumstick */
-    char s[16], id[6];
+    belt();
     memset(rx, 0, 128);
-    nn_snprintf(s, sizeof s, hand()->n ? "%s %u" : "%s", label(hand(), id), (unsigned)hand()->n);
-    game_page_text(rx, 1, s, 0);
-    nn_snprintf(s, sizeof s, "%u.%u", gray.fps10 / 10u, gray.fps10 % 10u);
-    game_page_text(rx, 104, s, 0);
+    game_page_text(rx, 1, big->hand, 0);
+    game_page_text(rx, 104, big->fps, 0);
     if (ui.mode == 1) game_page_text(rx, 124, "C", 0);
     for (unsigned k = 0; k < 2; ++k) {
         unsigned x = 47 + 28 * k;
@@ -984,26 +1021,28 @@ static void hud(void)
 }
 
 /* Text page i for this phase, in rx. */
-__attribute__((noinline)) static void ui_page(int i)
+static void ui_page(int i)
 {
     if (gray.title) title(i);
     else if (ui.page || !ui.hp) panel(i);
     else if (!i) hud();
-    else if (i == 7) row(36, 36 + ui.selected);
-    else {                                              /* 5, 6: the newest chat, over the view */
+    else if (i == 7) {
+        memcpy(rx, big->belt, 128);  /* page zero refreshed the cache */
+        for (unsigned k = 0; k < 9; ++k) tile(1 + 14*k, k == ui.selected);
+    } else {                                            /* 5, 6: the newest chat, over the view */
         memset(rx, 0, 128);
-        game_page_text(rx, 1, ui.line[i - 4], 0);
+        if (i >= 5) game_page_text(rx, 1, ui.line[i - 4], 0);
         shade(0, 128, 255, 1, 0);
     }
 }
 
 __attribute__((noinline)) static void pump(void)
 {
-    if (!(gray.pages | gray.ui)) return;
     uint32_t now = nngray4_micros();
     int32_t early = (int32_t)(gray.next - now);
     if (early > 1000) return;                          /* the last millisecond is waited for */
     if (early < -(int32_t)NNGRAY4_LATE_US) { gray.next = now; if (gray.pages) ++me.gray_late; }
+    uint32_t began = sys_uptime();
     tone = nngray4_phase_masks[gray.phase];
     for (unsigned i = 0; i < 8; ++i) {
         if (gray.ui >> i & 1) ui_page((int)i);
@@ -1024,6 +1063,7 @@ __attribute__((noinline)) static void pump(void)
         nngray4_until(i ? gray.next : gray.next - NNGRAY4_LEAD_US);
         game_write_page((int)i, rx);
     }
+    me.gray_ms += sys_uptime() - began;
     gray.next += NNGRAY4_US;
     gray.phase = gray.phase == NNGRAY4_PHASES - 1 ? 0 : gray.phase + 1;
 }
@@ -1035,9 +1075,8 @@ static void pump_for(uint32_t ms)
     do {
         pump();
         game_poll();
-        if (!(gray.pages | gray.ui)) sys_sleep(ms);
-        else nngray4_until(gray.next - 1000);
-    } while ((gray.pages | gray.ui) && (int32_t)(end - sys_uptime()) > 0);
+        nngray4_until(gray.next - 1000);
+    } while ((int32_t)(end - sys_uptime()) > 0);
 }
 
 /* Show the game loading screen. */
@@ -1049,7 +1088,7 @@ static void screen(void)
     pump();
 }
 
-/* Bytes from the server, for at most MS. 0 when it closed. */
+/* Read for MS, extending a busy play slice to one tick. 0 on close. */
 static int receive(uint32_t ms)
 {
     uint32_t start = sys_uptime();
@@ -1057,6 +1096,7 @@ static int receive(uint32_t ms)
     do {
         if (sys_sockinfo(sock, &i)) return 0;
         if (!i.rx) return i.state == NN_SS_ESTABLISHED;
+        if (i.rx >= 1024 && ms < 50) ms = 50;
         int n = sys_read(sock, rx, i.rx < sizeof rx ? i.rx : sizeof rx);
         if (n <= 0) return 0;
         me.bytes += (uint32_t)n;
@@ -1064,7 +1104,7 @@ static int receive(uint32_t ms)
         uint32_t t = sys_uptime();
         vs_flush(&world, rx);
         me.keep_ms += sys_uptime() - t;
-        answer();
+        if (me.owe) answer();
         pump();
     } while (!me.end && sys_uptime() - start < ms);
     return 1;
@@ -1073,14 +1113,13 @@ static int receive(uint32_t ms)
 /* Looking: the mouse turns and tilts; VR1 tilts when it is turned (its
  * middle is level, its ends straight up and down), so a knob left anywhere
  * does not hold the view. Mouse
- * buttons: left breaks, right places (not the jump game.c makes them). */
+ * buttons: left breaks, right places. Only a held left button repeats. */
 static void look(unsigned *pressed, unsigned *held)
 {
     int k = game_knob(), dx = game_mouse_dx(), dy = game_mouse_dy();
-    unsigned b = game_mouse_buttons(), down = b & ~(unsigned)me.buttons;
-    if (b) *held &= ~(unsigned)GAME_A;
-    *pressed |= (down & NN_MOUSE_LEFT ? DIG : 0) | (down & NN_MOUSE_RIGHT ? PLACE : 0);
-    me.buttons = (uint8_t)b;
+    unsigned b = game_mouse_buttons();
+    if (*pressed & GAME_MOUSE_LEFT) *pressed |= DIG;
+    if (*pressed & GAME_MOUSE_RIGHT) *pressed |= PLACE;
     me.yaw = (uint16_t)(me.yaw + dx * 96);
     me.pitch -= dy * 64;
     if (k >= 0 && (me.knob < 0 || k - me.knob > 48 || me.knob - k > 48)) {
@@ -1095,9 +1134,12 @@ static void look(unsigned *pressed, unsigned *held)
 
 static void play(void)
 {
-    uint32_t start = sys_uptime(), last = start, shown = last, frames = 0, idle = 0, beat = 0;
+    uint32_t start = sys_uptime(), last = start, sample_ms = 0, idle = 0, beat = 0;
     for (;;) {
         unsigned pressed = game_pressed(), held = game_held();
+        /* Pad 1 cancels a pending connection and uses an item in play.
+         * Escape and q arrive separately in the typed character queue. */
+        if (pressed & GAME_QUIT) pressed |= PLACE;
         if (controls(&pressed, &held)) break;
         if (me.auto_ms && me.ground) {                  /* autopilot: a square walk, a jump, a block */
             uint32_t t = sys_uptime() - start;
@@ -1106,8 +1148,13 @@ static void play(void)
             if (t / 2500 != beat) { beat = t / 2500; pressed |= beat & 1 ? DIG : PLACE; }
         }
         uint32_t t1 = sys_uptime();
-        int got = receive(me.ground ? 150 : 400);      /* a frame takes about 200 ms; joining, more for the columns */
-        me.net_ms += sys_uptime() - t1;
+        /* Drain terrain while joining. During play reserve most of a tick
+         * for input and rendering, allowing more for a full receive queue. */
+        int loading = !me.ground;
+        int got = receive(loading ? 400 : 12);
+        uint32_t received = sys_uptime();
+        me.net_ms += received - t1;
+        if (loading) t1 = received;
         if (!got) { if (!me.end) me.end = "the server closed the connection"; }
         if (me.end) break;
         if (me.owe & OWE_FOLLOW) {                      /* teleported */
@@ -1146,25 +1193,27 @@ static void play(void)
         gray.title = 0;
         gray.ui = (uint8_t)text;
         gray.pages &= (uint8_t)~text;
+        if (text == 0xff) { pump_for(30); continue; }
+        vr_begin(&world, eye, me.yaw, me.pitch);
         for (int i = 1; i < 7; i++) {
             if (text >> i & 1) continue;
             /* A column at a time, the phases going out between: from here,
              * not from inside the renderer, so the LCD's system call does
              * not sit on the renderer's stack frame. */
-            vr_start(view[i - 1][0], view[i - 1][1], i, &world, eye, me.yaw, me.pitch);
+            vr_start(view[i - 1][0], view[i - 1][1], i);
             for (int x = 0; x < 64; ++x) { vr_column(x); pump(); }
             gray.pages |= (uint8_t)(1u << i);
         }
         me.draw_ms += sys_uptime() - t0;
-        if (text == 0xff) pump_for(30);
-        else pump();
-        game_poll();
-        ++me.frames;
-        if (++frames == 8) {
-            now = sys_uptime();
-            gray.fps10 = (uint16_t)(80000u / (now - shown + 1));
-            shown = now;
-            frames = 0;
+        pump();
+        uint32_t ms = sys_uptime() - t1;
+        me.play_ms += ms;
+        if (ms > me.slow_ms) me.slow_ms = ms;
+        sample_ms += ms;
+        if (!(++me.frames & 7)) {
+            unsigned fps = 80000u / (sample_ms + 1);
+            nn_snprintf(big->fps, sizeof big->fps, "%u.%u", fps / 10, fps % 10);
+            sample_ms = 0;
         }
     }
     vs_save(&world, rx);                                /* the files as the window has them */
@@ -1270,8 +1319,8 @@ static int server_edit(const char ip[17], const char port[7], struct nn_sockaddr
     server_form(ip, port, field, error);
     for (;;) {
         sys_sleep(20);
-        game_pressed();
-        int dy = game_mouse_dy(), click = game_server_click();
+        unsigned click = game_pressed() & GAME_MOUSE_LEFT;
+        int dy = game_mouse_dy();
         if (dy) {
             y += dy;
             if (y < 0) y = 0;
@@ -1387,7 +1436,7 @@ __attribute__((noinline)) static const char *dial(const struct nn_sockaddr *addr
         vs_init();
         /* A chest can populate the workspace during the very first feed. */
         big = sys_alloc(sizeof *big);
-        if (big) return 0;
+        if (big) { strcpy(big->fps, "0.0"); return 0; }
         error = no_ram;
     }
     if (sock >= 0) { sys_close(sock); sock = -1; }
@@ -1398,10 +1447,6 @@ __attribute__((noinline)) static const char *dial(const struct nn_sockaddr *addr
 __attribute__((noinline))
 static int finish_session(char *host, const char *name, const struct nn_sockaddr *addr, uint32_t began)
 {
-    game_pad_map(5, GAME_A);
-    game_pad_map(1, PLACE);
-    game_pad_map(7, GAME_BAG);
-    game_pad_map(9, GAME_NEXT);
     ui.cursor = 9;
     ui.hp = ui.food = 20;
     /* stdin is unused. Keep both spare file descriptors free for columns. */
@@ -1439,17 +1484,18 @@ static int finish_session(char *host, const char *name, const struct nn_sockaddr
     game_close();
     uint32_t took = sys_uptime() - began;
     char *line = (char *)rx;
+    unsigned fps = me.frames * 1000u / (me.play_ms / 10u + 1);
     int fd = sys_open("/home/vox.log", O_WRONLY | O_CREAT | O_APPEND);
     for (int i = 0; i < 2; ++i) {                       /* the run, then where its time went */
-        int len = i ? nn_snprintf(line, sizeof rx, "vox: ms drawing %u, network %u, files %u, %u window moves %u, %u gray restarts\n",
-                                  (unsigned)me.draw_ms, (unsigned)me.net_ms, (unsigned)me.keep_ms, (unsigned)me.moves,
-                                  (unsigned)me.move_ms, (unsigned)me.gray_late)
-                    : nn_snprintf(line, sizeof rx, "vox: %s; %u KiB, %u columns, %u frames in %u s, %u.%u/s\n",
-                                  me.end ? me.end : "ended", (unsigned)(me.bytes >> 10), (unsigned)me.columns,
-                                  (unsigned)me.frames, (unsigned)(took / 1000u), (unsigned)(me.frames * 1000u / (took + 1)),
-                                  (unsigned)(me.frames * 10000u / (took + 1) % 10));
+        if (i) nn_snprintf(line, sizeof rx, "vox: ms avg %u max %u draw %u net %u files %u moves %u/%u gray %u late %u\n",
+                           (unsigned)(me.frames ? me.play_ms / me.frames : 0), (unsigned)me.slow_ms,
+                           (unsigned)me.draw_ms, (unsigned)me.net_ms, (unsigned)me.keep_ms, (unsigned)me.moves,
+                           (unsigned)me.move_ms, (unsigned)me.gray_ms, (unsigned)me.gray_late);
+        else nn_snprintf(line, sizeof rx, "vox: %s; %u KiB, %u columns, %u frames, %u s total, %u.%u FPS\n",
+                         me.end ? me.end : "ended", (unsigned)(me.bytes >> 10), (unsigned)me.columns,
+                         (unsigned)me.frames, (unsigned)(took / 1000u), fps / 10, fps % 10);
         printf("%s", line);
-        if (fd >= 0) sys_write(fd, line, (size_t)len);
+        if (fd >= 0) sys_write(fd, line, strlen(line));
     }
     if (fd >= 0) sys_close(fd);
     return me.end && strcmp(me.end, "autopilot done") ? 1 : 0;

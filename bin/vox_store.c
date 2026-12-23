@@ -21,6 +21,7 @@ static struct {
     int32_t cx, cz;                      /* the column coming (active) */
     uint32_t left;                       /* its blocks still to come */
     uint8_t active, pending, lost, moved, off, n, acc, nacc;
+    uint8_t pending_delete;              /* skip the slot scan on ordinary network reads */
     uint16_t dirty;                      /* the window's columns changed since loaded (its column mask) */
     uint16_t key[SLOTS];                 /* KEPT | coordinates, GONE set, or 0; this connection and dimension */
     uint8_t out[LAYER + 16];             /* batch a layer, plus at most 16 bytes per feed */
@@ -33,7 +34,7 @@ static unsigned key(int32_t cx, int32_t cz) { return KEPT | ((unsigned)cx >> 3 &
 /* Slot i's file: one character, '0' to 'o', so the older 16 slots ('0' to
  * 'f') are among them. One buffer, good until the next call. */
 static char path[] = DIR "/0";
-__attribute__((noinline)) static const char *name(unsigned i)
+static const char *name(unsigned i)
 {
     path[sizeof DIR] = (char)('0' + i);
     return path;
@@ -50,6 +51,7 @@ void vs_reset(void)
     /* Called from a parser callback: do not use file syscalls on its stack. */
     st.active = st.pending = 0;
     st.dirty = 0;
+    st.pending_delete = 1;
     for (uint16_t *k = st.key; k < st.key + SLOTS; ++k) *k |= GONE;
 }
 
@@ -104,10 +106,16 @@ void vs_blocks(int32_t cx, int32_t cz, const uint8_t *le, unsigned count)
     }
 }
 
+static void discard(unsigned i)
+{
+    st.key[i] = GONE;
+    st.pending_delete = 1;
+}
+
 void vs_unload(int32_t cx, int32_t cz)
 {
     int i = cached_slot(cx, cz);
-    if (i >= 0) st.key[i] = GONE;     /* vs_flush removes the file */
+    if (i >= 0) discard((unsigned)i);
     if (st.active && cx == st.cx && cz == st.cz) st.active = st.pending = 0;
 }
 
@@ -123,23 +131,24 @@ __attribute__((noinline)) static int load(struct vw *w, int32_t cx, int32_t cz, 
         mask = (unsigned)buf[0] | (unsigned)buf[1] << 8;
         ok = mask && sys_lseek(fd, 0, SEEK_END) == (int)(2 + stored_sections(mask) * SECTION);
     }
-    int touched = 0;
-    for (unsigned sy = 0, at = 2; ok && sy < 16; ++sy) {
-        if (!(mask >> sy & 1)) continue;
-        int32_t lo = (int32_t)sy * 16, y0 = lo > w->yb ? lo : w->yb, y1 = lo + 16 < w->yb + VW_H ? lo + 16 : w->yb + VW_H;
-        if (y0 < y1) {
-            int off = (int)(at + (uint32_t)(y0 - lo) * LAYER);
-            ok = sys_lseek(fd, off, SEEK_SET) == off;
-            for (int32_t y = y0; ok && y < y1; y += 2) {
-                int two = y + 1 < y1;
-                ok = sys_read(fd, buf, two ? 2 * LAYER : LAYER) == (two ? 2 * LAYER : LAYER);
-                if (!ok) break;
-                touched = 1;
-                vw_layer(w, cx, cz, y, buf, 0);
-                if (two) vw_layer(w, cx, cz, y + 1, buf + LAYER, 0);
-            }
+    /* VW_H fits in at most two adjacent sections. Trim absent ends and
+     * read the whole intersection in one run, even across a section seam. */
+    _Static_assert(VW_H <= 16, "at most two sections");
+    int y = w->yb, end = y + VW_H, touched = 0;
+    if (!(mask >> (y >> 4) & 1)) y = (y | 15) + 1;
+    if (!(mask >> ((end - 1) >> 4) & 1)) end = (end - 1) & ~15;
+    if (ok && y < end) {
+        unsigned preceding = mask & ((1u << (y >> 4)) - 1);
+        int off = 2 + stored_sections(preceding) * SECTION + (y & 15) * LAYER;
+        ok = sys_lseek(fd, off, SEEK_SET) == off;
+        for (; ok && y < end; y += 2) {
+            int bytes = y + 1 < end ? 2 * LAYER : LAYER;
+            ok = sys_read(fd, buf, bytes) == bytes;
+            if (!ok) break;
+            touched = 1;
+            vw_layer(w, cx, cz, y, buf, 0);
+            if (bytes == 2 * LAYER) vw_layer(w, cx, cz, y + 1, buf + LAYER, 0);
         }
-        at += SECTION;
     }
     if (sys_close(fd)) ok = 0;
     if (!ok && touched) vw_column(w, cx, cz, 1);     /* never leave half a terrain column */
@@ -156,10 +165,13 @@ static int publish(void)
 
 void vs_flush(struct vw *w, uint8_t *buf)
 {
-    for (unsigned i = 0; i < SLOTS; ++i) {
-        if (!(st.key[i] & GONE)) continue;
-        sys_unlink(name(i));
-        st.key[i] = 0;
+    if (st.pending_delete) {
+        st.pending_delete = 0;
+        for (unsigned i = 0; i < SLOTS; ++i) {
+            if (!(st.key[i] & GONE)) continue;
+            sys_unlink(name(i));
+            st.key[i] = 0;
+        }
     }
     if (!st.active || st.pending) {
         if (st.fd >= 0 && sys_close(st.fd)) st.lost = 1;
@@ -237,19 +249,24 @@ void vs_save(struct vw *w, uint8_t *buf)
         /* The window is about to move: refuse to reload known-stale data if
          * the latest blocks cannot be saved. Do not cancel a replacement in flight. */
         int i = cached_slot(cx, cz);
-        if (i >= 0 && !save(w, cx, cz, buf, (unsigned)i)) st.key[i] = GONE;
+        if (i >= 0 && !save(w, cx, cz, buf, (unsigned)i)) discard((unsigned)i);
     }
     st.dirty = 0;
 }
 
-int vs_load(struct vw *w, unsigned columns, uint8_t *buf, int32_t want_x, int32_t want_z)
+int vs_load(struct vw *w, unsigned columns, uint8_t *buf, int32_t want_x, int32_t want_z, void (*between)(void))
 {
     if (st.active) st.moved = 1;
-    int known = 0;
-    for (unsigned b = 0; b < 9; ++b) {
+    unsigned feet = bit(w, want_x, want_z);
+    int known = (columns & feet) && load(w, want_x, want_z, buf);
+    columns &= ~feet;
+    for (unsigned b = 0; columns; ++b, columns >>= 1) {
+        if (!(columns & 1)) continue;
         int32_t cx = (w->ox >> 4) + (int32_t)(b / 3), cz = (w->oz >> 4) + (int32_t)(b % 3);
-        if (columns >> b & 1 && bit(w, cx, cz) && load(w, cx, cz, buf) && cx == want_x && cz == want_z)
-            known = 1;
+        if (bit(w, cx, cz)) {
+            between();
+            load(w, cx, cz, buf);
+        }
     }
     return known;
 }

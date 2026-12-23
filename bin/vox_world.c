@@ -149,22 +149,6 @@ void vw_blocks(struct vw *w, int32_t cx, int32_t cz, unsigned sy, unsigned index
     }
 }
 
-/* t per block along a direction component: 2^24 / |d|, at most 2^22. */
-int32_t vw_inv(int32_t d)
-{
-    uint32_t a = d < 0 ? 0u - (uint32_t)d : (uint32_t)d;
-    if (a < 5) return 1 << 22;
-    /* Long division with a fixed numerator. Start at the highest possible
-     * quotient bit for the usual Q12 directions. M0 has no divide unit. */
-    uint32_t bit = a >= 2048 ? 8192 : a >= 128 ? 131072 : 1u << 22;
-    if (a > 8192) return (int32_t)((1u << 24) / a);
-    uint32_t n = 1u << 24, q = 0;
-    for (a *= bit; bit; bit >>= 1, a >>= 1) {
-        if (n >= a) { n -= a; q |= bit; }
-    }
-    return (int32_t)q;
-}
-
 static inline int32_t first(const int32_t eye[3], const struct vw_ray *r, int a)
 {
     int32_t f = (eye[a] & 4095) >> 4;
@@ -189,7 +173,7 @@ int vw_cast(const struct vw *w, const int32_t eye[3], const struct vw_ray *r, st
             t = tz; a = 2; step = sz; z += sz; tz += r->inv[2];
         }
         if (t > (uint32_t)r->tmax) return 0;
-        if (y >= VW_H) {
+        if (y >= r->top) {
             if (r->d[1] >= 0) return 0;
             continue;
         }

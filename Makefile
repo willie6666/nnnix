@@ -203,7 +203,7 @@ build/bin/vox.elf: PROG_LDFLAGS += -Wl,--icf=safe
 build/bin/vox.elf: build/prog/vox_game.o Makefile
 build/prog/vox_game.o: bin/game.c Makefile build/.prog-config
 	@mkdir -p $(@D)
-	$(CLANG) $(PROG_CFLAGS) -DVOX_INPUT -Oz -MMD -MP -c $< -o $@
+	$(CLANG) $(PROG_CFLAGS) -DVOX_INPUT -Oz -fno-ropi -fno-jump-tables -MMD -MP -c $< -o $@
 build/prog/%.o: bin/%.c $(BUILD_RULES) build/.prog-config
 	@mkdir -p $(dir $@)
 	$(CLANG) $(PROG_CFLAGS) -MMD -MP -c $< -o $@

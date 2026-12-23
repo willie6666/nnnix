@@ -15,12 +15,8 @@ static const uint16_t quarter[65] = {
 int32_t vr_sin(unsigned a)
 {
     unsigned i = a >> 8 & 255, q = i & 63;
-    switch (i >> 6) {
-    case 0: return quarter[q];
-    case 1: return quarter[64 - q];
-    case 2: return -quarter[q];
-    default: return -quarter[64 - q];
-    }
+    int32_t v = quarter[i & 64 ? 64 - q : q];
+    return i & 128 ? -v : v;
 }
 
 void vr_forward(unsigned yaw, int32_t *fx, int32_t *fz)
@@ -112,7 +108,7 @@ static const uint16_t recip[225] = {
 int32_t vr_inv(int32_t d)
 {
     uint32_t a = d < 0 ? 0u - (uint32_t)d : (uint32_t)d, k, f;
-    if (a < 16 || a >= 8192) return vw_inv(d);
+    if (a - 16u >= 8192u - 16u) return a < 5 ? 1 << 22 : (int32_t)((1u << 24) / a);
     if (a < 128) return (int32_t)recip[2 * a - 32] << 5;
     if (a < 1024) {
         k = (a >> 2) - 32; f = a & 3;
@@ -120,6 +116,19 @@ int32_t vr_inv(int32_t d)
     }
     k = (a >> 5) - 32; f = a & 31;
     return (int32_t)((recip[k] * (32 - f) + recip[k + 1] * f + 32) >> 6);
+}
+
+/* For aiming, level views and vertical steps we need the exact floor.
+ * Correct the table estimate with 32-bit products. The fallback in vr_inv
+ * is already exact outside the table (including INT32_MIN). */
+int32_t vw_inv(int32_t d)
+{
+    uint32_t a = d < 0 ? 0u - (uint32_t)d : (uint32_t)d;
+    uint32_t q = (uint32_t)vr_inv(d);
+    if (a - 16u >= 8192u - 16u) return (int32_t)q;
+    while (q * a > (1u << 24)) --q;
+    while ((q + 1) * a <= (1u << 24)) ++q;
+    return (int32_t)q;
 }
 
 void vr_look(unsigned yaw, int32_t pitch, int32_t d[3])
@@ -131,7 +140,7 @@ void vr_look(unsigned yaw, int32_t pitch, int32_t d[3])
     d[2] = d[2] * c >> 12;
 }
 
-/* The page being drawn: what vr_start works out once and each column uses.
+/* Frame and page data shared by the columns.
  * Kept here, not on the stack: vox writes the LCD between columns, and a
  * system call there on top of the renderer's frame would not fit its 1 KB
  * stack. */
@@ -139,28 +148,46 @@ static struct {
     const struct vw *w;
     const int32_t *eye;
     uint8_t *lo, *hi;
-    int32_t s, fx, fz, hy[8], dy[8], inv_row[8];
+    int32_t top, start, s, c, fx, fz, hy[8], dy[8], inv_row[8];
 } pg;
 
-void vr_start(uint8_t lo[64], uint8_t hi[64], int page, const struct vw *w, const int32_t eye[3], unsigned yaw,
-              int32_t pitch)
+void vr_begin(const struct vw *w, const int32_t eye[3], unsigned yaw, int32_t pitch)
+{
+    vr_forward(yaw, &pg.fx, &pg.fz);
+    pg.s = vr_sin((unsigned)pitch);
+    pg.c = vr_sin((unsigned)pitch + 16384u);
+    pg.w = w;
+    pg.eye = eye;
+    /* Scan packed layers backwards. Recomputing from the cells also handles
+     * removals, window shifts and flash reloads without update bookkeeping. */
+    unsigned end = sizeof w->cell;
+    while (end) {
+        uint32_t word;
+        __builtin_memcpy(&word, w->cell + end - sizeof word, sizeof word);
+        if (word) break;
+        end -= sizeof word;
+    }
+    enum { LAYER_BYTES = VW_W * VW_W / 4 };
+    pg.top = (end + LAYER_BYTES - 1) / LAYER_BYTES;
+}
+
+void vr_start(uint8_t lo[64], uint8_t hi[64], int page)
 {
     /* A pixel's ray: forward + u * right + v * up, where forward = (fx c, s,
      * fz c), right = (-fz, 0, fx), up = (-fx s, c, -fz s) for the pitch's
      * cosine c and sine s. So row y has a horizontal length hy = c - v s and
      * a height c v + s; u is 90 degrees across, v about 53 down. */
-    int32_t s = vr_sin((unsigned)pitch), c = vr_sin((unsigned)pitch + 16384u);
-    vr_forward(yaw, &pg.fx, &pg.fz);
-    pg.s = s;
-    pg.w = w;
-    pg.eye = eye;
+    int32_t s = pg.s, c = pg.c;
     pg.lo = lo;
     pg.hi = hi;
+    pg.start = 0;
     for (int y = 0; y < 8; ++y) {
         int32_t v = (63 - (page * 8 + y) * 2) * 32;
         pg.hy[y] = c - (v * s >> 12);
         pg.dy[y] = s + (v * c >> 12);
-        pg.inv_row[y] = vw_inv(pg.dy[y]);               /* a division per pixel is slow */
+        /* Pitch stays within a quarter turn, so sky rows form a prefix. */
+        if (pg.dy[y] >= 0 && (pg.eye[1] >> 12) - pg.w->yb >= pg.top) pg.start = y + 1;
+        else pg.inv_row[y] = vw_inv(pg.dy[y]);
     }
 }
 
@@ -171,13 +198,14 @@ void vr_column(int x)
     int32_t u = (4 * x - 126) * 32, fx = pg.fx, fz = pg.fz;   /* the middle of screen columns 2x and 2x + 1 */
     unsigned l = 0, m = 0;
     r.tmax = TMAX;
-    for (int y = 0; y < 8; ++y) {
+    r.top = pg.top;
+    for (int y = pg.start; y < 8; ++y) {
         if (pg.s) {                                     /* pitched: every pixel */
             r.d[0] = (fx * pg.hy[y] >> 12) - (u * fz >> 12);
             r.d[2] = (fz * pg.hy[y] >> 12) + (u * fx >> 12);
             r.inv[0] = vr_inv(r.d[0]);
             r.inv[2] = vr_inv(r.d[2]);
-        } else if (!y) {                                /* level: hy is c, the same in a column */
+        } else if (y == pg.start) {                      /* level: hy is c, the same in a column */
             r.d[0] = fx - (u * fz >> 12);
             r.d[2] = fz + (u * fx >> 12);
             r.inv[0] = vw_inv(r.d[0]);
@@ -200,6 +228,7 @@ void vr_column(int x)
 void vr_page(uint8_t lo[64], uint8_t hi[64], int page, const struct vw *w, const int32_t eye[3], unsigned yaw,
              int32_t pitch)
 {
-    vr_start(lo, hi, page, w, eye, yaw, pitch);
+    vr_begin(w, eye, yaw, pitch);
+    vr_start(lo, hi, page);
     for (int x = 0; x < 64; ++x) vr_column(x);
 }

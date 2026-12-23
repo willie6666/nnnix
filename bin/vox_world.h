@@ -36,8 +36,9 @@ struct vw {
 };
 
 /* A ray: direction (Q12, any length), inverse lengths (vw_inv of each), and
- * how far to go (t in units of the direction, Q12). */
-struct vw_ray { int32_t d[3], inv[3], tmax; };
+ * how far to go (t in units of the direction, Q12). top is the exclusive height
+ * above yb that may contain blocks. Use VW_H for an untrimmed ray. */
+struct vw_ray { int32_t d[3], inv[3], tmax, top; };
 /* What it hit: the block, the t of the face, the axis crossed (0 x, 1 y,
  * 2 z), the step taken on it (+1 or -1), and the block's class. */
 struct vw_hit { int32_t b[3], t; uint8_t axis, cls; int8_t step; };

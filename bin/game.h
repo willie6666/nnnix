@@ -18,7 +18,8 @@
 #define GAME_H 64
 enum { GAME_LEFT = 1, GAME_RIGHT = 2, GAME_UP = 4, GAME_DOWN = 8, GAME_A = 16, GAME_QUIT = 32,
        GAME_LOUDER = 64, GAME_QUIETER = 128, GAME_PAGE = 256, GAME_FASTER = 512, GAME_SLOWER = 1024,
-       GAME_KNOB = 2048, GAME_BAG = 4096, GAME_NEXT = 8192, GAME_PREV = 16384 };
+       GAME_KNOB = 2048, GAME_BAG = 4096, GAME_NEXT = 8192, GAME_PREV = 16384,
+       GAME_MOUSE_LEFT = 1 << 15, GAME_MOUSE_RIGHT = 2 << 15 };   /* Vox down edges */
 
 int  game_open(const char *name);    /* /dev/input and /dev/lcd: 0, or 1 (said why) */
 void game_close(void);
@@ -47,8 +48,6 @@ int game_menu_click(void);         /* NN_MOUSE_LEFT / NN_MOUSE_RIGHT edges */
  * held now (NN_MOUSE_*). */
 int game_mouse_dx(void);
 unsigned game_mouse_buttons(void);
-/* Vox server form: consume a left-button down edge, even if already released. */
-int game_server_click(void);
 /* The board's knob (VR1): its last position 0-4095, or -1 before any. */
 int game_knob(void);
 /* Keypad key 1-9 as `action` instead of its usual one, for this game. */

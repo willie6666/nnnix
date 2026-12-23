@@ -4,6 +4,7 @@
  * shade per phase, the show schedule on a simulated clock (page order, lead,
  * restart, mode and SPI divider), the drawing helpers, and the four screens.
  * Writes build/host/grayshow-N.pgm, the screens as the eye averages them. */
+#define NNGRAY4_FAST_TICKS
 #define main grayshow_main
 #include "../../sdk/examples/grayshow.c"
 #undef main
@@ -213,6 +214,8 @@ static void screens(void)
 
 int main(void)
 {
+    for (unsigned t = 0; t < 50192; ++t)
+        CHECK_EQ_INT(nngray4_subtick(t, 50192), t * 1000u / 50192u);
     masks();
     phases();
     schedule();

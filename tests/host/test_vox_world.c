@@ -110,7 +110,7 @@ static void cast(void)
     vw_set(&w, 103, 4, -50, VW_DARK);
     struct vw_hit h;
     int32_t eye[3] = { 100 * 4096 + 2048, 5 * 4096 + 2548, -50 * 4096 + 2048 };
-    struct vw_ray down = { { 0, -4096, 0 }, { 0, vw_inv(-4096), 0 }, 20 << 12 };
+    struct vw_ray down = { { 0, -4096, 0 }, { 0, vw_inv(-4096), 0 }, 20 << 12, VW_H };
     down.inv[0] = down.inv[2] = 1 << 22;
     CHECK(vw_cast(&w, eye, &down, &h));
     CHECK_EQ_INT(h.b[1], 3);
@@ -118,7 +118,7 @@ static void cast(void)
     CHECK_EQ_INT(h.step, -1);
     CHECK_EQ_INT(h.cls, VW_LIGHT);
     CHECK(h.t > 4096 + 2548 - 16 && h.t <= 4096 + 2548);   /* from 5.62 to the top of y 3, at 4 (1/256 steps) */
-    struct vw_ray east = { { 4096, 0, 0 }, { vw_inv(4096), 1 << 22, 1 << 22 }, 20 << 12 };
+    struct vw_ray east = { { 4096, 0, 0 }, { vw_inv(4096), 1 << 22, 1 << 22 }, 20 << 12, VW_H };
     east.d[1] = -1;                                     /* not exactly level */
     eye[1] = 4 * 4096 + 2048;
     CHECK(vw_cast(&w, eye, &east, &h));
@@ -126,13 +126,14 @@ static void cast(void)
     CHECK_EQ_INT(h.axis, 0);
     CHECK_EQ_INT(h.step, 1);
     CHECK_EQ_INT(h.t, 2 * 4096 + 2048);
-    struct vw_ray up = { { 0, 4096, 0 }, { 1 << 22, vw_inv(4096), 1 << 22 }, 20 << 12 };
+    struct vw_ray up = { { 0, 4096, 0 }, { 1 << 22, vw_inv(4096), 1 << 22 }, 20 << 12, VW_H };
     CHECK(!vw_cast(&w, eye, &up, &h));                  /* the sky */
-    struct vw_ray west = { { -4096, 0, 0 }, { vw_inv(-4096), 1 << 22, 1 << 22 }, 40 << 12 };
+    struct vw_ray west = { { -4096, 0, 0 }, { vw_inv(-4096), 1 << 22, 1 << 22 }, 40 << 12, VW_H };
     CHECK(!vw_cast(&w, eye, &west, &h));                /* off the window's side */
     for (int d = -8193; d <= 8193; ++d)
         CHECK_EQ_INT(vw_inv(d), abs(d) < 5 ? 1 << 22 : (1 << 24) / abs(d));
     CHECK_EQ_INT(vw_inv(INT32_MIN), 0);
+    CHECK_EQ_INT(vw_inv(INT32_MAX), 0);
     CHECK_EQ_INT(vr_sin(0), 0);
     CHECK_EQ_INT(vr_sin(16384), 4096);
     CHECK_EQ_INT(vr_sin(32768), 0);
@@ -195,7 +196,11 @@ static unsigned picture(const char *name, int32_t ex, int32_t ey, int32_t ez, un
 {
     static uint8_t lo[512], hi[512];
     int32_t eye[3] = { ex, ey, ez };
-    for (int i = 0; i < 8; i++) vr_page(lo + 64*i, hi + 64*i, i, &w, eye, yaw, pitch);
+    vr_begin(&w, eye, yaw, pitch);
+    for (int i = 0; i < 8; i++) {
+        vr_start(lo + 64*i, hi + 64*i, i);
+        for (int x = 0; x < 64; ++x) vr_column(x);
+    }
     unsigned dark = 0;
     /* FNV-1a of the two planes, low then high, a page at a time. */
     uint32_t hash = 2166136261u;
@@ -273,6 +278,16 @@ static void pictures(void)
     CHECK(levels[0] & 2u);                              /* the stone's light specks */
     CHECK(!(levels[0] & 1u));                           /* no white: its darkest texels stay dark on a z side */
     CHECK(!(levels[1] & 2u) && levels[1] & 4u);
+    /* Golden frames from the untrimmed caster. Include a page with sky
+     * and ground, a completely white frame and a changing top layer. */
+    flat();
+    picture("flat", ex, ey, ez, 0, 0, 0x53592d87u);
+    picture("mixed", ex, ey, ez, 0, 2304, 0x4eb242e5u);
+    picture("above", ex, ey, ez, 8192, 5400, 0x1f116dc5u);
+    vw_set(&w, 100, 6, -48, VW_DARK);
+    picture("high", ex, ey, ez, 0, 2304, 0x467f5271u);
+    vw_set(&w, 100, 6, -48, VW_AIR);
+    picture("removed", ex, ey, ez, 0, 2304, 0x4eb242e5u);
 }
 
 int main(int argc, char **argv)

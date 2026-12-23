@@ -29,6 +29,8 @@ void vs_flush(struct vw *w, uint8_t *buf);
 
 void vs_dirty(const struct vw *w, int32_t x, int32_t z);   /* a block changed in the window */
 void vs_save(struct vw *w, uint8_t *buf);                   /* before it moves */
-/* Load selected columns; 1 only when the wanted cached column was read. */
-int vs_load(struct vw *w, unsigned columns, uint8_t *buf, int32_t want_x, int32_t want_z);
+/* Load the player's column first, then service the display between the
+ * remaining columns. The callback may reuse buf but must not run physics
+ * or the parser. Return 1 only if the player's column was read. */
+int vs_load(struct vw *w, unsigned columns, uint8_t *buf, int32_t want_x, int32_t want_z, void (*between)(void));
 #endif

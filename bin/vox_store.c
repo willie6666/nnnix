@@ -497,9 +497,7 @@ void vs_detail_pull(struct vw *w, uint8_t *buf)
         int fd = st.pull_fd;
         unsigned mask = st.pull_mask, bit = 1u << (y >> 4);
 #else
-        int fd = sys_open(
-                          name((unsigned)i),
-                          O_RDONLY);
+        int fd = sys_open(name((unsigned)i), O_RDONLY);
         if (fd < 0) {
             if (fd != SYS_EMFILE && fd != SYS_ENOMEM) {
                 vs_detail_drop(cx, cz);

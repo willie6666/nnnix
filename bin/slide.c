@@ -1153,8 +1153,8 @@ static int conf_save(void)
     int fd = sys_open(CONF, O_WRONLY | O_CREAT | O_TRUNC);
     if (fd < 0) return fd;
     int r = conf_len ? sys_write(fd, conf, conf_len) : 0;
-    sys_close(fd);
-    return r < 0 ? r : r != (int)conf_len ? SYS_EIO : 0;
+    int c = sys_close(fd);                          /* littlefs writes the file here: a full disk shows only now */
+    return r < 0 ? r : r != (int)conf_len ? SYS_EIO : c;
 }
 
 /* Add p (its row if it is there already): its row, or -1 when full. */

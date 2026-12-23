@@ -652,7 +652,7 @@ build/host/test_ed: tests/host/test_ed.c bin/edcore.c lib/fmt.c
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_ed_save: tests/host/test_ed_save.c bin/ed.c bin/edcore.c lib/fmt.c lib/string.c lib/stdio.c fs/vfs.c fs/rootfs.c fs/lfs_port.c $(LFS_C) lib/savefile.h
 	@mkdir -p $(dir $@)
-	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-parameter -g -DNNNIX_HOST $(LFS_HOST) -fno-builtin -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-parameter -Wno-type-limits -Wno-address -g -DNNNIX_HOST $(LFS_HOST) -fno-builtin -ffunction-sections -fdata-sections $(HOST_GC) -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
 build/host/test_boot: tests/host/test_boot.c boot/update.c boot/wait.h
 	@mkdir -p $(dir $@)
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -g -DNNNIX_HOST -fsanitize=undefined -fno-sanitize-recover=undefined $(filter %.c,$^) -o $@
